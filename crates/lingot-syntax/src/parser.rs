@@ -2563,6 +2563,18 @@ impl<'a> Parser<'a> {
                     let form = "write `extract(<field> from <value>)`, for example `extract(hour from t.starts_at)`";
                     self.bump();
                     self.bump();
+                    // Banc n° 1 : `extract(:body)`, appel d'une fonction de
+                    // l'application qui porte le nom de la fonction intégrée.
+                    if !matches!(self.peek(), Tok::Word { .. }) || !self.is_kw_at(1, "from") {
+                        let span = self.span();
+                        let found = self.peek().show();
+                        return self.fail(
+                            "E0101",
+                            span,
+                            format!("unexpected {found}: `extract` is the built-in `extract(<field> from <value>)`"),
+                            "to read a part of a date, write `extract(hour from t.starts_at)` (fields: year, month, day, hour, minute, second, dow, epoch); a function or `extern function` of your own cannot be named `extract`: rename it (`app_extract`) where it is declared and here".to_string(),
+                        );
+                    }
                     let field = self.ident("a field name")?;
                     self.expect_kw("from", form)?;
                     self.enter()?;

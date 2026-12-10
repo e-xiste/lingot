@@ -125,6 +125,11 @@ struct TEnv<'a> {
     /// valeurs). Pour une liste de valeurs (`array(select <expr> ...)`), la
     /// variable est la valeur elle-même : un seul champ, sans nom.
     vars: Vec<(String, Vec<Field>, usize, bool)>,
+    /// Noms donnés par `{{> nom var=source}}` à un chargement `returns one`
+    /// (banc n° 1) : (nom, rang du chargement, nombre de variables de
+    /// boucle visibles à l'inclusion). Une boucle ouverte ensuite sous le
+    /// même nom le masque.
+    ones: Vec<(String, usize, usize)>,
     nvars: usize,
     templates: &'a HashMap<String, (Template, u32)>,
     actions: &'a [Option<Action>],
@@ -541,6 +546,7 @@ pub fn compile_pages(
             lists_done: Vec::new(),
             params: &params,
             vars: Vec::new(),
+ones: Vec::new(),
             nvars: 0,
             templates,
             actions,
@@ -2411,6 +2417,7 @@ fn error_layout(
         lists_done: Vec::new(),
         params: &[],
         vars: Vec::new(),
+ones: Vec::new(),
         nvars: 0,
         templates,
         actions,
@@ -2535,6 +2542,29 @@ fn merge_text(ops: Vec<Op>) -> Vec<Op> {
 }
 
 fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<Resolved> {
+    // Un nom donné par `{{> nom var=source}}` à un chargement `returns
+    // one` : le chemin se lit sur ce chargement.
+    if let Some(load) = one_alias(env, &path[0]) {
+        let mut real = path.to_vec();
+        real[0] = env.loads[load].0.clone();
+        return resolve_from(c, env, &real, span, true);
+    }
+    resolve_from(c, env, path, span, false)
+}
+
+/// Le chargement `returns one` que `name` désigne par une inclusion à
+/// argument, si aucune boucle ouverte depuis ne porte ce nom.
+fn one_alias(env: &TEnv, name: &str) -> Option<usize> {
+    let var_at = env.vars.iter().rposition(|v| v.0 == name);
+    env.ones
+        .iter()
+        .rev()
+        .find(|o| o.0 == name)
+        .filter(|o| var_at.is_none_or(|i| i < o.2))
+        .map(|o| o.1)
+}
+
+fn resolve_from(c: &mut Compiler, env: &TEnv, path: &[String], span: Span, loads_only: bool) -> Option<Resolved> {
     // Un champ : `x.nom`, ou `x.objet.clé` pour un alias pointé. Les lignes
     // sont plates : le rang trouvé est celui de la valeur.
     let field = |fields: &[Field], rest: &[String]| match rest {
@@ -2570,7 +2600,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if let Some((vname, fields, slot, values)) = env.vars.iter().rev().find(|v| v.0 == head) {
+    if let Some((vname, fields, slot, values)) = env.vars.iter().rev().find(|v| !loads_only && v.0 == head) {
         // Élément d'une liste de valeurs : `{{s}}`, jamais `{{s.x}}`.
         if *values {
             return match (path, fields.first().map(|f| &f.ty)) {
@@ -3049,6 +3079,7 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
         TExpr::Str(s) => Cond::Const(!s.is_empty()),
         TExpr::Int(_) => Cond::Const(true),
         TExpr::Not(a) => Cond::Not(Box::new(cond(c, env, a)?)),
+        TExpr::Ord(op, a, b) => ord_cond(c, env, *op, a, b)?,
         TExpr::And(a, b) => {
             let (x, y) = (cond(c, env, a), cond(c, env, b));
             Cond::And(Box::new(x?), Box::new(y?))
@@ -3187,6 +3218,81 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
             }
         }
     })
+}
+
+/// `a < b`, `a <= b`, `a > b`, `a >= b` dans un `{{#if}}` (banc n° 1) : un
+/// chemin `int`, `decimal` ou `date` contre un littéral, ou deux chemins de
+/// même type (`timestamp` compris). Une valeur nulle rend la condition
+/// fausse.
+fn ord_cond(
+    c: &mut Compiler,
+    env: &TEnv,
+    op: lingot_syntax::template::OrdOp,
+    a: &TExpr,
+    b: &TExpr,
+) -> Option<Cond> {
+    use lingot_syntax::template::OrdOp;
+    const FIX: &str = "an ordering compares a number or a date with a literal or with a value of the same type: `{{#if cart.count > 0}}`, `{{#if item.price <= '9.99'}}` (a decimal in quotes), `{{#if task.due < '2027-01-01'}}`, `{{#if a.stock < a.threshold}}`; anything else is computed in the view (`x.a < x.b as late`)";
+    let ordered = |t: ColType| matches!(t, ColType::Int | ColType::Decimal(_) | ColType::Date | ColType::Timestamp);
+    let flip = |op: OrdOp| match op {
+        OrdOp::Lt => OrdOp::Gt,
+        OrdOp::Le => OrdOp::Ge,
+        OrdOp::Gt => OrdOp::Lt,
+        OrdOp::Ge => OrdOp::Le,
+    };
+    match (a, b) {
+        (TExpr::Path(p, sp), TExpr::Path(q, sq)) => {
+            let (x, y) = (resolve(c, env, p, *sp), resolve(c, env, q, *sq));
+            match (x?, y?) {
+                (Resolved::Scalar(s1, t1), Resolved::Scalar(s2, t2)) if t1 == t2 && ordered(t1) => {
+                    Some(Cond::OrdSrc(s1, op, s2))
+                }
+                _ => {
+                    c.err(
+                        "E0505",
+                        *sp,
+                        format!("`{}` and `{}` cannot be ordered", p.join("."), q.join(".")),
+                        FIX,
+                    );
+                    None
+                }
+            }
+        }
+        (TExpr::Path(p, sp), lit) | (lit, TExpr::Path(p, sp)) => {
+            let op = if matches!(a, TExpr::Path(..)) { op } else { flip(op) };
+            let v = match (resolve(c, env, p, *sp)?, lit) {
+                (Resolved::Scalar(src, ColType::Int), TExpr::Int(n)) => Some((src, Value::Int(*n))),
+                (Resolved::Scalar(src, ColType::Decimal(s)), TExpr::Int(n)) => n
+                    .checked_mul(lingot_store::value::pow10(s))
+                    .map(|n| (src, Value::Int(n))),
+                (Resolved::Scalar(src, ColType::Decimal(s)), TExpr::Str(t)) => {
+                    lingot_store::value::parse_decimal(t, s).map(|n| (src, Value::Int(n)))
+                }
+                (Resolved::Scalar(src, ColType::Date), TExpr::Str(t)) => {
+                    lingot_store::value::parse_date(t).map(|d| (src, Value::Date(d)))
+                }
+                _ => None,
+            };
+            match v {
+                Some((src, v)) => Some(Cond::Ord(src, op, v)),
+                None => {
+                    c.err(
+                        "E0505",
+                        *sp,
+                        format!("`{}` cannot be ordered against this literal", p.join(".")),
+                        FIX,
+                    );
+                    None
+                }
+            }
+        }
+        _ => {
+            // Deux littéraux, ou une condition entre parenthèses.
+            let sp = Span::default();
+            c.err("E0505", sp, "an ordering needs a value of the page on one side", FIX);
+            None
+        }
+    }
 }
 
 /// La liste `list` du gabarit (tableau triable ou pagination, tranche 3),
@@ -3391,8 +3497,8 @@ fn ops_vary(ops: &[Op]) -> Option<&'static str> {
     }
     fn cond(c: &Cond) -> Option<&'static str> {
         match c {
-            Cond::Truthy(s) | Cond::Eq(s, _) => src(s),
-            Cond::EqSrc(a, b) => src(a).or_else(|| src(b)),
+            Cond::Truthy(s) | Cond::Eq(s, _) | Cond::Ord(s, _, _) => src(s),
+            Cond::EqSrc(a, b) | Cond::OrdSrc(a, _, b) => src(a).or_else(|| src(b)),
             Cond::Const(_) => None,
             Cond::Not(a) => cond(a),
             Cond::And(a, b) | Cond::Or(a, b) => cond(a).or_else(|| cond(b)),
@@ -3400,7 +3506,7 @@ fn ops_vary(ops: &[Op]) -> Option<&'static str> {
         }
     }
     ops.iter().find_map(|op| match op {
-        Op::Out { src: s, .. } => src(s),
+        Op::Out { src: s, .. } | Op::Fmt { src: s, .. } => src(s),
         Op::If { cond: c, then, els } => cond(c).or_else(|| ops_vary(then)).or_else(|| ops_vary(els)),
         Op::Each { src: s, body, els, .. } => src(s).or_else(|| ops_vary(body)).or_else(|| ops_vary(els)),
         Op::Msg { args, .. } => args.iter().find_map(|(s, _)| src(s)),
@@ -3449,6 +3555,10 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            TNode::Current { href } => match compile_nodes(c, env, tpl, href, content) {
+                Some(href) => out.push(Op::Current { href }),
+                None => ok = false,
+            },
             // Rapport n° 60, M5 : sauf si le gabarit de la page écrit le sien.
             TNode::Viewport => {
                 if !content.is_some_and(|page| page.seo.viewport) {
@@ -3532,6 +3642,94 @@ fn compile_nodes(
                 }
                 None => ok = false,
             },
+            TNode::Fmt { path, kind, span } => {
+                use lingot_syntax::template::Fmt;
+                let shown = path.join(".");
+                let Some(r) = resolve(c, env, path, *span) else {
+                    ok = false;
+                    continue;
+                };
+                let Resolved::Scalar(src, ty) = r else {
+                    c.err(
+                        "E0505",
+                        *span,
+                        format!("`{shown}` is a list and cannot be printed"),
+                        format!("iterate: `{{{{#each {shown} as item}}}} ... {{{{/each}}}}`"),
+                    );
+                    ok = false;
+                    continue;
+                };
+                match kind {
+                    Fmt::Date(lang) => {
+                        if !matches!(ty, ColType::Date | ColType::Timestamp) {
+                            c.err(
+                                "E0505",
+                                *span,
+                                format!("`{{{{date {shown}}}}}` reads a value that is neither a `date` nor a `timestamp`"),
+                                format!("`{{{{date ...}}}}` writes a `date` (`March 2, 2027`) or a `timestamp` (with the local time); print this value with `{{{{{shown}}}}}`"),
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        let codes = || {
+                            crate::i18n::LOCALES
+                                .iter()
+                                .map(|l| format!("'{}'", l.code))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let locale = match lang {
+                            Some(code) => match crate::i18n::LOCALES.iter().position(|l| l.code == code) {
+                                Some(i) => Some(i),
+                                None => {
+                                    c.err(
+                                        "E0505",
+                                        *span,
+                                        format!("`{{{{date}}}}` names the unknown language '{code}'"),
+                                        format!("name one of {}: `{{{{date {shown} 'en'}}}}`", codes()),
+                                    );
+                                    ok = false;
+                                    continue;
+                                }
+                            },
+                            None if matches!(c.messages, crate::i18n::Keys::Absent) => {
+                                c.err(
+                                    "E0505",
+                                    *span,
+                                    format!("`{{{{date {shown}}}}}` has no language: the application declares no `[i18n]`"),
+                                    format!("name the language of the page: `{{{{date {shown} 'en'}}}}` (one of {}); with `[i18n]` in `lingot.toml`, `{{{{date {shown}}}}}` follows the language of the request", codes()),
+                                );
+                                ok = false;
+                                continue;
+                            }
+                            None => None,
+                        };
+                        out.push(Op::Fmt {
+                            src,
+                            kind: FmtOp::Date(locale),
+                        });
+                    }
+                    Fmt::Links { tag, mention } => {
+                        if ty != ColType::Text {
+                            c.err(
+                                "E0505",
+                                *span,
+                                format!("`{{{{links {shown}}}}}` reads a value that is not `text`"),
+                                format!("`{{{{links ...}}}}` writes a `text` with its `#word` and `@name` as links; print this value with `{{{{{shown}}}}}`"),
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        out.push(Op::Fmt {
+                            src,
+                            kind: FmtOp::Links {
+                                tag: tag.clone(),
+                                mention: mention.clone(),
+                            },
+                        });
+                    }
+                }
+            }
             TNode::If {
                 cond: e,
                 then,
@@ -3621,7 +3819,65 @@ fn compile_nodes(
                     None => ok = false,
                 }
             }
-            TNode::Include { name, span } => {
+            TNode::Include { name, args, span } => {
+                // `{{> post p=post}}` (banc n° 1) : dans le gabarit inclus,
+                // `p` est le chargement `returns one` ou la variable de
+                // boucle nommée.
+                let (nvars, nones) = (env.vars.len(), env.ones.len());
+                let mut args_ok = true;
+                for (k, v) in args {
+                    if matches!(k.as_str(), "params" | "session" | "request") {
+                        c.err(
+                            "E0505",
+                            *span,
+                            format!("inclusion argument `{k}` is a reserved name"),
+                            "choose another name",
+                        );
+                        args_ok = false;
+                        continue;
+                    }
+                    let depth = env.vars.len();
+                    if let Some(load) = one_alias(env, v) {
+                        env.ones.push((k.clone(), load, depth));
+                    } else if let Some(var) = env.vars.iter().rev().find(|x| x.0 == *v).cloned() {
+                        env.vars.push((k.clone(), var.1, var.2, var.3));
+                    } else if let Some(load) = env
+                        .loads
+                        .iter()
+                        .position(|l| l.0 == *v && matches!(l.1, LoadTy::One(_)))
+                    {
+                        env.ones.push((k.clone(), load, depth));
+                    } else {
+                        let mut rows: Vec<String> = env.vars.iter().map(|x| x.0.clone()).collect();
+                        rows.extend(
+                            env.loads
+                                .iter()
+                                .filter(|l| matches!(l.1, LoadTy::One(_)))
+                                .map(|l| l.0.clone()),
+                        );
+                        let is_list = env.loads.iter().any(|l| l.0 == *v);
+                        c.err(
+                            "E0505",
+                            *span,
+                            format!("`{{{{> {name} {k}={v}}}}}`: `{v}` is not a row"),
+                            if is_list {
+                                format!("`{v}` is a list view: loop first, `{{{{#each {v}.rows as {k}}}}}{{{{> {name}}}}}{{{{/each}}}}` (the template included reads the loop variable `{k}`)")
+                            } else {
+                                format!(
+                                    "pass a `returns one` load of the page or a loop variable: {}",
+                                    if rows.is_empty() { "none here".to_string() } else { rows.join(", ") }
+                                )
+                            },
+                        );
+                        args_ok = false;
+                    }
+                }
+                if !args_ok {
+                    env.vars.truncate(nvars);
+                    env.ones.truncate(nones);
+                    ok = false;
+                    continue;
+                }
                 // Sous une inclusion écrite dans un bloc ou dans une zone,
                 // rien de ce qui est inclus ne porte de zone `lingot-live`.
                 // Un bloc ouvert ici est un bloc de ce gabarit : sous une
@@ -3690,6 +3946,8 @@ fn compile_nodes(
                     }
                     None => ok = false,
                 }
+                env.vars.truncate(nvars);
+                env.ones.truncate(nones);
             }
             TNode::ListIf { list, test, then, els } => {
                 let Some(info) = list_of(c, env, tpl, *list) else {

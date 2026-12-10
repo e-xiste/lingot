@@ -40,6 +40,55 @@ pub enum TExpr {
     And(Box<TExpr>, Box<TExpr>),
     Or(Box<TExpr>, Box<TExpr>),
     Not(Box<TExpr>),
+    /// Comparaison d'ordre (banc n° 1, 10 décembre 2026) : `a < b`,
+    /// `a <= b`, `a > b`, `a >= b`, entre nombres ou dates.
+    Ord(OrdOp, Box<TExpr>, Box<TExpr>),
+}
+
+/// Opérateur d'une comparaison d'ordre de gabarit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrdOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl OrdOp {
+    pub fn text(self) -> &'static str {
+        match self {
+            OrdOp::Lt => "<",
+            OrdOp::Le => "<=",
+            OrdOp::Gt => ">",
+            OrdOp::Ge => ">=",
+        }
+    }
+
+    /// L'ordre trouvé satisfait-il l'opérateur ?
+    pub fn holds(self, o: std::cmp::Ordering) -> bool {
+        use std::cmp::Ordering::*;
+        match self {
+            OrdOp::Lt => o == Less,
+            OrdOp::Le => o != Greater,
+            OrdOp::Gt => o == Greater,
+            OrdOp::Ge => o != Less,
+        }
+    }
+}
+
+/// Sortie mise en forme par Lingot (banc n° 1, 10 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fmt {
+    /// `{{date chemin}}` ou `{{date chemin 'fr'}}` : une `date` ou un
+    /// `timestamp` en forme longue, dans la langue de la requête ou celle
+    /// nommée.
+    Date(Option<String>),
+    /// `{{links chemin tag='/tag/' mention='/u/'}}` : le texte échappé,
+    /// `#mot` et `@nom` devenus des liens vers ces préfixes.
+    Links {
+        tag: Option<String>,
+        mention: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +118,16 @@ pub enum TNode {
     },
     Include {
         name: String,
+        /// `{{> nom var=source}}` (banc n° 1) : dans le gabarit inclus,
+        /// `var` désigne `source`, un chargement `returns one` ou une
+        /// variable de boucle.
+        args: Vec<(String, String)>,
+        span: Span,
+    },
+    /// Sortie mise en forme : `{{date x}}`, `{{links x ...}}`.
+    Fmt {
+        path: Vec<String>,
+        kind: Fmt,
         span: Span,
     },
     /// Message d'un catalogue : `{{t 'clé' nom=chemin ...}}`. Sortie
@@ -118,6 +177,12 @@ pub enum TNode {
     /// Langue dans le chemin : liens `canonical` et `alternate hreflang`,
     /// placés par le vérificateur avant `</head>`.
     HeadLinks,
+    /// Onglet de navigation (`<nav ui="tabs">`, banc n° 1) : écrit
+    /// ` aria-current="page"` quand `href`, sans sa chaîne de requête, est
+    /// le chemin de la page servie.
+    Current {
+        href: Vec<TNode>,
+    },
     /// Rapport n° 60, M5 : `<meta name="viewport">`, placé par le
     /// vérificateur avant `</head>` d'un gabarit qui n'écrit pas le sien ;
     /// omis pour une page dont le gabarit l'écrit (`{{#head}}`).
@@ -1395,7 +1460,7 @@ impl<'a> P<'a> {
                 let tag = self.mustache()?;
                 if self.in_head_block
                     && self.field.is_none()
-                    && matches!(tag, Tag::Out(_) | Tag::Msg(..) | Tag::Markdown(_))
+                    && matches!(tag, Tag::Out(_) | Tag::Msg(..) | Tag::Markdown(_) | Tag::Fmt(..))
                 {
                     return self.fail(
                         "E0506",
@@ -1515,7 +1580,35 @@ impl<'a> P<'a> {
                         };
                         out.push(TNode::Msg { key, args, ctx, span });
                     }
-                    Tag::Include(name) => {
+                    Tag::Fmt(path, kind) => {
+                        flush!();
+                        // `{{links}}` écrit des liens : pas dans un lien, un
+                        // bouton ou un champ. `{{date}}` : pas dans un champ.
+                        let in_field = self.field.is_some().then(|| "a form field".to_string());
+                        let refused = match &kind {
+                            Fmt::Links { .. } => in_field.or_else(|| {
+                                self.open_elems
+                                    .iter()
+                                    .find(|e| matches!(e.as_str(), "a" | "button" | "title" | "option" | "summary" | "label"))
+                                    .map(|e| format!("`<{e}>`"))
+                            }),
+                            Fmt::Date(_) => in_field,
+                        };
+                        if let Some(what) = refused {
+                            let name = if matches!(kind, Fmt::Date(_)) { "date" } else { "links" };
+                            return self.fail(
+                                "E0120",
+                                span,
+                                format!("`{{{{{name}}}}}` inside {what}"),
+                                format!("write `{{{{{name} ...}}}}` in the content of an element such as `<p>` or `<time>`; here, print the raw value with `{{{{{}}}}}`", path.join(".")),
+                            );
+                        }
+                        self.loose_in_tabs(span)?;
+                        self.in_skeleton(span)?;
+                        self.mark_text();
+                        out.push(TNode::Fmt { path, kind, span });
+                    }
+                    Tag::Include(name, args) => {
                         flush!();
                         if self.in_head_block {
                             return self.fail(
@@ -1549,7 +1642,7 @@ impl<'a> P<'a> {
                         if self.edit_table.is_some() {
                             self.edit_table_include.get_or_insert_with(|| name.clone());
                         }
-                        out.push(TNode::Include { name, span });
+                        out.push(TNode::Include { name, args, span });
                     }
                     Tag::Head => {
                         flush!();
@@ -2065,6 +2158,8 @@ impl<'a> P<'a> {
         }
         // Attributs. `parts` reçoit le texte de la balise et ses sorties.
         let mut parts: Vec<TNode> = Vec::new();
+        // Valeur du `href` d'un `<a>` : pour l'onglet courant (banc n° 1).
+        let mut tab_href: Option<Vec<TNode>> = None;
         let mut lingot_action: Option<(String, Span)> = None;
         let mut lingot_then: Option<Vec<TNode>> = None;
         let mut field_name: Option<(String, Span)> = None;
@@ -2321,6 +2416,14 @@ impl<'a> P<'a> {
                                         sp,
                                         format!("message `{{{{t ...}}}}` in the URL attribute `{attr}`"),
                                         "a message is text for people, not part of an address: keep the URL literal (`/path/{{value}}`) and put the message in the element content or in `title`",
+                                    );
+                                }
+                                Tag::Fmt(path, _) => {
+                                    return self.fail(
+                                        "E0501",
+                                        sp,
+                                        format!("`{{{{date}}}}` or `{{{{links}}}}` in the attribute `{attr}`"),
+                                        format!("a formatted value is written in the content of an element; in an attribute, write the raw value: `{{{{{}}}}}` (`<time datetime=\"{{{{x}}}}\">{{{{date x}}}}</time>`)", path.join(".")),
                                     );
                                 }
                                 Tag::Markdown(_) => {
@@ -2926,6 +3029,9 @@ impl<'a> P<'a> {
                         parts.push(TNode::LangPrefix { segs });
                     }
                 }
+                if name == "a" && attr == "href" {
+                    tab_href = Some(value.clone());
+                }
                 parts.extend(value);
                 parts.push(TNode::Text(quote.to_string()));
             } else {
@@ -3158,6 +3264,15 @@ impl<'a> P<'a> {
         let tab_child = self.tabs.last().is_some_and(|t| t.open == 0);
         if tab_child {
             self.tab_child(&name, details_name, &seen_attrs, tag_span)?;
+            // Banc n° 1 : un onglet de navigation sans `aria-current` écrit
+            // est marqué par Lingot quand son `href` est le chemin de la
+            // page servie.
+            if self.tabs.last().is_some_and(|t| t.nav)
+                && !seen_attrs.iter().any(|a| a == "aria-current")
+                && let Some(href) = tab_href.take()
+            {
+                parts.push(TNode::Current { href });
+            }
         }
         // Tranche 5 : enfants des composants qui en contiennent.
         self.box_child(
@@ -4909,12 +5024,9 @@ impl<'a> P<'a> {
                     "a `<nav ui=\"tabs\">` without links",
                     "write one `<a href>` per page, and `aria-current=\"page\"` on the current one",
                 ))
-            } else if !t.current {
-                Some((
-                    "no link of the `<nav ui=\"tabs\">` has `aria-current`",
-                    "mark the link of the current page, `<a href=\"/settings\" aria-current=\"page\">`: it shows as the open tab, and a screen reader says so",
-                ))
             } else {
+                // Banc n° 1 : sans `aria-current` écrit, Lingot marque le
+                // lien dont le `href` est le chemin de la page.
                 None
             }
         } else if t.count == 0 {
@@ -6914,14 +7026,25 @@ impl<'a> P<'a> {
                 )
             }
         } else if let Some(rest) = trimmed.strip_prefix('>') {
-            let n = rest.trim();
-            if is_name(n) {
-                Ok(Tag::Include(n.to_string()))
+            let mut words = rest.split_whitespace();
+            let n = words.next().unwrap_or("");
+            let mut args: Vec<(String, String)> = Vec::new();
+            let mut ok = is_name(n);
+            for w in words {
+                match w.split_once('=') {
+                    Some((k, v)) if is_name(k) && is_name(v) && !args.iter().any(|a| a.0 == k) => {
+                        args.push((k.to_string(), v.to_string()))
+                    }
+                    _ => ok = false,
+                }
+            }
+            if ok && (n != "content" || args.is_empty()) {
+                Ok(Tag::Include(n.to_string(), args))
             } else {
                 fail(
                     self,
                     "malformed inclusion".into(),
-                    "write `{{> name}}` to include `templates/_name.html` (in a layout, `{{> content}}` places the page)",
+                    "write `{{> name}}` to include `templates/_name.html` (in a layout, `{{> content}}` places the page); to hand it a row under the name it reads, `{{> post p=post}}`: `p` is then the `returns one` load `post`, or a loop variable",
                 )
             }
         } else if trimmed == "else" {
@@ -6962,6 +7085,59 @@ impl<'a> P<'a> {
                     self,
                     format!("`{{{{markdown {}}}}}` does not name a value", crate::diag::clip(p)),
                     "write the path of a `text` value: `{{markdown note.body}}`",
+                )
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("date ").or_else(|| trimmed.strip_prefix("date\t")) {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let lang = match words.get(1) {
+                None => Some(None),
+                Some(w) => w
+                    .strip_prefix('\'')
+                    .and_then(|w| w.strip_suffix('\''))
+                    .filter(|w| !w.is_empty() && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'))
+                    .map(|w| Some(w.to_string())),
+            };
+            match (words.first(), lang) {
+                (Some(p), Some(lang)) if words.len() <= 2 && is_path(p) => Ok(Tag::Fmt(
+                    p.split('.').map(String::from).collect(),
+                    Fmt::Date(lang),
+                )),
+                _ => fail(
+                    self,
+                    format!("malformed `{{{{date {}}}}}`", crate::diag::clip(rest.trim())),
+                    "write `{{date post.created_at}}` (a `date` or a `timestamp`, in the language of the request), or name the language: `{{date post.created_at 'fr'}}`",
+                ),
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("links ").or_else(|| trimmed.strip_prefix("links\t")) {
+            let usage = "write `{{links post.body tag='/tag/' mention='/u/'}}`: the text is escaped, `#word` links to `/tag/word` and `@name` to `/u/name`; each prefix is a literal local path in single quotes, and one of the two is enough";
+            let mut words = rest.split_whitespace();
+            let p = words.next().unwrap_or("");
+            let (mut tag, mut mention, mut ok) = (None, None, is_path(p));
+            for w in words {
+                let v = w.split_once('=').and_then(|(k, v)| {
+                    let v = v.strip_prefix('\'')?.strip_suffix('\'')?;
+                    let local = v.starts_with('/')
+                        && !v.starts_with("//")
+                        && v.len() <= 200
+                        && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-_.~?=".contains(&b));
+                    local.then_some((k, v.to_string()))
+                });
+                match v {
+                    Some(("tag", v)) if tag.is_none() => tag = Some(v),
+                    Some(("mention", v)) if mention.is_none() => mention = Some(v),
+                    _ => ok = false,
+                }
+            }
+            if ok && (tag.is_some() || mention.is_some()) {
+                Ok(Tag::Fmt(
+                    p.split('.').map(String::from).collect(),
+                    Fmt::Links { tag, mention },
+                ))
+            } else {
+                fail(
+                    self,
+                    format!("malformed `{{{{links {}}}}}`", crate::diag::clip(rest.trim())),
+                    usage,
                 )
             }
         } else if is_path(trimmed) {
@@ -7094,13 +7270,14 @@ fn has_content(nodes: &[TNode]) -> bool {
             TNode::Text(_) => false,
             TNode::If { then, els, .. } => has_content(then) || has_content(els),
             TNode::Each { body, els, .. } => has_content(body) || has_content(els),
-            TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
+            TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } | TNode::Fmt { .. } => true,
             TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
             TNode::Form { .. }
             | TNode::ListHref { .. }
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
             | TNode::HeadLinks
+            | TNode::Current { .. }
             | TNode::Viewport
             | TNode::Head { .. }
             | TNode::Module { .. } => false,
@@ -7449,7 +7626,9 @@ enum Tag {
     Msg(String, Vec<(String, Vec<String>)>),
     If(TExpr),
     Each(Vec<String>, String),
-    Include(String),
+    Include(String, Vec<(String, String)>),
+    /// `{{date ...}}`, `{{links ...}}` (banc n° 1).
+    Fmt(Vec<String>, Fmt),
     /// `{{#head}}` (rapport n° 51).
     Head,
     /// `{{#code <langue>}} ... {{/code}}` : le bloc déjà coloré et échappé.
@@ -7919,6 +8098,7 @@ enum ET {
     Int(i64),
     EqEq,
     NotEq,
+    Ord(OrdOp),
     LP,
     RP,
 }
@@ -7948,6 +8128,15 @@ impl EP {
             } else if s[i..].starts_with("!=") {
                 self.toks.push(ET::NotEq);
                 i += 2;
+            } else if c == b'<' || c == b'>' {
+                let eq = b.get(i + 1) == Some(&b'=');
+                self.toks.push(ET::Ord(match (c, eq) {
+                    (b'<', false) => OrdOp::Lt,
+                    (b'<', true) => OrdOp::Le,
+                    (_, false) => OrdOp::Gt,
+                    (_, true) => OrdOp::Ge,
+                }));
+                i += 1 + usize::from(eq);
             } else if c == b'\'' {
                 let Some(end) = s[i + 1..].find('\'') else {
                     return Err("unterminated string in condition".into());
@@ -7976,9 +8165,6 @@ impl EP {
                 let ch = s[i..].chars().next().unwrap();
                 return Err(match ch {
                     '=' => "`=` in condition; write `==`".to_string(),
-                    '<' | '>' => {
-                        "ordering comparisons do not exist in templates; compute the flag in the view".to_string()
-                    }
                     '&' | '|' | '!' => "write `and`, `or`, `not`".to_string(),
                     _ => format!("unexpected character `{ch}` in condition"),
                 });
@@ -8035,6 +8221,12 @@ impl EP {
                 self.pos += 1;
                 let r = self.atom(span)?;
                 Ok(TExpr::Ne(Box::new(l), Box::new(r)))
+            }
+            Some(ET::Ord(op)) => {
+                let op = *op;
+                self.pos += 1;
+                let r = self.atom(span)?;
+                Ok(TExpr::Ord(op, Box::new(l), Box::new(r)))
             }
             _ => Ok(l),
         }

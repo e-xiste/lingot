@@ -1890,6 +1890,11 @@ pub enum Cond {
     Truthy(Src),
     Eq(Src, Value),
     EqSrc(Src, Src),
+    /// Comparaison d'ordre avec un littéral (banc n° 1) : fausse si la
+    /// valeur est nulle.
+    Ord(Src, lingot_syntax::template::OrdOp, Value),
+    /// Comparaison d'ordre entre deux valeurs de même type.
+    OrdSrc(Src, lingot_syntax::template::OrdOp, Src),
     Const(bool),
     Not(Box<Cond>),
     And(Box<Cond>, Box<Cond>),
@@ -1901,10 +1906,28 @@ pub enum Cond {
     FailedForm,
 }
 
+/// Mise en forme d'une sortie de gabarit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FmtOp {
+    /// Forme longue d'une `date` ou d'un `timestamp`. Rang dans
+    /// `i18n::LOCALES` ; `None` : la langue de la requête.
+    Date(Option<usize>),
+    /// Texte échappé ; `#mot` et `@nom` liés aux préfixes donnés.
+    Links {
+        tag: Option<String>,
+        mention: Option<String>,
+    },
+}
+
 /// Instruction d'un gabarit compilé.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Text(String),
+    /// Sortie mise en forme (banc n° 1) : `{{date x}}`, `{{links x ...}}`.
+    Fmt {
+        src: Src,
+        kind: FmtOp,
+    },
     Out {
         src: Src,
         ty: ColType,
@@ -1958,6 +1981,11 @@ pub enum Op {
     /// `<link rel="alternate" hreflang>` par langue, `x-default` compris,
     /// écrits avant `</head>`.
     HeadLinks,
+    /// Onglet de navigation : ` aria-current="page"` si l'adresse rendue
+    /// par `href` est le chemin de la page servie (banc n° 1).
+    Current {
+        href: Vec<Op>,
+    },
     /// Hôte d'un module client (10 décembre 2026) : écrit, à la fin de sa
     /// balise, `data-lingot-json` (le chargement, en JSON, comme le rend
     /// l'API) et `data-lingot-csrf` (si le module appelle des actions).

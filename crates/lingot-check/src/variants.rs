@@ -231,6 +231,9 @@ fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>) {
             TNode::Include { name, .. } => {
                 out.insert(format!("inclusion `{{{{> {name}}}}}`"));
             }
+            TNode::Fmt { path, .. } => {
+                out.insert(format!("value `{{{{{}}}}}`", path.join(".")));
+            }
             TNode::Form { form, attrs, .. } => {
                 if let Some(f) = t.forms.get(*form) {
                     out.insert(format!("form `lingot-action=\"{}\"`", f.action));
@@ -260,6 +263,7 @@ fn expr(e: &TExpr) -> String {
         TExpr::And(a, b) => format!("({})", two("and", a, b)),
         TExpr::Or(a, b) => format!("({})", two("or", a, b)),
         TExpr::Not(a) => format!("not {}", expr(a)),
+        TExpr::Ord(op, a, b) => two(op.text(), a, b),
     }
 }
 

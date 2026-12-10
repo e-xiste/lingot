@@ -127,16 +127,112 @@ pub fn suggest(name: &str) -> String {
     if let Some((_, to)) = OTHER.iter().find(|o| o.0 == bare) {
         return format!("did you mean `{to}`? `ui=\"icon {to}\"`");
     }
-    match crate::components::closest(bare, names()) {
-        Some(n) => format!(
+    if let Some(n) = crate::components::closest(bare, names()) {
+        return format!(
             "did you mean `{n}`? the {} icons are listed in the `icones` recipe",
             count()
-        ),
-        None => format!(
-            "name one of the {} icons listed in the `icones` recipe (`check`, `times`, `plus`, `trash`, `pencil`, `search`, `user`, `bell`, `cog`, `home`...)",
-            count()
-        ),
+        );
     }
+    // Banc n° 1 : `message-circle` ne recevait aucun voisin. Toujours en
+    // proposer : les icônes qui partagent un mot du nom (ou son équivalent
+    // ici), puis les plus proches à la lettre.
+    let near = neighbours(bare, OTHER);
+    format!(
+        "closest of the {} icons: {} (all names: `icones` recipe)",
+        count(),
+        near.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// Cinq noms d'icônes au plus pour un nom inconnu, jamais aucun : ceux qui
+/// partagent un mot (`message-circle` : `comment`, `circle`...), complétés
+/// par les plus proches à la lettre.
+fn neighbours(bare: &str, other: &[(&str, &'static str)]) -> Vec<&'static str> {
+    const MAX: usize = 5;
+    // Mots d'autres jeux d'icônes, en plus de `other`.
+    const WORDS: &[(&str, &str)] = &[
+        ("message", "comment"),
+        ("messages", "comments"),
+        ("bubble", "comment"),
+        ("speech", "comment"),
+        ("alert", "exclamation"),
+        ("cross", "times"),
+        ("cancel", "times"),
+        ("tick", "check"),
+        ("done", "check"),
+        ("profile", "user"),
+        ("people", "users"),
+        ("group", "users"),
+        ("garbage", "trash"),
+        ("bin", "trash"),
+        ("magnify", "search"),
+        ("find", "search"),
+        ("favorite", "star"),
+        ("favourite", "star"),
+        ("love", "heart"),
+        ("clock", "clock"),
+        ("time", "clock"),
+        ("date", "calendar"),
+        ("document", "file"),
+        ("doc", "file"),
+        ("directory", "folder"),
+        ("house", "home"),
+        ("link", "link"),
+        ("url", "link"),
+        ("config", "cog"),
+        ("options", "sliders-h"),
+        ("more", "ellipsis-h"),
+        ("dots", "ellipsis-h"),
+        ("up", "arrow-up"),
+        ("down", "arrow-down"),
+        ("back", "arrow-left"),
+        ("forward", "arrow-right"),
+        ("next", "arrow-right"),
+        ("previous", "arrow-left"),
+        ("round", "circle"),
+    ];
+    let lower = bare.to_ascii_lowercase();
+    let mut out: Vec<&'static str> = Vec::new();
+    let push = |n: &'static str, out: &mut Vec<&'static str>| {
+        if out.len() < MAX && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 2 && w.len() <= 32)
+        .take(6)
+        .collect();
+    // L'équivalent d'un mot, puis les icônes qui portent le mot lui-même.
+    for w in &words {
+        let to = other.iter().chain(WORDS).find(|o| o.0 == *w).map(|o| o.1);
+        if let Some(n) = to.and_then(|to| names().find(|n| *n == to)) {
+            push(n, &mut out);
+        }
+    }
+    for w in &words {
+        let mut with: Vec<&'static str> = names().filter(|n| n.split('-').any(|part| part == *w)).collect();
+        with.sort_by_key(|n| n.len());
+        for n in with.into_iter().take(2) {
+            push(n, &mut out);
+        }
+    }
+    // Les plus proches à la lettre, sans seuil.
+    if out.len() < MAX && lower.chars().count() <= 64 {
+        let mut by: Vec<(usize, &'static str)> = names()
+            .map(|n| (crate::components::distance(&lower, n), n))
+            .collect();
+        by.sort();
+        for (_, n) in by {
+            push(n, &mut out);
+        }
+    }
+    for n in ["check", "times", "plus", "search", "user"] {
+        if let Some(n) = names().find(|x| *x == n) {
+            push(n, &mut out);
+        }
+    }
+    out
 }
 
 /// Style, plein et épaisseur choisis par les options.

@@ -1675,8 +1675,16 @@ impl<'a> Compiler<'a> {
                         if x < y { &ta } else { &tb },
                         x.max(y)
                     )
+                } else if a.ty == Some(ColType::Bool) || b.ty == Some(ColType::Bool) {
+                    // Banc n° 1 : `only(t, 'abc') = t`. Le côté `bool` est
+                    // déjà la condition.
+                    format!(
+                        "the `bool` side is already a condition: write it alone, without the comparison (`only(:code, 'abc')`, `contains(a, b)`, `starts_with(a, b)`, `matches(a, b)` and a predicate give `true` or `false`, not a text), or compare it to `true` or `false`; the two sides of a comparison have the same type (here `{ta}` and `{tb}`)"
+                    )
                 } else {
-                    format!("both sides must have the same type; declare the parameter or column as `{ta}`")
+                    format!(
+                        "both sides must have the same type (here `{ta}` on the left, `{tb}` on the right): compare two `{ta}` values or two `{tb}` values; types never convert implicitly"
+                    )
                 },
             );
             return None;
