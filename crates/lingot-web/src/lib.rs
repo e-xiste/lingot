@@ -33,7 +33,10 @@ mod uploads;
 pub mod writer;
 
 use app::{App, Live};
-pub use backup::{MONITOR_REQUEST, REQUEST as BACKUP_REQUEST, TICKET_REQUEST, socket_path as backup_socket_path};
+pub use backup::{
+    MONITOR_REQUEST, REQUEST as BACKUP_REQUEST, REQUEST_SKIP as BACKUP_REQUEST_SKIP, TICKET_REQUEST,
+    socket_path as backup_socket_path,
+};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};

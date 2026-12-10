@@ -3597,3 +3597,78 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 **Dépendances.** Aucune.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'agent déclare toujours deux nombres dans `[storage]`, et ils tiennent maintenant ce qu'ils disent ; un remplacement près du quota ne demande plus de contournement (m3). Performance : une action à fichier fait une lecture de plus à sa fin (l'objet est-il référencé ?), hors des fils du serveur ; le disque d'une application à quotas ne grossit plus sous les refus. Capacité : inchangée pour un envoi légitime. Défavorable : deux gros envois simultanés d'un même compte, dont la somme dépasse un formulaire, voient le second refusé (`503 busy`), et un import au-delà de `max_bytes` est refusé au lieu de passer.
+
+### G3 : un téléchargement ne tient plus de fil, et leur nombre est borné (disque local)
+
+**Défaut.** 520 clients qui ouvrent un fichier public de 20 Mio sans le lire : 523 fils, 949 Mio de mémoire résidente, et plus aucun envoi ni téléchargement n'aboutissait (60 s d'attente, puis rien). La mémoire n'était pas rendue à la fermeture des connexions (864 Mio).
+
+**Cause.** Chaque téléchargement prenait un fil du réservoir bloquant (512 au plus) pour toute sa durée, et y attendait le client (`blocking_send`), avec cinq morceaux de 256 Kio en avance. Aucun délai ne coupait une réponse que personne ne lisait. Rien ne bornait les téléchargements d'un client.
+
+**Ce qui change.**
+
+1. *Aucun fil par client.* Une tâche asynchrone lit l'objet un morceau à la fois : un fil bloquant le temps d'une lecture de 64 Kio, rendu aussitôt. L'attente du client ne tient aucun fil. Un téléchargement en attente tient trois morceaux de 64 Kio au plus.
+2. *Bornes.* 32 téléchargements de fichier en cours par adresse (IPv4, ou /64 en IPv6), 32 par compte, 512 en tout. Au-delà : `503 busy`, `Retry-After: 5`, sans rien lire du magasin. `HEAD`, 304 et 416 ne prennent pas de place. Un navigateur ouvre six connexions par hôte : 32 laisse de la marge à un bureau derrière une même adresse.
+3. *Délai d'inactivité d'écriture.* Une connexion dont une écriture attend le client depuis 30 s est fermée (`IdleWrite`, autour de toute connexion, chiffrée ou non). Ce que la réponse tenait est rendu : morceaux, place de téléchargement. Le délai ne court que pendant qu'une écriture attend : une connexion au repos, un flux d'événements, un client lent mais vivant ne sont pas touchés.
+
+**Pesé et écarté.** `sendfile` ou une lecture asynchrone du noyau (`io_uring`) : `unsafe` ou une dépendance, pour un débit que la vérification d'empreinte borne déjà. Un délai total par téléchargement : il couperait un gros fichier sur une ligne lente.
+
+**Mesures** (`t_slowread.py` rejoué, 520 lecteurs lents depuis une adresse) :
+
+| | Avant | Après |
+|---|---|---|
+| Lecteurs admis | 520 | 32 (488 × `503 busy`) |
+| Fils, mémoire résidente | 523, 949 Mio | 155 au pic puis 11, 49 Mio |
+| Envoi d'un compte pendant ce temps | aucun en 60 s | 303 en 18 ms |
+| Téléchargement depuis une autre adresse | rien en 60 s | 20 Mio en 0,19 s |
+| Après 35 s sans lecture | inchangé | places rendues, téléchargement servi |
+| Débit d'un téléchargement de 20 Mio | 194 Mio/s | 154 Mio/s |
+
+**Limite connue.** Une adresse partagée par plus de 32 téléchargements simultanés (grand NAT) voit des `503` passagers ; la borne n'est pas réglable. Le seau S3 garde son relais actuel : la refonte le remplace par des adresses signées.
+
+**Tests.** `g3_slow_readers_hold_no_thread_and_are_bounded_per_client` (réservoir de quatre fils), `r59_tests::a_write_nobody_reads_times_out`.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien à écrire ni à régler pour l'agent ; `busy` est un code qu'il connaît déjà. Performance : un téléchargement lent ne coûte plus un fil ni 1,3 Mio, et le serveur reste disponible sous 520 lecteurs lents ; le débit d'un seul téléchargement baisse de 20 % (un passage par le réservoir à chaque morceau de 64 Kio), ce que nous acceptons pour la borne de mémoire. Capacité : inchangée. Défavorable : une application dont un même compte ouvre plus de 32 fichiers à la fois (galerie de documents, pas d'images en cache) reçoit des `503`.
+
+### M1 et m1 : une vérification ne vaut que pour l'objet tel qu'il était (disque local)
+
+**Défaut.** L'empreinte vérifiée une fois était retenue pour la vie du processus. Un objet altéré ensuite était servi par plages (206, octets faux), même après une lecture entière qui avait vu le défaut. Et une lecture entière livrait 92 % d'un fichier altéré de 3 Mio avant de couper.
+
+**Ce qui change.**
+
+1. La vérification est retenue avec la **marque** de l'objet : taille, date de modification, date de changement de l'inode, numéro d'inode. Une plage relit l'objet entier dès que la marque a changé. `utimes` ne remet pas en arrière la date de changement de l'inode : une altération qui restaure la date de modification est vue aussi.
+2. Un défaut vu (empreinte, taille, erreur de lecture) efface ce qui était retenu.
+3. m1 : un objet entier d'au plus 4 Mio est vérifié **avant** son premier octet ; rien d'un petit objet altéré ne part. Au-delà, la vérification reste au passage, et la réponse est coupée avant sa fin : le client reçoit une réponse incomplète, jamais un fichier complet et faux.
+
+**Coût mesuré.** Une plage de 1 000 octets d'un objet de 20 Mio, connexion gardée : 255 µs avant, 295 µs après (un `stat` et le passage par la tâche de G3). Un petit objet est lu deux fois à sa première lecture, puis une fois.
+
+**Limite connue.** Une altération qui ne change ni la taille ni aucune date (écriture directe sur le périphérique, défaut du disque) n'est vue qu'à la lecture entière suivante ou par `lingot storage <app> verify --deep`. Côté S3 : reporté à la refonte.
+
+**Tests.** `m1_a_range_of_an_object_altered_after_its_check_is_cut`, `m1_nothing_of_a_small_damaged_object_is_sent`.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent. Performance : 40 µs de plus par plage, une seconde lecture pour un petit objet jamais vu. Capacité : inchangée. Défavorable : un fichier de plus de 4 Mio altéré part encore en partie avant la coupure ; le vérifier d'abord doublerait la lecture de chaque gros fichier.
+
+### M2 et m7 : un objet abîmé ne bloque plus l'exploitant
+
+**Défaut.** Un octet changé dans un objet arrêtait toute sauvegarde ; le remède conseillé (`restore`) ne remettait pas l'objet, gardé parce que sa taille était la bonne ; `storage verify` ne donnait que l'empreinte.
+
+**Ce qui change.**
+
+1. `lingot storage <app> verify` nomme, pour chaque objet manquant ou altéré, la table, la ligne, la colonne et le nom du fichier.
+2. `lingot restore` ne garde un objet présent que si son empreinte est la bonne ; sinon il le remplace par celui de la sauvegarde. Le résumé dit combien d'objets ont été écrits.
+3. `lingot backup <app> <fichier> --skip-damaged` : la sauvegarde est écrite sans l'objet abîmé, qui est nommé avec sa ligne ; la commande sort avec le code **2** et `error[backup_partial]`. Serveur en marche, la demande passe par la socket (`lingot-backup 1 skip-damaged`). Sans l'option, le refus reste, et son message nomme les trois commandes.
+   - L'option est explicite : par défaut, une sauvegarde incomplète ne doit jamais passer pour complète dans une tâche planifiée.
+   - Ce qui manque se lit dans la sauvegarde elle-même (`backup::left_out`) : la même réponse à chaud et serveur arrêté.
+4. m7 : `object_damaged` conseille `lingot storage <app> verify --deep` ; `restore` annonce la taille de la sauvegarde et celle de la base, séparément.
+
+**Non fait.** `lingot export` s'arrête toujours sur un objet abîmé : un export partiel se réimporterait comme une base complète. `verify-backup` ne dit pas qu'une sauvegarde est partielle.
+
+**Tests.** `crates/lingot-cli/tests/rapport_59.rs`, `m2_a_damaged_object_is_named_skipped_on_demand_and_restored`.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'exploitant, humain ou agent, lit dans le message quoi lancer et quelle ligne est touchée. Performance : `restore` relit chaque objet déjà présent pour en vérifier l'empreinte, au débit de SHA-256 ; rien d'autre ne change. Capacité : une option de plus. Défavorable : `restore` est plus lent sur un gros magasin intact.
+
+### Reportés
+
+- **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
+- **m1** : fait pour les objets d'au plus 4 Mio (voir M1).

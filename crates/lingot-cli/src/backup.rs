@@ -144,7 +144,37 @@ fn hot_how(program: &lingot_check::ir::Program, what: &str) -> String {
     )
 }
 
-pub fn backup(app: &str, file: &str) -> ExitCode {
+/// Les lignes qui portent `sha`, pour un message : ` (table `t`, row 3,
+/// column `c`, file `n`)`, ou rien.
+pub fn held_by(list: &[lingot_store::objects::Holder]) -> String {
+    if list.is_empty() {
+        return " (no row holds it)".to_string();
+    }
+    let mut out = String::new();
+    for (i, h) in list.iter().enumerate() {
+        // Un nom de fichier vient d'un visiteur : échappé, et borné.
+        if i == 8 {
+            out.push_str(&format!("; and {} more row(s)", list.len() - 8));
+            break;
+        }
+        out.push_str(if i == 0 { " (" } else { "; " });
+        out.push_str(&format!(
+            "table `{}`, row {}, column `{}`, file \"{}\"",
+            h.table,
+            h.id,
+            h.column,
+            h.name.escape_debug()
+        ));
+    }
+    out.push(')');
+    out
+}
+
+/// `lingot backup <app> <file> [--skip-damaged]`. Avec `--skip-damaged`
+/// (rapport n° 59, M2), un objet manquant ou altéré n'arrête plus la
+/// sauvegarde : il en est laissé hors, nommé avec sa ligne, et la commande
+/// sort avec le code 2.
+pub fn backup(app: &str, file: &str, skip_damaged: bool) -> ExitCode {
     let program = match load(app) {
         Ok(p) => p,
         Err(code) => return code,
@@ -168,9 +198,9 @@ pub fn backup(app: &str, file: &str) -> ExitCode {
     };
     let done = closed_or_hot(
         &program,
-        || backup::backup_closed_with(data, dest, &*objects),
+        || backup::backup_closed_skipping(data, dest, &*objects, skip_damaged),
         |e| e.code == backup::IN_USE,
-        || through_server(&program, dest),
+        || through_server(&program, dest, skip_damaged),
     );
     let (s, how) = match done {
         Ok((s, false)) => (s, "server stopped".to_string()),
@@ -186,7 +216,30 @@ pub fn backup(app: &str, file: &str) -> ExitCode {
         started.elapsed().as_secs_f64()
     );
     print_tables(&s);
-    ExitCode::SUCCESS
+    if !skip_damaged || objects.local_root().is_none() {
+        return ExitCode::SUCCESS;
+    }
+    // Ce qui a été laissé hors de la sauvegarde, lu dans la sauvegarde
+    // elle-même : la même réponse à chaud et serveur arrêté.
+    let left = match backup::left_out(dest, &program.schema) {
+        Ok(l) => l,
+        Err(e) => return fail(&e),
+    };
+    if left.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    for (sha, holders) in &left {
+        eprintln!(
+            "lingot: object {} is missing or damaged and is NOT in this backup{}",
+            lingot_store::objects::hex(sha),
+            held_by(holders)
+        );
+    }
+    eprintln!(
+        "lingot: error[backup_partial]: the backup was written without {} damaged object(s)\n  fix: `lingot restore {app} <backup>` of an earlier backup puts them back (stop the server first); or delete the rows named above, then back up again",
+        left.len()
+    );
+    ExitCode::from(2)
 }
 
 /// Code des réponses que la commande ne comprend pas, ou qu'elle refuse.
@@ -195,7 +248,11 @@ const FAILED: &str = "backup_failed";
 /// Demande la sauvegarde au serveur en marche par sa socket, contrôle le
 /// nom rendu, puis déplace le fichier sous `dest`.
 #[cfg(unix)]
-fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Summary, BackupError> {
+fn through_server(
+    program: &lingot_check::ir::Program,
+    dest: &Path,
+    skip_damaged: bool,
+) -> Result<Summary, BackupError> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let config = &program.config;
     let socket = lingot_web::backup_socket_path(&config.data_path);
@@ -219,7 +276,12 @@ fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Su
         ));
     }
     let conn = std::os::unix::net::UnixStream::connect(&socket).map_err(|e| unreachable(&e))?;
-    let line = exchange(conn, &socket, SILENCE)?;
+    let request = if skip_damaged {
+        lingot_web::BACKUP_REQUEST_SKIP
+    } else {
+        lingot_web::BACKUP_REQUEST
+    };
+    let line = exchange(conn, &socket, SILENCE, request)?;
     // Fermée sans un mot : le serveur s'arrête ou passe la main (rapport
     // n° 55) ; la commande réessaie tant que le verrou est tenu.
     if line.is_empty() {
@@ -233,6 +295,13 @@ fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Su
                 "backup_in_progress",
                 "the server is already writing a backup",
                 "wait for it to finish, then retry",
+            ));
+        }
+        Some(("err", "backup_object")) => {
+            return Err(BackupError::new(
+                "backup_object",
+                "an object of the object store is missing or does not match its SHA-256 fingerprint (the error output of the server names it); nothing was written",
+                "stop the server and run `lingot storage <app> verify --deep`: it names the row of each damaged object. `lingot restore <app> <backup>` of an earlier backup puts the object back; `lingot backup <app> <file> --skip-damaged` writes a backup without it",
             ));
         }
         _ => {
@@ -275,6 +344,7 @@ fn exchange(
     mut conn: std::os::unix::net::UnixStream,
     socket: &Path,
     silence: std::time::Duration,
+    request: &str,
 ) -> Result<String, BackupError> {
     use std::io::{Read, Write};
     let timeout = || {
@@ -300,8 +370,7 @@ fn exchange(
         }
     };
     conn.set_write_timeout(Some(silence)).map_err(io)?;
-    conn.write_all(format!("{}\n", lingot_web::BACKUP_REQUEST).as_bytes())
-        .map_err(io)?;
+    conn.write_all(format!("{request}\n").as_bytes()).map_err(io)?;
     let mut line: Vec<u8> = Vec::new();
     let mut byte = [0u8; 1];
     // Échéance de la ligne en cours : remise à neuf à chaque ligne reçue.
@@ -361,7 +430,11 @@ fn served_file(app: &str, backup_dir: &str, file: &str) -> Result<PathBuf, Backu
 
 /// Hors Unix : pas de socket, pas de sauvegarde à chaud.
 #[cfg(not(unix))]
-fn through_server(_program: &lingot_check::ir::Program, _dest: &Path) -> Result<Summary, BackupError> {
+fn through_server(
+    _program: &lingot_check::ir::Program,
+    _dest: &Path,
+    _skip_damaged: bool,
+) -> Result<Summary, BackupError> {
     Err(BackupError::new(
         "backup_unsupported",
         "the data file is held by a running server, and a hot backup needs a Unix socket, which this system does not have",
@@ -414,7 +487,7 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
             std::process::id(),
             lingot_store::value::now_micros()
         )));
-        through_server(&program, &snap.0)
+        through_server(&program, &snap.0, false)
             .and_then(|_| export::export_closed_with(&snap.0, &program.schema, &*objects, out))
     };
     let done = closed_or_hot(
@@ -488,11 +561,16 @@ pub fn restore(app: &str, file: &str) -> ExitCode {
     drop(lock);
     match restored {
         Ok(done) => {
+            // Rapport n° 59, m7 : la taille annoncée était celle de la
+            // sauvegarde, objets compris, prise pour celle de la base.
             println!(
-                "restored `{file}` into `{}`: data format {}, {} bytes",
-                data.display(),
+                "restored `{file}` ({} bytes, data format {}) into `{}`: the data file is {} bytes, {} of {} object(s) written to the object store",
+                done.summary.bytes,
                 done.summary.format,
-                done.summary.bytes
+                data.display(),
+                std::fs::metadata(data).map_or(0, |m| m.len()),
+                done.objects_written,
+                done.summary.objects
             );
             print_tables(&done.summary);
             if let Some(real) = &done.target {
@@ -570,7 +648,7 @@ mod tests {
             play(s);
         });
         let conn = UnixStream::connect(&path).unwrap();
-        let got = exchange(conn, &path, silence);
+        let got = exchange(conn, &path, silence, lingot_web::BACKUP_REQUEST);
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         got

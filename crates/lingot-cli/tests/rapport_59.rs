@@ -107,3 +107,103 @@ fn m4_an_import_over_the_application_quota_is_refused() {
         "{said}"
     );
 }
+
+/// Le fichier de l'objet de `size` octets, dans le magasin local.
+fn object_of(app: &AppDir, size: u64) -> PathBuf {
+    fn walk(dir: &std::path::Path, size: u64, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "tmp") {
+                    walk(&p, size, out);
+                }
+            } else if p.metadata().unwrap().len() == size {
+                out.push(p);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&app.0.join("data/.p.redb.objects"), size, &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.remove(0)
+}
+
+/// M2 : un objet altéré ne bloque plus l'exploitant. `storage verify` nomme
+/// la table et la ligne ; `backup --skip-damaged` écrit la sauvegarde sans
+/// lui et sort en 2 ; `restore` d'une sauvegarde saine le remet. Avant :
+/// `verify` ne donnait que l'empreinte, toute sauvegarde échouait, et
+/// `restore` gardait l'objet altéré parce que sa taille était la bonne.
+#[test]
+fn m2_a_damaged_object_is_named_skipped_on_demand_and_restored() {
+    let second = [PNG, b"x"].concat();
+    let app = write_app("m2", "");
+    seed(&app, &[PNG, &second]);
+    let out = lingot(&app, &["import", "app", "--dir", "seed"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out = lingot(&app, &["backup", "app", "good.redb"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Un octet change, la taille reste.
+    let object = object_of(&app, PNG.len() as u64);
+    let mut bytes = PNG.to_vec();
+    bytes[40] ^= 0xff;
+    std::fs::write(&object, &bytes).unwrap();
+
+    let out = lingot(&app, &["storage", "app", "verify", "--deep"]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("table `profiles`, row 1, column `avatar`, file \"0.bin\""),
+        "{said}"
+    );
+    assert!(!said.contains("row 2"), "{said}");
+    assert!(said.contains("1 damaged"), "{said}");
+
+    // Sans l'option : refus, rien d'écrit, et le message dit quoi faire.
+    let out = lingot(&app, &["backup", "app", "bad.redb"]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("error[backup_object]"), "{said}");
+    assert!(said.contains("--skip-damaged"), "{said}");
+    assert!(said.contains("lingot storage <app> verify --deep"), "{said}");
+    assert!(!app.0.join("bad.redb").exists());
+
+    // Avec : la sauvegarde est écrite, l'objet et sa ligne sont nommés, et
+    // le code de sortie n'est pas 0.
+    let out = lingot(&app, &["backup", "app", "partial.redb", "--skip-damaged"]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("error[backup_partial]"), "{said}");
+    assert!(
+        said.contains("is NOT in this backup (table `profiles`, row 1"),
+        "{said}"
+    );
+    assert!(app.0.join("partial.redb").exists());
+    let out = lingot(&app, &["verify-backup", "partial.redb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    // Rien à laisser de côté : la même commande sort en 0.
+    let fine = write_app("m2-fine", "");
+    seed(&fine, &[PNG]);
+    assert!(lingot(&fine, &["import", "app", "--dir", "seed"]).status.success());
+    let out = lingot(&fine, &["backup", "app", "all.redb", "--skip-damaged"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    // La sauvegarde saine remet l'objet.
+    let out = lingot(&app, &["restore", "app", "good.redb"]);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("1 of 2 object(s) written"), "{said}");
+    assert_eq!(std::fs::read(&object).unwrap(), PNG);
+    let out = lingot(&app, &["storage", "app", "verify", "--deep"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // La sauvegarde partielle se restaure ; l'objet qu'elle n'a pas reste
+    // nommé par `verify`.
+    std::fs::remove_file(&object).unwrap();
+    let out = lingot(&app, &["restore", "app", "partial.redb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out = lingot(&app, &["storage", "app", "verify"]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("is missing (table `profiles`, row 1"), "{said}");
+}
