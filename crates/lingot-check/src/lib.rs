@@ -1004,6 +1004,8 @@ pub fn check(src: &SourceSet) -> Checked {
         ui::inline_styles(&templates, &files, &mut c.errs);
         ui::filters_in_live_zones(&d.pages, &templates, &files, &mut c.errs);
     }
+    // Rapport n° 57, M2 : `{{markdown}}` apporté par une inclusion.
+    ui::markdown_in_text_includes(&d.pages, &templates, &files, &mut c.errs);
     if let (Some(ui_cfg), Some(sheet)) = (config.as_ref().and_then(|cfg| cfg.ui.as_ref()), stylesheet.as_mut()) {
         ui::page_scripts(&d.pages, &templates, &files, ui_cfg, sheet, &mut c.errs);
     }

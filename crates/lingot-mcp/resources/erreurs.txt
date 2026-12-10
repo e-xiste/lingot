@@ -56,7 +56,7 @@ policy v: authenticated;
 view v(q text) as select n.id from notes n where n.owner = session.user_id and lower(n.title) = lower(:q) limit 10;
 policy v: authenticated;
 # E0120 Syntaxe de gabarit
-Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom}}`, `{{#head}}` et `{{#code langage}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`. Un bloc `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `css`, `text`) est fermé, hors d'un `<p>`, d'un lien ou d'un titre.
+Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom}}`, `{{#head}}` et `{{#code langage}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`. Un bloc `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `css`, `text`) est fermé, hors d'un `<p>`, d'un lien ou d'un titre. `{{markdown x}}` va là où va un `<div>` : ni dans `<p>`, `<a>`, un titre, ni enfant direct de `<table>`, `<tr>`, `<ul>`, `<select>`, ni dans `<template>`, `<noscript>`, même par une inclusion ou le `{{> content}}` de la mise en page.
 --- bad home
 {{#if notes.rows}}a{{else if notes.rows}}b{{/if}}
 --- good home
@@ -519,7 +519,7 @@ Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu de
 --- bad none
 --- good none
 # E0518 Champ sans libellé ou message d'erreur mal placé
-Chaque champ `ui` a un libellé non vide : dans son `<label>`, par `<label for="id">`, `aria-label` ou `aria-labelledby`. `<small ui="error">` non vide, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ni bouton entre eux) dans un formulaire `lingot-action`, un par champ, fermé dans le même bloc. Un `<button>`, `<a>`, `<summary>` à icône seule, un `dialog`, a un nom (`<span ui="tooltip">`, `<span class="sr-only">`, `aria-label`), ni `hidden` ni dans un `{{#if}}` sans `{{else}}`. `aria-labelledby` vise un `id` du gabarit, non vide. Un champ par `<label>`. Textes non vides : `data-calendar-label` d'un `ui="input calendar"` ; d'un `ui="form"`, `data-form-offline`, `-failed`, `-expired`, avec `autosave` `-saving`, `-saved`, vers une action à version (`status 409`) `-conflict`, `-kept` ; facultatifs `-gone`, `-too-large`. `data-markdown-labels` : 10 libellés `|`, d'un sélecteur 4.
+Chaque champ `ui` a un libellé non vide : dans son `<label>`, par `<label for="id">` du gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">` non vide, ni `hidden` ni `aria-hidden`, suit son champ `ui` (sans champ ni bouton entre eux) dans un formulaire `lingot-action`, un par champ, fermé dans le même bloc. Un `<button>`, `<a>`, `<summary>` à icône seule, un `dialog`, une grille `editable`, a un nom (`<span ui="tooltip">`, `sr-only`, `aria-label`), ni `hidden` ni dans un `{{#if}}` sans `{{else}}`. `aria-labelledby` vise un `id` du gabarit qui a un texte. Un champ par `<label>`. Textes non vides : `data-calendar-label` d'un `ui="input calendar"` ; d'un `ui="form"`, `data-form-offline`, `-failed`, `-expired`, avec `autosave` `-saving`, `-saved`, vers une action à version (`status 409`) `-conflict`, `-kept` ; facultatifs `-gone`, `-too-large`. `data-markdown-labels` : 10 libellés `|` (ou `{{t}}`), d'un sélecteur 4.
 --- bad none
 --- good none
 # E0519 Classe hors du sous-ensemble Tailwind

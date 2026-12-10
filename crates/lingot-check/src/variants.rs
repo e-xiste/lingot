@@ -375,6 +375,8 @@ fn join(variants: Vec<(String, Template, u32)>, langs: &[String]) -> Template {
         merged.lists.extend(t.lists);
         merged.code.extend(t.code);
         merged.markdown.extend(t.markdown);
+        merged.markdown_fields.extend(t.markdown_fields);
+        merged.text_includes.extend(t.text_includes);
         merged.head_outside = merged.head_outside.or(t.head_outside);
     }
     let mut nodes = chain(before, langs, span);

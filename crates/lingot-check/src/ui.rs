@@ -715,7 +715,14 @@ pub fn filters_in_live_zones(
                         continue;
                     }
                     let Some((u, _)) = templates.get(&n) else { continue };
-                    let fault = if u.forms.iter().any(|x| x.enhanced) {
+                    // Rapport n° 57, m5 : un champ Markdown est nommé comme tel
+                    // (il est aussi dans un formulaire).
+                    let fault = if !u.markdown_fields.is_empty() {
+                        Some((
+                            format!("`{n}` holds a Markdown field and is included inside a `lingot-live` zone"),
+                            "a live zone is rewritten when its data changes, and the text being written would be lost: include the form outside the zone, or remove `markdown`",
+                        ))
+                    } else if u.forms.iter().any(|x| x.enhanced) {
                         Some((
                             format!("`{n}` holds a `ui=\"form\"` and is included inside a `lingot-live` zone"),
                             "a live zone is rewritten when its data changes, and the text being typed would be lost: include the form outside the zone; the zones of the page are refreshed after each sending anyway",
@@ -743,6 +750,77 @@ pub fn filters_in_live_zones(
                     }
                     includes(&u.nodes, &mut inner);
                 }
+            }
+        }
+    }
+}
+
+/// Rapport n° 57, M2 : un `{{markdown}}` qu'une inclusion apporte là où un
+/// bloc ne peut pas aller (`<p>{{> part}}</p>`, ou le `{{> content}}` d'une
+/// mise en page écrit dans un `<p>`), à toute profondeur : refusé comme
+/// s'il y était écrit (E0120). Sans cela, le navigateur fermerait le `<p>`
+/// ou sortirait les blocs d'un `<table>`.
+pub fn markdown_in_text_includes(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    errs: &mut Vec<Diagnostic>,
+) {
+    let mut said: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
+    for page in pages {
+        let mut todo: Vec<String> = vec![page.render.0.clone()];
+        if let Some((l, _)) = &page.layout {
+            todo.push(l.clone());
+        }
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        while let Some(name) = todo.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some((t, f)) = templates.get(&name) else { continue };
+            includes(&t.nodes, &mut todo);
+            let mut placed = Vec::new();
+            let spans: Vec<Span> = t.text_includes.iter().map(|x| x.0).collect();
+            zone_includes(&t.nodes, &spans, &mut placed);
+            for (inc, at) in placed {
+                let what = t.text_includes.iter().find(|x| x.0 == at).map_or("", |x| x.1.as_str());
+                let file = if inc == "content" {
+                    page.render.0.clone()
+                } else {
+                    format!("_{inc}.html")
+                };
+                let mut inner = vec![file];
+                let mut met: BTreeSet<String> = BTreeSet::new();
+                let mut holder = None;
+                while let Some(n) = inner.pop() {
+                    if !met.insert(n.clone()) {
+                        continue;
+                    }
+                    let Some((u, _)) = templates.get(&n) else { continue };
+                    if !u.markdown.is_empty() {
+                        holder = Some(n);
+                        break;
+                    }
+                    includes(&u.nodes, &mut inner);
+                }
+                let Some(holder) = holder else { continue };
+                if !said.insert((*f, at.line, at.col)) {
+                    continue;
+                }
+                let fix = if inc == "content" {
+                    "the Markdown renders paragraphs, lists and headings: in the layout, write `{{> content}}` where a `<div>` goes, `<main>{{> content}}</main>`".to_string()
+                } else {
+                    format!(
+                        "the Markdown renders paragraphs, lists and headings: write `{{{{> {inc}}}}}` where a `<div>` goes, `<article>{{{{> {inc}}}}}</article>`, or move the `{{{{markdown}}}}` of `{holder}` out of the inclusion"
+                    )
+                };
+                errs.push(Diagnostic::new(
+                    "E0120",
+                    files.get(*f as usize).map_or("", |s| s.as_str()),
+                    at,
+                    format!("`{{{{> {inc}}}}}` inside {what} brings the `{{{{markdown}}}}` of `{holder}`"),
+                    fix,
+                ));
             }
         }
     }

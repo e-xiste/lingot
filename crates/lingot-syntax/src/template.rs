@@ -310,6 +310,14 @@ pub struct Template {
     /// `{{markdown x}}` (10 décembre 2026) : leurs positions. Une
     /// application `[ui]` reçoit alors le style du texte rendu.
     pub markdown: Vec<Span>,
+    /// Champs `ui="textarea markdown"` : leurs positions (rapport n° 57,
+    /// m5 : nommés comme tels sous une inclusion dans une zone).
+    pub markdown_fields: Vec<Span>,
+    /// Rapport n° 57, M2 : inclusions écrites là où un bloc ne peut pas
+    /// aller (`<p>`, `<table>`, `<ul>`...), avec ce qui les entoure. Ce
+    /// qu'elles apportent ne peut pas porter de `{{markdown}}` (E0120, jugé
+    /// là où les inclusions sont résolues).
+    pub text_includes: Vec<(Span, String)>,
     /// Le bloc `{{#head}}`, s'il est écrit hors de tout élément (rapport
     /// n° 52, m1) : admis dans une page, refusé dans une mise en page, dont
     /// le bloc est enfant direct de `<head>`.
@@ -780,6 +788,11 @@ struct P<'a> {
     code: Vec<Span>,
     /// `{{markdown x}}` lus.
     markdown: Vec<Span>,
+    markdown_fields: Vec<Span>,
+    text_includes: Vec<(Span, String)>,
+    /// Une inclusion écrite dans le tableau éditable ouvert (rapport n° 57,
+    /// m6) : nommée si le tableau n'a pas de cellule éditable.
+    edit_table_include: Option<String>,
     head_block_seen: bool,
     /// Éléments ouverts, du plus extérieur au plus intérieur (sans les
     /// éléments vides) ; une balise fermante retire jusqu'à son élément.
@@ -1040,6 +1053,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         inline_open: 0,
         code: Vec::new(),
         markdown: Vec::new(),
+        markdown_fields: Vec::new(),
+        text_includes: Vec::new(),
+        edit_table_include: None,
         head_block_seen: false,
         open_elems: Vec::new(),
         head_outside: None,
@@ -1128,6 +1144,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             lists: p.lists,
             code: p.code,
             markdown: p.markdown,
+            markdown_fields: p.markdown_fields,
+            text_includes: p.text_includes,
             head_outside: p.head_outside,
         },
         p.errs,
@@ -1386,6 +1404,12 @@ impl<'a> P<'a> {
                         if self.live.is_some() {
                             self.live_includes.push(span);
                         }
+                        if let Some(what) = self.no_block_here() {
+                            self.text_includes.push((span, what));
+                        }
+                        if self.edit_table.is_some() {
+                            self.edit_table_include.get_or_insert_with(|| name.clone());
+                        }
                         out.push(TNode::Include { name, span });
                     }
                     Tag::Head => {
@@ -1463,18 +1487,7 @@ impl<'a> P<'a> {
                         flush!();
                         // Des blocs (`<p>`, `<ul>`, `<h2>`...) : là où un
                         // `<div>` peut aller, comme un bloc de code.
-                        let inside = if self.in_head || self.in_head_block {
-                            Some("`<head>`")
-                        } else if self.field.is_some() {
-                            Some("`<title>`, `<textarea>` or `<option>`")
-                        } else if self.inline_open > 0 {
-                            Some(
-                                "an element that holds only text (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, a heading...)",
-                            )
-                        } else {
-                            None
-                        };
-                        if let Some(what) = inside {
+                        if let Some(what) = self.no_block_here() {
                             return self.fail(
                                 "E0120",
                                 span,
@@ -2359,7 +2372,17 @@ impl<'a> P<'a> {
                 calendar_label = Some(has_value && filled());
             }
             if attr == "data-markdown-labels" {
-                markdown_labels = Some((has_value && filled(), literal_value.as_deref().and_then(decode_attr)));
+                // Rapport n° 57 : les parties se comptent sur le texte écrit
+                // (une référence `&nbsp;` ne le rend plus illisible, m3) ;
+                // une valeur non littérale n'est admise que si c'est un
+                // message, `{{t '...'}}`, compté au rendu (m4).
+                let raw = match value.as_slice() {
+                    [] => Some(String::new()),
+                    [TNode::Text(t)] => Some(t.clone()),
+                    [TNode::Msg { .. }] => None,
+                    _ => Some(String::from("\u{0}")),
+                };
+                markdown_labels = Some((has_value && filled(), raw));
             }
             for which in ["data-multiselect-labels", "data-reference-labels"] {
                 if attr == which {
@@ -2882,11 +2905,22 @@ impl<'a> P<'a> {
                 || labelledby
                     .as_ref()
                     .is_some_and(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()));
+            let editable = e.classes.contains(&"ui-datatable-editable");
             if !aria_label
                 && let Some(v) = &labelledby
-                && matches!(e.component, "paginator" | "breadcrumb" | "sidenav" | "tabs")
+                && (matches!(e.component, "paginator" | "breadcrumb" | "sidenav" | "tabs") || editable)
             {
                 self.labelledby_refs.push((v.clone(), *sp));
+            }
+            // Rapport n° 57, m9 : une grille (APG) a un nom, que le lecteur
+            // d'écran dit en y entrant.
+            if editable && !named {
+                return self.fail(
+                    "E0518",
+                    *sp,
+                    "an editable `ui=\"datatable\"` has no name",
+                    "name the grid, in the language of the page: `aria-labelledby` toward the `id` of its title, `<h2 id=\"plan\">Plan</h2><table ui=\"datatable editable\" aria-labelledby=\"plan\">`, or `aria-label=\"Plan\"`; a screen reader says it when the focus enters the grid",
+                );
             }
             self.component_rules(e, *sp, &name, &seen_attrs, id_value.as_deref(), named)?;
             if e.component == "form" {
@@ -2997,6 +3031,7 @@ impl<'a> P<'a> {
             // Interface riche, tranche 2 (10 décembre 2026) : la barre
             // d'outils d'un champ Markdown, nommée par l'application.
             if e.classes.contains(&"ui-textarea-markdown") {
+                self.markdown_fields.push(*sp);
                 if self.live.is_some() {
                     return self.fail(
                         "E0517",
@@ -3016,6 +3051,17 @@ impl<'a> P<'a> {
                     }
                     Some((false, _)) => {
                         return self.fail("E0518", *sp, "`data-markdown-labels` is empty", fix);
+                    }
+                    Some((true, Some(v))) if v == "\u{0}" => {
+                        return self.fail(
+                            "E0518",
+                            *sp,
+                            "`data-markdown-labels` reads a value of the page",
+                            format!(
+                                "write the labels in the template, or take them from a message of the catalogue, whose parts are counted when the page is rendered: {}",
+                                fix.split_once(": ").map_or(fix.as_str(), |x| x.1)
+                            ),
+                        );
                     }
                     Some((true, Some(v))) => {
                         let parts: Vec<&str> = v.split('|').collect();
@@ -4226,6 +4272,19 @@ impl<'a> P<'a> {
                 && at_rank == self.tables.len()
             {
                 self.edit_table = None;
+                let included = self.edit_table_include.take();
+                if cells == 0
+                    && let Some(inc) = included
+                {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        format!("an editable `ui=\"datatable\"` whose cells come from `{{{{> {inc}}}}}`"),
+                        format!(
+                            "write the rows and their `<td><form ui=\"form\" ...>` in this template, around `{{{{#each}}}}`, or move the whole table into `_{inc}.html`: Lingot checks the cells of a grid where the table is written, not across an inclusion"
+                        ),
+                    );
+                }
                 if cells == 0 {
                     return self.fail(
                         "E0517",
@@ -4338,6 +4397,40 @@ impl<'a> P<'a> {
     fn take_text(&mut self, k: usize) -> Option<bool> {
         let i = self.interactive.get_mut(k.checked_sub(1)?)?;
         Some(std::mem::replace(&mut i.text, false))
+    }
+
+    /// Un bloc (`<div>`, `<p>`, `<ul>`...) ne peut pas aller ici : ce qui
+    /// l'entoure, pour le message. Jugé pour `{{markdown}}` et pour une
+    /// inclusion (rapport n° 57, M2).
+    fn no_block_here(&self) -> Option<String> {
+        if self.in_head || self.in_head_block {
+            return Some("`<head>`".into());
+        }
+        if self.field.is_some() {
+            return Some("`<title>`, `<textarea>` or `<option>`".into());
+        }
+        if self.inline_open > 0 {
+            return Some(
+                "an element that holds only text (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, a heading...)".into(),
+            );
+        }
+        if let Some(e) = self
+            .open_elems
+            .iter()
+            .rev()
+            .find(|e| NO_BLOCK_INSIDE.contains(&e.as_str()))
+        {
+            return Some(format!("`<{e}>`, whose content is not rendered as a page"));
+        }
+        let last = self.open_elems.last()?;
+        NO_BLOCK_CHILD.contains(&last.as_str()).then(|| match last.as_str() {
+            "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" => {
+                format!("`<{last}>`, whose blocks go inside a `<td>`")
+            }
+            "ul" | "ol" | "menu" => format!("`<{last}>`, whose blocks go inside a `<li>`"),
+            "dl" => "`<dl>`, whose blocks go inside a `<dd>`".to_string(),
+            _ => format!("`<{last}>`, which holds no block"),
+        })
     }
 
     /// Le composant ouvert dont la structure est jugée dans ce gabarit, et
@@ -5967,6 +6060,21 @@ pub fn invisible_ref(s: &str) -> Option<usize> {
     let end = r.find(';').filter(|&e| e <= 32)?;
     INVISIBLE_REFS.contains(&&r[..end]).then_some(end + 2)
 }
+
+/// Éléments dont un enfant ne peut pas être un bloc : le navigateur sort
+/// le bloc (`<table>`, `<tr>`, `<ul>`...) ou ne l'affiche pas (`<select>`)
+/// (rapport n° 57, M2). Seul le parent direct compte : un `<td>` ou un
+/// `<li>` ouvert y remet un bloc.
+const NO_BLOCK_CHILD: &[&str] = &[
+    "table", "thead", "tbody", "tfoot", "tr", "colgroup", "ul", "ol", "menu", "dl", "select", "optgroup", "datalist",
+    "hgroup", "picture", "audio", "video", "ruby",
+];
+
+/// Éléments dont le contenu, à toute profondeur, n'est pas rendu comme
+/// une page : gabarit inerte, texte brut, contenu de repli.
+const NO_BLOCK_INSIDE: &[&str] = &[
+    "template", "noscript", "iframe", "xmp", "noembed", "noframes", "object", "svg", "math", "canvas",
+];
 
 /// Le texte ne montre rien : il n'a que des caractères invisibles, écrits
 /// tels quels ou par une référence (rapport n° 49, B1).

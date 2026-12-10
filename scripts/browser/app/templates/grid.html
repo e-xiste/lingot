@@ -1,0 +1,20 @@
+<h1>Grid</h1>
+<table ui="datatable editable" aria-label="Cells">
+  <thead><tr><th ui="sort title" id="col-title">Title</th><th ui="sort qty" id="col-qty">Qty</th></tr></thead>
+  <tbody>
+    {{#each cells.rows as c}}<tr>
+      <td><form ui="form" lingot-action="rename_cell" data-form-offline="Offline." data-form-failed="Not saved." data-form-expired="Session expired." data-form-conflict="Changed in another window." data-form-kept="Yours:">
+        <input type="hidden" name="id" value="{{c.id}}"><input type="hidden" name="version" value="{{c.version}}">
+        <input ui="input small" name="title" value="{{c.title}}" aria-labelledby="col-title">
+        <small ui="error">Between 1 and 60 characters.</small>
+        <button ui="button small">Save</button>
+      </form></td>
+      <td><form ui="form" lingot-action="size_cell" data-form-offline="Offline." data-form-failed="Not saved." data-form-expired="Session expired." data-form-conflict="Changed in another window." data-form-kept="Yours:">
+        <input type="hidden" name="id" value="{{c.id}}"><input type="hidden" name="version" value="{{c.version}}">
+        <input ui="input small" inputmode="numeric" name="qty" value="{{c.qty}}" aria-labelledby="col-qty">
+        <small ui="error">0 to 999.</small>
+        <button ui="button small">Save</button>
+      </form></td>
+    </tr>{{/each}}
+  </tbody>
+</table>

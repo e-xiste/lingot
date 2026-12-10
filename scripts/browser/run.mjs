@@ -1793,6 +1793,62 @@ await test("E7 without JavaScript each cell is a small form with its button", as
   }
 });
 
+// ---- Rapport n° 57 : tableau éditable trié par une colonne éditable ----
+// `/grid` du script : six lignes, toutes à la version 0, trois par page.
+// Ce que le serveur a, lu hors de la page : `id` → [titre, quantité].
+const stored = `(async () => { const out = {}; for (const s of ["title", "-title"]) {
+  const d = new DOMParser().parseFromString(await (await window.fetch("/grid?sort=" + s)).text(), "text/html");
+  for (const r of d.querySelectorAll("tbody tr")) out[r.querySelector("[name=id]").value] = [r.querySelector("[name=title]").value, r.querySelector("[name=qty]").value]; }
+  return out; })()`;
+// Chaque ligne affichée : ses identifiants cachés (tous égaux) et ses valeurs.
+const gridRows = `[...document.querySelectorAll("tbody tr")].map((r) => [[...new Set([...r.querySelectorAll("[name=id]")].map((i) => i.value))].join("|"), ...[...r.querySelectorAll("input:not([type=hidden])")].map((i) => i.value)])`;
+await test("E8 a row renamed out of the sorted page never lends its cells to another row (n° 57, G2)", async () => {
+  await page.goto(base + "/grid?sort=title");
+  eq(await page.eval(gridRows), [["1", "Alpha", "10"], ["2", "Bravo", "20"], ["3", "Charlie", "30"]], "page 1 by title");
+  await page.eval(`document.querySelector("tbody tr td").focus()`);
+  await page.key("Enter");
+  await page.eval(`document.activeElement.select()`);
+  await page.type("Zulu");
+  const reload = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  // La ligne a quitté la page : la grille est relue, rien n'est recopié.
+  await reload;
+  eq(await page.eval(gridRows), [["2", "Bravo", "20"], ["3", "Charlie", "30"], ["4", "Delta", "40"]], "the grid as stored");
+  // La quantité tapée dans la première ligne va à la ligne qu'elle montre.
+  await page.eval(`document.querySelector("tbody tr td:nth-child(2)").focus()`);
+  await page.type("777");
+  await page.key("Enter");
+  await until(`document.querySelector("tbody tr [name=version]").value === "1"`, "the second save");
+  const s = await page.eval(stored);
+  eq([s["1"], s["2"], s["3"], s["4"]], [["Zulu", "10"], ["Bravo", "777"], ["Charlie", "30"], ["Delta", "40"]], "stored");
+});
+await test("E9 two cells of a row saved in a row wait for each other, without a false conflict (n° 57, M1)", async () => {
+  await page.goto(base + "/grid");
+  await page.send("Network.enable");
+  const codes = [];
+  const seen = (m) => m.method === "Network.responseReceived" && m.params.response.url.includes("/_action/") && codes.push(m.params.response.status);
+  page.listeners.push(seen);
+  await page.send("Network.emulateNetworkConditions", { offline: false, latency: 600, downloadThroughput: -1, uploadThroughput: -1 });
+  try {
+    // Ligne 5 (Echo) : sur la page 2 ; la ligne 6 sur la page 1 n'est pas
+    // touchée par E8. On prend la deuxième ligne de la page 1 (id 2).
+    await page.eval(`document.querySelector("tbody tr:nth-child(2) td").focus()`);
+    await page.key("Enter");
+    await page.eval(`document.activeElement.select()`);
+    await page.type("Bravo2");
+    await page.key("Tab");
+    await page.type("5");
+    await page.key("Enter");
+    await until(`[...document.querySelectorAll("tbody tr:nth-child(2) [name=version]")].every((v) => v.value === "3")`, "both saves", 10000);
+  } finally {
+    await page.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    page.listeners.splice(page.listeners.indexOf(seen), 1);
+  }
+  eq(codes, [200, 200], "two saves, no 409");
+  eq(await page.eval(`[...document.querySelectorAll(".ui-form-alert")].map((a) => a.textContent).filter(Boolean)`), [], "no alert");
+  eq((await page.eval(stored))["2"], ["Bravo2", "5"], "stored");
+});
+
 // ---- R : interface riche, tranche 2, champ Markdown ----
 // `ui="textarea markdown"` sur la page d'un brouillon ; `{{markdown}}`
 // dans une zone `lingot-live`.
