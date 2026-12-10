@@ -2,6 +2,23 @@
 
 Tu développes **Lingot v0**, le premier jet d'un framework web fullstack dont la source est écrite par des IA et compilée vers un seul binaire Rust. Ce fichier dit quoi lire, dans quel ordre travailler et quelles règles tenir.
 
+## La boussole
+
+Toute décision se confronte à l'objectif du porteur du projet, mot pour mot :
+
+> Fournir aux agents IA un framework qui leur est dédié, épuré des facilitateurs construits pour les humains au détriment de la rapidité et du coût de développement et des performances de l'application. Néanmoins, on doit pouvoir construire n'importe quelle application web avec Lingot.
+
+Avant de trancher (une règle, une syntaxe, un refus, une dépendance, un budget, un composant), réponds à quatre questions :
+
+1. **Rapidité de développement.** L'agent qui écrit une application va-t-il plus vite : moins à lire, moins à écrire, erreur trouvée plus tôt ?
+2. **Coût de développement.** Moins de tokens, moins d'allers-retours, moins de travail refait ?
+3. **Performance de l'application.** Plus rapide et plus légère pour ses utilisateurs ?
+4. **Capacité.** Peut-on toujours construire n'importe quelle application ? Un agent reste-t-il bloqué quelque part ?
+
+Si la décision retire un confort fait pour un humain, elle va dans le bon sens. Si elle retire une capacité, ou si elle sert la pureté plus que ces quatre points, elle ne se prend pas seul : expose le coût et la voie de sortie au porteur du projet.
+
+Chaque entrée nouvelle de `docs/08-decisions.md` porte un paragraphe **« Face à l'objectif. »** qui répond à ces questions en quelques lignes, y compris quand la réponse est défavorable. `python3 scripts/check-decisions.py` le vérifie, et le commit est refusé sans lui.
+
 ## Ta mission
 
 Livrer un binaire `lingot` capable de vérifier et de servir l'application de référence `reference/todo/`, jusqu'à ce qu'elle passe la suite d'acceptation décrite dans `docs/05-tests-et-mesures.md`. Ensuite, livrer le serveur MCP qui documente Lingot pour un autre agent.

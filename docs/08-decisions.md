@@ -3495,3 +3495,7 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 **ExhaustiveUI en trois niveaux.** Son code Angular ne s'embarque pas ; on reprend son design et ses comportements : HTML natif pour le simple, module Lingot pour l'interactif, bibliothèque embarquée pour le lourd.
 
 **Reste à décider.** Le banc d'essai : une vraie tranche d'une application de production, écrite par un agent neuf, pour mesurer temps, coût et performance, et tirer la feuille de route de ses blocages.
+
+**Face à l'objectif.** Rapidité et coût de développement : un agent à qui il manque un composant ou un calcul l'écrit lui-même en JavaScript ou en Rust, qu'il connaît déjà, au lieu d'attendre une tranche du framework. Performance : inchangée pour une page qui n'emploie rien de plus ; une bibliothèque embarquée ne pèse que sur les pages qui s'en servent, et son poids est affiché. Capacité : c'est le gain principal, plus aucune application n'est exclue par principe. Prix accepté : le périmètre vérifié par le compilateur ne couvre plus tout ; ce qui en sort est déclaré et listé pour le relecteur.
+
+À partir de cette entrée, chaque décision porte ce paragraphe (voir « La boussole » dans `CLAUDE.md`).
