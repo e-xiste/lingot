@@ -39,6 +39,7 @@ Bibliothèque standard seulement.
 import html
 import re
 import shutil
+import tempfile
 import sys
 import tomllib
 from difflib import SequenceMatcher
@@ -465,6 +466,23 @@ def main_html(lang: str, meta: dict, body: str) -> str:
             lambda m: re.sub(r' popovertarget(?:action)?="[^"]*"', "", m.group()),
             body,
         )
+        # Les textes d'un module (barre Markdown, sélecteurs) que Lingot a
+        # laissés sur l'élément rendu : sans `ui`, il les refuse (E0517), et
+        # la page du catalogue n'en charge pas le module. Dans les vraies
+        # balises seulement : le gabarit montré en bloc de code les garde.
+        parts = re.split(r"(?ms)(^```[a-z]*\n.*?\n```$|<pre\b.*?</pre>)", body)
+        body = "".join(
+            p
+            if p.startswith(("<pre", "```"))
+            else re.sub(
+                r"<(?:form|textarea|select)\b[^>]*>",
+                lambda m: re.sub(
+                    r' data-(?:(?:markdown|multiselect|reference)-labels|form-[a-z-]+)="[^"]*"', "", m.group()
+                ),
+                p,
+            )
+            for p in parts
+        )
     body = body.replace("{{github}}", build.GITHUB)
     if meta["section"] != "docs":
         return body
@@ -487,8 +505,10 @@ def literal(lang: str, body: str, codes: dict[str, list[tuple[str, str]]]) -> st
         elif tk.kind == "text":
             out.append(tk.raw.replace("{", "&#123;").replace("}", "&#125;"))
         else:
-            assert "{{" not in tk.raw and "}}" not in tk.raw, tk.raw
-            out.append(tk.raw)
+            # Une balise n'a pas de `{{` voulu : une accolade dans une valeur
+            # d'attribut (le `data-rules` JSON d'une démo rendue par Lingot)
+            # est écrite en référence, que le navigateur relit à l'identique.
+            out.append(tk.raw.replace("{", "&#123;").replace("}", "&#125;"))
     return "".join(out)
 
 
@@ -650,11 +670,33 @@ def origin() -> str:
     return conf["seo"]["origin"].rstrip("/")
 
 
+PARTS = ("templates", "messages", "static", "public")
+
+
 def main() -> None:
+    """Écrit l'application dans un dossier à part, puis remplace l'ancienne
+    d'un coup : un import qui échoue en route laisse `app/` intact
+    (10 décembre 2026 : un échec au milieu avait vidé `templates/`, et le
+    site publié avec)."""
+    global APP
+    final = APP
+    with tempfile.TemporaryDirectory(dir=final.parent) as tmp:
+        APP = Path(tmp)
+        shutil.copy(final / "lingot.toml", APP / "lingot.toml")
+        try:
+            build_app()
+        finally:
+            APP = final
+        for d in PARTS:
+            if (final / d).exists():
+                shutil.rmtree(final / d)
+            shutil.move(str(Path(tmp) / d), str(final / d))
+        shutil.move(str(Path(tmp) / "pages.lingot"), str(final / "pages.lingot"))
+
+
+def build_app() -> None:
     site_origin = origin()
-    for d in ("templates", "messages", "static", "public"):
-        if (APP / d).exists():
-            shutil.rmtree(APP / d)
+    for d in PARTS:
         (APP / d).mkdir(parents=True)
 
     metas: dict[tuple[str, str], dict] = {}

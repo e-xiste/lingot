@@ -1,0 +1,71 @@
+{{#head}}<title>Démos en ligne : des applications écrites en Lingot</title><meta name="description" content="Une prise de rendez-vous, un réseau social, des carnets de notes et la Todo du POC, écrits en Lingot par des agents IA et servis en ligne. Créez un compte et essayez."><meta property="og:title" content="Démos en ligne : des applications écrites en Lingot"><meta property="og:description" content="Une prise de rendez-vous, un réseau social, des carnets de notes et la Todo du POC, écrits en Lingot par des agents IA et servis en ligne. Créez un compte et essayez."><meta property="og:url" content="{{request.url}}">{{/head}}
+<section class="band band-green page-head">
+<div class="wrap">
+<h1>Démos en ligne</h1>
+<p class="lede">Des applications écrites en Lingot par des agents IA, servies telles quelles par le binaire courant. Créez un compte et essayez-les : tout est remis à zéro chaque nuit.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Réservations</h2>
+<p>La prise de rendez-vous d'un atelier. On choisit une prestation, un membre du personnel et un créneau libre, on peut appliquer un code de remise, joindre un document ou annuler. Un agent l'a écrite à partir du <a href="https://github.com/e-xiste/lingot/blob/main/docs/09-reservations-cahier-des-charges.md">cahier des charges</a>, avec la documentation servie aux agents pour seule source. L'application passe les 312 tests de sa suite d'acceptation.</p>
+<p class="actions"><a class="button" href="https://reservations.lingot.run/" target="_blank" rel="noopener">Ouvrir Réservations</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/reference/reservations/app">Lire la source</a></p>
+<ul>
+<li><strong>Administrateur</strong> : <code>admin01@example.test</code>, pour le catalogue, les codes de remise et les chiffres.</li>
+<li><strong>Personnel</strong> : <code>staff01@example.test</code>, pour le planning et les réservations à traiter.</li>
+<li><strong>Client</strong> : <code>client001@example.test</code>, ou créez votre compte (toujours client).</li>
+</ul>
+<p>Mot de passe de ces comptes : <code>demo-lingot</code>.</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-purple">Fil, un réseau social</h2>
+<p>Des messages courts, des réponses, des abonnements, des « j'aime », des notifications et une recherche. Chaque profil peut avoir un avatar, chaque message une photo. Le fil d'accueil se met à jour en direct. C'est le second jet d'un agent neuf, écrit à partir du <a href="https://github.com/e-xiste/lingot/blob/main/docs/10-reseau-cahier-des-charges.md">cahier des charges du réseau social</a>. Le jeu de départ compte 241 comptes et 500 messages environ, sans image : avatars et photos (ajoutés après ce jet) s'envoient depuis l'application.</p>
+<p class="actions"><a class="button" href="https://fil.lingot.run/" target="_blank" rel="noopener">Ouvrir Fil</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/demo/fil/app">Lire la source</a></p>
+<ul>
+<li><code>star@example.test</code> : le compte <a href="https://fil.lingot.run/u/star" target="_blank" rel="noopener">@star</a>, suivi par tous les autres, avec 300 messages.</li>
+<li><code>user2@example.test</code> : un compte ordinaire, qui suit une dizaine de comptes.</li>
+</ul>
+<p>Mot de passe de ces comptes : <code>demo-lingot</code>. Si vous créez le vôtre, votre fil est vide au départ : abonnez-vous à <a href="https://fil.lingot.run/u/star" target="_blank" rel="noopener">@star</a> ou cherchez un compte. L'e-mail de bienvenue n'est pas envoyé : la démo n'a pas de service d'e-mail.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Notes</h2>
+<p>Des carnets de notes partagés entre plusieurs membres, avec des notes épinglées, des mots-clés et des rappels. C'est l'application d'exemple que le serveur MCP donne aux agents.</p>
+<p class="actions"><a class="button" href="https://notes.lingot.run/" target="_blank" rel="noopener">Ouvrir Notes</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/examples/notes/app">Lire la source</a></p>
+<p>Comptes <code>alice@example.test</code> et <code>bob@example.test</code>, mot de passe <code>demo-lingot</code>. Ils partagent le carnet « Projet commun » : Alice en est propriétaire, Bob peut le modifier. Connectez-vous avec l'un, puis avec l'autre dans une fenêtre privée, pour voir le partage.</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-red">Vitrine des composants</h2>
+<p>Tous les composants d'interface dans une même application : formulaires, dialogue, tiroir, menu, onglets, infobulle, notification, liste filtrée, calendrier, et un tableau des 249 pays de la norme ISO 3166-1, triable, filtrable et paginé dans les deux sens. Le bouton de thème passe d'Aura à Lara, Material ou Nora, sans script d'application. Ici les modules JavaScript que Lingot sert tournent pour de vrai.</p>
+<p class="actions"><a class="button" href="https://ui.lingot.run/" target="_blank" rel="noopener">Ouvrir la vitrine</a><a class="button button-ghost" href="/components/">Voir le catalogue</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/examples/ui/app">Lire la source</a></p>
+<p>Aucun compte : la vitrine est publique et repart de zéro à chaque redémarrage.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-purple">La Todo du POC</h2>
+<p>Les deux livraisons de l'essai du 5 décembre, celle en Lingot et celle en Symfony, tournent aussi en ligne, sur le binaire de l'époque. Elles sont présentées <a href="/poc/#essayer">sur la page du POC</a>, avec un compte de démonstration.</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-green">À savoir</h2>
+<ul>
+<li><strong>Remise à zéro chaque nuit</strong>, à 3 h 15 (heure de Paris) : tout ce que les visiteurs créent est effacé. N'y mettez rien de personnel.</li>
+<li><strong>Les comptes de démonstration sont publics</strong> : n'importe quel visiteur peut s'y connecter et tout modifier, jusqu'à la remise à zéro. Les autres comptes du jeu de départ sont fermés. Vous pouvez aussi créer le vôtre, avec une adresse inventée ; aucun e-mail n'est envoyé.</li>
+<li><strong>Ce n'est pas un banc de mesure.</strong> Les applications partagent un petit serveur avec d'autres sites, et chacune est limitée à un demi-cœur. Les mesures sont <a href="/poc/">sur la page du POC</a> et <a href="/progress/">dans l'avancement</a>.</li>
+<li><strong>Le binaire est celui du dépôt</strong> au moment du déploiement. L'empaquetage est dans <a href="https://github.com/e-xiste/lingot/tree/main/demo"><code>demo/</code></a>.</li>
+</ul>
+</div>
+</section>

@@ -754,3 +754,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Écarts** : tests changés délibérément : `fragment.rs` (« rien de commun → aucun formulaire », G2) ; grilles des trois tests `interface_riche_2.rs` nommées (m9). Les ports 8102 à 8105 étaient pris par d'autres sessions : suite navigateur lancée avec `--port 8100` au lieu de 8104, acceptation servie sur 8100 et 8101 depuis une copie des applications de référence (port seul changé) ; un premier passage complet de la suite navigateur s'est figé dans F14 (rejoué seul : réussi ; second passage complet : 116/116).
 - **Non fait** : m10 (boutons « Save » de même nom sans JavaScript ; la recette montre `aria-label="Save {{i.name}}"`, une règle reste à peser).
 - **Questions ouvertes** : une valeur en file dans une ligne qui quitte la page est perdue (jamais écrite ailleurs) ; l'aperçu hors d'un `ui="form"` n'a pas de texte pour un refus ; la fiche E0518 est à quelques octets de sa borne, `spec.md` à 9 octets de la sienne ; `markdown.js` à 38 octets de 7 000.
+
+**Incident (10 décembre 2026) : lingot.run en erreur 502 pendant environ trois minutes.** L'outil `examples/lingot-run/tools/import.py` a échoué en plein import sur une démo du catalogue : une accolade dans l'attribut `data-rules` d'un formulaire rendu par Lingot. Il avait déjà effacé `templates/` et `messages/`. Le script de livraison ne s'arrêtait pas sur cet échec : l'application vide a été commitée (df28779) puis publiée dans l'image 36, et le service `site` ne démarrait plus. Retour à l'image 35 pour ce seul service, puis corrections :
+- l'import écrit dans un dossier temporaire et ne remplace `app/` qu'une fois terminé ;
+- une accolade dans une balise est écrite en référence (`&#123;`) ;
+- les textes de module (`data-markdown-labels`, `data-form-*`…) laissés sur les démos rendues sont retirés des seules balises réelles, jamais des blocs de code.
+
+La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s'arrête au premier échec.

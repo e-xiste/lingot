@@ -1,0 +1,162 @@
+{{#head}}<title>The POC and the tests: Lingot versus Symfony</title><meta name="description" content="Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations."><meta property="og:title" content="The POC and the tests: Lingot versus Symfony"><meta property="og:description" content="Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations."><meta property="og:url" content="{{request.url}}">{{/head}}
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>The POC and the tests</h1>
+<p class="lede">Lingot had two things to prove: that an agent with no prior knowledge can write it from its documentation, and that the resulting application is faster than its equivalent on a conventional stack. Here is the trial of 5 December 2026, with its numbers and its limitations.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">Try both applications</h2>
+<p>Both deliveries run online, as the agents handed them in. They start from the same reduced data set: 10 accounts, 100 lists, 10,000 tasks. Their interfaces are in French, like the requirements.</p>
+<p class="actions"><a class="button" href="https://todo-lingot.lingot.run/login" target="_blank" rel="noopener">Open the Lingot application</a><a class="button button-ghost" href="https://todo-symfony.lingot.run/login" target="_blank" rel="noopener">Open the Symfony application</a></p>
+<ul>
+<li><strong>Demo account</strong>: <code>user0001@example.test</code>, password <code>motdepasse-1</code>. Accounts <code>user0002</code> to <code>user0010</code> follow the same pattern, to try sharing between two users. You can also create your own.</li>
+<li><strong>Reset every night</strong>: everything visitors create is erased. Do not put anything personal there, the demo accounts are public.</li>
+<li><strong>This is not a benchmark.</strong> Both applications share a small server with other sites; the numbers below come from the load campaign, run on another machine.</li>
+<li><strong>The Lingot application is bare HTML</strong>, with no stylesheet: on the day of the trial, Lingot served no static files. It has <a href="/progress/">since 6 December</a>, but the delivery stays as the agent handed it in.</li>
+</ul>
+<p>The code of both deliveries is in the repository: <a href="https://github.com/e-xiste/lingot/tree/main/poc/a">delivery A, Lingot</a> and <a href="https://github.com/e-xiste/lingot/tree/main/poc/b">delivery B, Symfony</a>.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-purple">The protocol</h2>
+<ul>
+<li><strong>Two Claude Opus 5.5 agents</strong>, started with the same instructions and the same <a href="https://github.com/e-xiste/lingot/blob/main/docs/04-todo-cahier-des-charges.md">requirements</a> (in French): a shared task list application with accounts, tags, filters, pagination, a dashboard and a JSON API.</li>
+<li><strong>Agent A writes in Lingot.</strong> Its only source is Lingot's MCP server. It has never seen the reference application.</li>
+<li><strong>Agent B picks its conventional stack.</strong> It chose Symfony 8.2, Doctrine, PostgreSQL 18 and FrankenPHP in worker mode.</li>
+<li><strong>A hidden acceptance suite of 95 tests</strong> judges each delivery. After a round, the agent only receives the names of the failing tests. Four rounds at most.</li>
+<li><strong>A load campaign</strong> then measures each delivery on the same data set and the same machine, one after the other.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-green">Development</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th></th><th class="n">A, Lingot</th><th class="n">B, Symfony</th></tr></thead>
+<tbody>
+<tr><th>Jury rounds to reach 95 of 95 tests</th><td class="n">1</td><td class="n">2</td></tr>
+<tr><th>Tests passed in the first round</th><td class="n">95</td><td class="n">80</td></tr>
+<tr><th>Agent working time</th><td class="n">8 min 27 s</td><td class="n">39 min 17 s</td></tr>
+<tr><th>Tokens used</th><td class="n">117,000</td><td class="n">300,000</td></tr>
+<tr><th>Tool calls</th><td class="n">42</td><td class="n">135</td></tr>
+<tr><th>Lines written</th><td class="n">568</td><td class="n">about 2,680</td></tr>
+</tbody>
+</table>
+</div>
+<p>B's 15 first-round failures had two causes: signup rejected an email address with an accented character (14 tests), and a form was placed inside a paragraph (1 test). B fixed both in the second round.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-purple">Load</h2>
+<p>Data set: 1,000 users, 10,000 lists, one million tasks, 1.5 million task-tag links. Tool: k6, 30 seconds of warm-up then 60 seconds of measurement, three repetitions, median kept. Both campaigns are valid, with 0% errors.</p>
+<h3>Throughput at 64 connections, in requests per second</h3>
+<ul class="legend"><li class="a">A, Lingot</li><li>B, Symfony</li></ul>
+<div class="bars">
+<div class="bars-row"><span>Dashboard<small>GET /</small></span><div class="bar bar-a" style="--v:100%">5,332</div><div class="bar" style="--v:33%">1,758</div></div>
+<div class="bars-row"><span>List page<small>GET /lists/&#123;id&#125;</small></span><div class="bar bar-a" style="--v:100%">16,881</div><div class="bar" style="--v:11.1%">1,878</div></div>
+<div class="bars-row"><span>Filtered list<small>open, by tag</small></span><div class="bar bar-a" style="--v:100%">13,998</div><div class="bar" style="--v:13.9%">1,949</div></div>
+<div class="bars-row"><span>Today<small>GET /today</small></span><div class="bar bar-a" style="--v:100%">5,070</div><div class="bar" style="--v:32.1%">1,625</div></div>
+<div class="bars-row"><span>Task page<small>GET /tasks/&#123;id&#125;</small></span><div class="bar bar-a" style="--v:100%">51,627</div><div class="bar" style="--v:5.9%">3,058</div></div>
+<div class="bars-row"><span>API: lists<small>GET /api/lists</small></span><div class="bar bar-a" style="--v:100%">44,219</div><div class="bar" style="--v:12.3%">5,423</div></div>
+<div class="bars-row"><span>API: tasks<small>GET /api/lists/&#123;id&#125;/tasks</small></span><div class="bar bar-a" style="--v:100%">18,380</div><div class="bar" style="--v:17%">3,116</div></div>
+<div class="bars-row"><span>API: create<small>POST /api/lists/&#123;id&#125;/tasks</small></span><div class="bar bar-a" style="--v:100%">2,607</div><div class="bar" style="--v:72.8%">1,897</div></div>
+<div class="bars-row"><span>Mix<small>80% reads, 20% creates</small></span><div class="bar bar-a" style="--v:100%">2,442</div><div class="bar" style="--v:34%">830</div></div>
+</div>
+<p class="note">Each row has its own scale: bars compare within a pair, not from one row to the next.</p>
+
+<h3>99th percentile response time, at 64 connections</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Scenario</th><th class="n">A, Lingot</th><th class="n">B, Symfony</th><th class="n">Throughput ratio</th></tr></thead>
+<tbody>
+<tr><th>Dashboard</th><td class="n">24 ms</td><td class="n">228 ms</td><td class="n">×3.0</td></tr>
+<tr><th>List page</th><td class="n">10 ms</td><td class="n">193 ms</td><td class="n">×9.0</td></tr>
+<tr><th>Filtered list</th><td class="n">11 ms</td><td class="n">227 ms</td><td class="n">×7.2</td></tr>
+<tr><th>Today</th><td class="n">25 ms</td><td class="n">257 ms</td><td class="n">×3.1</td></tr>
+<tr><th>Task page</th><td class="n">4 ms</td><td class="n">177 ms</td><td class="n">×16.9</td></tr>
+<tr><th>API: lists</th><td class="n">5 ms</td><td class="n">26 ms</td><td class="n">×8.2</td></tr>
+<tr><th>API: tasks</th><td class="n">9 ms</td><td class="n">43 ms</td><td class="n">×5.9</td></tr>
+<tr><th>API: create</th><td class="n">45 ms</td><td class="n">57 ms</td><td class="n">×1.4</td></tr>
+<tr><th>Mix</th><td class="n">60 ms</td><td class="n">408 ms</td><td class="n">×2.9</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Where Symfony does better</h3>
+<p>On task creation through the API, B takes the lead at 16 connections: 1,051 requests per second against 760. At a single connection, the two are level (104 against 102). Lingot writes one transaction at a time to its data file; PostgreSQL writes several concurrently.</p>
+
+<h3>Other readings</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th></th><th class="n">A, Lingot</th><th class="n">B, Symfony</th></tr></thead>
+<tbody>
+<tr><th>Cold start</th><td class="n">27 ms</td><td class="n">908 ms</td></tr>
+<tr><th>Import of the million tasks</th><td class="n">12.9 s</td><td class="n">12.3 s</td></tr>
+<tr><th>Processes at rest</th><td class="n">1</td><td class="n">14</td></tr>
+<tr><th>Disk after the campaign</th><td class="n">1,090 MB</td><td class="n">694 MB</td></tr>
+<tr><th>Dashboard, weight and requests</th><td class="n">8.8 kB in 1 request</td><td class="n">15.1 kB in 2 requests</td></tr>
+</tbody>
+</table>
+</div>
+<p>A's memory is 94 MB at rest and 549 MB at the peak of the load. B's is not given: the reading counted PostgreSQL's shared memory several times over, so it is not comparable.</p>
+<p>The raw measurements are in the repository: <a href="https://github.com/e-xiste/lingot/blob/main/mesures/2026-12-05-poc-a-lingot.json">A's campaign</a>, <a href="https://github.com/e-xiste/lingot/blob/main/mesures/2026-12-05-poc-b-symfony.json">B's campaign</a>. Machine: Intel i7-9700KF, 8 cores, 64 GB, Fedora 45.</p>
+</div>
+</section>
+
+<section class="band band-ink">
+<div class="wrap text">
+<h2>What limits the reach of this result</h2>
+<ul>
+<li><strong>A single trial per stack.</strong> No idea of the variance: another Symfony agent might not have stumbled on the accented address, which cost it a round.</li>
+<li><strong>The jury is the author of Lingot</strong>, and the requirements are the ones Lingot was built for. An application with emails, files or computations cannot be written in Lingot today.</li>
+<li><strong>The deliveries are not equivalent.</strong> B serves styled pages; A serves bare HTML, because Lingot served no static files at the time.</li>
+<li><strong>B slowed itself down</strong> in the second round, by going back to PHP's locked sessions.</li>
+<li><strong>A desktop machine</strong>, not dedicated, shared by both agents during development. From one day to the next, its measurements vary by about 8%.</li>
+</ul>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-red">The Lingot defects this trial revealed</h2>
+<ul>
+<li>A capacity limit (twenty tags per task) can only be written with a trick, a slot column under a uniqueness constraint, and it does not cover imported rows.</li>
+<li>The login attempt limit also counts successful logins and cannot be configured.</li>
+<li>The port of <code>lingot dev</code> can only be changed in <code>lingot.toml</code>.</li>
+<li>A template cannot read which field is at fault after an <code>invalid_param</code> error.</li>
+<li>The 403 page of a refused form falls outside the application's layout.</li>
+</ul>
+<p>The <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> (in French) records them with the rest of the trial.</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-green">The tests of Lingot itself</h2>
+<h3>The acceptance suite, frozen before the framework</h3>
+<p>The 95 tests were written before the framework, then frozen. They exercise a served application, through a headless browser (Playwright) for the pages and over HTTP for the API. They are the tests that judged both POC deliveries.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Group</th><th>What is checked</th></tr></thead>
+<tbody>
+<tr><th>Functional, F1 to F10</th><td>Accounts, lists, tasks, tags, sorting and pagination, read and write sharing, dashboard, today page, API, isolation between users.</td></tr>
+<tr><th>Security, S1 to S8</th><td>HTML injection, form without a CSRF token, injection in parameters and in the cursor, write forged by a read-only guest, API without a token or with a cookie only, <code>HttpOnly</code> cookie, cursor replayed on another list.</td></tr>
+</tbody>
+</table>
+</div>
+<h3>Unit tests</h3>
+<p>Every crate has its own: 94 tests, run with <code>cargo fmt --check</code> and <code>cargo clippy -- -D warnings</code> before each step.</p>
+<h3>The fresh-agent trials</h3>
+<p>Before the POC, two agents with no context each received the MCP documentation and an application to write that they had never seen. In the second trial, a lending tracker with twelve requirements, <code>lingot check</code> returned zero errors on the first call, in under three minutes.</p>
+<p class="actions"><a class="button" href="/docs/">Try Lingot</a></p>
+</div>
+</section>
