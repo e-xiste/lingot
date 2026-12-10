@@ -27,3 +27,38 @@ l highlight.color {primary.950}
 l highlight.focus.color {primary.950}
 # Notification d'avertissement en sombre : blanc sur jaune à 64 % (2,71:1).
 d toast.warn.color {surface.950}
+# Focus clavier (rapport n° 60, M6). Material ne trace aucun contour : il
+# change le fond par des règles CSS libres de son préréglage, que l'import ne
+# reprend pas ; boutons, cases, curseur et onglets n'avaient donc aucun repère.
+# Lingot garde un contour de 2 px de la couleur primaire, comme pour les
+# champs (rapport n° 46, B7), en plus du halo du thème.
+c focus.ring.width 2px
+c focus.ring.style solid
+c focus.ring.color {primary.color}
+c focus.ring.offset 2px
+c checkbox.focus.ring.width {focus.ring.width}
+c checkbox.focus.ring.style {focus.ring.style}
+c checkbox.focus.ring.color {focus.ring.color}
+c checkbox.focus.ring.offset {focus.ring.offset}
+c radiobutton.focus.ring.width {focus.ring.width}
+c radiobutton.focus.ring.style {focus.ring.style}
+c radiobutton.focus.ring.color {focus.ring.color}
+c radiobutton.focus.ring.offset {focus.ring.offset}
+c toggleswitch.focus.ring.width {focus.ring.width}
+c toggleswitch.focus.ring.style {focus.ring.style}
+c toggleswitch.focus.ring.color {focus.ring.color}
+c toggleswitch.focus.ring.offset {focus.ring.offset}
+c slider.handle.focus.ring.width {focus.ring.width}
+c slider.handle.focus.ring.style {focus.ring.style}
+c slider.handle.focus.ring.color {focus.ring.color}
+c slider.handle.focus.ring.offset {focus.ring.offset}
+c accordion.header.focus.ring.style {focus.ring.style}
+c accordion.header.focus.ring.color {focus.ring.color}
+c tabs.tab.focus.ring.style {focus.ring.style}
+c tabs.tab.focus.ring.color {focus.ring.color}
+c togglebutton.focus.ring.color {focus.ring.color}
+c carousel.indicator.focus.ring.color {focus.ring.color}
+# Chronologie (rapport n° 60, m14) : `0` sans unité rendait `calc(0 / 2)`,
+# un nombre, là où le dégradé du repère attend une longueur ; le repère
+# n'avait plus de fond.
+c timeline.event.marker.content.size 0px

@@ -1271,6 +1271,20 @@ pub fn settings(p: &Program) -> Vec<Setting> {
             default: "null".to_string(),
         });
     }
+    // Un seau (refonte du stockage, 10 décembre 2026) : les fichiers se
+    // lisent et s'envoient par des adresses signées, hors du serveur.
+    if let Some(s3) = &c.storage.s3 {
+        out.push(Setting {
+            name: "[storage] bucket",
+            value: json_str(&format!(
+                "{}/{}, signed addresses valid {} s",
+                s3.origin(),
+                s3.bucket,
+                c.storage.signed_url_seconds
+            )),
+            default: "null".to_string(),
+        });
+    }
     if let Some(cl) = c.client.as_ref().filter(|cl| !cl.hosts.is_empty()) {
         out.push(Setting {
             name: "[client] hosts",
@@ -1813,12 +1827,24 @@ pub fn access_json(p: &Program) -> String {
             .iter()
             .map(|c| format!("{{\"action\":{},\"policy\":{}}}", json_str(&c.0), json_str(&c.1)))
             .collect();
+        let sends: Vec<String> = m
+            .sends
+            .iter()
+            .map(|(v, c)| format!("{{\"view\":{},\"columns\":{}}}", json_str(v), json_list(c)))
+            .collect();
+        let notes: Vec<String> = m
+            .notes
+            .iter()
+            .map(|(l, c, msg)| format!("{{\"line\":{l},\"column\":{c},\"message\":{}}}", json_str(msg)))
+            .collect();
         entries.push(format!(
-            "{{\"name\":{},\"kind\":\"module\",\"file\":{},\"bytes\":{},\"gzip_bytes\":{},\"pages\":{},\"reads\":[{}],\"calls\":[{}]}}",
+            "{{\"name\":{},\"kind\":\"module\",\"file\":{},\"bytes\":{},\"gzip_bytes\":{},\"confined\":false,\"sends\":[{}],\"notes\":[{}],\"pages\":{},\"reads\":[{}],\"calls\":[{}]}}",
             json_str(&m.name),
             json_str(&format!("client/{}.js", m.name)),
             m.bytes,
             m.gzip_bytes,
+            sends.join(","),
+            notes.join(","),
             json_list(&m.pages),
             reads.join(","),
             calls.join(",")
@@ -2296,6 +2322,10 @@ pub fn access_text(p: &Program) -> String {
                     "  [map] tiles = {} (default: no map; its host is allowed in `img-src` of the pages that hold a map)\n",
                     s.value
                 ),
+                ("[storage] bucket", _) => format!(
+                    "  [storage] bucket = {} (default: files on the local disk, served by Lingot; with a bucket, a download is a redirect to a signed address once its rule is judged, a file of a form goes straight to the bucket, and the host of the bucket is allowed in `img-src` and `media-src` of every page and in `connect-src` of the pages that hold a file form)\n",
+                    s.value
+                ),
                 ("[client] hosts", _) => format!(
                     "  [client] hosts = {} (default: none; allowed in `connect-src` and `img-src` of the pages that load a client module)\n",
                     s.value
@@ -2320,6 +2350,12 @@ pub struct ClientModule {
     pub reads: Vec<(String, String, String, String)>,
     /// Ce qu'il appelle : (action, règle de l'action).
     pub calls: Vec<(String, String)>,
+    /// Rapport n° 60, m8 : ce qui part au navigateur, toutes les colonnes de
+    /// chaque vue lue, que le gabarit les montre ou non : (vue, colonnes).
+    pub sends: Vec<(String, Vec<String>)>,
+    /// Rapport n° 60, M4 : ce que la politique des pages bloquera dans son
+    /// code s'il y passe : (ligne, colonne, message).
+    pub notes: Vec<(u32, u32, String)>,
 }
 
 /// Une bibliothèque embarquée dans le binaire, servie aux pages qui portent
@@ -2368,6 +2404,13 @@ pub fn client_modules(p: &Program) -> Vec<ClientModule> {
                 pages: Vec::new(),
                 reads: Vec::new(),
                 calls: Vec::new(),
+                sends: Vec::new(),
+                notes: client
+                    .notes
+                    .iter()
+                    .filter(|n| n.file == format!("client/{}.js", m.name))
+                    .map(|n| (n.line, n.column, n.message.clone()))
+                    .collect(),
             };
             for page in &p.pages {
                 let mut hosts = Vec::new();
@@ -2386,6 +2429,17 @@ pub fn client_modules(p: &Program) -> Vec<ClientModule> {
                         let load = &page.loads[d.load];
                         for c in load.calls() {
                             let v = &p.views[c.0];
+                            if !out.sends.iter().any(|s| s.0 == v.name) {
+                                let columns = d
+                                    .fields
+                                    .iter()
+                                    .map(|f| match &f.object {
+                                        Some(o) => format!("{}.{}", o.name, f.name),
+                                        None => f.name.clone(),
+                                    })
+                                    .collect();
+                                out.sends.push((v.name.clone(), columns));
+                            }
                             out.reads.push((
                                 page.path.clone(),
                                 load.name.clone(),
@@ -2439,6 +2493,10 @@ fn client_text(p: &Program) -> String {
         return String::new();
     }
     let mut out = String::from("client (JavaScript beyond the modules of Lingot: read each file of `client/`)\n");
+    if !modules.is_empty() {
+        // Rapport n° 60, m1 : ce que la liste borne, et ce qu'elle ne borne pas.
+        out.push_str("  a module runs in the page, with the session of the visitor: `lingot.act` reaches only the actions listed under `calls`, but its code is not confined (it can post any action a form posts, read any page the visitor can open); the lists below are what it declares, the file is what it does\n");
+    }
     for m in &modules {
         out.push_str(&format!(
             "  module {}  client/{}.js  {} B ({} B gzip)\n    pages: {}\n",
@@ -2465,6 +2523,15 @@ fn client_text(p: &Program) -> String {
                     .join(", ")
             ),
         });
+        for (view, columns) in &m.sends {
+            out.push_str(&format!(
+                "    sends to the browser: every column of {view} ({}), shown by the template or not\n",
+                columns.join(", ")
+            ));
+        }
+        for (line, column, message) in &m.notes {
+            out.push_str(&format!("    note: client/{}.js:{line}:{column}: {message}\n", m.name));
+        }
     }
     for l in &libraries {
         out.push_str(&format!(

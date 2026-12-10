@@ -72,6 +72,14 @@
         box-shadow dt('select.transition.duration');
 }
 
+/* De droite à gauche, la flèche passe du côté de la marge de fin (rapport
+   n° 60, m23) : elle recouvrait la valeur. */
+.ui-select:dir(rtl) {
+    background-position:
+        0.8125rem 55%,
+        1.125rem 55%;
+}
+
 .ui-select:enabled:hover {
     border-color: dt('select.hover.border.color');
 }
@@ -440,6 +448,8 @@
     align-items: flex-start;
     gap: 0.5rem;
     font-weight: 500;
+    /* Rapport n° 60, M9 : un libellé d'un seul mot long se coupe. */
+    overflow-wrap: anywhere;
 }
 
 .ui-label:has(> .ui-checkbox) {

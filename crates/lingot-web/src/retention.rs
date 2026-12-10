@@ -43,6 +43,24 @@ impl Drop for Guard {
 }
 
 pub(crate) fn start(app: Arc<App>) -> Guard {
+    // Rapport n° 60, G1 : un objet qui perd sa dernière référence est
+    // retiré dès la validation. Le fil d'écriture ne fait que le signaler ;
+    // le retrait se fait ici, sur un fil bloquant du serveur. Posé au
+    // démarrage du service (l'application peut être construite avant que
+    // le serveur ne tourne), puis un premier passage pour ce qui attendait.
+    let rt = tokio::runtime::Handle::current();
+    let weak = Arc::downgrade(&app.store);
+    let reap = move || {
+        let Some(store) = weak.upgrade() else { return };
+        rt.spawn_blocking(move || {
+            let objects = store.objects();
+            if let Err(e) = lingot_store::objects::reap(&store, &*objects) {
+                eprintln!("lingot: cannot remove an unreferenced object: {e}");
+            }
+        });
+    };
+    reap();
+    app.store.inflight().on_orphans(Box::new(reap));
     Guard(
         tokio::spawn(run(app.clone())).abort_handle(),
         tokio::spawn(collect_loop(app)).abort_handle(),
@@ -62,6 +80,10 @@ pub async fn collect(app: &App) -> Option<lingot_store::objects::Collected> {
     let done = tokio::task::spawn_blocking(move || {
         let objects = store.objects();
         let inflight = store.inflight();
+        // Retraits remis (objet tenu par un envoi, sauvegarde en cours).
+        if let Err(e) = lingot_store::objects::reap(&store, &*objects) {
+            eprintln!("lingot: cannot remove an unreferenced object: {e}");
+        }
         lingot_store::objects::collect(
             &store,
             &*objects,

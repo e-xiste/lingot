@@ -60,10 +60,13 @@ static NULL: Value = Value::Null;
 
 /// Un chargement en JSON, sous la forme de l'API : un objet pour une vue
 /// `returns one`, sinon `{"rows": [...], "next_cursor": ...}`.
-pub fn load_json(load: &LoadData, fields: &[Field], enums: &[Vec<String>]) -> String {
+pub fn load_json(load: &LoadData, fields: &[Field], one: bool, enums: &[Vec<String>]) -> String {
     let mut out = String::with_capacity(1024);
     match load {
         LoadData::One(row) => lingot_exec::bind::json_object(row, fields, enums, &mut out),
+        // Rapport n° 60, m6 : le chargement `returns one` d'une mise en
+        // page, sans ligne (visiteur sans session) : `null`, pas une liste.
+        LoadData::Rows(..) if one => out.push_str("null"),
         LoadData::Rows(rows, next, _) => {
             out.push_str("{\"rows\":");
             lingot_exec::bind::json_rows(rows, fields, enums, &mut out);
@@ -464,7 +467,7 @@ impl<'a> Render<'a> {
                 Op::Module { data, actions, .. } => {
                     if let Some(d) = data {
                         out.push_str(" data-lingot-json=\"");
-                        esc_attr(&load_json(&self.loads[d.load], &d.fields, self.enums), out);
+                        esc_attr(&load_json(&self.loads[d.load], &d.fields, d.one, self.enums), out);
                         out.push('"');
                     }
                     if !actions.is_empty() {

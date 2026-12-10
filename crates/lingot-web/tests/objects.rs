@@ -448,6 +448,22 @@ async fn the_collector_removes_only_unreferenced_objects() {
     assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
     let objects = LocalObjects::beside(&s.dir.join("db.redb"));
     let inflight = s.store.inflight();
+    // Règle changée le 10 décembre 2026 (rapport n° 60, G1) : l'objet d'une
+    // ligne supprimée part dès la validation, sans attendre le
+    // ramasse-miettes. Celui-ci garde les restes d'un envoi abandonné ou
+    // d'un arrêt brutal : l'essai remet donc l'objet, sans ligne, comme un
+    // tel reste, et la suite est inchangée.
+    for _ in 0..100 {
+        if !objects.path_of(&sha256(&a)).exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        !objects.path_of(&sha256(&a)).exists(),
+        "removed with its last reference"
+    );
+    objects.put_bytes(&sha256(&a), &a).unwrap();
     let collect = |grace: Duration| {
         lingot_store::objects::collect(&s.store, &objects, &inflight, grace, SystemTime::now()).unwrap()
     };

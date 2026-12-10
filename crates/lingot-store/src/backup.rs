@@ -705,6 +705,44 @@ fn embed_objects(
     Ok((n, bytes))
 }
 
+/// Les objets qu'une sauvegarde référence sans les porter, sans le schéma
+/// (`lingot verify-backup`, rapport n° 60, m10). `None` : la sauvegarde ne
+/// porte aucun objet (celle d'un seau, dont les objets restent dans le
+/// seau, ou d'une base sans fichier).
+pub fn missing_objects(path: &Path) -> Result<Option<Vec<crate::objects::Sha>>, BackupError> {
+    let db = Database::builder()
+        .set_cache_size(COPY_CACHE)
+        .open_read_only(path)
+        .map_err(|e| unreadable(path, &e))?;
+    let txn = db.begin_read()?;
+    let refs = match txn.open_table(def(SYS_TREES[crate::schema::TREE_OBJECTS])) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let held = match txn.open_table(def(crate::objects::BACKUP_OBJECTS)) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = Vec::new();
+    for item in refs.iter()? {
+        let (k, v) = item?;
+        let (Ok(sha), Ok(meta)) = (<[u8; 32]>::try_from(k.value()), <[u8; 16]>::try_from(v.value())) else {
+            continue;
+        };
+        if u64::from_le_bytes(meta[8..].try_into().unwrap_or([0; 8])) == 0 {
+            continue;
+        }
+        let mut key = [0u8; 36];
+        key[..32].copy_from_slice(&sha);
+        if held.get(key.as_slice())?.is_none() {
+            out.push(sha);
+        }
+    }
+    Ok(Some(out))
+}
+
 /// Les objets qu'une sauvegarde référence sans les porter : ceux qu'un
 /// `skip_damaged` a laissés de côté (rapport n° 59, M2). Ne vaut que pour
 /// la sauvegarde d'un magasin local, qui recopie ses objets.

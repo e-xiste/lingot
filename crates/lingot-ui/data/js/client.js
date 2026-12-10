@@ -25,7 +25,7 @@ for (const host of document.querySelectorAll("[lingot-module]")) {
     // Relit le chargement de l'hôte : les paramètres de la page tels que
     // l'adresse les porte, ceux de `params` par-dessus (`null` en retire un).
     read: (params) =>
-      fetch(location.pathname + "?" + fill(new URLSearchParams(location.search), params), {
+      fetch(location.pathname + "?" + fill(new URLSearchParams(location.search), { ...params, _data: 1 }), {
         headers: { "X-Lingot-Data": host.getAttribute("lingot-data") || "" },
       }).then(json),
     // Appelle une action de `lingot-actions` ; rend ce qu'elle rend.

@@ -85,8 +85,15 @@ pub struct Config {
     pub storage: StorageConfig,
 }
 
+/// Durée de validité d'une adresse signée du seau (`[storage]
+/// signed_url_seconds`), en secondes : défaut et bornes. Sept jours est le
+/// plafond de la signature AWS SigV4.
+pub const SIGNED_URL_DEFAULT: u64 = 60;
+pub const SIGNED_URL_MIN: u64 = 10;
+pub const SIGNED_URL_MAX: u64 = 604_800;
+
 /// `[storage]` : où vont les contenus des fichiers, et combien.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorageConfig {
     /// `backend = "s3"` ; `None` : magasin local, à côté de la base.
     pub s3: Option<S3Config>,
@@ -94,6 +101,40 @@ pub struct StorageConfig {
     pub max_bytes: Option<u64>,
     /// `max_account_bytes` : octets des fichiers d'un compte.
     pub max_account_bytes: Option<u64>,
+    /// `signed_url_seconds` (refonte du stockage, 10 décembre 2026) : avec
+    /// un seau, un téléchargement est une redirection vers une adresse
+    /// signée valable ce temps au plus.
+    pub signed_url_seconds: u64,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        StorageConfig {
+            s3: None,
+            max_bytes: None,
+            max_account_bytes: None,
+            signed_url_seconds: SIGNED_URL_DEFAULT,
+        }
+    }
+}
+
+impl S3Config {
+    /// L'origine du seau (`https://hôte[:port]`) : ce qu'une page doit
+    /// admettre dans sa politique de contenu pour afficher une image du
+    /// seau (`img-src`) ou y envoyer un fichier (`connect-src`).
+    pub fn origin(&self) -> String {
+        let scheme = if self.https { "https" } else { "http" };
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == if self.https { 443 } else { 80 } {
+            format!("{scheme}://{host}")
+        } else {
+            format!("{scheme}://{host}:{}", self.port)
+        }
+    }
 }
 
 /// Un seau compatible S3 (Scaleway Object Storage, R2, MinIO). Ne porte
@@ -270,6 +311,24 @@ pub struct ClientAssets {
     pub loader: Script,
     /// Les fichiers de `client/` : `/_lingot/client/<nom>.<empreinte>.js`.
     pub modules: Vec<Script>,
+    /// Rapport n° 60, M4 : ce que la politique des pages bloquera dans un
+    /// module si le code y passe (`eval`, `Function(...)`, `import()`).
+    /// Jamais un refus : `lingot check` et `lingot access` les affichent.
+    pub notes: Vec<ClientNote>,
+    /// Rapport n° 60, m2 : origines des cibles littérales de formulaires
+    /// hors de l'application (`form-action`), et présence d'un `<base>`
+    /// dans un gabarit (alors pas de `base-uri 'none'`).
+    pub form_targets: Vec<String>,
+    pub base_tag: bool,
+}
+
+/// Une remarque sur le code d'un module client, sans refus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientNote {
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
 }
 
 /// Le JavaScript qu'une page charge : son poids et ce qui le compose

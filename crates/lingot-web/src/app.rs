@@ -109,11 +109,10 @@ struct Placed {
 impl Placed {
     fn clear(store: &Store, items: Vec<(lingot_store::objects::Hold, bool)>) {
         let objects = store.objects();
-        for (hold, fresh) in items {
-            if !fresh {
-                continue;
-            }
-            if let Err(e) = lingot_store::objects::discard(store, &*objects, hold) {
+        // Un objet déjà là quand cet envoi l'a pris (`fresh` faux) peut
+        // avoir perdu sa dernière référence entre-temps : même examen.
+        for (hold, _fresh) in items {
+            if let Err(e) = lingot_store::objects::release(store, &*objects, hold) {
                 eprintln!("lingot: cannot remove an unreferenced object: {e}");
             }
         }
@@ -123,7 +122,7 @@ impl Placed {
     /// référence.
     async fn settle(mut self) {
         let items = std::mem::take(&mut self.items);
-        if items.iter().any(|(_, fresh)| *fresh) {
+        if !items.is_empty() {
             let store = self.store.clone();
             let _ = tokio::task::spawn_blocking(move || Placed::clear(&store, items)).await;
         }
@@ -135,7 +134,7 @@ impl Drop for Placed {
     /// sans l'attendre.
     fn drop(&mut self) {
         let items = std::mem::take(&mut self.items);
-        if items.iter().any(|(_, fresh)| *fresh)
+        if !items.is_empty()
             && let Ok(rt) = tokio::runtime::Handle::try_current()
         {
             let store = self.store.clone();
@@ -189,6 +188,9 @@ pub struct Live {
     /// Chargements que lisent les modules client de chaque page (10
     /// décembre 2026) : eux seuls se relisent par `X-Lingot-Data`.
     page_data: Vec<Vec<ModuleData>>,
+    /// Actions qu'un hôte de module nomme (`lingot-actions`) : elles seules
+    /// répondent à `lingot.act` (rapport n° 60, m1).
+    module_actions: Vec<bool>,
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
     /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
     /// connexion avant toute validation de ses paramètres.
@@ -298,6 +300,15 @@ impl Live {
                 found
             })
             .collect();
+        let mut module_actions = vec![false; program.actions.len()];
+        for ops in program
+            .pages
+            .iter()
+            .map(|p| &p.template)
+            .chain(program.error_layouts.iter().map(|l| &l.template))
+        {
+            module_calls(ops, &mut module_actions);
+        }
         let page_session = program.pages.iter().map(|p| program.page_session(p)).collect();
         let statics = program
             .statics
@@ -339,6 +350,7 @@ impl Live {
             action_files,
             page_has_form,
             page_data,
+            module_actions,
             page_session,
             statics,
             publics,
@@ -406,6 +418,8 @@ pub struct App {
     uploads: crate::uploads::Uploads,
     /// Téléchargements de fichiers en cours (rapport n° 59, G3).
     downloads: Arc<crate::serve::Downloads>,
+    /// Envois directs au seau admis et pas encore confirmés.
+    pending: crate::direct::Pending,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -535,6 +549,50 @@ const DATA_HEADER: &str = "x-lingot-data";
 /// En-tête d'un appel d'action par un module client (`lingot.act`) : la
 /// réponse est du JSON, jamais une redirection.
 const CLIENT_HEADER: &str = "x-lingot-module";
+
+/// Actions nommées par les hôtes `lingot-module` d'un gabarit compilé.
+fn module_calls(ops: &[Op], called: &mut [bool]) {
+    for op in ops {
+        match op {
+            Op::Module { actions, .. } => {
+                for a in actions {
+                    if let Some(c) = called.get_mut(*a) {
+                        *c = true;
+                    }
+                }
+            }
+            Op::If { then, els, .. } => {
+                module_calls(then, called);
+                module_calls(els, called);
+            }
+            Op::Each { body, els, .. } => {
+                module_calls(body, called);
+                module_calls(els, called);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Rapport n° 60, M3 : une page dont un hôte porte `lingot-data` répond du
+/// HTML ou du JSON à la même adresse selon `X-Lingot-Data` ; un cache qui
+/// suit `Vary` ne sert pas l'un pour l'autre. (Le chargeur relit en plus
+/// sous une adresse à part, `?_data=1`, pour un cache qui ne
+/// suit pas `Vary`.)
+fn vary_data(resp: &mut Resp) {
+    // Un seul en-tête, `Vary: Accept-Encoding, X-Lingot-Data` : un client
+    // qui ne lit que le premier les voit tous.
+    let mut all: Vec<String> = resp
+        .headers()
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    all.push("X-Lingot-Data".to_string());
+    if let Ok(v) = HeaderValue::from_str(&all.join(", ")) {
+        resp.headers_mut().insert(header::VARY, v);
+    }
+}
 
 /// Chargements nommés par les hôtes `lingot-module` d'un gabarit compilé.
 fn module_data(ops: &[Op], found: &mut Vec<ModuleData>) {
@@ -1155,7 +1213,34 @@ pub(crate) fn immutable(headers: &HeaderMap, etag: &str, ctype: &'static str, ra
 /// (tranche 2) : `<script type="module">` avant `</body>`, seulement si la
 /// page porte la classe qui appelle le module. Rien pour une autre page.
 fn with_ui_scripts(program: &Program, body: String) -> String {
-    with_client_modules(program, with_component_scripts(program, body))
+    with_upload_module(
+        program,
+        with_client_modules(program, with_component_scripts(program, body)),
+    )
+}
+
+/// La balise du module `upload`, telle que Lingot l'écrit.
+fn upload_tag() -> String {
+    format!(
+        "<script type=\"module\" src=\"{}\"></script>",
+        crate::direct::script().path
+    )
+}
+
+/// Envoi direct au seau (refonte du stockage, 10 décembre 2026) : une page
+/// qui porte un formulaire à fichier reçoit le module `upload` quand un
+/// seau est déclaré. Sans lui (JavaScript coupé), le formulaire part comme
+/// avant et le serveur relaie.
+fn with_upload_module(program: &Program, mut body: String) -> String {
+    if program.config.storage.s3.is_none() || !has_attr(&body, " enctype=\"multipart/form-data\"") {
+        return body;
+    }
+    let tag = upload_tag();
+    match body.rfind("</body>") {
+        Some(at) => body.insert_str(at, &tag),
+        None => body.push_str(&tag),
+    }
+    body
 }
 
 /// Une valeur d'attribut `name="value"` dans une balise de la page : le
@@ -1203,8 +1288,13 @@ fn with_client_modules(program: &Program, mut body: String) -> String {
 /// `img-src`), une page qui a une carte l'hôte de ses tuiles (`img-src`).
 /// Jamais `script-src` ni `style-src` : ni script tiers, ni `eval`, ni
 /// style en ligne.
+///
+/// Avec un seau (refonte du stockage) : son origine dans `img-src` et
+/// `media-src` de toute page, puisqu'une image ou un média servi par une
+/// route `download` est une redirection vers le seau ; et dans
+/// `connect-src` des seules pages qui portent le module d'envoi direct.
 fn widens_policy(program: &Program) -> bool {
-    program.config.map.is_some() || program.config.client.as_ref().is_some_and(|c| !c.hosts.is_empty())
+    program.config.map.is_some() || program.client.is_some() || program.config.storage.s3.is_some()
 }
 
 fn apply_policy(program: &Program, body: &str, resp: &mut Resp) {
@@ -1218,16 +1308,16 @@ fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
         return None;
     }
     let mut hosts: Vec<&str> = Vec::new();
-    if let Some(c) = &program.config.client
-        && !c.hosts.is_empty()
-        && program
-            .client
-            .as_ref()
-            .is_some_and(|a| body.contains(&format!("<script type=\"module\" src=\"{}\"", a.loader.path)))
-    {
+    // La page charge du code de l'application : la balise du chargeur.
+    let assets = program
+        .client
+        .as_ref()
+        .filter(|a| body.contains(&format!("<script type=\"module\" src=\"{}\"", a.loader.path)));
+    if let (Some(c), Some(_)) = (&program.config.client, assets) {
         hosts.extend(c.hosts.iter().map(String::as_str));
     }
-    let connect = hosts.join(" ");
+    let mut connect: Vec<&str> = hosts.clone();
+    let bucket = program.config.storage.s3.as_ref().map(|s| s.origin());
     if let Some(m) = &program.config.map
         // La balise que Lingot a écrite, jamais un texte de la page (un
         // `<` de texte est échappé).
@@ -1240,12 +1330,40 @@ fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
     {
         hosts.push(&m.origin);
     }
-    if hosts.is_empty() {
+    if let Some(b) = &bucket {
+        if !hosts.contains(&b.as_str()) {
+            hosts.push(b);
+        }
+        if body.contains(&upload_tag()) && !connect.contains(&b.as_str()) {
+            connect.push(b);
+        }
+    }
+    if hosts.is_empty() && assets.is_none() {
         return None;
     }
-    let mut policy = format!("default-src 'self'; img-src 'self' {}", hosts.join(" "));
+    let mut policy = String::from("default-src 'self'");
+    if !hosts.is_empty() {
+        policy.push_str(&format!("; img-src 'self' {}", hosts.join(" ")));
+    }
+    if let Some(b) = &bucket {
+        policy.push_str(&format!("; media-src 'self' {b}"));
+    }
     if !connect.is_empty() {
-        policy.push_str(&format!("; connect-src 'self' {connect}"));
+        policy.push_str(&format!("; connect-src 'self' {}", connect.join(" ")));
+    }
+    // Rapport n° 60, m2 : le code d'un module peut écrire du HTML que le
+    // compilateur n'a pas lu. Un formulaire qu'il y poserait ne part que
+    // vers l'application (et les cibles que ses gabarits nomment), et une
+    // balise `<base>` ne déplace pas ses liens.
+    if let Some(a) = assets {
+        policy.push_str("; form-action 'self'");
+        for t in &a.form_targets {
+            policy.push(' ');
+            policy.push_str(t);
+        }
+        if !a.base_tag {
+            policy.push_str("; base-uri 'none'");
+        }
     }
     policy.push_str("; frame-ancestors 'none'");
     HeaderValue::from_str(&policy).ok()
@@ -1364,6 +1482,7 @@ fn object_response(
     image: bool,
     shared: bool,
     head: bool,
+    direct: Option<&dyn lingot_store::objects::Direct>,
     slot: impl FnOnce() -> Option<crate::serve::Slot>,
 ) -> Resp {
     let etag = format!("\"{}\"", lingot_store::objects::hex(&sha));
@@ -1379,6 +1498,16 @@ fn object_response(
         crate::serve::Range::Part(a, n) => (StatusCode::PARTIAL_CONTENT, a, n),
         crate::serve::Range::Unsatisfiable => (StatusCode::RANGE_NOT_SATISFIABLE, 0, 0),
     };
+    // Avec un seau, les octets ne passent pas par le serveur : la règle
+    // vient d'être jugée, le navigateur est renvoyé vers une adresse signée
+    // de courte durée. `HEAD`, 304 et 416 se répondent ici, sans le seau.
+    if let Some(direct) = direct
+        && !head
+        && len > 0
+        && matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
+    {
+        return bucket_redirect(file, &sha, image, direct);
+    }
     let mut r = base(status, file.kind.content_type(), Bytes::new());
     let h = r.headers_mut();
     h.insert(
@@ -1445,6 +1574,113 @@ fn object_response(
     let rx = crate::serve::stream(source, sha, size, start, len, slot);
     r.extensions_mut().insert(crate::csv::Streamed::new(rx));
     r
+}
+
+/// La redirection d'un téléchargement vers le seau (refonte du stockage, 10
+/// décembre 2026). L'adresse est signée pour `[storage] signed_url_seconds`
+/// au plus, et la signature fixe ce que le seau répondra : le type reconnu
+/// au contenu (jamais un type exécutable), la disposition (`attachment`,
+/// ou `inline` pour une image d'une route `as image`), le nom nettoyé, et
+/// la règle de cache. La redirection elle-même n'est gardée par aucun
+/// cache : la règle de la vue est jugée à chaque demande. `Referrer-Policy`
+/// : l'adresse de la page ne part pas vers le seau.
+fn bucket_redirect(
+    file: &FileValue,
+    sha: &lingot_store::objects::Sha,
+    image: bool,
+    direct: &dyn lingot_store::objects::Direct,
+) -> Resp {
+    let (disp, cache) = if image {
+        // La même adresse est rendue pendant la moitié de la durée : le
+        // navigateur garde l'image ce temps-là, pas plus.
+        (
+            disposition_as("inline", &file.name),
+            format!("private, max-age={}", (direct.ttl() / 2).max(1)),
+        )
+    } else {
+        (disposition(&file.name), "private, no-store".to_string())
+    };
+    let now = now_micros().div_euclid(1_000_000);
+    let url = direct.get_url(sha, file.kind.content_type(), &disp, &cache, now);
+    let Ok(location) = HeaderValue::from_str(&url) else {
+        return internal(
+            error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            &"a signed address is not a valid header value",
+        );
+    };
+    let mut r = base(StatusCode::FOUND, "text/plain; charset=utf-8", Bytes::new());
+    let h = r.headers_mut();
+    h.insert(header::LOCATION, location);
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    r
+}
+
+/// Le magasin d'objets n'a pas pris le fichier (seau injoignable, délai
+/// dépassé, refus) : 503 `storage`. La cause, qui nomme l'opération et le
+/// seau, va au journal du serveur et à la supervision (rapport n° 59, m8).
+fn storage_down(e: &dyn std::fmt::Display) -> Resp {
+    eprintln!(
+        "lingot: error[storage_unreachable]: {e}\n  fix: check that the object store answers and that its keys are valid (`lingot storage <app>` names the store), then retry; nothing was written"
+    );
+    let mut resp = error_why(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage",
+        "the server cannot store the file right now: retry later",
+    );
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+    internal(resp, e)
+}
+
+/// Le fichier d'une ligne ne peut pas être servi (rapport n° 60, m11) :
+/// 500 `storage`, sans corps (pas un octet ne part, pas même une page), et
+/// la cause au journal avec ce qu'il faut pour retrouver la ligne.
+fn object_fault(sha: &lingot_store::objects::Sha, reference: u64, what: &str) -> Resp {
+    let mut r = base(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "text/plain; charset=utf-8",
+        Bytes::new(),
+    );
+    r.headers_mut()
+        .insert("x-lingot-error", HeaderValue::from_static("storage"));
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    internal(
+        r,
+        &format!(
+            "error[object_unreadable]: object {} (file reference {reference}) {what}; nothing was served\n  fix: stop the server, run `lingot storage <app> verify --deep` to find the row, then `lingot restore <app> <backup>` puts the object back",
+            lingot_store::objects::hex(sha)
+        ),
+    )
+}
+
+/// Les objets d'attente des envois directs que cette requête a retirés de
+/// la table : ceux qu'elle n'a pas confirmés à sa sortie (champ refusé,
+/// règle, client parti) sont retirés du seau, sans l'attendre.
+struct Staged {
+    store: Arc<Store>,
+    ids: Vec<lingot_store::objects::PendingId>,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let ids = std::mem::take(&mut self.ids);
+        if ids.is_empty() {
+            return;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let store = self.store.clone();
+            rt.spawn_blocking(move || {
+                let objects = store.objects();
+                if let Some(direct) = objects.direct() {
+                    for id in ids {
+                        let _ = direct.drop_pending(&id);
+                    }
+                }
+            });
+        }
+    }
 }
 
 /// Trop de téléchargements en cours pour ce client, ce compte ou ce
@@ -2221,6 +2457,7 @@ impl App {
             ref_limiter: Mutex::new(ReferenceLimiter::default()),
             uploads: crate::uploads::Uploads::new(upload_budget),
             downloads: crate::serve::Downloads::new(),
+            pending: crate::direct::Pending::new(),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -2586,6 +2823,21 @@ impl App {
         let peer = client_addr(live.program.config.proxies, req.headers(), peer);
         let path = req.uri().path().to_string();
         let api_path = is_api(&path);
+        // Le module de l'envoi direct au seau : servi seulement quand un
+        // seau est déclaré.
+        if live.program.config.storage.s3.is_some()
+            && matches!(*req.method(), Method::GET | Method::HEAD)
+            && path == crate::direct::script().path
+        {
+            let s = crate::direct::script();
+            return immutable(
+                req.headers(),
+                &s.etag,
+                "text/javascript; charset=utf-8",
+                &s.raw,
+                &s.gzip,
+            );
+        }
         let (method, verb) = match *req.method() {
             Method::GET => ("GET", Some(Verb::Get)),
             // `HEAD` suit le chemin de `GET` ; hyper n'envoie pas le corps.
@@ -2687,6 +2939,10 @@ impl App {
             Found::Hit(t, _) => Some(*t),
             _ => None,
         });
+        // Rapport n° 60, m5 : un module client (`lingot.read`, `lingot.act`)
+        // reçoit ses refus en JSON, `{"error": {"code": ...}}`, y compris
+        // celui d'une route qui n'existe pas.
+        let from_module = req.headers().contains_key(CLIENT_HEADER) || req.headers().contains_key(DATA_HEADER);
         let mut resp = match found {
             Found::None if moved.is_some() && matches!(verb, Some(Verb::Get)) => {
                 let mut to = moved.clone().unwrap_or_default();
@@ -2875,6 +3131,7 @@ impl App {
                 let query = req.uri().query().unwrap_or("");
                 let head = req.method() == Method::HEAD;
                 self.download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
+                    .await
             }
             Found::Hit(Target::Form(i), _) => {
                 // Interface riche : un envoi du module `form` reçoit où aller
@@ -2910,6 +3167,9 @@ impl App {
                 self.api(&live, i, &segs, req, peer, &mut trace).await
             }
         };
+        if from_module && (resp.status().is_client_error() || resp.status().is_server_error()) {
+            resp = for_client(resp);
+        }
         // Mode `dev` : la source courante est fautive, l'ancienne version répond.
         if self.dev && self.dev_error().is_some() {
             resp.headers_mut().insert(
@@ -3330,6 +3590,7 @@ impl App {
         // en JSON, par le même chemin que la page (paramètres, session,
         // règle d'accès de la vue). Seul un chargement qu'un hôte de la
         // page nomme se lit ainsi ; jamais par le cache de la page.
+        let has_data = !live.page_data[idx].is_empty();
         if let Some(name) = headers.get(DATA_HEADER) {
             let wanted = name
                 .to_str()
@@ -3341,12 +3602,16 @@ impl App {
             let mut resp = match self.page_loads(live, idx, segs, query, headers, trace, None) {
                 Ok(loaded) => json(
                     StatusCode::OK,
-                    crate::render::load_json(&loaded.loads[d.load], &d.fields, &live.enums),
+                    crate::render::load_json(&loaded.loads[d.load], &d.fields, d.one, &live.enums),
                 ),
                 Err(resp) => for_client(resp),
             };
+            // Rapport n° 60, M3 : jamais gardée (un module relit pour voir
+            // ce qui vient de changer), et distincte de la page pour un
+            // cache qui suit `Vary`.
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            vary_data(&mut resp);
             return resp;
         }
         let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
@@ -3361,6 +3626,9 @@ impl App {
                 kept.gzip = Some(gz);
             }
             let mut resp = cached_page(headers, secs, &kept);
+            if has_data {
+                vary_data(&mut resp);
+            }
             content_language(program, kept.lang, &mut resp);
             if widens_policy(program)
                 && let Ok(body) = std::str::from_utf8(&kept.body)
@@ -3560,6 +3828,9 @@ impl App {
             let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
             let kept = keep_page(body, lang, gzip, keep);
             let mut resp = cached_page(headers, secs, &kept);
+            if has_data {
+                vary_data(&mut resp);
+            }
             content_language(program, kept.lang, &mut resp);
             if let Some(p) = policy {
                 resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
@@ -3570,6 +3841,9 @@ impl App {
             return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
+        if has_data {
+            vary_data(&mut resp);
+        }
         if let Some(p) = policy {
             resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
         }
@@ -3594,7 +3868,7 @@ impl App {
     /// règle, avec les réponses d'une page (connexion, 403, 404). Une route
     /// `as csv` sert les lignes de la vue (`csv_export`).
     #[allow(clippy::too_many_arguments)]
-    fn download(
+    async fn download(
         self: &Arc<App>,
         live: &Arc<Live>,
         idx: usize,
@@ -3682,14 +3956,18 @@ impl App {
         // contenu, dans le magasin d'objets, en flux.
         let located = lingot_store::objects::locate(&r, file.blob);
         drop(r);
-        let (source, sha, size) = match located {
-            Ok(lingot_store::objects::Located::Object(f)) => {
-                (crate::serve::Source::Store(self.store.objects()), f.sha, f.size)
-            }
+        let objects = self.store.objects();
+        let (source, sha, size, direct) = match located {
+            Ok(lingot_store::objects::Located::Object(f)) => (
+                crate::serve::Source::Store(objects.clone()),
+                f.sha,
+                f.size,
+                objects.direct(),
+            ),
             Ok(lingot_store::objects::Located::Legacy(v)) => {
                 let sha = lingot_store::objects::sha256(&v);
                 let n = v.len() as u64;
-                (crate::serve::Source::Memory(Bytes::from(v)), sha, n)
+                (crate::serve::Source::Memory(Bytes::from(v)), sha, n, None)
             }
             Ok(lingot_store::objects::Located::Missing) => {
                 return internal(
@@ -3699,9 +3977,28 @@ impl App {
             }
             Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
+        // Rapport n° 60, m11 : un objet que le magasin n'a plus, ou qui ne
+        // correspond plus à son empreinte, reçoit une erreur avant le
+        // premier en-tête, pas un 200 au corps vide. Avec un seau, le
+        // serveur ne lit rien : le seau répondra lui-même.
+        if direct.is_none() && matches!(source, crate::serve::Source::Store(_)) {
+            let verify = !head && (headers.contains_key(header::RANGE) || size <= crate::serve::VERIFY_FIRST);
+            match crate::serve::precheck(objects.clone(), sha, size, verify).await {
+                Ok(crate::serve::Ready::Good) => {}
+                Ok(crate::serve::Ready::Missing) => {
+                    return object_fault(&sha, file.blob, "is missing from the object store");
+                }
+                Ok(crate::serve::Ready::Damaged) => {
+                    return object_fault(&sha, file.blob, "does not match its SHA-256 fingerprint");
+                }
+                Err(e) => return object_fault(&sha, file.blob, &format!("cannot be read: {e}")),
+            }
+        }
         let downloads = &self.downloads;
         let slot = || downloads.start(client.user, peer);
-        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head, slot)
+        object_response(
+            &file, source, sha, size, headers, dl.image, dl.shared, head, direct, slot,
+        )
     }
 
     /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la
@@ -4630,11 +4927,225 @@ impl App {
         })
     }
 
+    /// Admission d'un envoi direct au seau (`X-Lingot-Upload: 1`, refonte du
+    /// stockage). Le corps porte les champs du formulaire sans le fichier,
+    /// plus `_upload` (le champ fichier), `_upload_size` (octets) et
+    /// `_upload_name` (nom du fichier). Tout est jugé **avant** de signer :
+    /// l'origine, la session, le jeton CSRF, la règle de l'action quand elle
+    /// se juge avec ces champs, la taille contre `max_file_bytes` et les
+    /// quotas, puis les octets que cet envoyeur a déjà en attente. La
+    /// réponse : `{"token": ..., "url": ...}`. Un fichier trop gros ou hors
+    /// quota reçoit un jeton sans adresse : rien n'est envoyé, et le
+    /// formulaire dira le refus au champ. Toute autre réponse dit au module
+    /// de poster le formulaire comme avant.
+    async fn upload_admit(
+        &self,
+        live: &Live,
+        idx: usize,
+        req: Request<Incoming>,
+        peer: IpAddr,
+        trace: &mut Trace,
+    ) -> Resp {
+        let program = &live.program;
+        let action = &program.actions[idx];
+        let headers = req.headers().clone();
+        let none = || {
+            error_why(
+                StatusCode::NOT_FOUND,
+                "no_direct_upload",
+                "this file goes through the server: post the form as the page does",
+            )
+        };
+        let objects = self.store.objects();
+        let Some(direct) = objects.direct() else {
+            return none();
+        };
+        if !header_str(&headers, header::CONTENT_TYPE).starts_with("application/x-www-form-urlencoded") {
+            return error_why(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "a direct upload is asked with `application/x-www-form-urlencoded`: the fields of the form, never the file",
+            );
+        }
+        let origin = header_str(&headers, header::ORIGIN);
+        if !origin.is_empty() {
+            let host = header_str(&headers, header::HOST);
+            if origin.split_once("://").is_none_or(|(_, h)| h != host) {
+                return error_why(
+                    StatusCode::FORBIDDEN,
+                    "origin",
+                    "the `Origin` header names another host than `Host`",
+                );
+            }
+        }
+        let client = {
+            let r = match self.read(program) {
+                Ok(r) => r,
+                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+            };
+            match self.client(&r, &headers, now_micros()) {
+                Ok(c) => c,
+                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &exec_message(&e)),
+            }
+        };
+        trace.user = client.user;
+        let Some(binding) = client.binding else {
+            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
+        };
+        if client.user.is_none() && !matches!(action.policy, Policy::Public) {
+            return error_why(
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated",
+                "this action needs a session",
+            );
+        }
+        let body = match Self::body(req).await {
+            Ok(b) => b,
+            Err(s) => {
+                return error_why(
+                    s,
+                    body_code(s),
+                    "a request body is limited to 64 KiB, sent without stalling",
+                );
+            }
+        };
+        let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_body",
+                "the body is not valid percent-encoded UTF-8",
+            );
+        };
+        if !self.csrf_ok(binding, last(&pairs, "_csrf").unwrap_or("").as_bytes()) {
+            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
+        }
+        let field = last(&pairs, "_upload").unwrap_or("");
+        let name = last(&pairs, "_upload_name").unwrap_or("");
+        let Some(size) = last(&pairs, "_upload_size").and_then(|v| v.parse::<u64>().ok()) else {
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_body",
+                "`_upload_size` is the size of the file in bytes",
+            );
+        };
+        if name.len() > 1024 {
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_body",
+                "the name of the file is longer than 1024 bytes",
+            );
+        }
+        // Un champ `file` de l'action, rangé tel que reçu. Une image à
+        // réduire (`as image(n)`) passe par le serveur, qui la décode.
+        let Some(i) = action
+            .params
+            .iter()
+            .position(|p| p.ty == ColType::File && p.name == field)
+        else {
+            return none();
+        };
+        if action.image_side(i).is_some() {
+            return none();
+        }
+        // La règle de l'action, quand elle se juge avec les champs valides
+        // (comme avant de dire ce qui ne va pas dans un formulaire) : un
+        // compte qu'elle écarte n'obtient aucune adresse.
+        if action.builtin.is_none() {
+            let vals: Vec<Option<Value>> = action
+                .params
+                .iter()
+                .map(|def| match def.ty {
+                    ColType::File => None,
+                    _ => param_from_text(def, last(&pairs, &def.name), &live.enums, true).ok(),
+                })
+                .collect();
+            let refusal = self.read(program).ok().and_then(|r| {
+                refuses(
+                    &program.schema,
+                    &r,
+                    &action.policy,
+                    action.params.len() + action.nlets,
+                    action.nslots,
+                    &vals,
+                    client.user,
+                    self.clock.now(),
+                    &std::cell::Cell::new(0),
+                )
+            });
+            if refusal.is_some() {
+                return error_why(
+                    StatusCode::FORBIDDEN,
+                    "policy",
+                    "the rule of this action refuses this upload",
+                );
+            }
+        }
+        // Taille et quotas : les mêmes bornes que pour un fichier reçu.
+        let max_file = program.config.max_file_bytes as u64;
+        let quota = self.store.quota();
+        let cap = [
+            quota.max_bytes,
+            quota.max_account_bytes.filter(|_| client.user.is_some()),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let limit = cap.map_or(max_file, |c| c.min(max_file));
+        let refused = if size == 0 {
+            Some("file_empty")
+        } else if size > max_file {
+            Some("file_too_large")
+        } else if size > limit {
+            Some("quota_exceeded")
+        } else {
+            None
+        };
+        // Octets en attente de cet envoyeur : ce qu'admet un formulaire.
+        let fields = action
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(k, p)| p.ty == ColType::File && action.image_side(*k).is_none())
+            .count() as u64;
+        let bound = limit.saturating_mul(fields.max(1));
+        let id: lingot_store::objects::PendingId = auth::random_bytes::<16>();
+        let sender = crate::direct::Sender::of(client.user, peer);
+        let dropped = match self.pending.admit(id, sender, idx, field, size, name, refused, bound) {
+            Ok(dropped) => dropped,
+            Err(crate::direct::Busy) => return uploads_busy(),
+        };
+        let mut out = format!("{{\"token\":{}", json_str(&crate::direct::token(&id)));
+        if refused.is_none() {
+            out.push_str(&format!(",\"url\":{}", json_str(&direct.put_url(&id, size))));
+        }
+        out.push('}');
+        // L'objet d'attente d'un envoi que celui-ci remplace : retiré sans
+        // attendre.
+        if !dropped.is_empty() {
+            let objects = objects.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Some(direct) = objects.direct() {
+                    for id in dropped {
+                        let _ = direct.drop_pending(&id);
+                    }
+                }
+            });
+        }
+        let mut resp = json(StatusCode::OK, out);
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        resp
+    }
+
     /// `POST /_action/<nom>` : formulaire d'une page.
     async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, peer: IpAddr, trace: &mut Trace) -> Resp {
         let program = &live.program;
         let action = &program.actions[idx];
         let headers = req.headers().clone();
+        // Envoi direct au seau : la demande d'admission du module `upload`.
+        if headers.get(crate::direct::HEADER).is_some_and(|v| v.as_bytes() == b"1") {
+            return self.upload_admit(live, idx, req, peer, trace).await;
+        }
         // Envoi du module `form` : la réponse porte le fragment (rapport
         // n° 54, M1).
         let module = headers
@@ -4679,6 +5190,18 @@ impl App {
                     "the `Origin` header names another host than `Host`",
                 );
             }
+        }
+        // Rapport n° 60, m1 : `lingot.act` n'appelle que les actions qu'un
+        // hôte nomme par `lingot-actions` ; `lingot access` les liste. Ce
+        // n'est pas une borne de sécurité (le code d'un module peut poster
+        // comme un formulaire) : c'est ce qui rend la déclaration vraie
+        // pour un module qui passe par l'interface.
+        if client_module && !live.module_actions.get(idx).copied().unwrap_or(false) {
+            return error_why(
+                StatusCode::FORBIDDEN,
+                "not_declared",
+                "no host of a module names this action in `lingot-actions`",
+            );
         }
         // Qui parle, avant de lire le corps : sans cookie il n'y a pas de
         // jeton CSRF valable, et un anonyme n'envoie pas de fichier à une
@@ -4906,6 +5429,16 @@ impl App {
                     }
                     match (file_param, part.filename.is_some()) {
                         (true, true) => files.push(part),
+                        // Envoi direct au seau : le champ porte le jeton de
+                        // l'envoi à la place du fichier.
+                        (true, false)
+                            if std::str::from_utf8(part.data)
+                                .ok()
+                                .and_then(crate::direct::parse_token)
+                                .is_some() =>
+                        {
+                            pairs.push((part.name, String::from_utf8_lossy(part.data).into_owned()));
+                        }
                         (false, false) => match std::str::from_utf8(part.data) {
                             Ok(text) => pairs.push((part.name, text.to_string())),
                             Err(_) => {
@@ -5097,10 +5630,50 @@ impl App {
         let mut to_reduce: Vec<(usize, &multipart::Part, u32)> = Vec::new();
         // Fichiers à ranger tels quels : (rang du paramètre, partie reçue).
         let mut to_place: Vec<(usize, &multipart::Part)> = Vec::new();
+        // Envois directs au seau à confirmer : (rang, nom d'attente, envoi).
+        let mut to_adopt: Vec<(usize, lingot_store::objects::PendingId, crate::direct::Admitted)> = Vec::new();
+        let mut staged = Staged {
+            store: self.store.clone(),
+            ids: Vec::new(),
+        };
         for (i, def) in action.params.iter().enumerate() {
             if nfiles > 0 && def.ty == ColType::File {
                 let max_file = file_bound(i);
                 let limit = file_limit(i) as u64;
+                // Envoi direct au seau : le jeton d'un envoi admis, retiré
+                // de la table ici (il ne sert qu'une fois).
+                if let Some(id) = last(&pairs, &def.name).and_then(crate::direct::parse_token) {
+                    let sender = crate::direct::Sender::of(client.user, peer);
+                    let admitted = self.pending.take(&id, sender, idx, &def.name);
+                    let refusal = match &admitted {
+                        None => Some((
+                            "invalid_param",
+                            format!(
+                                "field `{}`: this direct upload is unknown, expired or already used: send the file again",
+                                def.name
+                            ),
+                        )),
+                        Some(a) => a
+                            .refused
+                            .map(|code| (code, format!("field `{}`: {} bytes announced", def.name, a.size))),
+                    };
+                    if let Some(a) = &admitted
+                        && a.refused.is_none()
+                    {
+                        staged.ids.push(id);
+                    }
+                    if let Some((code, detail)) = refusal {
+                        if let Some(resp) = verdict() {
+                            return resp;
+                        }
+                        return fail(code, Some(&def.name), &detail);
+                    }
+                    if let Some(a) = admitted {
+                        to_adopt.push((i, id, a));
+                    }
+                    params.push(Value::Null);
+                    continue;
+                }
                 let part = files.iter().find(|p| p.name == def.name);
                 // Champ laissé vide par le navigateur : ni nom ni octet.
                 let part = part.filter(|p| !(size_of(p) == 0 && p.filename.as_deref() == Some("")));
@@ -5210,7 +5783,7 @@ impl App {
                     let kind = lingot_store::FileKind::sniff(&bytes);
                     match self.place(Placing::Bytes(sha, bytes)).await {
                         Ok(h) => placed.items.push(h),
-                        Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+                        Err(e) => return storage_down(&e),
                     }
                     params[i] = Value::File(Box::new(FileValue::placed(&original, sha, size, kind)));
                 }
@@ -5249,7 +5822,7 @@ impl App {
             let (sha, size, kind) = (s.sha, s.size, s.kind);
             match self.place(Placing::Spooled(s)).await {
                 Ok(h) => placed.items.push(h),
-                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+                Err(e) => return storage_down(&e),
             }
             params[i] = Value::File(Box::new(FileValue::placed(
                 part.filename.as_deref().unwrap_or(""),
@@ -5257,6 +5830,55 @@ impl App {
                 size,
                 kind,
             )));
+        }
+        // Envois directs au seau : la règle d'abord, comme pour une image ;
+        // puis chaque objet d'attente est copié sous un nom que le serveur
+        // tire (aucune adresse signée d'envoi ne l'a jamais nommé), et sa
+        // taille et son type sont relus sur la copie.
+        if !to_adopt.is_empty()
+            && let Some(resp) = verdict()
+        {
+            return resp;
+        }
+        for (i, id, admitted) in to_adopt {
+            let name = &action.params[i].name;
+            let sha = lingot_store::objects::opaque_id(auth::random_bytes::<16>());
+            let Some(hold) = self.store.inflight().try_hold(&sha) else {
+                return storage_down(&"a new object name is already held");
+            };
+            // Retiré à la fin si rien ne le référence, quelle que soit la
+            // sortie (`Placed`).
+            placed.items.push((hold, true));
+            let objects = self.store.objects();
+            let adopted = tokio::task::spawn_blocking(move || objects.direct().map(|d| d.adopt(&id, &sha))).await;
+            match adopted {
+                Ok(Some(Ok(Some(found)))) => {
+                    staged.ids.retain(|k| *k != id);
+                    if found.size != admitted.size {
+                        return fail(
+                            "invalid_param",
+                            Some(name),
+                            &format!(
+                                "field `{name}`: the uploaded file has {} bytes, {} were announced",
+                                found.size, admitted.size
+                            ),
+                        );
+                    }
+                    let kind = lingot_store::FileKind::sniff(&found.head);
+                    params[i] = Value::File(Box::new(FileValue::placed(&admitted.name, sha, found.size, kind)));
+                }
+                Ok(Some(Ok(None))) => {
+                    staged.ids.retain(|k| *k != id);
+                    return fail(
+                        "invalid_param",
+                        Some(name),
+                        &format!("field `{name}`: no file was uploaded for this form: send the file again"),
+                    );
+                }
+                Ok(Some(Err(e))) => return storage_down(&e),
+                Ok(None) => return storage_down(&"the object store takes no direct upload"),
+                Err(e) => return storage_down(&e),
+            }
         }
         let started = Instant::now();
         let outcome = self

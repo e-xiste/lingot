@@ -133,6 +133,28 @@ fn main() -> ExitCode {
                         ));
                     }
                 }
+                // Rapport n° 60, M4 : ce que la politique des pages bloquera
+                // dans un module, sans refus.
+                let notes = p.client.as_ref().map_or(&[][..], |c| &c.notes[..]);
+                if !notes.is_empty() {
+                    let q = lingot_syntax::diag::json_str;
+                    let each: Vec<String> = notes
+                        .iter()
+                        .map(|n| {
+                            format!(
+                                "{{\"file\":{},\"line\":{},\"column\":{},\"message\":{}}}",
+                                q(&n.file),
+                                n.line,
+                                n.column,
+                                q(&n.message)
+                            )
+                        })
+                        .collect();
+                    sheet_json.push_str(&format!(",\"notes\":[{}]", each.join(",")));
+                    for n in notes {
+                        client_text.push_str(&format!("\nnote: {}:{}:{}: {}", n.file, n.line, n.column, n.message));
+                    }
+                }
                 let sheet_text = sheet_text + &client_text;
                 // Modules d'extension : leur empreinte est enregistrée,
                 // `lingot serve` ne sert que ceux-là (E0554).
@@ -371,7 +393,13 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
     let run = || -> Result<bool, String> {
         let program = lingot_web::load_program(Path::new(app))?;
         let _lock = lingot_web::data_lock(&program)?;
-        let store = lingot_web::open_store(&program)?;
+        // L'usage se lit dans la base : les clés d'un seau ne sont exigées
+        // que pour ce qui lui parle (`gc`, `verify`).
+        let store = if what.is_empty() {
+            lingot_web::open_store_unkeyed(&program)?
+        } else {
+            lingot_web::open_store(&program)?
+        };
         let objects = store.objects();
         match what {
             "" => {

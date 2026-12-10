@@ -1267,6 +1267,10 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             attrs.push(("role", "region"));
         }
         "carousel" => attrs.push(("tabindex", "0")),
+        // Rapport n° 60, m21 : une chronologie horizontale défile ; elle
+        // prend le focus pour que les flèches la parcourent (Safari ne
+        // rend pas focalisable une zone qui défile).
+        "timeline" if has("layout") => attrs.push(("tabindex", "0")),
         "skeleton" => attrs.push(("aria-hidden", "true")),
         "toast" => {
             let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);
