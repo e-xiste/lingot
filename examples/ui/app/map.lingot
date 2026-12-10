@@ -1,0 +1,47 @@
+-- Carte et module client (10 décembre 2026).
+--
+-- La carte (`ui="map search"`) montre les villes du rectangle affiché : la
+-- page les lit par la recherche géographique (`inside`), et le module de
+-- Lingot relit la page quand la carte bouge. Jeu public :
+-- examples/ui/seed/spots.csv.
+table spots (
+  id      id primary key,
+  name    text not null,
+  country text not null,
+  lat     decimal(6) not null,
+  lon     decimal(6) not null
+);
+
+view spots_on_map(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select s.id, s.name, s.country, s.lat, s.lon
+  from spots s
+  where inside(s.lat, s.lon, :south, :west, :north, :east)
+  order by s.id desc
+  page 100;
+policy spots_on_map: public;
+
+-- Le sondage que dessine le module client `client/poll.js` : il reçoit ces
+-- lignes en JSON, appelle `vote` et relit la vue.
+table poll (
+  id    id primary key,
+  label text not null,
+  votes int not null default 0
+);
+
+view poll_results() as
+  select p.id, p.label, p.votes from poll p
+  order by p.label, p.id limit 10 scan (poll);
+policy poll_results: public;
+
+action vote(id id) as
+begin
+  check exists (select 1 from poll p where p.id = :id) else 'not_found' status 404;
+  update poll set votes = votes + 1 where id = :id;
+end;
+policy vote: public unscoped (poll);
+
+-- Le rectangle de départ couvre l'Europe ; la carte envoie le sien ensuite.
+page "/map" (south decimal(6) = 35.0, west decimal(6) = -11.0, north decimal(6) = 60.0, east decimal(6) = 30.0)
+  load spots = spots_on_map(south => :south, west => :west, north => :north, east => :east)
+  load poll = poll_results()
+  render "map.html" layout "base.html";

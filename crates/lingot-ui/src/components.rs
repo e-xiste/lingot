@@ -589,6 +589,19 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "placeholder shape of content to come (hidden from screen readers), sized with utilities (`h-4 w-48`); `circle`, `text`",
     },
+    // Carte (10 décembre 2026) : première bibliothèque embarquée (Leaflet).
+    Component {
+        name: "map",
+        elements: &["div"],
+        input_types: &[],
+        base: &["ui-map"],
+        groups: &[
+            ("size", &[("small", "ui-map-sm"), ("large", "ui-map-lg")]),
+            ("search", &[("search", "ui-map-search")]),
+        ],
+        control: false,
+        about: "map (Leaflet, served by Lingot) above a list of places: each `<a href data-lat data-lon>` inside is a marker, and the list alone shows without JavaScript; tiles declared in `[map]` of `lingot.toml`; `search` reloads the list for the rectangle shown (page parameters `south`, `west`, `north`, `east`); `small`, `large`",
+    },
     Component {
         name: "sidenav",
         elements: &["nav"],
@@ -629,6 +642,10 @@ pub const MULTISELECT_LABELS: &[&str] = &["Remove", "No match", "1 match", "# ma
 /// Textes d'une référence (`data-reference-labels`) : aucun résultat, un,
 /// plusieurs (`#`), et la recherche qui a échoué.
 pub const REFERENCE_LABELS: &[&str] = &["No match", "1 match", "# matches", "Search failed"];
+
+/// Textes d'une carte (`data-map-labels`) : zoom avant, zoom arrière,
+/// fermer la bulle, et le nombre de lieux montrés (`#`).
+pub const MAP_LABELS: &[&str] = &["Zoom in", "Zoom out", "Close", "# places"];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
 /// de Lingot.

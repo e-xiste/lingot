@@ -480,6 +480,41 @@ pub const GUIDES: &[Guide] = &[
         example: "<div class=\"flex items-center gap-3\">\n  <div ui=\"skeleton circle\" class=\"h-10 w-10\"></div>\n  <div ui=\"skeleton text\" class=\"h-4 w-48\"></div>\n</div>",
     },
     Guide {
+        name: "map",
+        required: &[
+            req("un nom : `aria-label`", "E0518", " aria-label=\"Places\""),
+            req(
+                "ses textes : `data-map-labels` (zoom avant, zoom arrière, fermer, nombre de lieux)",
+                "E0518",
+                " data-map-labels=\"Zoom in|Zoom out|Close|# places\"",
+            ),
+            req(
+                "un lieu au moins : `<a href data-lat data-lon>`",
+                "E0546",
+                " data-lat=\"48.85\" data-lon=\"2.35\"",
+            ),
+        ],
+        rules: &[
+            (
+                "E0545",
+                "`[map]` dans `lingot.toml` : `tiles` (`https://.../{z}/{x}/{y}.png`) et `attribution` ; aucun serveur de tuiles par défaut",
+            ),
+            (
+                "E0521",
+                "Leaflet 1.9.4 embarqué : monter `[ui] max_js_bytes = 170000` et `max_js_gzip_bytes = 52000`",
+            ),
+            (
+                "E0546",
+                "`search` : la page déclare `south`, `west`, `north`, `east` (`decimal`, défaut `null`), relus quand la carte bouge",
+            ),
+            (
+                "",
+                "la liste reste lisible sans JavaScript ; `data-map-view=\"lat,lon,zoom\"` fixe la vue de départ",
+            ),
+        ],
+        example: "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\">\n  <ul>{{#each notes.rows as n}}<li><a href=\"/?q={{n.title}}\" data-lat=\"48.85\" data-lon=\"2.35\">{{n.title}}</a></li>{{/each}}</ul>\n</div>",
+    },
+    Guide {
         name: "sidenav",
         required: &[req("un nom : `aria-label`", "E0518", " aria-label=\"Sections\"")],
         rules: &[(

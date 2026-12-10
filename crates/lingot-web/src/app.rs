@@ -131,6 +131,9 @@ pub struct Live {
     /// est du `multipart/form-data`.
     action_files: Vec<usize>,
     page_has_form: Vec<bool>,
+    /// Chargements que lisent les modules client de chaque page (10
+    /// décembre 2026) : eux seuls se relisent par `X-Lingot-Data`.
+    page_data: Vec<Vec<ModuleData>>,
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
     /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
     /// connexion avant toute validation de ses paramètres.
@@ -175,6 +178,8 @@ struct Gate {
 fn has_form(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
         Op::Form { .. } => true,
+        // Un module client qui appelle des actions porte le jeton CSRF.
+        Op::Module { actions, .. } => !actions.is_empty(),
         Op::If { then, els, .. } => has_form(then) || has_form(els),
         Op::Each { body, els, .. } => has_form(body) || has_form(els),
         _ => false,
@@ -229,6 +234,15 @@ impl Live {
             })
             .collect();
         let page_has_form = program.pages.iter().map(|p| has_form(&p.template)).collect();
+        let page_data = program
+            .pages
+            .iter()
+            .map(|p| {
+                let mut found = Vec::new();
+                module_data(&p.template, &mut found);
+                found
+            })
+            .collect();
         let page_session = program.pages.iter().map(|p| program.page_session(p)).collect();
         let statics = program
             .statics
@@ -245,9 +259,7 @@ impl Live {
             None => (Bytes::new(), Bytes::new()),
         };
         let scripts = program
-            .stylesheet
-            .iter()
-            .flat_map(|s| s.scripts.iter())
+            .scripts()
             .map(|m| (Bytes::copy_from_slice(&m.js), Bytes::copy_from_slice(&m.gzip)))
             .collect();
         let theme_sheets = program
@@ -271,6 +283,7 @@ impl Live {
             api_path_params,
             action_files,
             page_has_form,
+            page_data,
             page_session,
             statics,
             publics,
@@ -457,6 +470,85 @@ pub(crate) const FORM_HEADER: header::HeaderName = header::HeaderName::from_stat
 /// dans `X-Lingot-Location`, avec le statut du code d'échec (`check ...
 /// status 409` : un conflit) ou 200. Une autre réponse (refus du protocole,
 /// page 403) reste telle quelle : le module se replie sur l'envoi ordinaire.
+/// En-tête d'une relecture par un module client (`lingot.read`) : le nom du
+/// chargement de la page à rendre en JSON.
+const DATA_HEADER: &str = "x-lingot-data";
+/// En-tête d'un appel d'action par un module client (`lingot.act`) : la
+/// réponse est du JSON, jamais une redirection.
+const CLIENT_HEADER: &str = "x-lingot-module";
+
+/// Chargements nommés par les hôtes `lingot-module` d'un gabarit compilé.
+fn module_data(ops: &[Op], found: &mut Vec<ModuleData>) {
+    for op in ops {
+        match op {
+            Op::Module { data: Some(d), .. } if !found.iter().any(|f| f.load == d.load) => found.push(d.clone()),
+            Op::If { then, els, .. } => {
+                module_data(then, found);
+                module_data(els, found);
+            }
+            Op::Each { body, els, .. } => {
+                module_data(body, found);
+                module_data(els, found);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Réponse à un module client (10 décembre 2026) : ce qui n'est pas déjà du
+/// JSON (renvoi à la connexion, page de refus) devient
+/// `{"error": {"code": ...}}` avec son statut ; un `fetch` ne suit pas de
+/// redirection vers une page.
+fn for_client(r: Resp) -> Resp {
+    let is_json = r
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.starts_with("application/json"));
+    if is_json {
+        return r;
+    }
+    let mut out = if r.extensions().get::<LoginNeeded>().is_some() || r.status().is_redirection() {
+        json_error(StatusCode::UNAUTHORIZED, "unauthenticated")
+    } else {
+        let code = r
+            .headers()
+            .get(ERROR_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(|e| e.split(';').next().unwrap_or(e).trim().to_string())
+            .filter(|c| {
+                !c.is_empty()
+                    && c.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .unwrap_or_else(|| match r.status() {
+                StatusCode::NOT_FOUND => "not_found".to_string(),
+                StatusCode::FORBIDDEN => "forbidden".to_string(),
+                StatusCode::TOO_MANY_REQUESTS => "rate_limited".to_string(),
+                s if s.is_server_error() => "internal".to_string(),
+                _ => "bad_request".to_string(),
+            });
+        let status = if r.status().is_success() {
+            StatusCode::BAD_REQUEST
+        } else {
+            r.status()
+        };
+        let mut out = json_error(status, &code);
+        // La raison complète reste dans l'en-tête, pour le journal.
+        if let Some(why) = r.headers().get(ERROR_HEADER) {
+            out.headers_mut().insert(ERROR_HEADER, why.clone());
+        }
+        out
+    };
+    // Les cookies posés (jeton anonyme, session) suivent la réponse.
+    for c in r.headers().get_all(header::SET_COOKIE) {
+        out.headers_mut().append(header::SET_COOKIE, c.clone());
+    }
+    out.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    out
+}
+
 fn for_module(live: &Live, action: &Action, mut r: Resp) -> Resp {
     if r.status() != StatusCode::SEE_OTHER {
         return r;
@@ -956,10 +1048,7 @@ fn choose_theme(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Re
 /// Module d'un composant (tranche 2) : servi comme la feuille, nom à
 /// empreinte, gardé pour toujours, compressé une fois à la vérification.
 fn ui_script(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
-    let (Some(s), Some((raw, gz))) = (
-        live.program.stylesheet.as_ref().and_then(|s| s.scripts.get(i)),
-        live.scripts.get(i),
-    ) else {
+    let (Some(s), Some((raw, gz))) = (live.program.scripts().nth(i), live.scripts.get(i)) else {
         return error_why(StatusCode::NOT_FOUND, "no_route", "");
     };
     immutable(headers, &s.etag, "text/javascript; charset=utf-8", raw, gz)
@@ -1006,7 +1095,98 @@ pub(crate) fn immutable(headers: &HeaderMap, etag: &str, ctype: &'static str, ra
 /// Ajoute à une page rendue les modules des composants qu'elle emploie
 /// (tranche 2) : `<script type="module">` avant `</body>`, seulement si la
 /// page porte la classe qui appelle le module. Rien pour une autre page.
-fn with_ui_scripts(program: &Program, mut body: String) -> String {
+fn with_ui_scripts(program: &Program, body: String) -> String {
+    with_client_modules(program, with_component_scripts(program, body))
+}
+
+/// Une valeur d'attribut `name="value"` dans une balise de la page : le
+/// texte d'une page est échappé, mais pas ses guillemets ; seule une vraie
+/// balise précède l'attribut d'un `<` sans `>` entre les deux.
+fn has_attr(body: &str, attr: &str) -> bool {
+    body.match_indices(attr)
+        .any(|(i, _)| body[..i].rfind('<').is_some_and(|lt| !body[lt..i].contains('>')))
+}
+
+/// Modules client d'une application (10 décembre 2026) : pour chaque module
+/// dont la page porte l'hôte, un `<link rel="modulepreload">` qui donne son
+/// adresse à empreinte au chargeur, puis le chargeur. Rien pour une page
+/// sans hôte.
+fn with_client_modules(program: &Program, mut body: String) -> String {
+    let Some(client) = &program.client else {
+        return body;
+    };
+    let mut tags = String::new();
+    for m in &client.modules {
+        if has_attr(&body, &format!(" lingot-module=\"{}\"", m.name)) {
+            tags.push_str(&format!(
+                "<link rel=\"modulepreload\" href=\"{}\" data-lingot-module=\"{}\">",
+                m.path, m.name
+            ));
+        }
+    }
+    if tags.is_empty() {
+        return body;
+    }
+    tags.push_str(&format!(
+        "<script type=\"module\" src=\"{}\"></script>",
+        client.loader.path
+    ));
+    match body.rfind("</body>") {
+        Some(at) => body.insert_str(at, &tags),
+        None => body.push_str(&tags),
+    }
+    body
+}
+
+/// La politique de contenu d'une page rendue (10 décembre 2026). Stricte
+/// par défaut (`default-src 'self'`) ; une page qui charge un module client
+/// reçoit en plus les hôtes déclarés par `[client] hosts` (`connect-src`,
+/// `img-src`), une page qui a une carte l'hôte de ses tuiles (`img-src`).
+/// Jamais `script-src` ni `style-src` : ni script tiers, ni `eval`, ni
+/// style en ligne.
+fn widens_policy(program: &Program) -> bool {
+    program.config.map.is_some() || program.config.client.as_ref().is_some_and(|c| !c.hosts.is_empty())
+}
+
+fn apply_policy(program: &Program, body: &str, resp: &mut Resp) {
+    if let Some(p) = page_policy(program, body) {
+        resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
+    }
+}
+
+fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
+    if !widens_policy(program) {
+        return None;
+    }
+    let mut hosts: Vec<&str> = Vec::new();
+    if let Some(c) = &program.config.client
+        && !c.hosts.is_empty()
+        && program
+            .client
+            .as_ref()
+            .is_some_and(|a| body.contains(a.loader.path.as_str()))
+    {
+        hosts.extend(c.hosts.iter().map(String::as_str));
+    }
+    let connect = hosts.join(" ");
+    if let Some(m) = &program.config.map
+        && body.contains(" data-map-tiles=\"")
+        && !hosts.contains(&m.origin.as_str())
+    {
+        hosts.push(&m.origin);
+    }
+    if hosts.is_empty() {
+        return None;
+    }
+    let mut policy = format!("default-src 'self'; img-src 'self' {}", hosts.join(" "));
+    if !connect.is_empty() {
+        policy.push_str(&format!("; connect-src 'self' {connect}"));
+    }
+    policy.push_str("; frame-ancestors 'none'");
+    HeaderValue::from_str(&policy).ok()
+}
+
+fn with_component_scripts(program: &Program, mut body: String) -> String {
     let Some(sheet) = &program.stylesheet else {
         return body;
     };
@@ -1021,7 +1201,20 @@ fn with_ui_scripts(program: &Program, mut body: String) -> String {
         if !used {
             continue;
         }
-        let tag = format!("<script type=\"module\" src=\"{}\"></script>", s.path);
+        // Carte : le module lit la source de tuiles et son attribution
+        // (`[map]`) sur sa propre balise.
+        let conf = match (&program.config.map, s.name.as_str()) {
+            (Some(m), "map") => {
+                let mut c = String::from(" data-map-tiles=\"");
+                crate::text::esc_attr(&m.tiles, &mut c);
+                c.push_str("\" data-map-attribution=\"");
+                crate::text::esc_attr(&m.attribution, &mut c);
+                c.push('"');
+                c
+            }
+            _ => String::new(),
+        };
+        let tag = format!("<script type=\"module\" src=\"{}\"{conf}></script>", s.path);
         match body.rfind("</body>") {
             Some(at) => body.insert_str(at, &tag),
             None => body.push_str(&tag),
@@ -2594,8 +2787,11 @@ impl App {
                 // Interface riche : un envoi du module `form` reçoit où aller
                 // au lieu d'une redirection, qu'un `fetch` suivrait seul.
                 let module = req.headers().contains_key(FORM_HEADER);
+                let client = req.headers().contains_key(CLIENT_HEADER);
                 let resp = self.form(&live, i, req, peer, &mut trace).await;
-                if module {
+                if client {
+                    for_client(resp)
+                } else if module {
                     for_module(&live, &live.program.actions[i], resp)
                 } else {
                     resp
@@ -3037,6 +3233,29 @@ impl App {
         // n'est venue et que sa durée court. Lue avant le rendu, la
         // génération rend l'entrée échue si une écriture arrive pendant.
         let generation = self.generation.load(Ordering::Acquire);
+        // Relecture d'un module client (`lingot.read`) : le chargement nommé,
+        // en JSON, par le même chemin que la page (paramètres, session,
+        // règle d'accès de la vue). Seul un chargement qu'un hôte de la
+        // page nomme se lit ainsi ; jamais par le cache de la page.
+        if let Some(name) = headers.get(DATA_HEADER) {
+            let wanted = name
+                .to_str()
+                .ok()
+                .and_then(|n| live.page_data[idx].iter().find(|d| page.loads[d.load].name == n));
+            let Some(d) = wanted else {
+                return json_error(StatusCode::NOT_FOUND, "not_found");
+            };
+            let mut resp = match self.page_loads(live, idx, segs, query, headers, trace, None) {
+                Ok(loaded) => json(
+                    StatusCode::OK,
+                    crate::render::load_json(&loaded.loads[d.load], &d.fields, &live.enums),
+                ),
+                Err(resp) => for_client(resp),
+            };
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return resp;
+        }
         let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
         if let (Some(secs), Some(key), None) = (page.cache, &cache_key, pin)
             && let Some(mut kept) = live.page_cache.get(key, generation)
@@ -3050,6 +3269,11 @@ impl App {
             }
             let mut resp = cached_page(headers, secs, &kept);
             content_language(program, kept.lang, &mut resp);
+            if widens_policy(program)
+                && let Ok(body) = std::str::from_utf8(&kept.body)
+            {
+                apply_policy(program, body, &mut resp);
+            }
             return resp;
         }
         let Loaded {
@@ -3234,6 +3458,7 @@ impl App {
             body
         };
         let body = with_ui_scripts(program, body);
+        let policy = page_policy(program, &body);
         if let (Some(secs), Some(key)) = (page.cache, cache_key) {
             // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
             // Rapport n° 53, m7 : compressée pour un client qui accepte
@@ -3243,12 +3468,18 @@ impl App {
             let kept = keep_page(body, lang, gzip, keep);
             let mut resp = cached_page(headers, secs, &kept);
             content_language(program, kept.lang, &mut resp);
+            if let Some(p) = policy {
+                resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
+            }
             if keep {
                 live.page_cache.put(key, generation, secs, kept);
             }
             return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
+        if let Some(p) = policy {
+            resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
+        }
         content_language(program, lang, &mut resp);
         vary_theme(program, &mut resp);
         if let Some(a) = new_anon {
@@ -4290,6 +4521,7 @@ impl App {
             .and_then(|v| v.to_str().ok())
             .and_then(crate::fragment::parse_header)
             .is_some();
+        let client_module = headers.contains_key(CLIENT_HEADER);
         let nfiles = live.action_files[idx];
         // Une action qui reçoit un fichier se poste en `multipart/form-data`,
         // et elle seule.
@@ -4588,6 +4820,16 @@ impl App {
             } else {
                 format!("{code}; {detail}")
             };
+            // Appel d'un module client : le code, son champ et son statut.
+            if client_module {
+                let status = StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST);
+                let mut body = format!("{{\"error\":{{\"code\":{}", json_str(code));
+                if let Some(f) = field {
+                    body.push_str(&format!(",\"field\":{}", json_str(f)));
+                }
+                body.push_str("}}");
+                return mark(json(status, body), &why);
+            }
             // Rien n'a été écrit : une lecture neuve.
             if module {
                 let status = StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST);
@@ -4864,6 +5106,25 @@ impl App {
                     Some(Value::Text(to)) => to,
                     _ => then,
                 };
+                // Appel d'un module client : les valeurs de `return`, en
+                // JSON, comme une route `expose`. Ni redirection ni message.
+                if client_module && action.builtin.is_none() {
+                    let fields: Vec<Field> = action
+                        .returns
+                        .iter()
+                        .map(|(n, t)| Field {
+                            name: n.clone(),
+                            ty: Ty::Scalar(*t),
+                            object: None,
+                        })
+                        .collect();
+                    let mut out = String::new();
+                    json_object(&written.values, &fields, &live.enums, &mut out);
+                    let mut resp = json(StatusCode::OK, out);
+                    resp.headers_mut()
+                        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    return resp;
+                }
                 let mut resp = redirect(target);
                 let mut payload = String::new();
                 let mut add = |name: &str, value: &str| {

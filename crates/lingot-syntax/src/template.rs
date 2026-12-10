@@ -126,6 +126,26 @@ pub enum TNode {
         body: Vec<TNode>,
         span: Span,
     },
+    /// Hôte d'un module client (`lingot-module`, 10 décembre 2026) : à la
+    /// fin de sa balise, Lingot écrit en JSON le chargement nommé par
+    /// `lingot-data` (`data-lingot-json`) et, si `lingot-actions` nomme des
+    /// actions, le jeton CSRF (`data-lingot-csrf`).
+    Module {
+        data: Option<String>,
+        actions: Vec<String>,
+        span: Span,
+    },
+}
+
+/// Un hôte `lingot-module` d'un gabarit (10 décembre 2026), jugé par le
+/// vérificateur : le fichier `client/<nom>.js` existe (E0540), `data` est un
+/// chargement de la page (E0542), chaque action est déclarée (E0543).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleUse {
+    pub name: String,
+    pub data: Option<String>,
+    pub actions: Vec<String>,
+    pub span: Span,
 }
 
 /// Ce qu'une condition de liste teste.
@@ -322,6 +342,8 @@ pub struct Template {
     /// n° 52, m1) : admis dans une page, refusé dans une mise en page, dont
     /// le bloc est enfant direct de `<head>`.
     pub head_outside: Option<Span>,
+    /// Hôtes `lingot-module` du gabarit (10 décembre 2026).
+    pub modules: Vec<ModuleUse>,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -711,6 +733,15 @@ const URL_ATTRS: &[&str] = &[
     "lingot-then",
 ];
 
+/// Éléments qui peuvent porter `lingot-module`.
+const MODULE_HOSTS: &[&str] = &["div", "section", "article", "aside", "figure", "span"];
+
+/// La seule forme d'un hôte de module client.
+const MODULE_FORM_FIX: &str = "write the host as `<div lingot-module=\"chart\" lingot-data=\"sales\" lingot-actions=\"add_point\">fallback content</div>`: a literal module name (the file `client/chart.js`), optionally a load of the page and the actions the module calls, on a `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>` or `<span>` with a closing tag, outside `{{#if}}` and `{{#each}}`, not on a `ui` component and not inside a `lingot-live` zone (put `lingot-live` on the host itself to have the module called when the page changes)";
+
+/// Ce qu'une carte contient.
+const MAP_PLACES_FIX: &str = "write the places as links inside the map, in its own template: `<div ui=\"map\" ...><ul>{{#each places.rows as p}}<li><a href=\"/places/{{p.id}}\" data-lat=\"{{p.lat}}\" data-lon=\"{{p.lon}}\">{{p.name}}</a></li>{{/each}}</ul></div>`; each `<a href data-lat data-lon>` is a marker, and the list shows alone without JavaScript";
+
 /// Éléments dont le contenu est du texte (phrasé) : un `<pre>` n'y va pas.
 const INLINE_HOSTS: &[&str] = &[
     "p", "pre", "code", "span", "a", "button", "label", "summary", "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong",
@@ -757,6 +788,11 @@ struct P<'a> {
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
     /// d'éléments de ce nom encore ouverts.
     live: Option<(String, usize)>,
+    /// Hôtes `lingot-module` lus (10 décembre 2026).
+    modules: Vec<ModuleUse>,
+    /// Carte `ui="map"` ouverte : sa position, le nombre de `<div>` encore
+    /// ouverts (elle comprise) et le nombre de lieux lus.
+    map: Option<(Span, usize, usize)>,
     /// Première zone du gabarit, et inclusions écrites dans une zone.
     first_live: Option<Span>,
     live_includes: Vec<Span>,
@@ -1073,6 +1109,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         labelledby_refs: Vec::new(),
         filters: Vec::new(),
         references: Vec::new(),
+        modules: Vec::new(),
+        map: None,
         styles: Vec::new(),
         lists: Vec::new(),
         tables: Vec::new(),
@@ -1140,6 +1178,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             targets: p.targets,
             filters: p.filters,
             references: p.references,
+            modules: p.modules,
             styles: p.styles,
             lists: p.lists,
             code: p.code,
@@ -1871,6 +1910,18 @@ impl<'a> P<'a> {
                     self.live = None;
                 }
             }
+            if name == "div"
+                && let Some((sp, open, places)) = &mut self.map
+            {
+                *open -= 1;
+                if *open == 0 {
+                    let (sp, places) = (*sp, *places);
+                    self.map = None;
+                    if places == 0 {
+                        return self.fail("E0546", sp, "a `ui=\"map\"` holds no place", MAP_PLACES_FIX);
+                    }
+                }
+            }
             out.push(TNode::Text(text));
             return Ok(());
         }
@@ -1896,8 +1947,8 @@ impl<'a> P<'a> {
             return self.fail(
                 "E0501",
                 tag_span,
-                "`<script>` is not allowed: an application writes no JavaScript",
-                "remove the `<script>` element; use forms with `lingot-action`, links, and `lingot-live` on an element to keep it up to date",
+                "`<script>` is not allowed in a template: inline script is refused",
+                "remove the `<script>` element; use forms with `lingot-action`, links, and `lingot-live` on an element to keep it up to date; for behavior of your own, write a client module: the file `client/chart.js` and a host `<div lingot-module=\"chart\">`, served by Lingot",
             );
         }
         // Attributs. `parts` reçoit le texte de la balise et ses sorties.
@@ -1952,6 +2003,15 @@ impl<'a> P<'a> {
         // Interface riche, tranche 3 : les textes d'un sélecteur
         // (`data-multiselect-labels`, `data-reference-labels`), de même.
         let mut picker_labels: Option<(&'static str, bool, Option<String>)> = None;
+        // Carte (10 décembre 2026) : `data-map-labels` (non vide, valeur
+        // littérale), `data-map-view` (valeur littérale), `data-lat` et
+        // `data-lon` d'un lieu.
+        let mut map_labels: Option<(bool, Option<String>)> = None;
+        let mut map_view: Option<(Option<String>, Span)> = None;
+        let mut place: (Option<Span>, Option<Span>) = (None, None);
+        // Module client (10 décembre 2026) : `lingot-module`, `lingot-data`
+        // et `lingot-actions`, littéraux.
+        let mut module_attrs: [Option<(String, Span)>; 3] = [None, None, None];
         // Textes d'un `ui="form"` (interface riche) : (attribut, non vide).
         let mut form_texts: Vec<(String, bool)> = Vec::new();
         // `class` écrits sur la balise, et `class` sans valeur (B2).
@@ -2384,6 +2444,55 @@ impl<'a> P<'a> {
                 };
                 markdown_labels = Some((has_value && filled(), raw));
             }
+            if attr == "data-map-labels" {
+                let raw = match value.as_slice() {
+                    [] => Some(String::new()),
+                    [TNode::Text(t)] => Some(decode_attr(t).unwrap_or_else(|| t.clone())),
+                    [TNode::Msg { .. }] => None,
+                    _ => Some(String::from("\u{0}")),
+                };
+                map_labels = Some((has_value && filled(), raw));
+            }
+            if attr == "data-map-view" {
+                map_view = Some((literal_value.as_deref().and_then(decode_attr), attr_span));
+            }
+            if attr == "data-lat" {
+                place.0 = Some(attr_span);
+            }
+            if attr == "data-lon" {
+                place.1 = Some(attr_span);
+            }
+            if matches!(
+                attr.as_str(),
+                "data-lingot-json"
+                    | "data-lingot-csrf"
+                    | "data-lingot-module"
+                    | "data-map-tiles"
+                    | "data-map-attribution"
+            ) {
+                return self.fail(
+                    "E0544",
+                    attr_span,
+                    format!("`{attr}` is written by Lingot"),
+                    format!("remove `{attr}`: Lingot sets it on the host of a module (`lingot-module`, `lingot-data`, `lingot-actions`) and on the script of a map (`[map]` of `lingot.toml`)"),
+                );
+            }
+            for (i, which) in ["lingot-module", "lingot-data", "lingot-actions"]
+                .into_iter()
+                .enumerate()
+            {
+                if attr == which {
+                    let Some(v) = literal_value.as_deref().and_then(decode_attr) else {
+                        return self.fail(
+                            "E0544",
+                            attr_span,
+                            format!("`{which}` must be literal"),
+                            MODULE_FORM_FIX,
+                        );
+                    };
+                    module_attrs[i] = Some((v.trim().to_string(), attr_span));
+                }
+            }
             for which in ["data-multiselect-labels", "data-reference-labels"] {
                 if attr == which {
                     picker_labels = Some((
@@ -2455,8 +2564,8 @@ impl<'a> P<'a> {
                 return self.fail(
                     "E0501",
                     attr_span,
-                    format!("event attribute `{attr}` is not allowed: an application writes no JavaScript"),
-                    "remove the attribute; use a form with `lingot-action` or a link",
+                    format!("event attribute `{attr}` is not allowed: inline script is refused"),
+                    "remove the attribute; use a form with `lingot-action` or a link; a client module (`client/chart.js`, `<div lingot-module=\"chart\">`) listens to events with `addEventListener`",
                 );
             }
             if URL_ATTRS.contains(&attr.as_str()) && has_value && !(name == "form" && attr == "action") {
@@ -2684,6 +2793,11 @@ impl<'a> P<'a> {
         // tout élément, ou enfant direct de `<head>`.
         if !self_closed && !VOID.contains(&name.as_str()) {
             self.open_elems.push(name.clone());
+            if name == "div"
+                && let Some(m) = &mut self.map
+            {
+                m.1 += 1;
+            }
         }
         // Rapport n° 52, m2 : avec la langue dans le chemin, Lingot écrit
         // `canonical` et `hreflang` ; les écrire aussi en ferait deux.
@@ -3596,6 +3710,29 @@ impl<'a> P<'a> {
                 inner: 0,
                 mute: None,
             });
+        }
+        // Carte et module client (10 décembre 2026).
+        self.place_rules(&name, place, seen_attrs.iter().any(|a| a == "href"), tag_span)?;
+        if ui_component == Some("map") {
+            self.map_rules(tag_span, closed_here, &seen_attrs, &map_labels, &map_view)?;
+        } else if let Some(a) = ["data-map-labels", "data-map-view"]
+            .into_iter()
+            .find(|a| seen_attrs.iter().any(|s| s == a))
+        {
+            return self.fail(
+                "E0546",
+                tag_span,
+                format!("`{a}` outside a `ui=\"map\"`"),
+                format!("Lingot reads `{a}` on a `<div ui=\"map\">` only: move the attribute there, or remove it"),
+            );
+        }
+        if let Some(node) = self.module_host(&name, module_attrs, closed_here, &seen_attrs, tag_span)? {
+            let end = if matches!(parts.last(), Some(TNode::Text(t)) if t == " /") {
+                parts.len() - 1
+            } else {
+                parts.len()
+            };
+            parts.insert(end, node);
         }
         if let Some(kind) = list_tag {
             let mut tag = vec![TNode::Text(text)];
@@ -4837,6 +4974,185 @@ impl<'a> P<'a> {
         Ok(())
     }
 
+    /// Un lieu d'une carte : `<a href data-lat data-lon>` dans un
+    /// `ui="map"` (E0546).
+    fn place_rules(&mut self, name: &str, place: (Option<Span>, Option<Span>), href: bool, tag: Span) -> TResult<()> {
+        let Some(sp) = place.0.or(place.1) else {
+            return Ok(());
+        };
+        let fault = if name != "a" || !href {
+            Some(format!("`data-lat` and `data-lon` on a `<{name}>` that is not a link"))
+        } else if place.0.is_none() || place.1.is_none() {
+            Some("a place has `data-lat` or `data-lon`, not both".to_string())
+        } else if self.map.is_none() {
+            Some("a place (`data-lat`, `data-lon`) outside a `ui=\"map\"`".to_string())
+        } else {
+            None
+        };
+        if let Some(msg) = fault {
+            return self.fail("E0546", sp, msg, MAP_PLACES_FIX);
+        }
+        let _ = tag;
+        if let Some(m) = &mut self.map {
+            m.2 += 1;
+        }
+        Ok(())
+    }
+
+    /// `ui="map"` (10 décembre 2026) : un nom, ses textes, sa vue de
+    /// départ ; ni dans une zone `lingot-live` (sauf elle-même), ni dans
+    /// une autre carte.
+    fn map_rules(
+        &mut self,
+        sp: Span,
+        closed: bool,
+        seen: &[String],
+        labels: &Option<(bool, Option<String>)>,
+        view: &Option<(Option<String>, Span)>,
+    ) -> TResult<()> {
+        let has = |a: &str| seen.iter().any(|s| s == a);
+        if self.map.is_some_and(|m| m.0 != sp) {
+            return self.fail(
+                "E0546",
+                sp,
+                "a `ui=\"map\"` inside another map",
+                "write the two maps side by side: each one shows the places of its own list",
+            );
+        }
+        if self.live.is_some() && !has("lingot-live") {
+            return self.fail(
+                "E0546",
+                sp,
+                "a `ui=\"map\"` inside a `lingot-live` zone",
+                "put `lingot-live` on the map itself, `<div ui=\"map\" lingot-live ...>`: the map then redraws its markers from the list read again, instead of being rewritten",
+            );
+        }
+        let fix = format!(
+            "give the map its texts, in the language of the page, separated by `|`: `data-map-labels=\"{}\"` (zoom in, zoom out, close the bubble of a place, number of places shown: `#` is the number)",
+            lingot_ui::components::MAP_LABELS.join("|")
+        );
+        match labels {
+            None => return self.fail("E0518", sp, "a `ui=\"map\"` has no labels", fix),
+            Some((false, _)) => return self.fail("E0518", sp, "`data-map-labels` is empty", fix),
+            Some((true, Some(v))) if v == "\u{0}" => {
+                return self.fail("E0518", sp, "`data-map-labels` reads a value of the page", fix);
+            }
+            Some((true, Some(v))) => {
+                let parts: Vec<&str> = v.split('|').collect();
+                let n = lingot_ui::components::MAP_LABELS.len();
+                if parts.len() != n || parts.iter().any(|p| blank_text(p)) || !parts[n - 1].contains('#') {
+                    return self.fail(
+                        "E0518",
+                        sp,
+                        format!(
+                            "`data-map-labels` names {} of the {n} texts of a map, or its last text has no `#`",
+                            parts.iter().filter(|p| !blank_text(p)).count()
+                        ),
+                        fix,
+                    );
+                }
+            }
+            Some((true, None)) => {}
+        }
+        if let Some((v, vsp)) = view {
+            let ok = v.as_deref().is_some_and(|v| {
+                let n: Vec<Option<f64>> = v.split(',').map(|x| x.trim().parse::<f64>().ok()).collect();
+                matches!(n.as_slice(), [Some(lat), Some(lon), Some(z)]
+                    if lat.abs() <= 90.0 && lon.abs() <= 180.0 && (0.0..=19.0).contains(z) && z.fract() == 0.0)
+            });
+            if !ok {
+                return self.fail(
+                    "E0546",
+                    *vsp,
+                    "`data-map-view` is not `latitude,longitude,zoom`",
+                    "write the view the map opens on literally, `data-map-view=\"48.8566,2.3522,12\"` (degrees, then a zoom from 0 to 19); without it the map shows all its places",
+                );
+            }
+        }
+        if closed {
+            return self.fail("E0546", sp, "a `ui=\"map\"` holds no place", MAP_PLACES_FIX);
+        }
+        self.map = Some((sp, 1, 0));
+        Ok(())
+    }
+
+    /// L'hôte d'un module client (10 décembre 2026) : `lingot-module`
+    /// nomme un fichier de `client/`, `lingot-data` un chargement de la
+    /// page, `lingot-actions` les actions qu'il appelle. Forme jugée ici
+    /// (E0544), noms par le vérificateur.
+    fn module_host(
+        &mut self,
+        element: &str,
+        attrs: [Option<(String, Span)>; 3],
+        closed: bool,
+        seen: &[String],
+        tag: Span,
+    ) -> TResult<Option<TNode>> {
+        let [module, data, actions] = attrs;
+        let Some((name, sp)) = module else {
+            if let Some((_, sp)) = data.or(actions) {
+                return self.fail(
+                    "E0544",
+                    sp,
+                    "`lingot-data` or `lingot-actions` without `lingot-module`",
+                    MODULE_FORM_FIX,
+                );
+            }
+            return Ok(None);
+        };
+        let ident = |s: &str| {
+            s.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        let own_zone = seen.iter().any(|s| s == "lingot-live");
+        let fault = if !MODULE_HOSTS.contains(&element) || closed {
+            Some(format!("`lingot-module` on `<{element}>`"))
+        } else if !ident(&name) {
+            Some(format!(
+                "`lingot-module=\"{}\"` is not a module name",
+                lingot_ui::shown(&name)
+            ))
+        } else if data.as_ref().is_some_and(|d| !ident(&d.0)) {
+            Some("`lingot-data` is not the name of a load".to_string())
+        } else if actions
+            .as_ref()
+            .is_some_and(|a| a.0.is_empty() || a.0.split_ascii_whitespace().any(|x| !ident(x)))
+        {
+            Some("`lingot-actions` is not a list of action names".to_string())
+        } else if self.depth > 1 {
+            Some("`lingot-module` inside `{{#if}}` or `{{#each}}`".to_string())
+        } else if self.live.is_some() && !own_zone {
+            Some("`lingot-module` inside a `lingot-live` zone".to_string())
+        } else if seen.iter().any(|s| s == "ui") {
+            Some("`lingot-module` on a `ui` component".to_string())
+        } else {
+            None
+        };
+        if let Some(msg) = fault {
+            return self.fail("E0544", sp, msg, MODULE_FORM_FIX);
+        }
+        let _ = tag;
+        let mut names: Vec<String> = Vec::new();
+        for a in actions.iter().flat_map(|a| a.0.split_ascii_whitespace()) {
+            if !names.iter().any(|n| n == a) {
+                names.push(a.to_string());
+            }
+        }
+        let data = data.map(|d| d.0);
+        self.modules.push(ModuleUse {
+            name,
+            data: data.clone(),
+            actions: names.clone(),
+            span: sp,
+        });
+        Ok(Some(TNode::Module {
+            data,
+            actions: names,
+            span: sp,
+        }))
+    }
+
     /// Interface riche, tranche 3 : la forme d'un sélecteur et ses textes.
     fn picker_rules(
         &mut self,
@@ -5087,7 +5403,7 @@ impl<'a> P<'a> {
                 "E0501",
                 *csp,
                 if shown.starts_with("--") {
-                    format!("custom command `{shown}`: an application writes no JavaScript")
+                    format!("custom command `{shown}`: only the commands of the browser are allowed")
                 } else {
                     format!("unknown command `{shown}`")
                 },
@@ -5826,7 +6142,8 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
             | TNode::HeadLinks
-            | TNode::Head { .. } => false,
+            | TNode::Head { .. }
+            | TNode::Module { .. } => false,
         })
 }
 

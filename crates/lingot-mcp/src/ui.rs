@@ -19,7 +19,7 @@ pub const SHEET_PREFIX: &str = "lingot://ui/composants/";
 /// `lingot.toml`, source, gabarit commun, page de connexion, fichier
 /// statique. L'exemple est le gabarit `home.html` de la page `/`.
 pub mod context {
-    pub const TOML: &str = "name = \"notes\"\n[server]\nport = 8101\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n";
+    pub const TOML: &str = "name = \"notes\"\n[server]\nport = 8101\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_js_bytes = 170000\nmax_js_gzip_bytes = 52000\n[map]\ntiles = \"https://tiles.example.org/{z}/{x}/{y}.png\"\nattribution = \"© OpenStreetMap contributors\"\n";
     pub const SOURCE: &str = "enum color ('gray', 'red', 'blue');
 table notes (
   id id primary key,
@@ -79,7 +79,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null)
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` (budget de JavaScript monté pour la carte) et `[map]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.

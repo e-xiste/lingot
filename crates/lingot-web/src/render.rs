@@ -58,6 +58,26 @@ pub struct Render<'a> {
 
 static NULL: Value = Value::Null;
 
+/// Un chargement en JSON, sous la forme de l'API : un objet pour une vue
+/// `returns one`, sinon `{"rows": [...], "next_cursor": ...}`.
+pub fn load_json(load: &LoadData, fields: &[Field], enums: &[Vec<String>]) -> String {
+    let mut out = String::with_capacity(1024);
+    match load {
+        LoadData::One(row) => lingot_exec::bind::json_object(row, fields, enums, &mut out),
+        LoadData::Rows(rows, next, _) => {
+            out.push_str("{\"rows\":");
+            lingot_exec::bind::json_rows(rows, fields, enums, &mut out);
+            out.push_str(",\"next_cursor\":");
+            match next {
+                Some(c) => out.push_str(&lingot_syntax::diag::json_str(c)),
+                None => out.push_str("null"),
+            }
+            out.push('}');
+        }
+    }
+    out
+}
+
 /// Formulaires d'action rendus jusqu'ici : combien par action, et le
 /// dernier ouvert (action, rang), auquel appartiennent les champs qui le
 /// suivent (un formulaire HTML n'en contient pas d'autre).
@@ -438,6 +458,21 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::HeadLinks => self.head_links(out),
+                // Hôte d'un module client : ses données, en JSON comme les
+                // rend l'API, échappées pour un attribut ; le jeton CSRF
+                // s'il appelle des actions.
+                Op::Module { data, actions, .. } => {
+                    if let Some(d) = data {
+                        out.push_str(" data-lingot-json=\"");
+                        esc_attr(&load_json(&self.loads[d.load], &d.fields, self.enums), out);
+                        out.push('"');
+                    }
+                    if !actions.is_empty() {
+                        out.push_str(" data-lingot-csrf=\"");
+                        out.push_str(self.csrf);
+                        out.push('"');
+                    }
+                }
                 Op::Form {
                     action,
                     attrs,

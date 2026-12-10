@@ -209,7 +209,10 @@ fn commands_are_the_browsers_own() {
     let (code, msg, fix) = err(r#"<button commandfor="d" command="--spin">X</button>"#);
     assert_eq!(
         (code.as_str(), msg.as_str()),
-        ("E0501", "custom command `--spin`: an application writes no JavaScript")
+        (
+            "E0501",
+            "custom command `--spin`: only the commands of the browser are allowed"
+        )
     );
     assert!(fix.contains("`show-modal`"), "{fix}");
     let (_, msg, _) = err(r#"<button commandfor="d" command="open">X</button>"#);

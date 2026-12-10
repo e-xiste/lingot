@@ -63,6 +63,8 @@ const EDITOR: &str = include_str!("../data/editor.css");
 /// Interface riche, tranche 3 (10 décembre 2026) : choix multiple et
 /// référence par recherche.
 const PICKER: &str = include_str!("../data/picker.css");
+/// Carte (10 décembre 2026) : `ui="map"`, mise en page de Leaflet comprise.
+const MAP: &str = include_str!("../data/map.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -118,6 +120,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(EDITOR);
     src.push('\n');
     src.push_str(PICKER);
+    src.push('\n');
+    src.push_str(MAP);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 

@@ -205,15 +205,12 @@ impl Router {
                 );
             }
         }
-        for (i, s) in p.stylesheet.iter().flat_map(|s| s.scripts.iter()).enumerate() {
-            if let Some(name) = s.path.strip_prefix("/_lingot/ui/") {
-                r.add(
-                    &[Some("_lingot"), Some("ui"), Some(name)],
-                    Method::Get,
-                    false,
-                    Target::UiScript(i),
-                );
-            }
+        // Modules des composants, bibliothèques embarquées, chargeur et
+        // modules client (10 décembre 2026) : chacun sous son adresse à
+        // empreinte.
+        for (i, s) in p.scripts().enumerate() {
+            let segs: Vec<Option<&str>> = s.path.trim_start_matches('/').split('/').map(Some).collect();
+            r.add(&segs, Method::Get, false, Target::UiScript(i));
         }
         if p.stylesheet
             .iter()
