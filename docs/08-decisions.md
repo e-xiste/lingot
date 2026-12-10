@@ -3645,3 +3645,29 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 - **Coût de développement** : l'inventaire ne coûte rien à l'exécution ; il évite de réécrire à la main ce qu'une bibliothèque éprouvée fait mieux (carte, éditeur, PDF).
 - **Performance** : le HTML natif reste la voie par défaut, sans octet de script ; les bibliothèques lourdes ne se chargent que sur leurs pages.
 - **Capacité** : aucun composant n'est rejeté ; chacun a une voie et un coût. Défavorable : tant que les tranches ne sont pas livrées, un agent à qui il manque un composant C ou D doit encore le composer à la main ou attendre les modules client déclarés.
+
+## Composants d'interface, tranche 5 (10 décembre 2026)
+
+**Contenu.** Vingt composants de la catégorie B de l'inventaire, en HTML natif et sans script : `divider`, `fieldset`, `panel`, `chip`, `inputgroup`, `iconfield`, `floatlabel`, `iftalabel`, `slider`, `selectbutton`, `togglebutton`, `listbox`, `timeline`, `buttongroup`, `overlaybadge`, `scrolltop`, `scrollpanel`, `toolbar`, `carousel`, `tree` ; l'option `stack` de `datatable` ; les valeurs d'un champ `type="time"` vérifiées. CSS reprise d'ExhaustiveUI (MIT, mention en tête de `crates/lingot-ui/data/composition.css`), jetons importés par `scripts/import-exhaustive-ui.mjs` pour dix-huit composants de plus (1 264 jetons gardés sur 1 807 par préréglage).
+
+**Choix.**
+- **Codes existants seulement.** E0517 (forme), E0518 (nom, légende, `data-label`). Aucun code nouveau ; la plage E0540-E0559 reste aux autres agents.
+- **Le contenu se juge à la fermeture.** Une pile de « boîtes » dans l'analyseur des gabarits compte les champs, l'icône, la pastille, le texte d'un libellé flottant ; le premier enfant attendu (`legend`, `header`, `summary`) se juge à l'ouverture du suivant. Choix le plus strict : un `inputgroup` n'a qu'un champ, un `floatlabel` un champ enfant direct suivi d'un `<span>`.
+- **Libellé flottant sans script.** `:placeholder-shown` dit qu'un champ est vide, à condition qu'il ait un `placeholder` : Lingot pose `placeholder=" "`, et l'écrire est refusé (le texte du libellé en tient lieu ; `iftalabel` admet un exemple). Option écartée : `:has(:focus)` seul, qui laissait le texte sur une valeur saisie.
+- **Boutons à choix natifs.** `selectbutton` est un `<fieldset>` de boutons radio, `togglebutton` une case : flèches, Espace, envoi et `bool` (E0503) sans rien de nouveau. Option écartée : `aria-pressed` sur des `<button>`, qui demande un script.
+- **Pas de rôle sans clavier.** `toolbar` ne pose pas `role="toolbar"` (qui promet les flèches), `tree` pas `role="tree"` : des listes et `<details>` natifs, que Tab et Entrée parcourent. `scrollpanel` et `carousel` prennent le focus (`tabindex="0"` posé) pour défiler au clavier, et doivent donc être nommés.
+- **Tableau empilé.** `content: attr(data-label) / ''` : le nom de colonne s'affiche sans être relu par les lecteurs d'écran, qui gardent la sémantique de tableau. `stack` et `editable` s'excluent : une grille de tableur garde ses lignes et colonnes.
+- **Heure.** Le champ natif `type="time"`, pas de composant : `min`, `max`, `value` littéraux en `HH:MM(:SS)`, `step` > 0 ou `any` ; `min` > `max` permis (plage qui passe minuit). `timepicker` mène au champ natif.
+- **Contenus larges.** `timeline horizontal` et `carousel` portent `contain: inline-size` : leur largeur ne pousse pas la grille qui les contient (débordement de 100 px relevé à 390 px sur la première capture).
+- **Alias retirés.** `chip` → `tag` et `panel` → `card` deviennent des composants. Ajoutés : `separator`, `checkboxgroup`, `radiobuttongroup`, `splitbutton`, `segmented`, `inlinemessage`, `inputnumber`, `timepicker`, `treeview`, `backtotop`, `range`, et d'autres (voir `ALIASES`).
+- **Outil du site.** `site/components-app/generate.py` lit `LINGOT_SITE_PORT` (8115 par défaut) : un agent tenu à d'autres ports peut relever le catalogue.
+
+**Mesures.** Les vingt composants ajoutent 14 956 octets à la feuille (2 734 compressés) en Aura, de 14 493 à 15 339 (2 631 à 2 817) selon le thème ; rien pour une page qui ne les emploie pas. Vitrine avec la page `/layout` : feuille 94 352 octets (15 068 compressés), JavaScript inchangé.
+
+**Limites.** Carrousel sans boutons ni défilement automatique ; arbre sans chargement à la demande ; `scrolltop` toujours visible sans `animation-timeline` (Firefox) ; `toolbar` sans navigation aux flèches.
+
+**Face à l'objectif.**
+- **Rapidité pour l'agent** : vingt formes de plus s'écrivent en HTML qu'il connaît déjà ; chaque erreur de structure arrive à la compilation avec l'exemple corrigé, et les noms d'autres bibliothèques mènent au bon composant.
+- **Coût de développement** : pas de JavaScript à écrire ni à déboguer ; la fiche MCP de chaque composant tient sous 1 000 octets. Défavorable : des règles strictes (un champ par `inputgroup`, `<span>` après le champ) refusent des formes qu'un humain aurait tolérées, ce qui peut coûter une correction de plus.
+- **Performance** : 2,7 Ko compressés pour les vingt, et seulement sur les pages qui les emploient ; aucun octet de script.
+- **Capacité** : ferme des manques relevés par les démos (tableau sur téléphone, heure, panneaux, arbres). Défavorable : pas de carrousel animé, de navigation aux flèches dans une barre d'outils ni d'arbre chargé à la demande ; ils demanderont un module Lingot.
