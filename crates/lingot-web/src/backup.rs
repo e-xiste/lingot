@@ -20,6 +20,7 @@
 use crate::app::App;
 use lingot_store::Store;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,14 +41,13 @@ const REQUEST_MAX: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// La socket de sauvegarde d'une base : `<dossier>/.<fichier>.sock`, à côté
-/// du fichier de données, relative au dossier du processus comme lui.
+/// du fichier de données, relative au dossier du processus comme lui. Un
+/// lien symbolique vers la base désigne la socket de la base (rapport
+/// n° 56, M2), comme son verrou.
 pub fn socket_path(data_path: &str) -> PathBuf {
     let data = Path::new(data_path);
-    let name = data
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    data.with_file_name(format!(".{name}.sock"))
+    let data = lingot_store::lock::resolve(data).unwrap_or_else(|_| data.to_path_buf());
+    lingot_store::lock::beside(&data, "sock")
 }
 
 /// Dossiers où une sauvegarde est en cours.
@@ -84,9 +84,27 @@ pub(crate) async fn wait_idle(limit: Duration) {
     }
 }
 
+/// Vrai pendant une passation : les copies en cours s'arrêtent.
+static INTERRUPT: AtomicBool = AtomicBool::new(false);
+
+/// Avant une passation (rapport n° 56, m2) : les sauvegardes à chaud en
+/// cours sont interrompues au lieu d'être attendues (une copie de 3 s
+/// retenait d'autant les nouvelles connexions). Leur fichier temporaire est
+/// retiré, et la socket se ferme sans réponse : `lingot backup` redemande la
+/// sauvegarde au nouveau processus.
+pub(crate) async fn interrupt() {
+    INTERRUPT.store(true, Ordering::SeqCst);
+    wait_idle(INTERRUPT_WAIT).await;
+    INTERRUPT.store(false, Ordering::SeqCst);
+}
+
+/// Temps laissé à une copie pour voir l'interruption : elle la consulte
+/// toutes les quelques milliers de lignes.
+const INTERRUPT_WAIT: Duration = Duration::from_secs(2);
+
 /// Fait la sauvegarde ; rend le nom du fichier écrit dans `dir`, ou le code
-/// de l'échec.
-fn run(store: &Store, dir: &Path, name: &str) -> Result<String, &'static str> {
+/// de l'échec. `gone` : le client est parti, la copie s'arrête.
+fn run(store: &Store, dir: &Path, name: &str, gone: &AtomicBool) -> Result<String, &'static str> {
     let _busy = Busy::take(dir).ok_or("backup_in_progress")?;
     let failed = |e: &dyn std::fmt::Display| {
         eprintln!("lingot: backup failed: {e}");
@@ -103,9 +121,14 @@ fn run(store: &Store, dir: &Path, name: &str) -> Result<String, &'static str> {
             lingot_store::value::now_micros(),
             nonce,
         ));
-        match store.backup(&dest) {
+        let cancel = || INTERRUPT.load(Ordering::Relaxed) || gone.load(Ordering::Relaxed);
+        match store.backup_until(&dest, &cancel) {
             Ok(s) => break (dest, s),
             Err(e) if e.code == "backup_exists" && tries < 3 => tries += 1,
+            Err(e) if e.code == lingot_store::backup::INTERRUPTED => {
+                eprintln!("lingot: backup interrupted ({})", e.message);
+                return Err(lingot_store::backup::INTERRUPTED);
+            }
             Err(e) => return Err(failed(&e)),
         }
     };
@@ -280,35 +303,79 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream, takeover: Option<
         send(&stream, format!("ok {} {port}\n", app.monitor_ticket()).as_bytes()).await;
         return;
     }
-    let line = if !ok || asked != Some(REQUEST.as_bytes()) {
-        "err bad_request\n".to_string()
-    } else {
-        let store = app.store.clone();
-        let (dir, name) = {
-            let live = app.live();
-            let config = &live.program.config;
-            (PathBuf::from(&config.backup_dir), config.name.clone())
-        };
-        let mut job = tokio::task::spawn_blocking(move || run(&store, &dir, &name));
-        // Pendant la copie, une ligne `wait` toutes les `KEEPALIVE` : la
-        // commande n'attend jamais plus de 30 s sans un octet (rapport
-        // n° 35), même pour une grosse base. Un client parti n'arrête pas
-        // la copie : le fichier reste dans `backup_dir`.
-        let mut tick = tokio::time::interval(KEEPALIVE);
-        tick.tick().await;
-        let mut listening = true;
-        loop {
-            tokio::select! {
-                done = &mut job => break match done {
-                    Ok(Ok(file)) => format!("ok {file}\n"),
-                    Ok(Err(code)) => format!("err {code}\n"),
-                    Err(_) => "err backup_failed\n".to_string(),
-                },
-                _ = tick.tick(), if listening => listening = send(&stream, b"wait\n").await,
+    if !ok || asked != Some(REQUEST.as_bytes()) {
+        send(&stream, b"err bad_request\n").await;
+        return;
+    }
+    // Rapport n° 56, m8 : la demande d'un client déjà parti (le serveur était
+    // figé, le client a abandonné après 30 s) n'est pas exécutée ; sinon
+    // elle laissait une sauvegarde que personne ne viendrait prendre, et
+    // tenait la place de la suivante.
+    if client_gone(&stream) {
+        return;
+    }
+    let store = app.store.clone();
+    let (dir, name) = {
+        let live = app.live();
+        let config = &live.program.config;
+        (PathBuf::from(&config.backup_dir), config.name.clone())
+    };
+    let gone = Arc::new(AtomicBool::new(false));
+    let mut job = {
+        let (dir, gone) = (dir.clone(), gone.clone());
+        tokio::task::spawn_blocking(move || run(&store, &dir, &name, &gone))
+    };
+    // Pendant la copie, une ligne `wait` toutes les `KEEPALIVE` : la
+    // commande n'attend jamais plus de 30 s sans un octet (rapport n° 35),
+    // même pour une grosse base. Un client parti arrête la copie.
+    let mut tick = tokio::time::interval(KEEPALIVE);
+    tick.tick().await;
+    let mut listening = true;
+    let done = loop {
+        tokio::select! {
+            done = &mut job => break done,
+            _ = tick.tick(), if listening => {
+                listening = send(&stream, b"wait\n").await;
+                if !listening {
+                    gone.store(true, Ordering::Relaxed);
+                }
+            }
+            r = stream.readable(), if listening => {
+                if r.is_err() || client_gone(&stream) {
+                    listening = false;
+                    gone.store(true, Ordering::Relaxed);
+                }
             }
         }
     };
+    let line = match done {
+        Ok(Ok(file)) => {
+            // Personne pour la prendre : elle ne reste pas dans le dossier.
+            if !send(&stream, format!("ok {file}\n").as_bytes()).await {
+                let _ = std::fs::remove_file(dir.join(&file));
+                eprintln!("lingot: backup `{file}` removed: the client left before it was handed over");
+            }
+            return;
+        }
+        // Interrompue (passation, client parti) : la socket se ferme sans
+        // réponse, et la commande réessaie.
+        Ok(Err(code)) if code == lingot_store::backup::INTERRUPTED => return,
+        Ok(Err(code)) => format!("err {code}\n"),
+        Err(_) => "err backup_failed\n".to_string(),
+    };
     send(&stream, line.as_bytes()).await;
+}
+
+/// Vrai si le client a fermé sa connexion : la lecture rend la fin du flux.
+/// Un octet de plus (ce que le protocole n'envoie pas) est lu et ignoré.
+#[cfg(unix)]
+fn client_gone(stream: &tokio::net::UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    match stream.try_read(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
+    }
 }
 
 /// Intervalle des lignes `wait` pendant une sauvegarde.

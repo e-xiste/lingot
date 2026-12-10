@@ -3912,6 +3912,58 @@ fn compile_nodes(
                     );
                     ok = false;
                 }
+                // Rapport n° 56, M3 : un formulaire dont l'action vérifie une
+                // version (`check ... status 409`) est protégé au retour
+                // arrière comme une sauvegarde automatique : la saisie que
+                // le navigateur restaure va à côté, sous `data-form-kept`, et
+                // `data-form-conflict` l'annonce. Les deux textes sont
+                // exigés ; sans version vérifiée, ils n'ont pas d'objet.
+                if info.enhanced && !info.autosave {
+                    let versioned = guards_version(action);
+                    let missing = [("data-form-kept", info.kept), ("data-form-conflict", info.conflict)]
+                        .into_iter()
+                        .find(|(_, has)| !has)
+                        .map(|(attr, _)| attr);
+                    match (versioned, missing) {
+                        (true, Some(attr)) => {
+                            let example = if attr == "data-form-kept" {
+                                "Your text, not saved:"
+                            } else {
+                                "Changed elsewhere: the latest version is shown; your text is kept below it."
+                            };
+                            c.err(
+                                "E0518",
+                                info.span,
+                                format!(
+                                    "a `<form ui=\"form\">` without `{attr}` calls action `{}`, which checks a version (`status 409`)",
+                                    action.name
+                                ),
+                                format!(
+                                    "add the text shown when the page comes back (Back button) with a version changed elsewhere: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`); the browser's restored text is put next to the latest version, never sent over it"
+                                ),
+                            );
+                            ok = false;
+                        }
+                        (false, _) if info.kept || info.conflict => {
+                            let attr = if info.kept {
+                                "data-form-kept"
+                            } else {
+                                "data-form-conflict"
+                            };
+                            c.err(
+                                "E0517",
+                                info.span,
+                                format!(
+                                    "`{attr}` on a form whose action `{}` checks no version",
+                                    action.name
+                                ),
+                                "the texts of a conflict belong to a form whose action checks a version, `check exists (select 1 from notes n where n.id = :id and n.version = :version) else 'stale' status 409;`, or to `ui=\"form autosave\"`: remove the attribute, or check the version",
+                            );
+                            ok = false;
+                        }
+                        _ => {}
+                    }
+                }
                 match (a, t) {
                     (Some(attrs), Some(then)) => out.push(Op::Form {
                         action: ai,

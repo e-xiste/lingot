@@ -67,9 +67,23 @@ const AUTO: &str =
     " data-form-saving=\"Saving\" data-form-saved=\"Saved\" data-form-conflict=\"Conflict\" data-form-kept=\"Kept\"";
 const HIDDEN: &str = "<input type=\"hidden\" name=\"id\" value=\"{{note.id}}\"><input type=\"hidden\" name=\"version\" value=\"{{note.version}}\">";
 
+/// Les textes du retour arrière, exigés sans `autosave` quand l'action
+/// vérifie une version.
+const BACK: &str = " data-form-conflict=\"Conflict\" data-form-kept=\"Kept\"";
+
 /// Le formulaire du testeur : `ui`, action, textes.
+///
+/// Changement délibéré du 10 décembre 2026 (rapport n° 56, M3) : un
+/// `ui="form"` sans `autosave` vers `save`, qui vérifie une version, porte
+/// `data-form-conflict` et `data-form-kept`, désormais exigés (E0518).
 fn form(ui: &str, act: &str) -> String {
-    let auto = if ui.contains("autosave") { AUTO } else { "" };
+    let auto = if ui.contains("autosave") {
+        AUTO
+    } else if act == "save" {
+        BACK
+    } else {
+        ""
+    };
     let hidden = if act.starts_with("save") { HIDDEN } else { "" };
     format!(
         "<form ui=\"{ui}\" lingot-action=\"{act}\"{TEXTS}{auto}>{hidden}<textarea name=\"body\"></textarea><button>Go</button></form>\n"
@@ -191,6 +205,9 @@ fn m2_a_form_included_in_a_live_zone_is_refused() {
 
 const MSGS: &str = "k = \"K\"\noff = \"Hors ligne\"\n";
 
+/// `BACK`, traduit.
+const BACK_T: &str = " data-form-conflict=\"{{t 'off'}}\" data-form-kept=\"{{t 'off'}}\"";
+
 fn translated(f: &str) -> String {
     let mut f = f.to_string();
     for t in ["Offline", "Failed", "Expired", "Saving", "Saved", "Conflict", "Kept"] {
@@ -226,7 +243,9 @@ fn m3_the_versions_of_a_template_have_the_same_components() {
     let none = none
         .replace(" data-form-offline=\"{{t 'off'}}\"", "")
         .replace(" data-form-failed=\"{{t 'off'}}\"", "")
-        .replace(" data-form-expired=\"{{t 'off'}}\"", "");
+        .replace(" data-form-expired=\"{{t 'off'}}\"", "")
+        // Rapport n° 56 : les textes du retour arrière partent avec le composant.
+        .replace(BACK_T, "");
     refused(&versions(&plain, &none), "E0506", "attribute `<form ui=\"form\">`");
     // Toute option d'un composant.
     refused(

@@ -42,7 +42,7 @@ pub use lingot_store::migrate::{Mode as SchemaMode, Outcome as Migration, Refusa
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -410,12 +410,32 @@ const STOP_SLACK: Duration = Duration::from_millis(500);
 const STOP_CLOSE: Duration = Duration::from_secs(30);
 
 /// Délai laissé aux requêtes en cours à l'arrêt, en secondes entières :
-/// `LINGOT_STOP_SECONDS`, sinon `STOP_GRACE`.
+/// `LINGOT_STOP_SECONDS` (1 à 600), sinon `STOP_GRACE`. À lire une fois, au
+/// démarrage.
 pub fn stop_grace() -> Duration {
-    std::env::var("LINGOT_STOP_SECONDS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(STOP_GRACE, Duration::from_secs)
+    env_seconds("LINGOT_STOP_SECONDS", STOP_GRACE)
+}
+
+/// Un délai en secondes entières lu dans la variable `name`, de 1 à 600
+/// (rapport n° 56, m4 : une valeur énorme faisait paniquer le serveur au
+/// démarrage ou à l'arrêt). Absente : `default`. Refusée (vide, `0`,
+/// négative, décimale, trop grande, illisible) : `default`, et un
+/// avertissement qui la nomme.
+pub fn env_seconds(name: &str, default: Duration) -> Duration {
+    let Some(raw) = std::env::var_os(name) else {
+        return default;
+    };
+    match raw.to_str().and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(s) if (1..=600).contains(&s) => Duration::from_secs(s),
+        _ => {
+            eprintln!(
+                "lingot: warning: `{name}={}` is not a whole number of seconds from 1 to 600; {} s is used",
+                raw.to_string_lossy().escape_debug(),
+                default.as_secs()
+            );
+            default
+        }
+    }
 }
 
 /// Où en est la requête que sert une connexion : ce que l'arrêt lui doit.
@@ -480,6 +500,10 @@ pub struct Cut {
     pub unread: usize,
     /// Leur requête, reçue en entier, n'a pas fini dans le délai.
     pub busy: usize,
+    /// Avant une passation : leur corps arrivait encore au bout du délai
+    /// laissé aux téléversements ; coupées sans délai de plus (rapport
+    /// n° 56, m3).
+    pub uploads: usize,
 }
 
 /// Sert l'application sur `listener` jusqu'à ce que `stop` aboutisse, puis
@@ -571,10 +595,15 @@ struct Conn {
     hsts: Option<hyper::header::HeaderValue>,
     grace: Duration,
     unread_grace: Duration,
-    cut: Arc<(AtomicUsize, AtomicUsize)>,
+    /// Coupées : requête pas arrivée, requête pas finie, téléversement trop
+    /// long avant une passation.
+    cut: Arc<(AtomicUsize, AtomicUsize, AtomicUsize)>,
     /// Les requêtes des connexions ouvertes : avant une passation, l'ancien
     /// sert tant qu'un corps arrive (rapport n° 55, M4).
     phases: Phases,
+    /// Vrai si l'arrêt vient après le délai entier laissé aux
+    /// téléversements : un corps qui arrive encore est coupé aussitôt.
+    overdue: Arc<AtomicBool>,
 }
 
 /// Les phases des connexions d'un serveur, relevées sans les retenir.
@@ -667,6 +696,14 @@ where
     tokio::select! {
         _ = conn.as_mut() => {}
         () = stopped => {
+            // Avant une passation, un téléversement qui a eu le délai entier
+            // est coupé sans attendre `STOP_UNREAD` de plus : les nouvelles
+            // connexions attendent dans la file pendant ce temps (rapport
+            // n° 56, m3).
+            if c.overdue.load(Ordering::Relaxed) && phase.0.load(Ordering::Relaxed) == RECEIVING {
+                c.cut.2.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             // La requête en cours reçoit sa réponse, puis la connexion se
             // ferme ; une connexion au repos se ferme tout de suite.
             let now = tokio::time::Instant::now();
@@ -803,9 +840,11 @@ pub async fn serve_with<R>(
     // `None` quand il n'en reste aucune.
     let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
     // Connexions coupées à l'arrêt : celles dont la requête n'arrivait pas,
-    // celles dont la requête n'a pas fini. Chaque connexion se range
-    // elle-même dans l'un ou l'autre, jamais les deux.
-    let cut = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+    // celles dont la requête n'a pas fini, les téléversements trop longs
+    // avant une passation. Chaque connexion se range elle-même dans l'un
+    // d'eux, jamais deux.
+    let cut = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)));
+    let overdue = Arc::new(AtomicBool::new(false));
     let unread_grace = STOP_UNREAD.min(grace);
     let (https_port, webroot) = {
         let live = app.live();
@@ -844,6 +883,7 @@ pub async fn serve_with<R>(
                 if (due || phases.receiving() == 0)
                     && let Some((r, _)) = ended.take()
                 {
+                    overdue.store(due, Ordering::Relaxed);
                     break r;
                 }
                 continue;
@@ -878,6 +918,7 @@ pub async fn serve_with<R>(
             unread_grace,
             cut: cut.clone(),
             phases: phases.clone(),
+            overdue: overdue.clone(),
         };
         let tls = tls.clone();
         tokio::spawn(async move {
@@ -936,6 +977,7 @@ pub async fn serve_with<R>(
     let cut = Cut {
         unread: cut.0.load(Ordering::Relaxed),
         busy: cut.1.load(Ordering::Relaxed) + late,
+        uploads: cut.2.load(Ordering::Relaxed),
     };
     (cut, reason, ports)
 }
@@ -1214,10 +1256,17 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
         .and_then(|r| r.lock.take());
     #[cfg(not(target_os = "linux"))]
     let received_lock: Option<std::fs::File> = None;
-    let lock = match received_lock {
-        Some(f) => lingot_store::lock::ServeLock::received(f),
+    let mut lock = match received_lock {
+        Some(f) => lingot_store::lock::ServeLock::received(f, Path::new(&program.config.data_path)),
         None => data_lock(&program)?,
     };
+    // Le fichier tenu est-il celui du chemin (rapport n° 56, M2) ? Un
+    // verrou reçu a pu être supprimé ou remplacé chez l'ancien.
+    let lock_state = lock.check();
+    report_lock(&lock_state, None);
+    // Lus une fois : un avertissement au démarrage, pas à chaque passation.
+    #[cfg(target_os = "linux")]
+    let verdict = upgrade::verdict_limit();
     // Gardé pour reprendre si un successeur échoue.
     let kept = program.clone();
     // Échec ici après une passation : l'ancien processus le voit à la
@@ -1240,7 +1289,13 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
         mode,
         tls,
         grace,
-        lock,
+        lock: Arc::new(std::sync::Mutex::new(lock)),
+        lock_lost: Arc::new(AtomicBool::new(matches!(
+            lock_state,
+            lingot_store::lock::LockState::Lost(_)
+        ))),
+        #[cfg(target_os = "linux")]
+        verdict,
     };
     let (app, finished, served) = rt.block_on(serve_all(app, &setup, &mut handover));
     // Le fil d'écriture est arrêté, ou n'a jamais rien reçu (port pris) :
@@ -1267,15 +1322,30 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
         None => "lingot: stopped".to_string(),
     };
     match cut {
-        Cut { unread: 0, busy: 0 } => eprintln!("{how}"),
-        cut => eprintln!(
-            "{how}, the data file is closed; {} connection(s) were cut: {} had not sent a whole request {} s after the signal, {} still busy after {} s",
-            cut.unread + cut.busy,
-            cut.unread,
-            STOP_UNREAD.min(grace).as_secs(),
-            cut.busy,
-            grace.as_secs()
-        ),
+        Cut {
+            unread: 0,
+            busy: 0,
+            uploads: 0,
+        } => eprintln!("{how}"),
+        cut => {
+            let uploads = if cut.uploads > 0 {
+                format!(
+                    ", {} still receiving an upload after {} s",
+                    cut.uploads,
+                    grace.as_secs()
+                )
+            } else {
+                String::new()
+            };
+            eprintln!(
+                "{how}, the data file is closed; {} connection(s) were cut: {} had not sent a whole request {} s after the signal, {} still busy after {} s{uploads}",
+                cut.unread + cut.busy + cut.uploads,
+                cut.unread,
+                STOP_UNREAD.min(grace).as_secs(),
+                cut.busy,
+                grace.as_secs()
+            )
+        }
     }
     Ok(())
 }
@@ -1289,8 +1359,66 @@ struct Setup {
     tls: Option<Arc<tls::Tls>>,
     grace: Duration,
     /// Le verrou de service de la base.
-    lock: lingot_store::lock::ServeLock,
+    lock: Arc<std::sync::Mutex<lingot_store::lock::ServeLock>>,
+    /// Vrai tant que le fichier de verrou du chemin n'est pas celui que ce
+    /// processus tient (rapport n° 56, M2) : les passations sont refusées.
+    lock_lost: Arc<AtomicBool>,
+    /// Délai du verdict d'un successeur (`LINGOT_TAKEOVER_SECONDS`).
+    #[cfg(target_os = "linux")]
+    verdict: Duration,
 }
+
+/// Dit un changement d'état du verrou de service : à la console, et au
+/// journal de la supervision si `app` est donnée.
+fn report_lock(state: &lingot_store::lock::LockState, app: Option<&App>) {
+    use lingot_store::lock::LockState;
+    let (level, event, line) = match state {
+        LockState::Held => return,
+        LockState::Repaired(s) => (
+            monitor::journal::Level::Warn,
+            "lock_file_replaced",
+            format!("lingot: warning: {s}"),
+        ),
+        LockState::Lost(s) => (
+            monitor::journal::Level::Error,
+            "lock_file_lost",
+            format!(
+                "lingot: error[lock_file_replaced]: {s}; updates (SIGUSR2) are refused until it is settled\n  fix: stop the process that holds the lock file, or stop this server (SIGTERM) and start it again; never remove the lock file of a running server"
+            ),
+        ),
+    };
+    eprintln!("{line}");
+    if let Some(app) = app {
+        app.monitor.journal.event(
+            level,
+            monitor::journal::EntryKind::Server,
+            "server",
+            event,
+            line.trim_start_matches("lingot: "),
+        );
+    }
+}
+
+/// Relit le verrou de service (au signal SIGUSR2, à chaque demande de
+/// passation, et toutes les `LOCK_CHECK`) ; vrai s'il protège la base.
+fn lock_ok(setup_lock: &std::sync::Mutex<lingot_store::lock::ServeLock>, lost: &AtomicBool, app: Option<&App>) -> bool {
+    use lingot_store::lock::LockState;
+    let state = setup_lock.lock().unwrap_or_else(|p| p.into_inner()).check();
+    let was_lost = lost.load(Ordering::Relaxed);
+    let ok = !matches!(state, LockState::Lost(_));
+    // Une perte est dite une fois, jusqu'à ce qu'elle soit réglée.
+    if matches!(state, LockState::Repaired(_)) || (!ok && !was_lost) {
+        report_lock(&state, app);
+    }
+    if ok && was_lost && matches!(state, LockState::Held) {
+        eprintln!("lingot: the lock file is held again; updates are accepted");
+    }
+    lost.store(!ok, Ordering::Relaxed);
+    ok
+}
+
+/// Intervalle du contrôle du fichier de verrou.
+const LOCK_CHECK: Duration = Duration::from_secs(10);
 
 /// Prend le verrou de service de la base ; tenu, un autre serveur la sert
 /// ou une passation est en cours.
@@ -1307,10 +1435,7 @@ pub fn data_lock(program: &Program) -> Result<lingot_store::lock::ServeLock, Str
             let e = lingot_store::lock::busy(&data, answering);
             Err(format!("error[{}]: {}\n  fix: {}", e.code, e.message, e.fix))
         }
-        Err(e) => Err(format!(
-            "error[data_lock]: cannot lock `{}`: {e}\n  fix: check that the folder of `[data] path` is writable by the server's account",
-            lingot_store::lock::lock_path(&data).display()
-        )),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -1375,7 +1500,13 @@ fn watch_certificate(tls: Arc<tls::Tls>) -> std::io::Result<()> {
 /// SIGUSR2 : lance `<binaire> serve <app> --takeover`, qui prendra la main
 /// (module `upgrade`). Un seul à la fois. En `dev`, le signal est ignoré.
 #[cfg(target_os = "linux")]
-fn upgrade_on_signal(app_dir: PathBuf, mode: Mode, expected: Arc<upgrade::Expected>) -> std::io::Result<()> {
+fn upgrade_on_signal(
+    app_dir: PathBuf,
+    mode: Mode,
+    expected: Arc<upgrade::Expected>,
+    lock: Arc<std::sync::Mutex<lingot_store::lock::ServeLock>>,
+    lost: Arc<AtomicBool>,
+) -> std::io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut usr2 = signal(SignalKind::user_defined2())?;
     let binary = upgrade::binary();
@@ -1384,6 +1515,18 @@ fn upgrade_on_signal(app_dir: PathBuf, mode: Mode, expected: Arc<upgrade::Expect
         while usr2.recv().await.is_some() {
             if mode == Mode::Dev {
                 eprintln!("lingot: SIGUSR2 ignored: `lingot dev` reloads the source by itself");
+                continue;
+            }
+            if busy.load(Ordering::SeqCst) {
+                eprintln!("lingot: SIGUSR2 ignored: an update is already in progress");
+                continue;
+            }
+            // Rapport n° 56, M2 : sans verrou qui protège la base, une
+            // commande pourrait l'ouvrir pendant la passation.
+            if !lock_ok(&lock, &lost, None) {
+                eprintln!(
+                    "lingot: SIGUSR2 refused: the lock file of the data file is not the one this server holds; this server goes on"
+                );
                 continue;
             }
             if busy.swap(true, Ordering::SeqCst) {
@@ -1408,15 +1551,38 @@ fn upgrade_on_signal(app_dir: PathBuf, mode: Mode, expected: Arc<upgrade::Expect
             let pid = started.as_ref().ok().and_then(tokio::process::Child::id);
             *slot = pid.map(|p| (token, p));
             drop(slot);
+            if let Some(p) = pid {
+                expected.started(p);
+            }
             match started {
                 Ok(mut child) => {
                     let busy = busy.clone();
                     let expected = expected.clone();
                     tokio::spawn(async move {
+                        // Un enfant qui n'a pas demandé les ports dans
+                        // `LAUNCH` (figé, bloqué) est tué : la mise à jour
+                        // suivante redevient possible.
+                        let launch = tokio::time::sleep(upgrade::LAUNCH);
+                        tokio::pin!(launch);
+                        let mut late = false;
+                        let status = loop {
+                            tokio::select! {
+                                s = child.wait() => break s,
+                                () = &mut launch, if !late => {
+                                    late = true;
+                                    if let Some(p) = pid.filter(|p| expected.waiting(*p)) {
+                                        eprintln!(
+                                            "lingot: process {p} did not ask for the ports {} s after it was started; killing it",
+                                            upgrade::LAUNCH.as_secs()
+                                        );
+                                        upgrade::kill(p);
+                                    }
+                                }
+                            }
+                        };
                         // Ce processus sert encore : le nouveau a échoué.
-                        let status = child.wait().await;
                         if let Some(p) = pid {
-                            expected.clear(p);
+                            expected.reaped(p);
                         }
                         busy.store(false, Ordering::SeqCst);
                         let how = match status {
@@ -1436,17 +1602,40 @@ fn upgrade_on_signal(app_dir: PathBuf, mode: Mode, expected: Arc<upgrade::Expect
     Ok(())
 }
 
-/// Attend une demande de passation sur la socket du serveur, et offre les
-/// ports `fds` au demandeur. Rend la passation acceptée (`go` reçu).
+/// Attend une demande de passation sur la socket du serveur, et offre au
+/// demandeur le verrou de service, relu à cet instant, puis les ports
+/// `ports`. Rend la passation acceptée (`go` reçu). Un enfant admis qui ne
+/// confirme pas est tué et récolté (rapport n° 56, M1).
 #[cfg(target_os = "linux")]
 async fn takeover_requested(
     mut requests: tokio::sync::mpsc::Receiver<(tokio::net::UnixStream, String)>,
     expected: Arc<upgrade::Expected>,
-    fds: Vec<std::os::fd::OwnedFd>,
+    ports: Vec<std::os::fd::OwnedFd>,
+    lock: Arc<std::sync::Mutex<lingot_store::lock::ServeLock>>,
+    lost: Arc<AtomicBool>,
 ) -> Ending {
+    use std::os::fd::AsFd;
     loop {
         let Some((stream, asked)) = requests.recv().await else {
             return std::future::pending().await;
+        };
+        if !lock_ok(&lock, &lost, None) {
+            upgrade::refuse(&stream, "lock").await;
+            eprintln!(
+                "lingot: takeover refused: the lock file of the data file is not the one this server holds; this server goes on"
+            );
+            continue;
+        }
+        let held = lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .file()
+            .and_then(|f| f.as_fd().try_clone_to_owned().ok());
+        let fds: Vec<std::os::fd::OwnedFd> = match held {
+            Some(l) if !ports.is_empty() => std::iter::once(l)
+                .chain(ports.iter().filter_map(|p| p.try_clone().ok()))
+                .collect(),
+            _ => Vec::new(),
         };
         if fds.len() < 2 {
             upgrade::refuse(&stream, "unsupported").await;
@@ -1461,7 +1650,19 @@ async fn takeover_requested(
                 );
                 return Ending::Takeover(next, at);
             }
-            Err(e) => eprintln!("lingot: takeover refused: {e}; this server goes on"),
+            Err(e) => {
+                drop(fds);
+                eprintln!("lingot: takeover refused: {e}; this server goes on");
+                if let Some(pid) = e.admitted {
+                    eprintln!("lingot: killing process {pid}: it received the lock and the ports");
+                    if !expected.kill_and_reap(pid).await {
+                        eprintln!(
+                            "lingot: process {pid} is still alive {} s after SIGKILL",
+                            upgrade::REAP.as_secs()
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -1555,7 +1756,13 @@ async fn serve_all(
     #[cfg(target_os = "linux")]
     let expected = Arc::new(upgrade::Expected::default());
     #[cfg(target_os = "linux")]
-    if let Err(e) = upgrade_on_signal(setup.app_dir.clone(), setup.mode, expected.clone()) {
+    if let Err(e) = upgrade_on_signal(
+        setup.app_dir.clone(),
+        setup.mode,
+        expected.clone(),
+        setup.lock.clone(),
+        setup.lock_lost.clone(),
+    ) {
         eprintln!("lingot: cannot watch SIGUSR2 ({e}); `lingot serve <app> --takeover` still takes over");
     }
     startup_checks(&app);
@@ -1615,25 +1822,32 @@ async fn serve_all(
             watch(app.clone(), setup.app_dir.clone());
         }
         first = false;
-        // Le verrou d'abord, puis les ports : ce que reçoit le successeur.
-        #[cfg(target_os = "linux")]
-        let fds = {
-            use std::os::fd::AsFd;
-            let lock = setup.lock.file().and_then(|f| f.as_fd().try_clone_to_owned().ok());
-            match (lock, ports.fds()) {
-                (Some(l), Ok(p)) => std::iter::once(l).chain(p).collect(),
-                _ => Vec::new(),
-            }
+        // Le fichier de verrou, relu toutes les `LOCK_CHECK` (rapport n° 56,
+        // M2) : supprimé ou remplacé, il est repris, ou l'écart est dit.
+        let lock_watch = {
+            let (lock, lost, app) = (setup.lock.clone(), setup.lock_lost.clone(), app.clone());
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(LOCK_CHECK);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    lock_ok(&lock, &lost, Some(&app));
+                }
+            })
         };
+        // Les ports, que reçoit le successeur après le verrou de service.
         #[cfg(target_os = "linux")]
-        let expected = expected.clone();
+        let fds = ports.fds().unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let (expected_now, lock, lost) = (expected.clone(), setup.lock.clone(), setup.lock_lost.clone());
         let watched = term.clone();
         let stop = async move {
             #[cfg(target_os = "linux")]
             {
                 tokio::select! {
                     () = stopped(&watched) => Ending::Stop,
-                    e = takeover_requested(asked, expected, fds) => e,
+                    e = takeover_requested(asked, expected_now, fds, lock, lost) => e,
                 }
             }
             #[cfg(not(target_os = "linux"))]
@@ -1652,37 +1866,68 @@ async fn serve_all(
             grace,
         )
         .await;
+        lock_watch.abort();
         drop(socket);
-        // Une sauvegarde à chaud en cours finit avant la fermeture de la base
-        // (rapport n° 55) : `grace` au plus.
-        backup::wait_idle(grace).await;
         match ending {
-            Ending::Stop => return (app, false, Ok(Served::Stopped(cut))),
+            Ending::Stop => {
+                // Une sauvegarde à chaud en cours finit avant la fermeture de
+                // la base (rapport n° 55) : `grace` au plus.
+                backup::wait_idle(grace).await;
+                // Un processus lancé pour une mise à jour ne survit pas à
+                // l'arrêt : il tiendrait le verrou ou les ports (rapport
+                // n° 56, M1).
+                #[cfg(target_os = "linux")]
+                if let Some(pid) = expected.running() {
+                    eprintln!("lingot: stopping process {pid}, started for an update");
+                    expected.kill_and_reap(pid).await;
+                }
+                return (app, false, Ok(Served::Stopped(cut)));
+            }
             #[cfg(target_os = "linux")]
             Ending::Takeover(next, asked_at) => {
+                // Une sauvegarde à chaud en cours est interrompue sans
+                // attendre (rapport n° 56, m2) : la commande `lingot backup`
+                // la redemande au nouveau processus.
+                backup::interrupt().await;
                 let pid = next.pid;
                 let at = ACCEPT_STOPPED_AT.load(Ordering::Relaxed).max(asked_at);
                 if let Err(e) = finish(&app, "handed_over", "data file closed for the process that takes over") {
                     eprintln!("lingot: {e}");
                 }
-                let limit = upgrade::verdict_limit();
+                let limit = setup.verdict;
+                // Rapport n° 56, m9 : un signal d'arrêt pendant l'attente du
+                // verdict n'attend pas le délai entier.
                 let verdict = if next.closed(at).await {
-                    next.verdict(limit).await
+                    tokio::select! {
+                        v = next.verdict(limit) => Some(v),
+                        () = stopped(&term) => None,
+                    }
                 } else {
-                    upgrade::Verdict::Failed
+                    Some(upgrade::Verdict::Failed)
                 };
                 match verdict {
-                    upgrade::Verdict::Ready => return (app, true, Ok(Served::HandedOver(cut, pid))),
-                    upgrade::Verdict::Failed => {}
+                    Some(upgrade::Verdict::Ready) => return (app, true, Ok(Served::HandedOver(cut, pid))),
+                    Some(upgrade::Verdict::Failed) => {
+                        eprintln!("lingot: process {pid} could not take over; stopping it");
+                    }
                     // Rapport n° 55, M2 : muet après `closed`, il ne retient
                     // pas le service ; il est tué, la base est rouverte.
-                    upgrade::Verdict::Silent => {
+                    Some(upgrade::Verdict::Silent) => {
                         eprintln!(
                             "lingot: process {pid} said nothing {} s after the data file was closed; killing it",
                             limit.as_secs()
                         );
-                        upgrade::kill(pid);
                     }
+                    None => eprintln!("lingot: stop signal while process {pid} was opening the data file; stopping it"),
+                }
+                // Rapport n° 56, M1 : quelle que soit l'issue, un successeur
+                // qui n'a pas dit `ready` est tué et récolté avant de
+                // reprendre : il ne garde ni le verrou ni les ports.
+                if !expected.kill_and_reap(pid).await {
+                    eprintln!(
+                        "lingot: process {pid} is still alive {} s after SIGKILL",
+                        upgrade::REAP.as_secs()
+                    );
                 }
                 // Le successeur n'a pas pu servir (schéma différent, base
                 // illisible...) : la base est rouverte, les connexions en
@@ -1690,11 +1935,11 @@ async fn serve_all(
                 if *term.borrow() {
                     return (app, true, Ok(Served::Stopped(cut)));
                 }
-                eprintln!("lingot: process {pid} could not take over; serving again");
                 app = match reopen(setup, mode).await {
                     Ok(a) => a,
                     Err(e) => return (app, true, Err(e)),
                 };
+                eprintln!("lingot: process {pid} could not take over; serving again");
                 app.images.set_worker(images::self_binary());
                 app.monitor.journal.event(
                     monitor::journal::Level::Warn,

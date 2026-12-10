@@ -491,10 +491,24 @@ fn leads_to_a_page(live: &Live, to: &str) -> bool {
         // `/en` va à `/en/`, `/<première langue>/x` à `/x` : une page.
         LangPath::Moved(_) => return true,
     };
-    matches!(
-        live.router.find(&bare, Some(Verb::Get)),
-        Found::Hit(Target::Page(_) | Target::Download(_), _)
-    )
+    // Rapport n° 56, m10 : les paramètres typés du chemin doivent aussi se
+    // lire (`/x/abc` pour `/x/{id}` mène à un 400, pas à une page).
+    let typed = |defs: &[ParamDef], path_params: &[usize], segs: &[&str]| {
+        path_params.iter().enumerate().all(|(si, pi)| {
+            let (Some(def), Some(seg)) = (defs.get(*pi), segs.get(si)) else {
+                return false;
+            };
+            pct_decode(seg, false)
+                .is_some_and(|raw| param_from_text(def, Some(raw.as_str()), &live.enums, false).is_ok())
+        })
+    };
+    match live.router.find(&bare, Some(Verb::Get)) {
+        Found::Hit(Target::Page(i), segs) => typed(&live.program.pages[i].params, &live.page_path_params[i], &segs),
+        Found::Hit(Target::Download(i), segs) => {
+            typed(&live.program.downloads[i].params, &live.download_path_params[i], &segs)
+        }
+        _ => false,
+    }
 }
 
 /// Marque d'un renvoi à la connexion par un envoi de formulaire (rapport
@@ -2501,7 +2515,18 @@ impl App {
         // soit cachée (opérateur, supervision) ou que la ligne manque. Le
         // journal garde l'identifiant.
         let unknown = status == 404;
-        if !unknown && let Ok(v) = HeaderValue::from_bytes(&crate::monitor::journal::id_bytes(request_id)) {
+        // Rapport n° 56, m11 : une réponse qu'un cache partagé peut garder
+        // (`public`) serait servie avec le même identifiant à tous ; elle
+        // n'en porte pas. Le journal le garde.
+        let shared = resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.split(',').any(|d| d.trim().eq_ignore_ascii_case("public")));
+        if !unknown
+            && !shared
+            && let Ok(v) = HeaderValue::from_bytes(&crate::monitor::journal::id_bytes(request_id))
+        {
             resp.headers_mut()
                 .insert(header::HeaderName::from_static("x-request-id"), v);
         }

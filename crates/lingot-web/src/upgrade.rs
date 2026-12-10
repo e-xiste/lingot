@@ -63,14 +63,20 @@ const MAX_FDS: usize = 3;
 /// le change. Ouvrir une base d'un million de lignes prend moins de 100 ms.
 pub const VERDICT: Duration = Duration::from_secs(10);
 
-/// `LINGOT_TAKEOVER_SECONDS`, sinon `VERDICT`.
+/// `LINGOT_TAKEOVER_SECONDS` (1 à 600), sinon `VERDICT` ; une valeur
+/// refusée est dite (rapport n° 56, m4). À lire une fois, au démarrage.
 pub fn verdict_limit() -> Duration {
-    std::env::var("LINGOT_TAKEOVER_SECONDS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|s| (1..=600).contains(s))
-        .map_or(VERDICT, Duration::from_secs)
+    crate::env_seconds("LINGOT_TAKEOVER_SECONDS", VERDICT)
 }
+
+/// Délai laissé au processus lancé au signal pour demander les ports
+/// (rapport n° 56, observation de M1) : passé ce délai, il est tué, et une
+/// mise à jour suivante redevient possible. Vérifier la source, les secrets
+/// et le certificat prend moins d'une seconde.
+pub const LAUNCH: Duration = Duration::from_secs(60);
+
+/// Délai laissé à un successeur tué pour sortir, avant d'aller plus loin.
+pub const REAP: Duration = Duration::from_secs(5);
 
 /// Un jeton neuf : 16 octets aléatoires en hexadécimal.
 pub fn new_token() -> String {
@@ -81,36 +87,114 @@ pub fn new_token() -> String {
 }
 
 /// Le processus que ce serveur a lancé pour prendre la main : son jeton et
-/// son pid. Vide hors d'une mise à jour.
-#[derive(Default)]
-pub struct Expected(std::sync::Mutex<Option<(String, u32)>>);
+/// son pid tant qu'il n'a pas été admis, et son pid tant qu'il n'a pas été
+/// récolté (`child`). Vide hors d'une mise à jour.
+pub struct Expected {
+    slot: std::sync::Mutex<Option<(String, u32)>>,
+    /// L'enfant en vie (pas encore récolté par `wait`) ; `None` ensuite.
+    child: tokio::sync::watch::Sender<Option<u32>>,
+}
+
+impl Default for Expected {
+    fn default() -> Expected {
+        Expected {
+            slot: std::sync::Mutex::new(None),
+            child: tokio::sync::watch::channel(None).0,
+        }
+    }
+}
+
+/// Ce que vaut une demande de passation.
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    Admitted,
+    /// Le bon jeton, mais pas le pid de l'enfant lancé (le sien) : une
+    /// enveloppe qui lance Lingot sans `exec` (rapport n° 56, m7).
+    NotTheChild(u32),
+    Denied,
+}
 
 impl Expected {
     /// Le mutex, tenu pendant le lancement : l'enfant ne peut pas être jugé
     /// avant que son pid soit noté.
     pub fn hold(&self) -> std::sync::MutexGuard<'_, Option<(String, u32)>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.slot.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Oublie l'enfant `pid` (il est sorti).
-    pub fn clear(&self, pid: u32) {
+    /// L'enfant `pid` est lancé.
+    pub fn started(&self, pid: u32) {
+        self.child.send_replace(Some(pid));
+    }
+
+    /// Vrai si l'enfant `pid` n'a pas encore demandé les ports.
+    pub fn waiting(&self, pid: u32) -> bool {
+        self.hold().as_ref().is_some_and(|(_, p)| *p == pid)
+    }
+
+    /// L'enfant `pid` est sorti et récolté : oublié.
+    pub fn reaped(&self, pid: u32) {
         let mut e = self.hold();
         if e.as_ref().is_some_and(|(_, p)| *p == pid) {
             *e = None;
         }
+        drop(e);
+        self.child.send_if_modified(|c| {
+            let mine = *c == Some(pid);
+            if mine {
+                *c = None;
+            }
+            mine
+        });
     }
 
-    /// Vrai si `token` et `pid` sont ceux de l'enfant lancé ; le jeton ne
-    /// sert qu'une fois.
-    fn admit(&self, token: &str, pid: u32) -> bool {
-        let mut e = self.hold();
-        let ok = e
-            .as_ref()
-            .is_some_and(|(t, p)| *p == pid && same(t.as_bytes(), token.as_bytes()));
-        if ok {
-            *e = None;
+    /// Tue l'enfant `pid` (SIGKILL) s'il est en vie, et attend qu'il soit
+    /// récolté, `REAP` au plus (rapport n° 56, M1) : un successeur refusé ne
+    /// garde ni le verrou ni les ports. Un `pid` qui n'est pas l'enfant de
+    /// ce serveur (essais) n'est jamais visé. Faux si l'enfant vit encore.
+    pub async fn kill_and_reap(&self, pid: u32) -> bool {
+        if *self.child.borrow() != Some(pid) {
+            return true;
         }
-        ok
+        kill(pid);
+        let mut rx = self.child.subscribe();
+        tokio::time::timeout(REAP, rx.wait_for(|c| *c != Some(pid)))
+            .await
+            .is_ok()
+    }
+
+    /// L'enfant en vie, s'il y en a un.
+    pub fn running(&self) -> Option<u32> {
+        *self.child.borrow()
+    }
+
+    /// Juge `token` et `pid` ; le jeton ne sert qu'une fois.
+    fn admit(&self, token: &str, pid: u32) -> Admission {
+        let mut e = self.hold();
+        let Some((t, p)) = e.as_ref() else {
+            return Admission::Denied;
+        };
+        if !same(t.as_bytes(), token.as_bytes()) {
+            return Admission::Denied;
+        }
+        if *p != pid {
+            return Admission::NotTheChild(*p);
+        }
+        *e = None;
+        Admission::Admitted
+    }
+}
+
+/// Une demande de passation refusée : pourquoi, et l'enfant admis, à tuer,
+/// s'il avait déjà reçu le verrou et les ports.
+#[derive(Debug)]
+pub struct Refused {
+    pub message: String,
+    pub admitted: Option<u32>,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
     }
 }
 
@@ -235,29 +319,49 @@ pub async fn offer(
     asked: &str,
     expected: &Expected,
     fds: &[OwnedFd],
-) -> Result<Successor, String> {
-    let cred = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| format!("cannot read the peer: {e}"))?;
+) -> Result<Successor, Refused> {
+    let refused = |message: String| Refused {
+        message,
+        admitted: None,
+    };
+    let cred =
+        rustix::net::sockopt::socket_peercred(&stream).map_err(|e| refused(format!("cannot read the peer: {e}")))?;
     if cred.uid != rustix::process::getuid() {
         refuse(&stream, "denied").await;
-        return Err("the process that asked runs under another account".into());
+        return Err(refused("the process that asked runs under another account".into()));
     }
     let pid = cred.pid.as_raw_nonzero().get() as u32;
     let token = match asked.split_once(' ') {
         Some((VERSION, token)) => token,
         _ => {
             refuse(&stream, "version").await;
-            return Err(format!(
+            // La version seule : le reste de la ligne peut être un jeton.
+            let version: String = asked.split(' ').next().unwrap_or("").chars().take(8).collect();
+            return Err(refused(format!(
                 "process {pid} speaks another version of the takeover protocol (`{}`)",
-                asked.escape_debug()
-            ));
+                version.escape_debug()
+            )));
         }
     };
-    if !expected.admit(token, pid) {
-        refuse(&stream, "denied").await;
-        return Err(format!(
-            "process {pid} was not started by this server for an update (SIGUSR2)"
-        ));
+    match expected.admit(token, pid) {
+        Admission::Admitted => {}
+        Admission::NotTheChild(child) => {
+            refuse(&stream, "wrapper").await;
+            return Err(refused(format!(
+                "process {pid} sent the token of process {child}, which this server started on SIGUSR2, but is not that process: the binary at the launch path is a script that starts lingot without `exec`"
+            )));
+        }
+        Admission::Denied => {
+            refuse(&stream, "denied").await;
+            return Err(refused(format!(
+                "process {pid} was not started by this server for an update (SIGUSR2)"
+            )));
+        }
     }
+    let admitted = |message: String| Refused {
+        message,
+        admitted: Some(pid),
+    };
     let line = format!("ok {} {}\n", std::process::id(), fds.len());
     let borrowed: Vec<BorrowedFd<'_>> = fds.iter().take(MAX_FDS).map(|f| f.as_fd()).collect();
     let mut space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
@@ -276,14 +380,17 @@ pub async fn offer(
             .map_err(io_err)
         })
         .await
-        .map_err(|e| format!("cannot pass the listening sockets: {e}"))?;
+        .map_err(|e| admitted(format!("cannot pass the listening sockets: {e}")))?;
     if sent < line.len() && !send(&stream, &line.as_bytes()[sent..]).await {
-        return Err("the process that asked has gone".into());
+        return Err(admitted("the process that asked has gone".into()));
     }
     match read_line(&stream, Some(SHORT)).await.as_deref() {
         Some("go") => Ok(Successor { stream, pid }),
-        Some(other) if other.starts_with("err ") => Err(format!("process {pid} gave up: {}", &other[4..])),
-        _ => Err(format!("process {pid} did not confirm")),
+        Some(other) if other.starts_with("err ") => Err(admitted(format!(
+            "process {pid} gave up: {}",
+            other[4..].escape_debug()
+        ))),
+        _ => Err(admitted(format!("process {pid} did not confirm"))),
     }
 }
 
@@ -419,6 +526,12 @@ pub fn take_over(
                 "unsupported" => "a `lingot dev` server reloads its source by itself; only `lingot serve` hands over",
                 "busy" => "another process is already taking over; wait for it to finish",
                 "denied" => "only the process that the running server starts on SIGUSR2 may take over: send it SIGUSR2",
+                "wrapper" => {
+                    "the binary at the launch path of the running server must be lingot, or a script that ends with `exec /path/to/lingot \"$@\"`: without `exec`, the process that asks is not the one the server started"
+                }
+                "lock" => {
+                    "the lock file next to the data file was removed or replaced while the server ran: read its log, stop it (SIGTERM), then start it"
+                }
                 "version" | "bad_request" => {
                     "the running server is an older version that cannot hand over to this one: stop it (SIGTERM), then start this one"
                 }
@@ -542,7 +655,7 @@ mod tests {
                 let (stream, _) = server.accept().await.unwrap();
                 let line = read_line(&stream, Some(SHORT)).await.unwrap();
                 let asked = line.strip_prefix("lingot-takeover ").unwrap().to_string();
-                let successor = offer(stream, &asked, &expected, &fds).await?;
+                let successor = offer(stream, &asked, &expected, &fds).await.map_err(|e| e.message)?;
                 let pid = successor.pid;
                 drop(fds);
                 assert!(successor.closed(42).await);
@@ -616,11 +729,28 @@ mod tests {
 
     /// Rapport n° 55, M3 : un processus du même compte que le serveur n'a
     /// pas lancé (mauvais jeton, ou pas le pid de l'enfant) ne reçoit rien.
+    /// Rapport n° 56, m7 (changement délibéré du 10 décembre 2026) : le bon
+    /// jeton depuis un autre pid est refusé de même, mais la correction dit
+    /// l'enveloppe sans `exec`.
     #[test]
     fn only_the_child_the_server_started_receives_the_ports() {
-        for (case, token, pid) in [
-            ("token", "00".repeat(16), std::process::id()),
-            ("pid", String::new(), std::process::id() + 1),
+        for (case, token, pid, code, fix, why) in [
+            (
+                "token",
+                "00".repeat(16),
+                std::process::id(),
+                "denied",
+                "send it SIGUSR2",
+                "was not started by this server",
+            ),
+            (
+                "pid",
+                String::new(),
+                std::process::id() + 1,
+                "wrapper",
+                "exec /path/to/lingot",
+                "starts lingot without `exec`",
+            ),
         ] {
             let (dir, path) = scratch(case);
             let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -631,12 +761,42 @@ mod tests {
             let old = old_side(&path, expected, vec![lock_fd(&dir), OwnedFd::from(tcp)], SHORT);
             let sent = if token.is_empty() { real } else { token };
             let e = take_over(&path, port, None, Some(&sent)).err().unwrap();
-            assert!(e.contains("the running server refused: denied"), "{case}: {e}");
-            assert!(e.contains("send it SIGUSR2"), "{case}: {e}");
+            assert!(
+                e.contains(&format!("the running server refused: {code}")),
+                "{case}: {e}"
+            );
+            assert!(e.contains(fix), "{case}: {e}");
             let refused = old.join().unwrap().unwrap_err();
-            assert!(refused.contains("was not started by this server"), "{case}: {refused}");
+            assert!(refused.contains(why), "{case}: {refused}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// Rapport n° 56, M1 : seul l'enfant en vie de ce serveur est tué ; un
+    /// pid qui ne l'est pas (ici, celui des essais) n'est jamais visé.
+    #[test]
+    fn only_the_living_child_is_killed() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let expected = Expected::default();
+            assert!(expected.kill_and_reap(std::process::id()).await);
+            let mut child = tokio::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let pid = child.id().unwrap();
+            expected.started(pid);
+            assert_eq!(expected.running(), Some(pid));
+            let reaper = async {
+                let _ = child.wait().await;
+                expected.reaped(pid);
+            };
+            let started = std::time::Instant::now();
+            let (killed, ()) = tokio::join!(expected.kill_and_reap(pid), reaper);
+            assert!(killed);
+            assert!(started.elapsed() < Duration::from_secs(3));
+            assert_eq!(expected.running(), None);
+        });
     }
 
     /// Lancé à la main, sans jeton : rien n'est demandé, la correction dit

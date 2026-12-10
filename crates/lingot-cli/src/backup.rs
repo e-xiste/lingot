@@ -84,17 +84,24 @@ fn closed_or_hot<T>(
 ) -> Result<(T, bool), BackupError> {
     let data = Path::new(&program.config.data_path);
     let until = Instant::now() + HANDOVER_WAIT;
-    let mut said = false;
+    let (mut said, mut waited_backup) = (false, false);
     loop {
-        let lock = lingot_store::lock::take(data, false).map_err(|e| {
-            BackupError::new(
-                "data_lock",
-                format!("cannot lock `{}`: {e}", lingot_store::lock::lock_path(data).display()),
-                "check that the folder of `[data] path` is readable and writable by this account",
-            )
-        })?;
+        let lock = lingot_store::lock::take(data, false)?;
         let Some(lock) = lock else {
             match hot() {
+                // Rapport n° 56, m8 : une autre sauvegarde à chaud est en
+                // cours ; on attend sa fin au lieu d'abandonner.
+                Err(e) if e.code == "backup_in_progress" && Instant::now() < until => {
+                    if !waited_backup {
+                        eprintln!(
+                            "lingot: the server is already writing a backup; waiting up to {} s for it to finish",
+                            HANDOVER_WAIT.as_secs()
+                        );
+                        waited_backup = true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    continue;
+                }
                 Err(e) if e.code == "server_unreachable" => {
                     if Instant::now() >= until {
                         let busy = lingot_store::lock::busy(data, false);
@@ -267,7 +274,7 @@ fn exchange(
         BackupError::new(
             "server_timeout",
             format!(
-                "the backup socket `{}` sent no complete line for {} s; no backup was moved",
+                "the backup socket `{}` sent no complete line for {} s; nothing was written",
                 socket.display(),
                 silence.as_secs_f64()
             ),
@@ -453,13 +460,7 @@ pub fn restore(app: &str, file: &str) -> ExitCode {
             let answering = socket.exists();
             return fail(&lingot_store::lock::busy(data, answering));
         }
-        Err(e) => {
-            return fail(&BackupError::new(
-                "data_lock",
-                format!("cannot lock `{}`: {e}", lingot_store::lock::lock_path(data).display()),
-                "check that the folder of `[data] path` is readable and writable by this account",
-            ));
-        }
+        Err(e) => return fail(&e),
     };
     let restored = backup::restore(Path::new(file), data, &program.schema);
     drop(lock);
