@@ -24,12 +24,19 @@ COPY demo/seed/notes /seed/notes
 COPY examples/ui/seed /seed/ui
 COPY demo/start.sh /start.sh
 # Derrière Caddy : un mandataire, et le port 8080 pour toutes.
-RUN for a in reservations fil notes ui site; do \
+RUN mkdir /prebuilt && chown 65534:65534 /prebuilt && for a in reservations fil notes ui site; do \
       sed -i -e '/^proxies = /d' -e 's/^port = .*/port = 8080\nproxies = 1/' /apps/$a/app/lingot.toml; \
       grep -q '^proxies = 1$' /apps/$a/app/lingot.toml; \
       mkdir -p /apps/$a/data && chown 65534:65534 /apps/$a/data; \
     done
 USER 65534:65534
 ENV LINGOT_CACHE_MB=64 LINGOT_LOG=off
+# Le jeu de démonstration s'importe ici, une fois, à la construction : au
+# démarrage il ne reste qu'une copie de fichiers (l'import du Fil prenait
+# 7 s, pendant lesquelles la démo répondait 502 à chaque livraison).
+RUN for a in reservations fil notes ui; do \
+      cd /apps/$a && lingot migrate app && lingot import app --dir /seed/$a \
+      && cp -a data /prebuilt/$a && rm -rf /apps/$a/data/* || exit 1; \
+    done
 EXPOSE 8080
 CMD ["/start.sh"]
