@@ -3218,7 +3218,7 @@ Rapport : `essais/rapport-testeur-57.md`. Aucune fuite de HTML ; deux défauts g
 - Stocké (`q4.py`) : `GET /items/5`, 1,42 s → moins de 5 ms ; seize lecteurs : `GET /login` en médiane, 1 550 → 5 ms.
 - Trente-deux clients sur l'aperçu (`q2.py`, 10 s) : 14 244 aperçus, `GET /login` à 10 ms en médiane et 44 ms au pire. Avant : 71 aperçus, `GET /drafts` à 1 440 et 5 563 ms.
 - Compilation, 79 cas du testeur (`c1.py`) : 13 écarts en moins ; les 18 restants sont identiques avant et après (attentes du testeur qui n'étaient pas des défauts).
-- Modules : `datatable` 6 980 octets, `markdown` 6 975 (bornes à 7 000). Les icônes de la barre Markdown sont écrites par un gabarit constant au lieu de `createElementNS`.
+- Modules : `datatable` 6 980 octets, `markdown` 6 962 (bornes à 7 000) ; pour faire place au message de m2, `markdown` pose `role` et `aria-label` par réflexion (`b.ariaLabel = ...`) et lit les attributs de ses icônes d'une seule chaîne (`innerHTML` reste interdit dans un module).
 
 **Tests modifiés délibérément.**
 - `crates/lingot-web/src/fragment.rs`, `the_sent_form_is_found_by_its_hidden_fields_not_its_rank` : « rien de commun → le rang envoyé » devient « rien de commun → aucun formulaire » (G2).
