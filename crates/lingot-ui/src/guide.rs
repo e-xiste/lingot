@@ -68,7 +68,13 @@ pub const GUIDES: &[Guide] = &[
     Guide {
         name: "textarea",
         required: &[],
-        rules: &[("E0518", "un seul champ par `<label>`")],
+        rules: &[
+            ("E0518", "un seul champ par `<label>`"),
+            (
+                "E0518",
+                "`markdown` : `data-markdown-labels`, 10 libellés séparés par `|` ; hors `lingot-live` ; rendu `{{markdown x}}` (`lingot://recettes/markdown`)",
+            ),
+        ],
         example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-3\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <label ui=\"label\">Body <textarea ui=\"textarea fluid\" name=\"body\" rows=\"4\"></textarea></label>\n  <button ui=\"button\">Save</button>\n</form>",
     },
     Guide {
@@ -337,11 +343,12 @@ pub const GUIDES: &[Guide] = &[
             ),
             ("E0522", "tri : `<th ui=\"sort col\">` ; pages : `ui=\"paginator\"`"),
             (
-                "",
-                "date lisible : `{{t 'cle' d=n.due}}` (`lingot://recettes/traductions`) ; `{{n.due}}` rend `2027-02-11`",
+                "E0517",
+                "`editable` : `<td><form ui=\"form\">` à un champ `ui` (`lingot://recettes/tableau-editable`)",
             ),
+            ("", "date lisible : `{{t 'cle' d=n.due}}`"),
         ],
-        example: "<table ui=\"datatable striped hover\">\n  <thead><tr><th ui=\"sort title\">Title</th><th ui=\"sort due\">Due</th></tr></thead>\n  <tbody>{{#each notes.rows as n}}<tr><td>{{n.title}}</td><td>{{n.due}}</td></tr>\n  {{else}}<tr><td colspan=\"2\" ui=\"empty\">No note yet.</td></tr>{{/each}}</tbody>\n</table>",
+        example: "<table ui=\"datatable striped\">\n  <thead><tr><th ui=\"sort title\">Title</th><th>Due</th></tr></thead>\n  <tbody>{{#each notes.rows as n}}<tr><td>{{n.title}}</td><td>{{n.due}}</td></tr>\n  {{else}}<tr><td colspan=\"2\" ui=\"empty\">None.</td></tr>{{/each}}</tbody>\n</table>",
     },
     Guide {
         name: "sort",

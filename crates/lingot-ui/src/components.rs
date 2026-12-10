@@ -469,7 +469,7 @@ pub const COMPONENTS: &[Component] = &[
             ("editable", &[("editable", "ui-datatable-editable")]),
         ],
         control: false,
-        about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; it scrolls sideways on a narrow screen; `<th ui=\"sort <column>\">` makes a column sortable; `editable` edits the cells that hold a `ui=\"form\"` like a spreadsheet (a JavaScript module served by Lingot, each cell an ordinary form without it)",
+        about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; `<th ui=\"sort <column>\">` makes a column sortable; `editable`: a spreadsheet of cell forms",
     },
     Component {
         name: "sort",

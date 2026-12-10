@@ -43,6 +43,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/formulaire-direct.md"),
     ),
     (
+        "tableau-editable",
+        "Tableau éditable comme un tableur, ui=\"datatable editable\" : une cellule, un formulaire ui=\"form\", clavier, version par ligne",
+        include_str!("../resources/recettes/tableau-editable.md"),
+    ),
+    (
+        "markdown",
+        "Texte mis en forme : Markdown restreint stocké en text, rendu échappé {{markdown x}}, champ ui=\"textarea markdown\" avec barre d'outils et aperçu",
+        include_str!("../resources/recettes/markdown.md"),
+    ),
+    (
         "ecran-crud",
         "Écran CRUD soigné, de bout en bout : formulaire et son erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation",
         include_str!("../resources/recettes/ecran-crud.md"),

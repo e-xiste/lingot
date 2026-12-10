@@ -189,9 +189,9 @@ Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Ling
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
 - Écriture refusée par sa règle : 403 même sans ligne (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit.
 - `x is [not] null` filtre après lecture d'index.
-- Tri d'une énumération : ordre déclaré. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
-- Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400.
-- Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
+- Tri d'une énumération : ordre déclaré. Vue groupée : tri par expression du `group by` ou alias d'agrégat.
+- Un paramètre peut être une énumération ; hors liste : 400.
+- Une écriture sans ligne touchée réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- Style : `[ui]`, composants `ui`, icônes, Tailwind 4 : `lingot://recettes/interface` ; sans rechargement : `formulaire-direct`. Sinon `static/*.css` ; `style=`, `<style>` neutralisés.
+- Style : `[ui]`, composants `ui`, icônes, Tailwind 4 : `lingot://recettes/interface` ; sans rechargement : `formulaire-direct` ; tableur : `tableau-editable` ; `markdown`. Sinon `static/*.css` ; `style=`, `<style>` neutralisés.
