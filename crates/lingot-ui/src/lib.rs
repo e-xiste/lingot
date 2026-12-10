@@ -14,6 +14,7 @@ pub mod css;
 pub mod guide;
 pub mod gzip;
 pub mod icons;
+pub mod markdown;
 pub mod scripts;
 pub mod sheet;
 pub mod theme;

@@ -26,6 +26,10 @@ pub enum Target {
     /// Module d'un composant `[ui]` (tranche 2) :
     /// `GET /_lingot/ui/<nom>.<empreinte>.js`.
     UiScript(usize),
+    /// Aperçu d'un champ Markdown (interface riche, tranche 2, 10 décembre
+    /// 2026) : `POST /_lingot/ui/markdown`, le texte rendu comme par
+    /// `{{markdown x}}`. Seulement si une page a un `textarea markdown`.
+    MarkdownPreview,
     /// Fichier téléversé : route d'un `download`.
     Download(usize),
     Health,
@@ -206,6 +210,18 @@ impl Router {
                     Target::UiScript(i),
                 );
             }
+        }
+        if p.stylesheet
+            .iter()
+            .flat_map(|s| s.scripts.iter())
+            .any(|s| s.name == "markdown")
+        {
+            r.add(
+                &[Some("_lingot"), Some("ui"), Some("markdown")],
+                Method::Post,
+                false,
+                Target::MarkdownPreview,
+            );
         }
         r.add(&[Some("_lingot"), Some("health")], Method::Get, false, Target::Health);
         r.add(

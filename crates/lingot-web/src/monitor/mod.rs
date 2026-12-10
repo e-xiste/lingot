@@ -322,6 +322,7 @@ impl Routes {
                 | Target::Public(_)
                 | Target::Stylesheet
                 | Target::UiScript(_)
+                | Target::MarkdownPreview
                 | Target::ThemeSheet(_)
                 | Target::Theme(_),
             ) => STATIC,

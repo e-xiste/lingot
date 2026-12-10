@@ -633,6 +633,7 @@ mod tests {
             include_str!("../data/rich.css"),
             include_str!("../data/data.css"),
             include_str!("../data/datepicker.css"),
+            include_str!("../data/editor.css"),
             include_str!("../data/base.css"),
             include_str!("../data/exhaustive/button.css"),
             include_str!("../data/exhaustive/inputtext.css"),

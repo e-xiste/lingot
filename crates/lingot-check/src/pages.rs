@@ -3483,6 +3483,20 @@ fn compile_nodes(
                 None => ok = false,
             },
             TNode::Out { path, ctx, span } => match resolve(c, env, path, *span) {
+                // `{{markdown x}}` (10 décembre 2026) : un texte, jamais un
+                // nombre, une date ou une énumération.
+                Some(Resolved::Scalar(_, ty)) if *ctx == EscCtx::Markdown && ty != ColType::Text => {
+                    c.err(
+                        "E0505",
+                        *span,
+                        format!("`{{{{markdown {}}}}}` reads a value that is not `text`", path.join(".")),
+                        format!(
+                            "`{{{{markdown ...}}}}` renders a `text` column written in Markdown; print this value with `{{{{{}}}}}`",
+                            path.join(".")
+                        ),
+                    );
+                    ok = false;
+                }
                 Some(Resolved::Scalar(src, ty)) => out.push(Op::Out { src, ty, ctx: *ctx }),
                 Some(Resolved::List(..) | Resolved::Values(..)) => {
                     c.err(

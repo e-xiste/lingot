@@ -201,8 +201,13 @@ fn shape(t: &Template) -> BTreeSet<String> {
 fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>) {
     for n in nodes {
         match n {
-            TNode::Out { path, .. } => {
-                out.insert(format!("value `{{{{{}}}}}`", path.join(".")));
+            TNode::Out { path, ctx, .. } => {
+                let how = if *ctx == lingot_syntax::template::EscCtx::Markdown {
+                    "markdown "
+                } else {
+                    ""
+                };
+                out.insert(format!("value `{{{{{how}{}}}}}`", path.join(".")));
             }
             TNode::Msg { args, .. } => {
                 for (_, p) in args {
@@ -368,6 +373,7 @@ fn join(variants: Vec<(String, Template, u32)>, langs: &[String]) -> Template {
         merged.styles.extend(t.styles);
         merged.lists.extend(t.lists);
         merged.code.extend(t.code);
+        merged.markdown.extend(t.markdown);
         merged.head_outside = merged.head_outside.or(t.head_outside);
     }
     let mut nodes = chain(before, langs, span);

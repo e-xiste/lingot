@@ -22,6 +22,10 @@ pub enum EscCtx {
     Attr,
     /// Valeur d'attribut d'URL : encodage en pourcent.
     Url,
+    /// `{{markdown x}}` (interface riche, tranche 2, 10 décembre 2026) : le
+    /// texte, lu comme du Markdown restreint, rendu en HTML garanti échappé
+    /// par `lingot_ui::markdown`.
+    Markdown,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -294,6 +298,9 @@ pub struct Template {
     /// Blocs de code coloré (`{{#code lingot}}`, 9 décembre 2026) : leurs
     /// positions. Une application `[ui]` en reçoit alors le style.
     pub code: Vec<Span>,
+    /// `{{markdown x}}` (10 décembre 2026) : leurs positions. Une
+    /// application `[ui]` reçoit alors le style du texte rendu.
+    pub markdown: Vec<Span>,
     /// Le bloc `{{#head}}`, s'il est écrit hors de tout élément (rapport
     /// n° 52, m1) : admis dans une page, refusé dans une mise en page, dont
     /// le bloc est enfant direct de `<head>`.
@@ -762,6 +769,8 @@ struct P<'a> {
     inline_open: usize,
     /// Blocs `{{#code}}` lus.
     code: Vec<Span>,
+    /// `{{markdown x}}` lus.
+    markdown: Vec<Span>,
     head_block_seen: bool,
     /// Éléments ouverts, du plus extérieur au plus intérieur (sans les
     /// éléments vides) ; une balise fermante retire jusqu'à son élément.
@@ -806,6 +815,15 @@ struct P<'a> {
     /// `<td ui="empty">` ouverts : (`<td>` ouverts dedans, profondeur des
     /// blocs).
     empty_cells: Vec<(usize, usize)>,
+    /// Interface riche, tranche 2 (10 décembre 2026) : le tableau
+    /// `ui="datatable editable"` ouvert : (rang dans `tables`, cellules
+    /// éditables lues, position).
+    edit_table: Option<(usize, usize, Span)>,
+    /// Formulaire d'une cellule éditable ouvert : (noms des champs
+    /// visibles, sans nom compris (`""`), un bouton d'envoi vu, position).
+    /// Deux champs de même nom dans `{{#if}}` et `{{else}}` (une case
+    /// cochée ou non) éditent une seule colonne.
+    cell_form: Option<(Vec<String>, bool, Span)>,
     /// Squelette ouvert : son élément (rapport n° 48, B6).
     skeleton: Option<String>,
     /// Rapport n° 49, B1 : éléments ouverts qui portent un `id` littéral
@@ -1011,6 +1029,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         in_head_block: false,
         inline_open: 0,
         code: Vec::new(),
+        markdown: Vec::new(),
         head_block_seen: false,
         open_elems: Vec::new(),
         head_outside: None,
@@ -1036,6 +1055,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         each_depth: 0,
         in_each_body: false,
         empty_cells: Vec::new(),
+        edit_table: None,
+        cell_form: None,
         skeleton: None,
         id_open: Vec::new(),
         plain_labelled: Vec::new(),
@@ -1094,6 +1115,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             styles: p.styles,
             lists: p.lists,
             code: p.code,
+            markdown: p.markdown,
             head_outside: p.head_outside,
         },
         p.errs,
@@ -1202,7 +1224,10 @@ impl<'a> P<'a> {
             if self.at("{{") {
                 let span = self.span();
                 let tag = self.mustache()?;
-                if self.in_head_block && self.field.is_none() && matches!(tag, Tag::Out(_) | Tag::Msg(..)) {
+                if self.in_head_block
+                    && self.field.is_none()
+                    && matches!(tag, Tag::Out(_) | Tag::Msg(..) | Tag::Markdown(_))
+                {
                     return self.fail(
                         "E0506",
                         span,
@@ -1422,6 +1447,41 @@ impl<'a> P<'a> {
                         self.code.push(span);
                         out.push(TNode::Text(html));
                     }
+                    Tag::Markdown(path) => {
+                        flush!();
+                        // Des blocs (`<p>`, `<ul>`, `<h2>`...) : là où un
+                        // `<div>` peut aller, comme un bloc de code.
+                        let inside = if self.in_head || self.in_head_block {
+                            Some("`<head>`")
+                        } else if self.field.is_some() {
+                            Some("`<title>`, `<textarea>` or `<option>`")
+                        } else if self.inline_open > 0 {
+                            Some(
+                                "an element that holds only text (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, a heading...)",
+                            )
+                        } else {
+                            None
+                        };
+                        if let Some(what) = inside {
+                            return self.fail(
+                                "E0120",
+                                span,
+                                format!("`{{{{markdown}}}}` inside {what}"),
+                                "the Markdown renders paragraphs, lists and headings inside a `<div>`: write it where a `<div>` goes, `<article>{{markdown note.body}}</article>`; to show the text in a field, write `{{note.body}}`",
+                            );
+                        }
+                        self.loose_in_tabs(span)?;
+                        self.in_skeleton(span)?;
+                        self.mark_text();
+                        self.markdown.push(span);
+                        out.push(TNode::Text("<div class=\"markdown\">".into()));
+                        out.push(TNode::Out {
+                            path,
+                            ctx: EscCtx::Markdown,
+                            span,
+                        });
+                        out.push(TNode::Text("</div>".into()));
+                    }
                     Tag::Else => {
                         flush!();
                         self.zone_closed_here()?;
@@ -1623,6 +1683,33 @@ impl<'a> P<'a> {
             if name == "form" {
                 self.open_form = None;
                 self.last_control = None;
+                // Interface riche, tranche 2 : la cellule éditable modifie
+                // une colonne, et s'envoie sans script par son bouton.
+                if let Some((names, button, sp)) = self.cell_form.take() {
+                    if names.len() != 1 || names[0].is_empty() {
+                        return self.fail(
+                            "E0517",
+                            sp,
+                            if names.is_empty() {
+                                "the form of an editable cell has no visible field".to_string()
+                            } else {
+                                format!("the form of an editable cell edits {} columns", names.len())
+                            },
+                            "an editable cell edits one column: keep one visible field with `ui` (`input`, `select`, `checkbox`, `switch`, `textarea`) and hidden fields for the key of the row (`id`, `version`); another column has its own cell and form",
+                        );
+                    }
+                    if !button {
+                        return self.fail(
+                            "E0517",
+                            sp,
+                            "the form of an editable cell has no button",
+                            "write its button, `<button ui=\"button small\">Save</button>`: without JavaScript the cell is an ordinary form, sent by it; the table hides it when it edits like a spreadsheet",
+                        );
+                    }
+                    if let Some(t) = &mut self.edit_table {
+                        t.1 += 1;
+                    }
+                }
             }
             if INLINE_HOSTS.contains(&name.as_str()) {
                 self.inline_open = self.inline_open.saturating_sub(1);
@@ -1834,6 +1921,9 @@ impl<'a> P<'a> {
         let mut date_value: Option<Option<String>> = None;
         // `data-calendar-label` (tranche 4) : présent, et son texte non vide.
         let mut calendar_label: Option<bool> = None;
+        // `data-markdown-labels` (interface riche, tranche 2) : (non vide,
+        // valeur littérale décodée).
+        let mut markdown_labels: Option<(bool, Option<String>)> = None;
         // Textes d'un `ui="form"` (interface riche) : (attribut, non vide).
         let mut form_texts: Vec<(String, bool)> = Vec::new();
         // `class` écrits sur la balise, et `class` sans valeur (B2).
@@ -2027,6 +2117,14 @@ impl<'a> P<'a> {
                                         sp,
                                         format!("message `{{{{t ...}}}}` in the URL attribute `{attr}`"),
                                         "a message is text for people, not part of an address: keep the URL literal (`/path/{{value}}`) and put the message in the element content or in `title`",
+                                    );
+                                }
+                                Tag::Markdown(_) => {
+                                    return self.fail(
+                                        "E0501",
+                                        sp,
+                                        format!("`{{{{markdown}}}}` in the attribute `{attr}`"),
+                                        "the Markdown renders HTML elements, never an attribute value: write `{{note.body}}` here, or `{{markdown note.body}}` in the content of an element",
                                     );
                                 }
                                 Tag::Msg(key, args) => {
@@ -2244,6 +2342,9 @@ impl<'a> P<'a> {
             }
             if attr == "data-calendar-label" {
                 calendar_label = Some(has_value && filled());
+            }
+            if attr == "data-markdown-labels" {
+                markdown_labels = Some((has_value && filled(), literal_value.as_deref().and_then(decode_attr)));
             }
             if FORM_TEXTS.contains(&attr.as_str()) {
                 form_texts.push((attr.clone(), has_value && filled()));
@@ -2869,6 +2970,60 @@ impl<'a> P<'a> {
                 }
                 self.filters.push(*sp);
             }
+            // Interface riche, tranche 2 (10 décembre 2026) : la barre
+            // d'outils d'un champ Markdown, nommée par l'application.
+            if e.classes.contains(&"ui-textarea-markdown") {
+                if self.live.is_some() {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        "a Markdown field inside a `lingot-live` zone",
+                        "a live zone is rewritten when its data changes, and the text being written would be lost: put the form outside the zone, or remove `markdown`",
+                    );
+                }
+                let fix = format!(
+                    "name the toolbar, its {} buttons and the preview, in the language of the page, separated by `|`: `data-markdown-labels=\"{}\"` (or a message, `{{{{t 'editor.labels'}}}}`)",
+                    lingot_ui::markdown::LABELS.len() - 1,
+                    lingot_ui::markdown::LABELS.join("|")
+                );
+                match &markdown_labels {
+                    None => {
+                        return self.fail("E0518", *sp, "the toolbar of a Markdown field has no labels", fix);
+                    }
+                    Some((false, _)) => {
+                        return self.fail("E0518", *sp, "`data-markdown-labels` is empty", fix);
+                    }
+                    Some((true, Some(v))) => {
+                        let parts: Vec<&str> = v.split('|').collect();
+                        if parts.len() != lingot_ui::markdown::LABELS.len() || parts.iter().any(|p| blank_text(p)) {
+                            return self.fail(
+                                "E0518",
+                                *sp,
+                                format!(
+                                    "`data-markdown-labels` names {} of the {} parts of the toolbar",
+                                    parts.iter().filter(|p| !blank_text(p)).count(),
+                                    lingot_ui::markdown::LABELS.len()
+                                ),
+                                fix,
+                            );
+                        }
+                    }
+                    Some((true, None)) => {}
+                }
+                self.filters.push(*sp);
+            }
+        }
+        if markdown_labels.is_some()
+            && ui
+                .as_ref()
+                .is_none_or(|(e, _)| !e.classes.contains(&"ui-textarea-markdown"))
+        {
+            return self.fail(
+                "E0517",
+                tag_span,
+                "`data-markdown-labels` outside a `<textarea ui=\"textarea markdown\">`",
+                "Lingot reads the labels of the toolbar on a Markdown field only: move the attribute there, or remove it",
+            );
         }
         if ui.as_ref().is_none_or(|(e, _)| e.component != "form")
             && let Some((attr, _)) = form_texts.first()
@@ -2891,6 +3046,44 @@ impl<'a> P<'a> {
             && (button || text_field && field_name.is_none())
         {
             self.texts.push(v);
+        }
+        // Interface riche, tranche 2 : dans un tableau éditable, un champ
+        // est dans le formulaire d'une cellule, avec un composant ; on y
+        // compte les champs visibles et le bouton d'envoi.
+        if self.edit_table.is_some() && matches!(name.as_str(), "input" | "select" | "textarea" | "button") {
+            let hidden = input_type.as_deref() == Some("hidden");
+            let sends = name == "button" && !seen_attrs.iter().any(|a| a == "type")
+                || matches!(input_type.as_deref(), Some("submit"));
+            match &mut self.cell_form {
+                None if !hidden && name != "button" => {
+                    return self.fail(
+                        "E0517",
+                        tag_span,
+                        format!("a `<{name}>` of an editable `ui=\"datatable\"` outside the form of a cell"),
+                        "put the field in the form of its cell, `<td><form ui=\"form\" lingot-action=\"...\">...</form></td>`: a field outside a form is never saved",
+                    );
+                }
+                Some(c) if sends || name == "button" && input_type.as_deref() == Some("submit") => c.1 = true,
+                Some(c)
+                    if !hidden
+                        && name != "button"
+                        && !matches!(input_type.as_deref(), Some("button" | "reset" | "image")) =>
+                {
+                    if !is_ui_control_here(&ui) {
+                        return self.fail(
+                            "E0517",
+                            tag_span,
+                            format!("the `<{name}>` of an editable cell has no `ui`"),
+                            "write it as a component, `ui=\"input\"`, `ui=\"select\"`, `ui=\"checkbox\"`... with its label (`aria-label`, or `aria-labelledby` toward the `id` of the column header): the table edits it like a spreadsheet",
+                        );
+                    }
+                    let n = field_name.as_ref().map(|f| f.0.clone()).unwrap_or_default();
+                    if n.is_empty() || !c.0.contains(&n) {
+                        c.0.push(n);
+                    }
+                }
+                _ => {}
+            }
         }
         // Champs de formulaire.
         if let Some((fname, fspan)) = field_name
@@ -2953,6 +3146,33 @@ impl<'a> P<'a> {
                     });
                     enhanced = true;
                     autosave = e.classes.contains(&"ui-form-autosave");
+                }
+                // Interface riche, tranche 2 : un formulaire dans un tableau
+                // éditable est une cellule qui s'édite.
+                if let Some((at_rank, _, _)) = self.edit_table
+                    && at_rank + 1 == self.tables.len()
+                    && self.tables.last().is_some_and(|t| t.1 == 0)
+                {
+                    if !matches!(
+                        self.open_elems.iter().rev().nth(1).map(String::as_str),
+                        Some("td" | "th")
+                    ) {
+                        return self.fail(
+                            "E0517",
+                            tag_span,
+                            "a form of an editable `ui=\"datatable\"` outside a cell",
+                            "put the form directly in the `<td>` of the column it edits: one form per editable cell",
+                        );
+                    }
+                    if !enhanced {
+                        return self.fail(
+                            "E0517",
+                            tag_span,
+                            "the form of an editable cell is not a `ui=\"form\"`",
+                            "write `<form ui=\"form\" lingot-action=\"...\" data-form-offline=\"...\" data-form-failed=\"...\" data-form-expired=\"...\">`: the cell is saved without reloading the page, its errors shown in the cell",
+                        );
+                    }
+                    self.cell_form = Some((Vec::new(), false, tag_span));
                 }
                 let has = |attr: &str| form_texts.iter().any(|t| t.0 == attr);
                 self.forms.push(FormInfo {
@@ -3692,6 +3912,17 @@ impl<'a> P<'a> {
                     keys: Vec::new(),
                     span: sp,
                 });
+                if e.classes.contains(&"ui-datatable-editable") {
+                    if self.edit_table.is_some() {
+                        return self.fail(
+                            "E0517",
+                            sp,
+                            "an editable `ui=\"datatable\"` inside another",
+                            "write the editable tables one after the other: each cell of the outer one would hold a whole table",
+                        );
+                    }
+                    self.edit_table = Some((self.tables.len(), 0, sp));
+                }
                 self.tables.push((li, 0, self.depth, self.each_depth));
                 Ok(Some(ListTag::Table))
             }
@@ -3934,6 +4165,19 @@ impl<'a> P<'a> {
                 return Ok(None);
             }
             let (li, _, depth, _) = self.tables.pop().unwrap_or_default();
+            if let Some((at_rank, cells, sp)) = self.edit_table
+                && at_rank == self.tables.len()
+            {
+                self.edit_table = None;
+                if cells == 0 {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "an editable `ui=\"datatable\"` without an editable cell",
+                        "make a column editable with a form in its cell, `<td><form ui=\"form\" lingot-action=\"rename_note\" ...><input type=\"hidden\" name=\"id\" value=\"{{n.id}}\"><input ui=\"input\" name=\"title\" value=\"{{n.title}}\" aria-label=\"Title\"><button ui=\"button\">Save</button></form></td>`, or remove `editable`",
+                    );
+                }
+            }
             if depth != self.depth {
                 return self.fail(
                     "E0517",
@@ -5189,6 +5433,20 @@ impl<'a> P<'a> {
                 Ok((key, args)) => Ok(Tag::Msg(key, args)),
                 Err((msg, fix)) => fail(self, msg, &fix),
             }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("markdown ")
+            .or_else(|| trimmed.strip_prefix("markdown\t"))
+        {
+            let p = rest.trim();
+            if is_path(p) {
+                Ok(Tag::Markdown(p.split('.').map(String::from).collect()))
+            } else {
+                fail(
+                    self,
+                    format!("`{{{{markdown {}}}}}` does not name a value", crate::diag::clip(p)),
+                    "write the path of a `text` value: `{{markdown note.body}}`",
+                )
+            }
         } else if is_path(trimmed) {
             Ok(Tag::Out(trimmed.split('.').map(String::from).collect()))
         } else {
@@ -5214,6 +5472,11 @@ struct UiTag<'a> {
     /// `aria-label="{{chemin}}"` : une icône dont la donnée est vide redevient
     /// décorative (rapport n° 47, B6).
     aria_label_path: Option<Vec<String>>,
+}
+
+/// L'élément porte un composant de champ (`input`, `select`...).
+fn is_ui_control_here(ui: &Option<(lingot_ui::components::Expanded, Span)>) -> bool {
+    ui.as_ref().is_some_and(|(e, _)| e.control)
 }
 
 /// `request.error_field == 'champ'`.
@@ -5587,6 +5850,8 @@ enum Tag {
     Head,
     /// `{{#code <langue>}} ... {{/code}}` : le bloc déjà coloré et échappé.
     Code(String),
+    /// `{{markdown chemin}}` (10 décembre 2026).
+    Markdown(Vec<String>),
     Else,
     Close(String),
 }
@@ -5614,6 +5879,7 @@ const TEXT_ATTRS: &[&str] = &[
     "label",
     "aria-label",
     "data-calendar-label",
+    "data-markdown-labels",
     "data-form-offline",
     "data-form-failed",
     "data-form-expired",

@@ -359,6 +359,9 @@ impl<'a> Render<'a> {
                         (Value::Text(t), EscCtx::Text | EscCtx::Field) => esc_text(t, out),
                         (Value::Text(t), EscCtx::Attr) => esc_attr(t, out),
                         (Value::Text(t), EscCtx::Url) => pct_encode(t, out),
+                        // `{{markdown x}}` : HTML d'une liste fermée de
+                        // balises, chaque caractère du texte échappé.
+                        (Value::Text(t), EscCtx::Markdown) => lingot_ui::markdown::render(t, out),
                         (v, EscCtx::Url) => {
                             let mut s = String::new();
                             write_text(v, *ty, self.enums, &mut s);
@@ -409,7 +412,7 @@ impl<'a> Render<'a> {
                         )
                     };
                     match ctx {
-                        EscCtx::Text => w(esc_text, true, out),
+                        EscCtx::Text | EscCtx::Markdown => w(esc_text, true, out),
                         EscCtx::Field => w(esc_text, false, out),
                         EscCtx::Attr => w(esc_attr, false, out),
                         // Refusé à la compilation (E0227) ; encodé quand même.

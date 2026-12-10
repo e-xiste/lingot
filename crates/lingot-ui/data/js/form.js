@@ -165,7 +165,7 @@ function swap(f, doc, code, sent) {
   f.replaceWith(g);
   init(g);
   if (code < 400) for (const x of g.elements) base.set(x, x.value);
-  g.dispatchEvent(new CustomEvent("lingot:swap", { bubbles: true }));
+  g.dispatchEvent(new CustomEvent("lingot:swap", { bubbles: true, detail: code }));
   const d = code < 400 && g.closest("dialog");
   if (d && d.open) d.close();
   toasts(p.toast);

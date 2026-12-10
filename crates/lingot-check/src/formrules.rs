@@ -153,7 +153,13 @@ pub fn client_rules(action: &Action, fields: &[&str]) -> String {
         if atoms(cond, &mut param, &mut found).is_none() {
             continue;
         }
-        let Some(i) = param else { continue };
+        // Un `let` est aussi un `CExpr::Param`, rangé après les paramètres
+        // (`check :n < 50` sur `let n = ...`) : il n'a pas de champ
+        // (trouvé le 10 décembre 2026 : l'index dépassait, `lingot check`
+        // s'arrêtait).
+        let Some(i) = param.filter(|&i| i < action.params.len()) else {
+            continue;
+        };
         let ty = action.params[i].ty;
         let r = &mut rules[i];
         for a in found {

@@ -104,6 +104,31 @@ pub const MODULES: &[Module] = &[
         ],
         js: include_str!("../data/js/form.js"),
     },
+    Module {
+        // Interface riche, tranche 2 (10 décembre 2026) : `ui="datatable
+        // editable"`, grille au clavier façon tableur ; chaque cellule
+        // éditable est un `ui="form"`. Sans le module, des formulaires.
+        name: "datatable",
+        class: "ui-datatable-editable",
+        classes: &["ui-datatable-editing", "ui-form-status", "ui-form-alert"],
+        js: include_str!("../data/js/datatable.js"),
+    },
+    Module {
+        // Interface riche, tranche 2 : `ui="textarea markdown"`, barre
+        // d'outils et aperçu rendu par le serveur. Sans le module, le champ.
+        name: "markdown",
+        class: "ui-textarea-markdown",
+        classes: &[
+            "ui-markdown-toolbar",
+            "ui-markdown-tool",
+            "ui-markdown-preview-tool",
+            "ui-markdown-preview",
+            "markdown",
+            "ui-icon",
+            "ui-textarea",
+        ],
+        js: include_str!("../data/js/markdown.js"),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
@@ -147,6 +172,17 @@ mod tests {
         assert_eq!(for_class("ui-tooltip").map(|m| m.name), Some("tooltip"));
         assert_eq!(for_class("ui-toast").map(|m| m.name), Some("toast"));
         assert_eq!(for_class("ui-form").map(|m| m.name), Some("form"));
+        assert_eq!(for_class("ui-datatable-editable").map(|m| m.name), Some("datatable"));
+        assert_eq!(for_class("ui-textarea-markdown").map(|m| m.name), Some("markdown"));
+        // Interface riche, tranche 2 : les deux modules restent petits ; une
+        // page qui a aussi le formulaire et la mise à jour en direct tient
+        // sous 24 000 octets.
+        for name in ["datatable", "markdown"] {
+            let m = MODULES.iter().find(|m| m.name == name).unwrap();
+            assert!(m.js.len() < 7_000, "{name}: {} bytes", m.js.len());
+            let gz = crate::gzip::gzip(m.js.as_bytes());
+            assert!(gz.len() < 3_000, "{name}: {} bytes gzip", gz.len());
+        }
         // Les modules d'accessibilité restent minuscules : ils partent sur
         // des pages qui n'avaient pas de JavaScript.
         for name in ["tooltip", "toast"] {

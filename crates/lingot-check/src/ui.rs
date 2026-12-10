@@ -88,6 +88,10 @@ pub fn stylesheet(
                 controls = true;
             }
         }
+        // `{{markdown x}}` (10 décembre 2026) : le style du texte rendu.
+        if !t.markdown.is_empty() {
+            usage.classes.insert("markdown".into());
+        }
         // Un bloc `{{#code}}` : son style (classes écrites par Lingot).
         if !t.code.is_empty() {
             usage

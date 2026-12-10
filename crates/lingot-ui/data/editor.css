@@ -1,0 +1,226 @@
+/* Interface riche, tranche 2 (10 décembre 2026) : texte rendu par
+   `{{markdown x}}`, champ Markdown (barre d'outils, aperçu) et tableau
+   éditable. Jetons Aura d'ExhaustiveUI ; classes écrites par Lingot ou par
+   ses modules, jamais par l'application. */
+
+/* Texte Markdown rendu : la base de Tailwind efface marges et puces, elles
+   reviennent ici, à la taille du texte qui l'entoure. */
+.markdown {
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+}
+
+.markdown > * + * {
+    margin-top: 0.75em;
+}
+
+.markdown h2 {
+    font-size: 1.375em;
+    font-weight: 600;
+    line-height: 1.3;
+    margin-top: 1.25em;
+}
+
+.markdown h3 {
+    font-size: 1.125em;
+    font-weight: 600;
+    line-height: 1.35;
+    margin-top: 1em;
+}
+
+.markdown > h2:first-child,
+.markdown > h3:first-child {
+    margin-top: 0;
+}
+
+.markdown ul,
+.markdown ol {
+    padding-inline-start: 1.5em;
+}
+
+.markdown ul {
+    list-style: disc;
+}
+
+.markdown ol {
+    list-style: decimal;
+}
+
+.markdown li + li {
+    margin-top: 0.25em;
+}
+
+.markdown a {
+    color: dt('primary.color');
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.markdown a:hover {
+    text-decoration-thickness: 2px;
+}
+
+.markdown blockquote {
+    border-inline-start: 3px solid dt('content.border.color');
+    padding-inline-start: 1em;
+    color: dt('text.muted.color');
+}
+
+.markdown blockquote > * + * {
+    margin-top: 0.5em;
+}
+
+.markdown code {
+    font: 0.875em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: dt('content.hover.background');
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+}
+
+.markdown pre {
+    background: dt('content.hover.background');
+    border-radius: dt('content.border.radius');
+    padding: 0.75em 1em;
+    overflow-x: auto;
+}
+
+.markdown pre code {
+    background: none;
+    padding: 0;
+}
+
+/* Champ Markdown : la barre d'outils au-dessus du champ, collée à lui. */
+.ui-markdown-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid dt('textarea.border.color');
+    border-bottom: 0 none;
+    border-start-start-radius: dt('textarea.border.radius');
+    border-start-end-radius: dt('textarea.border.radius');
+    background: dt('content.hover.background');
+}
+
+.ui-markdown-toolbar + .ui-textarea,
+.ui-markdown-toolbar + .ui-textarea + .ui-markdown-preview {
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+}
+
+.ui-markdown-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
+    height: 2rem;
+    border-radius: dt('content.border.radius');
+    color: dt('text.color');
+    background: transparent;
+    cursor: pointer;
+    transition: background dt('transition.duration');
+}
+
+.ui-markdown-tool:hover:enabled {
+    background: dt('content.background');
+}
+
+.ui-markdown-tool:focus-visible {
+    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline-offset: -2px;
+}
+
+.ui-markdown-tool:disabled {
+    opacity: dt('disabled.opacity');
+    cursor: default;
+}
+
+.ui-markdown-tool[aria-pressed='true'],
+.ui-markdown-tool[aria-pressed='true']:hover:enabled {
+    background: dt('primary.color');
+    color: dt('primary.contrast.color');
+}
+
+.ui-markdown-preview-tool {
+    margin-inline-start: auto;
+}
+
+.ui-markdown-tool > .ui-icon {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+.ui-markdown-preview {
+    min-height: 6rem;
+    padding-block: dt('textarea.padding.y');
+    padding-inline: dt('textarea.padding.x');
+    border: 1px solid dt('textarea.border.color');
+    border-radius: dt('textarea.border.radius');
+    background: dt('textarea.background');
+    color: dt('textarea.color');
+}
+
+.ui-markdown-preview:focus-visible {
+    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline-offset: 2px;
+}
+
+.ui-markdown-preview[aria-busy='true'] {
+    opacity: 0.6;
+}
+
+/* Tableau éditable : la cellule active porte l'anneau de focus ; son champ
+   se lit comme le texte de la cellule jusqu'à l'édition. */
+.ui-datatable-editable td:focus-visible,
+.ui-datatable-editable th:focus-visible {
+    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline-offset: -2px;
+}
+
+.ui-datatable-editable td > form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.ui-datatable-editable td > form > .ui-form-status:empty,
+.ui-datatable-editable td > form > .ui-form-alert:empty {
+    display: none;
+}
+
+.ui-datatable-editable td > form > .ui-form-alert {
+    color: dt('message.error.simple.color');
+    font-size: 0.875rem;
+}
+
+.ui-datatable-editable[role='grid'] td > form .ui-inputtext,
+.ui-datatable-editable[role='grid'] td > form .ui-select,
+.ui-datatable-editable[role='grid'] td > form .ui-textarea {
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    cursor: cell;
+}
+
+.ui-datatable-editable[role='grid'] td:hover > form .ui-inputtext,
+.ui-datatable-editable[role='grid'] td:hover > form .ui-select,
+.ui-datatable-editable[role='grid'] td:hover > form .ui-textarea {
+    border-color: dt('content.border.color');
+}
+
+.ui-datatable-editable[role='grid'] td.ui-datatable-editing > form .ui-inputtext,
+.ui-datatable-editable[role='grid'] td.ui-datatable-editing > form .ui-select,
+.ui-datatable-editable[role='grid'] td.ui-datatable-editing > form .ui-textarea {
+    border-color: dt('primary.color');
+    background: dt('textarea.background');
+    cursor: text;
+}
+
+.ui-datatable-editable[role='grid'] td > form .ui-invalid {
+    border-color: dt('textarea.invalid.border.color');
+}
+
+.ui-datatable-editable td > form[aria-busy='true'] {
+    opacity: 0.7;
+}

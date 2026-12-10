@@ -22,3 +22,8 @@ theme = "aura"
 themes = "lara material nora"
 primary = "violet"
 dark = "auto"
+# Interface riche, tranche 2 (10 décembre 2026) : la page d'un brouillon
+# emploie le formulaire, le champ Markdown, la mise à jour en direct, la
+# notification et l'infobulle, au-delà du budget par défaut (24 000 / 8 000).
+max_js_bytes = 30000
+max_js_gzip_bytes = 11000

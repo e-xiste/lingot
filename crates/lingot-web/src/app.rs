@@ -599,6 +599,25 @@ fn base(status: StatusCode, ctype: &'static str, body: impl Into<Bytes>) -> Resp
     r
 }
 
+/// Plus long texte qu'un aperçu Markdown rend (64 Kio).
+const MARKDOWN_PREVIEW_MAX: usize = 64 * 1024;
+
+/// L'aperçu d'un champ Markdown : le HTML de `{{markdown x}}`, sans page
+/// autour, jamais gardé, sans droit d'exécuter quoi que ce soit s'il était
+/// ouvert comme une page.
+fn markdown_preview(text: &str) -> Resp {
+    let mut r = base(
+        StatusCode::OK,
+        "text/html; charset=utf-8",
+        lingot_ui::markdown::to_html(text),
+    );
+    r.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox; frame-ancestors 'none'"),
+    );
+    r
+}
+
 fn html(status: StatusCode, body: String) -> Resp {
     let mut r = base(status, "text/html; charset=utf-8", body);
     let h = r.headers_mut();
@@ -2384,6 +2403,25 @@ impl App {
             Found::Hit(Target::Public(i), _) => public_file(&live, i, req.headers()),
             Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
             Found::Hit(Target::UiScript(i), _) => ui_script(&live, i, req.headers()),
+            Found::Hit(Target::MarkdownPreview, _) => {
+                // Un formulaire d'un autre site ne pose pas d'en-tête : seul
+                // le module, par `fetch`, obtient l'aperçu.
+                if req
+                    .headers()
+                    .get("x-lingot-markdown")
+                    .is_none_or(|v| v.as_bytes() != b"1")
+                {
+                    error_why(StatusCode::BAD_REQUEST, "invalid_request", "")
+                } else {
+                    match Self::body_within(req, MARKDOWN_PREVIEW_MAX).await {
+                        Ok(body) => match std::str::from_utf8(&body) {
+                            Ok(text) => markdown_preview(text),
+                            Err(_) => error_why(StatusCode::BAD_REQUEST, "invalid_request", ""),
+                        },
+                        Err(code) => error_why(code, "too_large", ""),
+                    }
+                }
+            }
             Found::Hit(Target::ThemeSheet(i), _) => theme_sheet(&live, i, req.headers()),
             Found::Hit(Target::Theme(i), _) => {
                 let query = req.uri().query().unwrap_or("");

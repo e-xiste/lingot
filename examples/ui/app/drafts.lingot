@@ -45,7 +45,11 @@ action create_draft(title text) as
 begin
   check length(:title) between 1 and 80 else 'title_length';
   let token = random_token();
-  insert into drafts (token, title) values (:token, :title);
+  let draft_id = insert into drafts (token, title) values (:token, :title) returning id;
+  -- Un plan de départ, que le tableau éditable de `/outline` modifie.
+  insert into sections (draft_id, position, heading, words) values (:draft_id, 1, 'Introduction', 150);
+  insert into sections (draft_id, position, heading, words) values (:draft_id, 2, 'The idea', 300);
+  insert into sections (draft_id, position, heading, words) values (:draft_id, 3, 'Conclusion', 100);
   return '/drafts/' || :token as redirect;
 end;
 policy create_draft: public;
@@ -85,3 +89,70 @@ page "/drafts/{token}" (token text)
   load draft = draft(token => :token)
   load remarks = draft_remarks(token => :token)
   render "draft.html" layout "base.html";
+
+-- Interface riche, tranche 2 (10 décembre 2026) : le plan du brouillon,
+-- un tableau éditable (`ui="datatable editable"`). Chaque cellule éditable
+-- est un formulaire `ui="form"` vers l'action de sa colonne ; la version de
+-- la ligne protège chacune d'un enregistrement venu d'une autre fenêtre.
+table sections (
+  id       id primary key,
+  draft_id id not null references drafts(id) on delete cascade,
+  position int not null,
+  heading  text not null,
+  words    int not null default 100,
+  done     bool not null default false,
+  version  int not null default 0
+);
+
+view draft_sections(token text) as
+  select s.id, s.position, s.heading, s.words, s.done, s.version
+  from drafts d join sections s on s.draft_id = d.id
+  where d.token = :token
+  order by s.position, s.id
+  limit 50;
+policy draft_sections: public;
+
+-- Une section de plus, à la fin du plan.
+action add_section(token text) as
+begin
+  let draft_id = select d.id from drafts d where d.token = :token;
+  check :draft_id is not null else 'not_found' status 404;
+  let n = select count(*) from sections s where s.draft_id = :draft_id;
+  check :n < 50 else 'too_many';
+  insert into sections (draft_id, position, heading) values (:draft_id, :n + 1, 'New section');
+end;
+policy add_section: public;
+
+action rename_section(token text, id id, version int, heading text) as
+begin
+  check length(trim(:heading)) between 1 and 60 else 'heading_length';
+  check exists (select 1 from drafts d join sections s on s.draft_id = d.id
+                where d.token = :token and s.id = :id and s.version = :version)
+    else 'stale' status 409;
+  update sections set heading = trim(:heading), version = :version + 1 where id = :id;
+end;
+policy rename_section: public unscoped (sections);
+
+action size_section(token text, id id, version int, words int) as
+begin
+  check :words between 0 and 5000 else 'words_range';
+  check exists (select 1 from drafts d join sections s on s.draft_id = d.id
+                where d.token = :token and s.id = :id and s.version = :version)
+    else 'stale' status 409;
+  update sections set words = :words, version = :version + 1 where id = :id;
+end;
+policy size_section: public unscoped (sections);
+
+action mark_section(token text, id id, version int, done bool = false) as
+begin
+  check exists (select 1 from drafts d join sections s on s.draft_id = d.id
+                where d.token = :token and s.id = :id and s.version = :version)
+    else 'stale' status 409;
+  update sections set done = :done, version = :version + 1 where id = :id;
+end;
+policy mark_section: public unscoped (sections);
+
+page "/drafts/{token}/outline" (token text)
+  load draft = draft(token => :token)
+  load sections = draft_sections(token => :token)
+  render "outline.html" layout "base.html";

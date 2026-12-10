@@ -1,5 +1,6 @@
 <nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/drafts">Drafts</a></li><li><span aria-current="page">{{draft.title}}</span></li></ol></nav>
 <h1 class="text-3xl font-bold">Edit the draft</h1>
+<p><a ui="button outlined secondary" href="/drafts/{{draft.token}}/outline"><svg ui="icon table"></svg> Outline: an editable table</a></p>
 <div class="grid gap-6 md:grid-cols-3">
   <section ui="card" class="flex flex-col gap-4 md:col-span-2" aria-labelledby="edit-title">
     <h2 id="edit-title" class="text-xl font-semibold">Saved as you type</h2>
@@ -10,8 +11,9 @@
       <small ui="error">Between 1 and 80 characters.</small>
       <label ui="label">Summary <textarea ui="textarea fluid" name="summary" rows="2">{{draft.summary}}</textarea></label>
       <small ui="error">160 characters at most.</small>
-      <label ui="label">Text <textarea ui="textarea fluid" name="body" rows="8">{{draft.body}}</textarea></label>
+      <label ui="label">Text <textarea ui="textarea markdown fluid" name="body" rows="8" data-markdown-labels="Formatting|Bold|Italic|Link|Heading|Bulleted list|Numbered list|Quote|Code|Preview">{{draft.body}}</textarea></label>
       <small ui="error">4,000 characters at most.</small>
+      <p class="text-sm text-surface-500 dark:text-surface-400">Markdown: **bold**, *italic*, [link](https://…), ## heading, - list, 1. list, &gt; quote, `code`.</p>
       <label ui="label">Word goal <input ui="input" inputmode="numeric" name="words" value="{{draft.words}}"></label>
       <small ui="error">A whole number between 50 and 5,000.</small>
       <div><button ui="button outlined"><svg ui="icon save"></svg> Save now</button></div>
@@ -28,4 +30,8 @@
     <ul lingot-live class="flex flex-col gap-2">{{#each remarks.rows as r}}<li class="rounded-md border border-surface-200 p-3 dark:border-surface-700">{{r.body}}</li>{{else}}<li ui="empty">No remark yet.</li>{{/each}}</ul>
   </section>
 </div>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="read-title">
+  <h2 id="read-title" class="text-xl font-semibold">As readers see it</h2>
+  <article lingot-live>{{#if draft.body}}{{markdown draft.body}}{{else}}<p ui="empty">The text is empty.</p>{{/if}}</article>
+</section>
 {{#if request.result.id}}<div ui="toast success"><p>Remark added.</p></div>{{/if}}

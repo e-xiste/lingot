@@ -1,0 +1,36 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/drafts">Drafts</a></li><li><a href="/drafts/{{draft.token}}">{{draft.title}}</a></li><li><span aria-current="page">Outline</span></li></ol></nav>
+<h1 class="text-3xl font-bold">Outline</h1>
+<p id="outline-help" class="text-surface-500 dark:text-surface-400">Edit the cells like a spreadsheet: the arrow keys move from cell to cell, Enter or typing edits, Enter saves, Escape cancels, Tab saves and goes to the next cell. Each cell is saved alone, with the version of its row. Without JavaScript, each cell is a small form with its own button.</p>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="outline-title">
+  <h2 id="outline-title" class="text-xl font-semibold">Sections</h2>
+  <table ui="datatable editable gridlines" aria-labelledby="outline-title" aria-describedby="outline-help">
+    <thead><tr><th class="w-12">#</th><th id="col-heading">Heading</th><th id="col-words" class="w-32">Words</th><th id="col-done" class="w-24">Done</th></tr></thead>
+    <tbody>
+      {{#each sections.rows as s}}<tr>
+        <th scope="row">{{s.position}}</th>
+        <td><form ui="form" lingot-action="rename_section" data-form-offline="Not saved: you seem to be offline." data-form-failed="Not saved: the server refused it." data-form-expired="Your session has expired: reload the page." data-form-gone="This section no longer exists." data-form-conflict="Changed in another window: reload the page." data-form-kept="Your text, not saved:">
+          <input type="hidden" name="token" value="{{draft.token}}"><input type="hidden" name="id" value="{{s.id}}"><input type="hidden" name="version" value="{{s.version}}">
+          <input ui="input small" name="heading" value="{{s.heading}}" aria-labelledby="col-heading" required maxlength="60">
+          <small ui="error">Between 1 and 60 characters.</small>
+          <button ui="button small outlined">Save</button>
+        </form></td>
+        <td><form ui="form" lingot-action="size_section" data-form-offline="Not saved: you seem to be offline." data-form-failed="Not saved: the server refused it." data-form-expired="Your session has expired: reload the page." data-form-gone="This section no longer exists." data-form-conflict="Changed in another window: reload the page." data-form-kept="Your number, not saved:">
+          <input type="hidden" name="token" value="{{draft.token}}"><input type="hidden" name="id" value="{{s.id}}"><input type="hidden" name="version" value="{{s.version}}">
+          <input ui="input small" class="text-right" inputmode="numeric" name="words" value="{{s.words}}" aria-labelledby="col-words">
+          <small ui="error">A whole number from 0 to 5,000.</small>
+          <button ui="button small outlined">Save</button>
+        </form></td>
+        <td><form ui="form" lingot-action="mark_section" data-form-offline="Not saved: you seem to be offline." data-form-failed="Not saved: the server refused it." data-form-expired="Your session has expired: reload the page." data-form-gone="This section no longer exists." data-form-conflict="Changed in another window: reload the page." data-form-kept="Your choice, not saved:">
+          <input type="hidden" name="token" value="{{draft.token}}"><input type="hidden" name="id" value="{{s.id}}"><input type="hidden" name="version" value="{{s.version}}">
+          {{#if s.done}}<input type="checkbox" ui="checkbox" name="done" checked aria-labelledby="col-done">{{else}}<input type="checkbox" ui="checkbox" name="done" aria-labelledby="col-done">{{/if}}
+          <button ui="button small outlined">Save</button>
+        </form></td>
+      </tr>
+      {{else}}<tr><td colspan="4" ui="empty">No section yet.</td></tr>{{/each}}
+    </tbody>
+  </table>
+  <form ui="form" lingot-action="add_section" data-form-offline="Not added: you seem to be offline." data-form-failed="Not added: the server refused it (50 sections at most)." data-form-expired="Your session has expired: reload the page." data-form-gone="This draft no longer exists.">
+    <input type="hidden" name="token" value="{{draft.token}}">
+    <button ui="button outlined"><svg ui="icon plus"></svg> Add a section</button>
+  </form>
+</section>

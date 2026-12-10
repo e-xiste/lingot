@@ -102,9 +102,13 @@ pub const COMPONENTS: &[Component] = &[
             ("size", &[("small", "ui-textarea-sm"), ("large", "ui-textarea-lg")]),
             ("filled", &[("filled", "ui-variant-filled")]),
             ("fluid", &[("fluid", "ui-textarea-fluid")]),
+            // Interface riche, tranche 2 (10 décembre 2026) : texte riche en
+            // Markdown restreint, barre d'outils et aperçu rendu par le
+            // serveur ; module servi par Lingot.
+            ("markdown", &[("markdown", "ui-textarea-markdown")]),
         ],
         control: true,
-        about: "multi-line text field",
+        about: "multi-line text field; `markdown` adds a formatting toolbar and a preview for text stored in Markdown, shown by `{{markdown x}}` (a JavaScript module served by Lingot, the field working without it)",
     },
     Component {
         name: "select",
@@ -459,9 +463,13 @@ pub const COMPONENTS: &[Component] = &[
             ("hover", &[("hover", "ui-datatable-hover")]),
             ("size", &[("small", "ui-datatable-sm"), ("large", "ui-datatable-lg")]),
             ("sticky", &[("sticky", "ui-datatable-sticky")]),
+            // Interface riche, tranche 2 (10 décembre 2026) : cellules
+            // éditables, une par formulaire `ui="form"`, au clavier comme un
+            // tableur ; module servi par Lingot.
+            ("editable", &[("editable", "ui-datatable-editable")]),
         ],
         control: false,
-        about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; it scrolls sideways on a narrow screen; `<th ui=\"sort <column>\">` makes a column sortable",
+        about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; it scrolls sideways on a narrow screen; `<th ui=\"sort <column>\">` makes a column sortable; `editable` edits the cells that hold a `ui=\"form\"` like a spreadsheet (a JavaScript module served by Lingot, each cell an ordinary form without it)",
     },
     Component {
         name: "sort",
@@ -606,6 +614,14 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("fileupload", "file"),
     ("upload", "file"),
     ("autocomplete", "select filter"),
+    // Interface riche, tranche 2 (10 décembre 2026).
+    ("markdown", "textarea markdown"),
+    ("editor", "textarea markdown"),
+    ("richtext", "textarea markdown"),
+    ("wysiwyg", "textarea markdown"),
+    ("datagrid", "datatable editable"),
+    ("grid", "datatable editable"),
+    ("spreadsheet", "datatable editable"),
     ("combobox", "select filter"),
     ("tabview", "tabs"),
     ("tab", "tabs"),
