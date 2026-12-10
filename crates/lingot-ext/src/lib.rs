@@ -297,6 +297,16 @@ impl Module {
         let mut store = Store::new(&self.engine, host);
         store.limiter(|h| &mut h.limits);
         store.set_fuel(limits.fuel).map_err(internal)?;
+        // Une mémoire déclarée plus grande que la borne : refusée avant
+        // l'instanciation, qui ne dirait pas laquelle des bornes a cédé.
+        let declared = self
+            .module
+            .exports()
+            .find(|e| e.name() == "memory")
+            .and_then(|e| e.ty().memory().map(|m| m.minimum().saturating_mul(65_536)));
+        if declared.is_some_and(|bytes| bytes > limits.memory_bytes as u64) {
+            return Err(CallError::Memory);
+        }
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(call_error)?;
         let memory = instance
             .get_memory(&store, "memory")

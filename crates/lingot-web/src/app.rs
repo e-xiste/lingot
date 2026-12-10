@@ -1624,6 +1624,9 @@ fn exec_status(e: &ExecError) -> StatusCode {
         ExecError::Unauthenticated => StatusCode::UNAUTHORIZED,
         ExecError::Forbidden => StatusCode::FORBIDDEN,
         ExecError::NotFound => StatusCode::NOT_FOUND,
+        // Un module d'extension qui piège : une faute du serveur, pas de
+        // l'appelant. Compté comme tel par la supervision.
+        ExecError::Failed(code) if code == "extension_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         ExecError::BadCursor | ExecError::Failed(_) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -5402,6 +5405,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 10 décembre 2026 : un module d'extension qui piège est une faute du
+    /// serveur (500) ; une borne dépassée reste une requête trop coûteuse.
+    #[test]
+    fn a_trapped_extension_is_a_server_error() {
+        let status = |code: &str| exec_status(&ExecError::Failed(code.into()));
+        assert_eq!(status("extension_failed"), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status("too_costly"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("unique_violation"), StatusCode::BAD_REQUEST);
+    }
 
     /// 9 décembre 2026 : une réponse qui pose un cookie, de session ou
     /// autre, ne sort jamais en `public`, quelle que soit la page.

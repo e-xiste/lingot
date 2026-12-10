@@ -220,4 +220,29 @@ mod tests {
         assert_eq!(feed_to_json("reference,title\n"), None);
         assert_eq!(feed_to_json("reference,title,price,season\n\"open"), None);
     }
+
+    /// Le même code en natif, pour situer l'interpréteur :
+    /// `cargo test --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn measure_native() {
+        let mut csv = String::from("reference,title,price,season\n");
+        for i in 0..500 {
+            csv.push_str(&format!("P-{i},\"Logement, numéro {i}\",{}.90,mid\n", 50 + i));
+        }
+        let n = 2_000u32;
+        let t = std::time::Instant::now();
+        let mut len = 0;
+        for _ in 0..n {
+            len += feed_to_json(std::hint::black_box(&csv)).unwrap().len();
+        }
+        println!("native feed_to_json, 500 lines: {:?} per call ({len})", t.elapsed() / n);
+        let n = 20_000_000u32;
+        let t = std::time::Instant::now();
+        let mut sum = 0;
+        for i in 0..n {
+            sum += stay_price(std::hint::black_box(10_000), i64::from(i % 30) + 1, 4, std::hint::black_box("high")).unwrap();
+        }
+        println!("native stay_price: {:?} per call ({sum})", t.elapsed() / n);
+    }
 }

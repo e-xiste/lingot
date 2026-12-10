@@ -31,6 +31,14 @@
   <li>Logement {{q.listing_id}} : {{q.nights}} nuits, {{q.guests}} personnes, {{q.total_cents}} centimes</li>
   {{/each}}
 </ul>
+<h2>API</h2>
+{{#if request.result.token}}
+<p>Jeton d'API, affiché une seule fois : <code>{{request.result.token}}</code></p>
+{{/if}}
+<form lingot-action="auth_create_token">
+  <label>Libellé <input name="label" value="api"></label>
+  <button>Créer un jeton</button>
+</form>
 <form lingot-action="auth_logout" lingot-then="/login"><button>Déconnexion</button></form>
 </body>
 </html>

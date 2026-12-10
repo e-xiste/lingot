@@ -229,6 +229,8 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     visit(&app_dir.join("templates"));
     visit(&app_dir.join("static"));
     visit(&app_dir.join("messages"));
+    // Un module d'extension reconstruit recharge l'application en `dev`.
+    visit(&app_dir.join("ext"));
     visit(&app_dir.join("public"));
     visit(&app_dir.join("public").join(".well-known"));
     Some((newest, count))

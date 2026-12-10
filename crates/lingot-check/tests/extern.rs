@@ -91,10 +91,9 @@ fn a_declared_function_is_called_from_an_action() {
     assert_eq!(p.externs[0].module_name, "tarifs.wasm");
     let a = p.actions.iter().find(|a| a.name == "price").unwrap();
     assert!(matches!(&a.stmts[0], CStmt::LetExtern { func, args, .. } if func.name == "quote" && args.len() == 4));
-    // L'action peut rendre les deux codes de l'appel ; un piège est un 500.
+    // L'action peut rendre les deux codes de l'appel.
     assert!(a.error_codes.iter().any(|c| c == "too_costly"));
     assert!(a.error_codes.iter().any(|c| c == "extension_failed"));
-    assert!(a.statuses.contains(&("extension_failed".to_string(), 500)));
 }
 
 #[test]
@@ -313,4 +312,46 @@ policy imp: authenticated;";
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     let p = res.program.unwrap();
     assert!(p.actions.iter().find(|a| a.name == "imp").unwrap().lets[0].nullable);
+}
+
+/// Cas (ii) sur le papier : le flux arrive par un effet HTTP planifié ; sa
+/// suite `then` le passe au module, puis l'insère. Tout compile aujourd'hui.
+#[test]
+fn a_feed_fetched_by_an_effect_is_parsed_by_the_module() {
+    let src = "
+table offers (
+  id id primary key,
+  reference text not null,
+  title text not null,
+  base_cents int not null,
+  unique (reference)
+);
+extern function parse_feed(csv text) returns json from \"tarifs.wasm\";
+effect fetch_feed() as
+  get \"https://partner.example/feed.csv\"
+  then feed_received(body => response.body);
+action pull() as begin perform fetch_feed(); end;
+policy pull: operator;
+schedule pull every interval '1 hour';
+action feed_received(body text = null) as
+begin
+  let doc = parse_feed(:body);
+  check :doc is not null else 'bad_feed';
+  insert into offers (reference, title, base_cents)
+    select coalesce(json_text(e.value, '/reference'), ''),
+           coalesce(json_text(e.value, '/title'), ''),
+           coalesce(json_int(e.value, '/base_cents'), 0)
+    from json_each(:doc, '') e
+    on conflict (reference) do update set title = excluded.title, base_cents = excluded.base_cents;
+end;
+policy feed_received: operator;
+";
+    let mut set = with_module(src);
+    set.toml = Some(format!(
+        "{TOML}[operator]\ntoken_env = \"OP_TOKEN\"\nheader = \"X-Op-Token\"\n"
+    ));
+    let res = check(&set);
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let text = report::access_text(&res.program.unwrap());
+    assert!(text.contains("called by: feed_received"), "{text}");
 }

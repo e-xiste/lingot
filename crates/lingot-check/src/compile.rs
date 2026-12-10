@@ -5129,9 +5129,6 @@ impl<'a> Compiler<'a> {
         let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json);
         let param = self.declare_let(unit, name, func.ret, nullable)?;
         Self::add_codes(codes, &["too_costly", "extension_failed"]);
-        if !unit.statuses.iter().any(|x| x.0 == "extension_failed") {
-            unit.statuses.push(("extension_failed".into(), 500));
-        }
         Some(CStmt::LetExtern {
             param,
             func: func.clone(),

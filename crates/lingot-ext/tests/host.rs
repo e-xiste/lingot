@@ -290,3 +290,34 @@ fn measure() {
     let d = t.elapsed();
     println!("{err:?} after 1e9 fuel: {d:?}, {:.0} M fuel/s", 1e3 / d.as_secs_f64());
 }
+
+/// Un module qui réclame plus que la borne dès sa création (1 000 pages,
+/// 64 Mio) : refusé à l'appel, sans rien allouer de tel.
+#[test]
+fn a_memory_larger_than_the_bound_at_instantiation_is_refused() {
+    // (type (func (result i64))) (func (type 0) i64.const 0)
+    // (memory 1000) (export "memory" (memory 0)) (export "f" (func 0))
+    let wasm = module(&[
+        section(1, &[1, 0x60, 0, 1, 0x7e]),
+        section(3, &[1, 0]),
+        section(5, &[1, 0, 0xe8, 0x07]),
+        section(7, &[2, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0, 1, b'f', 0, 0]),
+        section(10, &[1, 4, 0, 0x42, 0, 0x0b]),
+    ]);
+    let m = Module::load(&wasm).unwrap();
+    let sig = Sig {
+        params: vec![],
+        ret: Wire::Int,
+    };
+    m.check_export("f", &sig).unwrap();
+    assert_eq!(
+        m.call("f", &sig, &[], &Limits::default()).unwrap_err(),
+        CallError::Memory
+    );
+    // Sous une borne plus large, le même module répond.
+    let wide = Limits {
+        memory_bytes: 128 << 20,
+        ..Limits::default()
+    };
+    assert_eq!(m.call("f", &sig, &[], &wide).unwrap().0, Ret::Int(0));
+}
