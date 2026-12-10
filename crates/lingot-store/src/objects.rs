@@ -791,6 +791,43 @@ impl Inflight {
     }
 }
 
+/// Retire tout de suite l'objet tenu par `hold`, si aucune ligne ne le
+/// référence et qu'aucun autre envoi ne le tient (rapport n° 59, G2) :
+/// l'objet d'une action refusée, ou d'une action qui n'a rien écrit, ne
+/// reste pas sur le disque jusqu'au ramasse-miettes. La place est rendue
+/// dans tous les cas. Même protocole que `collect` : l'objet est marqué, la
+/// base relue, puis il est retiré ; un envoi du même contenu qui le trouve
+/// marqué attend et le range de nouveau. Pendant une sauvegarde qui recopie
+/// les objets, rien n'est retiré (le ramasse-miettes s'en chargera). Rend
+/// vrai si l'objet a été retiré.
+///
+/// À n'appeler que pour un objet que cet envoi a lui-même créé : un objet
+/// déjà là peut être celui d'un envoi d'un autre processus (passation).
+pub fn discard(store: &Store, objects: &dyn ObjectStore, hold: Hold) -> Result<bool, StoreError> {
+    let inflight = hold.owner.clone();
+    let sha = hold.sha;
+    let Ok(_paused) = inflight.pause.try_write() else {
+        return Ok(false);
+    };
+    {
+        let mut m = inflight.lock();
+        if m.get(&sha) != Some(&Slot::Uses(1)) {
+            return Ok(false);
+        }
+        m.insert(sha, Slot::Deleting);
+    }
+    // La place n'est plus comptée : la marque la remplace.
+    drop(hold);
+    let referenced = store.read().and_then(|r| r.contains(TREE_OBJECTS, &sha));
+    let outcome = match referenced {
+        Ok(false) => objects.delete(&sha).map(|_| true).map_err(StoreError::from),
+        Ok(true) => Ok(false),
+        Err(e) => Err(e),
+    };
+    inflight.end_delete(&sha);
+    outcome
+}
+
 /// Délai avant qu'un objet sans référence soit retiré : un envoi en cours
 /// dans un autre processus (passation), une sauvegarde qui le recopie, ont
 /// fini bien avant.

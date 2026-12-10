@@ -118,6 +118,12 @@ action add(doc file) as begin insert into docs (owner, doc) values (session.user
 policy add: authenticated;
 action remove(id id) as begin delete from docs where id = :id and owner = session.user_id; end;
 policy remove: authenticated;
+action add_fail(doc file) as begin check 1 = 2 else 'nope'; insert into docs (owner, doc) values (session.user_id, :doc); end;
+policy add_fail: authenticated;
+action replace(id id, doc file) as begin update docs set doc = :doc where id = :id and owner = session.user_id; end;
+policy replace: authenticated;
+action add_ruled(doc file, n id) as begin insert into docs (owner, doc) values (session.user_id, :doc); end;
+policy add_ruled: exists (select 1 from docs x where x.id = :n and x.owner = session.user_id);
 view doc_file(id id) returns one as select d.doc from docs d where d.id = :id;
 policy doc_file: exists (select 1 from docs d where d.id = :id and d.owner = session.user_id);
 download \"/docs/{id}\" (id id) from doc_file(id => :id);
@@ -138,7 +144,7 @@ const TEMPLATES: [(&str, &str); 3] = [
     ),
     (
         "home.html",
-        "<p>e={{request.error}}</p><form lingot-action=\"add\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"remove\"><input name=\"id\"></form>",
+        "<p>e={{request.error}}</p><form lingot-action=\"add\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"remove\"><input name=\"id\"></form><form lingot-action=\"add_fail\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"replace\"><input name=\"id\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"add_ruled\"><input name=\"n\"><input type=\"file\" name=\"doc\"></form>",
     ),
 ];
 
@@ -466,4 +472,166 @@ async fn g1_a_body_of_thousands_of_parts_is_refused_and_the_server_lives() {
     let done = send(s.port, "POST", "/_action/add", &[MULTIPART, ("cookie", &ana)], &late).await;
     assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
     assert_eq!(spool_files(&spool), 0);
+}
+
+/// Objets présents dans le magasin local (hors fichiers d'attente).
+fn objects_on_disk(s: &Served) -> usize {
+    let mut n = 0;
+    LocalObjects::beside(&s.dir.join("db.redb"))
+        .list(&mut |_, _| {
+            n += 1;
+            true
+        })
+        .unwrap();
+    n
+}
+
+const MIB: usize = 1 << 20;
+
+fn quota_5_2() -> Quota {
+    Quota {
+        max_bytes: Some(5 * MIB as u64),
+        max_account_bytes: Some(2 * MIB as u64),
+    }
+}
+
+/// G2 : l'objet d'une action refusée ne reste pas sur le disque. Avant : il
+/// attendait le ramasse-miettes, une à deux heures ; un compte au quota
+/// plein remplissait le disque à la vitesse de ses envois.
+#[tokio::test(flavor = "multi_thread")]
+async fn g2_the_object_of_a_refused_action_is_removed_at_once() {
+    let s = start("g2-refused", quota_5_2()).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let spool = LocalObjects::beside(&s.dir.join("db.redb")).spool_dir().to_path_buf();
+    let first = content(MIB + MIB / 2, 1);
+    let done = add(s.port, &ana, "a.bin", &first).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    assert_eq!(objects_on_disk(&s), 1);
+    // Quota du compte dépassé : action défaite, objet retiré.
+    for seed in 2..6 {
+        let done = add(s.port, &ana, "b.bin", &content(MIB, seed)).await;
+        assert_eq!(done.error(), Some("quota_exceeded"), "{}", done.head);
+        assert_eq!(objects_on_disk(&s), 1, "seed {seed}");
+    }
+    // Un `check` en échec, une règle qui refuse, une action qui n'écrit rien.
+    for seed in 6..9 {
+        let done = post(
+            s.port,
+            &ana,
+            "add_fail",
+            &[("doc", Some("c.bin"), &content(1000, seed))],
+        )
+        .await;
+        assert_eq!(done.error(), Some("nope"), "{}", done.head);
+        assert_eq!(objects_on_disk(&s), 1, "seed {seed}");
+    }
+    let ruled = post(
+        s.port,
+        &ana,
+        "add_ruled",
+        &[("doc", Some("d.bin"), &content(1000, 9)), ("n", None, b"999")],
+    )
+    .await;
+    assert_eq!(ruled.status, 403, "{}", ruled.head);
+    let noop = post(
+        s.port,
+        &ana,
+        "replace",
+        &[("doc", Some("e.bin"), &content(1000, 10)), ("id", None, b"999")],
+    )
+    .await;
+    assert_eq!((noop.status, noop.error()), (303, None), "{}", noop.head);
+    // La sortie avant l'action (règle) retire sans attendre la réponse.
+    for _ in 0..200 {
+        if objects_on_disk(&s) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(objects_on_disk(&s), 1);
+    assert_eq!(spool_files(&spool), 0);
+    // Un contenu déjà rangé par une ligne n'est jamais retiré par le refus
+    // d'un autre envoi du même contenu.
+    let again = post(s.port, &ana, "add_fail", &[("doc", Some("a.bin"), &first)]).await;
+    assert_eq!(again.error(), Some("nope"), "{}", again.head);
+    assert_eq!(objects_on_disk(&s), 1);
+    let got = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert_eq!((got.status, got.body == first), (200, true), "{}", got.head);
+    let u = lingot_store::objects::usage(&s.store.read().unwrap()).unwrap();
+    assert_eq!((u.refs, u.objects, u.bytes), (1, 1, first.len() as u64));
+}
+
+/// G2 : un fichier plus grand que le quota n'est pas écrit sur le disque.
+/// Avant : reçu en entier, rangé, puis refusé (3,18 Go en 10 s pour un
+/// quota de 2 Mio).
+#[tokio::test(flavor = "multi_thread")]
+async fn g2_a_file_larger_than_the_quota_is_never_written() {
+    let s = start("g2-cap", quota_5_2()).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let root = LocalObjects::beside(&s.dir.join("db.redb"));
+    let spool = root.spool_dir().to_path_buf();
+    // 3 Mio : sous `max_file_bytes` (4 000 000), au-dessus du quota du
+    // compte. Le plus gros fichier d'attente vu pendant l'envoi reste sous
+    // le quota.
+    let big = content(3 * MIB, 4);
+    let watching = spool.clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = stop.clone();
+    let watch = std::thread::spawn(move || {
+        let mut peak = 0u64;
+        while !seen.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(d) = std::fs::read_dir(&watching) {
+                for e in d.flatten() {
+                    peak = peak.max(e.metadata().map_or(0, |m| m.len()));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        peak
+    });
+    let done = add(s.port, &ana, "big.bin", &big).await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let peak = watch.join().unwrap();
+    assert_eq!(done.error(), Some("quota_exceeded"), "{}", done.head);
+    assert!(peak <= 2 * MIB as u64, "{peak} bytes were spooled");
+    assert_eq!((objects_on_disk(&s), spool_files(&spool)), (0, 0));
+    // Plus grand que la borne du formulaire et que le quota : le corps est
+    // coupé, même code.
+    let huge = content(4_200_000, 5);
+    let done = add(s.port, &ana, "huge.bin", &huge).await;
+    assert_eq!(done.error(), Some("quota_exceeded"), "{}", done.head);
+    assert_eq!((objects_on_disk(&s), spool_files(&spool)), (0, 0));
+    // Sous le quota : admis.
+    let done = add(s.port, &ana, "ok.bin", &content(MIB, 6)).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+}
+
+/// m3 : remplacer un fichier par un autre de même taille, près du quota du
+/// compte, passe : l'ancien rend sa place avant que le nouveau soit compté.
+#[tokio::test(flavor = "multi_thread")]
+async fn m3_replacing_a_file_near_the_quota_is_accepted() {
+    let s = start("m3", quota_5_2()).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let size = MIB + MIB / 2;
+    let done = add(s.port, &ana, "a.bin", &content(size, 1)).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let next = content(size, 2);
+    let done = post(
+        s.port,
+        &ana,
+        "replace",
+        &[("id", None, b"1"), ("doc", Some("b.bin"), &next)],
+    )
+    .await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let got = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert_eq!((got.status, got.body == next), (200, true), "{}", got.head);
+    let r = s.store.read().unwrap();
+    let u = lingot_store::objects::usage(&r).unwrap();
+    assert_eq!((u.refs, u.objects, u.bytes), (1, 1, size as u64));
+    assert_eq!(lingot_store::objects::account_bytes(&r, 1).unwrap(), size as u64);
+    drop(r);
+    // Le quota vaut toujours : un second fichier ne tient pas.
+    let done = add(s.port, &ana, "c.bin", &content(MIB, 3)).await;
+    assert_eq!(done.error(), Some("quota_exceeded"), "{}", done.head);
 }

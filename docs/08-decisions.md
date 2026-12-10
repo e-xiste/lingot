@@ -3564,3 +3564,36 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 **Dépendances.** Aucune.
 
 **Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent qui écrit une application ; un envoi forgé à la main dont le jeton est faux reçoit plus tôt un code plus juste (`csrf` au lieu de `body_too_large`). Performance : un corps piégé coûte 1 ms au lieu de 39 s ou d'un arrêt ; un envoi ordinaire fait un `fsync` de moins sur un fil du serveur. Capacité : inchangée, aucun formulaire légitime n'a plus de parties que de champs. Défavorable : le découpeur reste écrit à la main, contre la préférence du recadrage pour une bibliothèque ; le prix et la voie de sortie sont dits plus haut.
+
+### G2 : les quotas bornent le disque
+
+**Cause.** L'objet était rangé avant l'action, et l'action seule jugeait les quotas. Refusée (quota, `check`, règle) ou sans effet (un `update` qui ne touche aucune ligne), elle laissait l'objet une à deux heures, jusqu'au ramasse-miettes.
+
+**Ce qui change.**
+
+1. *Avant et pendant la réception.* Un fichier plus grand que `max_bytes`, ou que `max_account_bytes` pour un compte, ne sera jamais admis : sa borne de réception devient le plus petit des deux quotas et de `max_file_bytes`. Au-delà, plus rien n'est écrit sur le disque ; le reste du corps est lu et jeté, comme pour `file_too_large`, et le formulaire revient avec `quota_exceeded`. Une image `as image(n)` garde sa borne d'entrée : c'est l'image réduite qui est rangée.
+   - Pesé et écarté : refuser d'après la place **restante** (quota moins usage). Ce serait faux dans deux cas légitimes : un contenu déjà rangé ne coûte rien à l'application (déduplication), et un remplacement rend la place de l'ancien fichier (m3). Le compte exact reste donc dans la transaction ; ce qui est borné avant, c'est ce qu'aucun état de la base ne peut admettre.
+2. *Retrait immédiat.* À la fin de l'action, validée ou non, un objet que cet envoi a créé et qu'aucune ligne ne référence est retiré tout de suite (`objects::discard`). Même protocole que le ramasse-miettes : la place de l'envoi devient une marque de retrait, la base est relue, l'objet est retiré ; un autre envoi du même contenu attend la fin du retrait et range l'objet de nouveau.
+   - Un objet qui existait déjà n'est jamais retiré par cette voie : il peut être celui d'un envoi d'un autre processus (passation). Il reste au ramasse-miettes.
+   - Pendant une sauvegarde à chaud, rien n'est retiré (l'instantané peut référencer l'objet) : le ramasse-miettes s'en charge.
+   - Une sortie avant l'action (image refusée, client parti) fait le même retrait, sans que la réponse l'attende.
+3. *Octets en attente par compte.* Les octets de fichier reçus et pas encore référencés sont comptés par envoyeur (compte, ou client sans session), tous ses envois confondus. Borne : ce qu'admet un seul formulaire, le plus grand de ceux en cours. L'envoi qui la dépasse s'arrête, `503 busy`. Un compte tient donc en attente au plus un formulaire, et au plus son quota quand il y en a un.
+4. *m3.* `update_row` retire l'ancienne référence avant d'inscrire la nouvelle : un remplacement à taille égale passe toujours.
+5. *m4.* `lingot import` juge `max_bytes` (pas le quota par compte : un fichier importé n'est à personne). Dépassé : `import_quota`, rien n'est importé. Plus strict que de l'annoncer dans le résumé : une base importée au-delà de son quota refusait ensuite tout envoi.
+
+**Limite connue.** Un compte au quota plein peut encore faire recevoir jusqu'à son quota par envoi (deux envois à la fois), écrits puis retirés à la fin de l'action : le disque reste borné, le débit ne l'est pas plus qu'avant. S3 : la présence de l'objet coûte un `HEAD` de plus par envoi, jusqu'à la refonte.
+
+**Mesures** (application `quota` du testeur : 5 Mio pour l'application, 2 Mio par compte) :
+
+| Étape | Avant | Après |
+|---|---|---|
+| A au quota : 200 octets, puis 1 Mio | `quota_exceeded`, 3 puis 4 objets | `quota_exceeded`, 2 objets |
+| A : 5 × `add_fail` de 1 Mio | 9 objets | 2 objets |
+| C : 5 × 3 Mio, au-delà du quota | 14 objets, 24 Mo | 2 objets, 2 Mo |
+| A, quota plein : 6 × 500 Mio, deux à la fois | 3 169 845 444 octets écrits en 16,8 s | pic de 4 084 652 octets, 2 097 052 à la fin ; trois `quota_exceeded`, trois `503 busy` |
+
+**Tests.** `crates/lingot-web/tests/rapport_59.rs` (`g2_*`, `m3_*`), `uploads::tests::r59_pending_file_bytes_are_bounded_per_sender`, `crates/lingot-cli/tests/rapport_59.rs` (`m4_*`). Aucun test existant modifié.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent déclare toujours deux nombres dans `[storage]`, et ils tiennent maintenant ce qu'ils disent ; un remplacement près du quota ne demande plus de contournement (m3). Performance : une action à fichier fait une lecture de plus à sa fin (l'objet est-il référencé ?), hors des fils du serveur ; le disque d'une application à quotas ne grossit plus sous les refus. Capacité : inchangée pour un envoi légitime. Défavorable : deux gros envois simultanés d'un même compte, dont la somme dépasse un formulaire, voient le second refusé (`503 busy`), et un import au-delà de `max_bytes` est refusé au lieu de passer.

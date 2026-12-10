@@ -506,15 +506,17 @@ pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], ne
     let mut row = Vec::new();
     if t.layout.file_cols().iter().any(|&c| old[c] != new[c]) {
         // Colonne `file` remplacée : le nouveau contenu est rangé, l'ancien
-        // disparaît dans la même transaction.
+        // disparaît dans la même transaction. L'ancien d'abord (rapport
+        // n° 59, m3) : sa taille est rendue aux quotas avant que le nouveau
+        // y soit compté, et un remplacement à taille égale passe toujours.
         let changed: Vec<bool> = old.iter().zip(new).map(|(o, n)| o != n).collect();
-        let mut stored = new.to_vec();
-        store_files(w, t, &mut stored, Some(&changed))?;
         for &c in t.layout.file_cols() {
             if changed[c] {
                 drop_file(w, &old[c])?;
             }
         }
+        let mut stored = new.to_vec();
+        store_files(w, t, &mut stored, Some(&changed))?;
         t.layout.encode(&stored, &mut row);
         w.put(t.tree, &id_key(id), &row)?;
         record_history(w, s, ti, Change::Update, &stored)?;

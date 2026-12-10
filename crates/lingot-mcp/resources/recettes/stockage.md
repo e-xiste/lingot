@@ -28,7 +28,7 @@ secret_key = "S3_SECRET"
 - Local par défaut : `.<base>.objects/` à côté de la base. Même contenu, un seul objet.
 - Le serveur relaie chaque lecture sous la règle de la vue : aucune adresse du seau ne sort.
 - `download` : `ETag` = empreinte, 304, `Range` (206, 416). Objet altéré : réponse coupée.
-- Quota atteint : l'action est défaite, code `quota_exceeded`.
+- Quota atteint : l'action est défaite, code `quota_exceeded` ; rien ne reste sur le disque.
 - Ramasse-miettes horaire des objets sans ligne ; `lingot storage <app>`, `... gc`, `... verify --deep`.
 - `lingot backup` embarque les objets locaux ; un seau se sauvegarde par sa gestion de versions.
 - Base d'avant le magasin : `lingot migrate <app>` déplace les fichiers et compacte la base.

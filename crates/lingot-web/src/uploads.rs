@@ -61,6 +61,11 @@ struct Held {
     uploads: usize,
     /// Kio réservés par ces envois.
     kib: usize,
+    /// Octets de fichier reçus par ces envois et pas encore référencés
+    /// (rapport n° 59, G2).
+    pending: u64,
+    /// Borne de `pending` : celle du plus grand formulaire en cours.
+    cap: u64,
 }
 
 pub(crate) struct Uploads {
@@ -123,7 +128,9 @@ impl Uploads {
             }
         }
         for s in senders.iter().flatten() {
-            held.entry(*s).or_default().uploads += 1;
+            let h = held.entry(*s).or_default();
+            h.uploads += 1;
+            h.cap = h.cap.max(form_bytes as u64);
         }
         // Part d'un envoyeur : le quart du budget, ou un formulaire entier.
         let share = (self.total_kib / 4).max(form_bytes / 1024 + 1).min(self.total_kib);
@@ -133,6 +140,7 @@ impl Uploads {
             group: senders[1],
             kib: 0,
             share,
+            pending: 0,
         })
     }
 }
@@ -145,9 +153,27 @@ pub(crate) struct Upload<'a> {
     group: Option<Sender>,
     kib: usize,
     share: usize,
+    /// Octets de fichier reçus par cet envoi.
+    pending: u64,
 }
 
 impl Upload<'_> {
+    /// Compte les `total` octets de fichier que cet envoi a reçus. Faux :
+    /// avec ses autres envois en cours, l'envoyeur aurait en attente plus
+    /// d'octets que n'en admet un seul formulaire (rapport n° 59, G2) ;
+    /// l'envoi s'arrête, 503 `busy`.
+    pub(crate) fn spooled(&mut self, total: u64) -> bool {
+        let mut held = self.uploads.lock();
+        let h = held.entry(self.sender).or_default();
+        let sum = h.pending - self.pending + total;
+        if sum > h.cap && total > self.pending {
+            return false;
+        }
+        h.pending = sum;
+        self.pending = total;
+        true
+    }
+
     /// Kio réservés.
     #[cfg(test)]
     fn kib(&self) -> usize {
@@ -201,6 +227,7 @@ impl Drop for Upload<'_> {
                 h.uploads -= 1;
                 if s == self.sender {
                     h.kib -= self.kib;
+                    h.pending -= self.pending;
                 }
                 if h.uploads == 0 {
                     held.remove(&s);
@@ -225,6 +252,32 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    /// Rapport n° 59, G2 : les octets de fichier en attente d'un envoyeur,
+    /// tous ses envois confondus, ne dépassent pas ce qu'admet un seul
+    /// formulaire ; ils sont rendus avec l'envoi.
+    #[tokio::test]
+    async fn r59_pending_file_bytes_are_bounded_per_sender() {
+        let u = Uploads::new(256 * 1024);
+        let mut a = u.start(Some(1), ip("10.0.0.1"), 12 * MIB).unwrap();
+        let mut b = u.start(Some(1), ip("10.0.0.2"), 12 * MIB).unwrap();
+        assert!(a.spooled(8 * MIB as u64));
+        assert!(b.spooled(4 * MIB as u64));
+        // Ensemble, plus qu'un formulaire : celui qui dépasse s'arrête.
+        assert!(!b.spooled(4 * MIB as u64 + 1));
+        assert!(!a.spooled(9 * MIB as u64));
+        // Un autre compte n'est pas touché.
+        let mut c = u.start(Some(2), ip("10.0.0.1"), 12 * MIB).unwrap();
+        assert!(c.spooled(12 * MIB as u64));
+        assert!(!c.spooled(12 * MIB as u64 + 1));
+        // Rendu avec l'envoi.
+        drop(a);
+        assert!(b.spooled(12 * MIB as u64));
+        drop(b);
+        let mut d = u.start(Some(1), ip("10.0.0.1"), 2 * MIB).unwrap();
+        assert!(d.spooled(2 * MIB as u64));
+        assert!(!d.spooled(2 * MIB as u64 + 1));
     }
 
     /// Cinquante sessions d'un compte ne font pas cent envois : deux.
