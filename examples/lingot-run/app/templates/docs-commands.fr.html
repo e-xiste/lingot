@@ -128,7 +128,8 @@ acme_webroot = "/var/lib/lingot/acme"   # facultatif, pour certbot --webroot
 {{/code}}
 <ul>
 <li>Le certificat est lu au démarrage : un fichier illisible, ou une clé qui ne va pas avec le certificat, arrête le démarrage avec une erreur <code>error[tls]</code> et sa correction.</li>
-<li>Il se recharge sans redémarrer : au signal SIGHUP, et quand la date ou la taille d'un des deux fichiers change (relevées toutes les 10 s). Une paire refusée laisse l'ancienne en service et le dit. Les connexions suivantes reçoivent le nouveau certificat.</li>
+<li>Il se recharge sans redémarrer : au signal SIGHUP, et quand la date ou la taille d'un des deux fichiers change (relevées toutes les 10 s). Une paire refusée laisse l'ancienne en service et le dit : un certificat expiré ou pas encore valide, un fichier qui n'est pas un fichier ordinaire (une FIFO, un périphérique) ou de plus de 1 Mio. La lecture se fait hors du service, en 10 s au plus. Les connexions suivantes reçoivent le nouveau certificat.</li>
+<li>Au démarrage, la console avertit d'un certificat expiré ou qui expire dans moins de 14 jours, et d'une clé lisible par d'autres comptes (<code>chmod 600</code>). Un nom demandé que le certificat ne couvre pas est signalé une fois. Une requête HTTP en clair sur le port TLS reçoit une réponse 400 lisible.</li>
 <li>Lingot n'obtient pas de certificat lui-même (pas d'ACME intégré). Avec certbot : <code>certbot certonly --webroot -w /var/lib/lingot/acme -d app.example.com</code> ; le port de redirection sert le défi, et le renouvellement est vu tout seul.</li>
 <li>Chaque requête reçue en TLS est marquée <code>https</code> (cookies <code>Secure</code>, tableau de bord de la supervision) ; ce que le client écrit dans <code>X-Forwarded-Proto</code> est remplacé.</li>
 <li>Ports 443 et 80 : donnez au service la capacité <code>CAP_NET_BIND_SERVICE</code> (voir l'unité systemd), jamais le compte root.</li>
@@ -141,16 +142,19 @@ install -m 755 lingot-nouveau /usr/local/bin/lingot   # ou la nouvelle source da
 kill -USR2 "$(systemctl show -p MainPID --value lingot)"   # ou : systemctl reload lingot
 {{/code}}
 <ol>
-<li>Le serveur lance <code>&lt;binaire&gt; serve &lt;app&gt; --takeover</code>. Le nouveau processus vérifie la source, le certificat et les secrets sans rien ouvrir : en cas d'erreur il sort, et l'ancien continue comme si de rien n'était.</li>
-<li>Il demande les ports d'écoute à l'ancien par sa socket Unix (celle de <code>lingot backup</code>) : ils passent d'un processus à l'autre sans être refermés.</li>
-<li>L'ancien cesse d'accepter, finit les requêtes en cours, ferme la base. Les connexions qui arrivent pendant ce temps attendent dans la file du noyau.</li>
-<li>Le nouveau ouvre la base et accepte : <code>lingot: took over from process N; new connections waited 35 ms</code>. L'ancien sort (<code>lingot: handed over to process M</code>, code 0).</li>
+<li>Le serveur lance <code>&lt;binaire&gt; serve &lt;app&gt; --takeover</code>, avec un jeton à usage unique dans son environnement. Le nouveau processus vérifie la source, le certificat et les secrets sans rien ouvrir : en cas d'erreur il sort, et l'ancien continue comme si de rien n'était.</li>
+<li>Il demande les ports d'écoute à l'ancien par sa socket Unix (celle de <code>lingot backup</code>) : l'ancien vérifie le jeton et que le demandeur est bien l'enfant qu'il vient de lancer, puis lui passe ses ports et son verrou de la base, sans les refermer. Un <code>--takeover</code> lancé à la main est refusé et donne la commande <code>kill -USR2</code> à employer.</li>
+<li>Si un fichier est en cours d'envoi, l'ancien continue de servir jusqu'à la fin de l'envoi (<code>LINGOT_STOP_SECONDS</code>, 10 s au plus). Puis il cesse d'accepter, finit les requêtes en cours, ferme la base. Les connexions qui arrivent pendant ce temps attendent dans la file du noyau.</li>
+<li>Le nouveau ouvre la base et accepte : <code>lingot: took over from process N; new connections waited 35 ms</code>. L'ancien sort (<code>lingot: handed over to process M</code>, code 0). Un nouveau qui ne dit rien 10 s (<code>LINGOT_TAKEOVER_SECONDS</code>) est arrêté, et l'ancien reprend.</li>
 </ol>
 <ul>
 <li>Fenêtre d'attente mesurée : de 32 à 56 ms (binaire optimisé, base vide ou d'un million de lignes), aucune requête perdue sous un flot continu de lectures et d'écritures (<code>scripts/upgrade-under-load.py</code>).</li>
 <li>Les flux <code>lingot-live</code> se ferment proprement ; le navigateur se reconnecte au nouveau processus et relit la page.</li>
 <li>Une connexion gardée ouverte et au repos est fermée : un navigateur renvoie alors sa requête <code>GET</code> sur une nouvelle connexion, comme le prévoit HTTP/1.1. Une requête envoyée sur cette connexion à l'instant même où elle se ferme peut échouer côté mandataire ; c'est la limite de HTTP/1.1, commune à tout serveur.</li>
 <li><b>Changement de schéma</b> : <code>serve</code> ne migre jamais. Le nouveau processus voit le schéma différent, le dit, et l'ancien rouvre la base et reprend. Faites <code>lingot migrate &lt;app&gt;</code> serveur arrêté (<code>--dry-run</code> d'abord, et une sauvegarde à chaud avant), puis démarrez.</li>
+<li>Pendant une mise à jour, <code>lingot backup</code> et <code>lingot export</code> attendent la fin de la passation (60 s au plus) puis passent par le serveur ; <code>lingot import</code>, <code>restore</code>, <code>migrate</code> et un second <code>serve</code> refusent tant qu'un serveur tient la base (<code>error[data_file_in_use]</code>). Le verrou est le fichier <code>.&lt;fichier&gt;.lock</code> à côté de la base : ne le supprimez pas.</li>
+<li>Limite : le jeton protège des autres comptes, pas d'un programme hostile qui tourne déjà sous le compte du service. Donnez au service un compte à lui.</li>
+<li>Une version d'avant le 10 décembre 2026 ne passe pas la main à celle-ci (protocole changé) : arrêtez puis démarrez une fois.</li>
 <li>Un nouveau <code>port</code> ou <code>http_redirect_port</code> demande un redémarrage. La mise à jour sans coupure demande Linux ; <code>lingot dev</code> ignore SIGUSR2 (il recharge seul).</li>
 </ul>
 
