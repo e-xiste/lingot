@@ -29,9 +29,10 @@ fn cell(fields: &str) -> String {
     )
 }
 
+// Rapport n° 57, m9 (10 décembre 2026) : une grille éditable a un nom.
 fn table(cells: &str) -> String {
     format!(
-        r#"<table ui="datatable editable"><thead><tr><th id="h">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>{cells}</tr>{{{{/each}}}}</tbody></table>"#
+        r#"<table ui="datatable editable" aria-label="Notes"><thead><tr><th id="h">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>{cells}</tr>{{{{/each}}}}</tbody></table>"#
     )
 }
 
