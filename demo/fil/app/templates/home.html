@@ -1,4 +1,4 @@
-{{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>{{t 'compose.published'}} <a href="/p/{{request.result.id}}">{{t 'compose.see'}}</a></p></div>{{/if}}
+{{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>{{t 'compose.published'}} <a class="underline" href="/p/{{request.result.id}}">{{t 'compose.see'}}</a></p></div>{{/if}}
 <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'home.title'}}</h1>
 <div class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
   <form ui="form" lingot-action="publish" lingot-then="/" class="flex gap-3 px-4 py-4 sm:gap-4 sm:px-6 sm:py-5 print:hidden" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-too-large="{{t 'compose.too_large'}}">

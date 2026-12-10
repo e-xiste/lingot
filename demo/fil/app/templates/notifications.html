@@ -13,8 +13,8 @@
       <p class="break-words leading-relaxed">
         <a class="font-semibold text-surface-900 no-underline hover:underline dark:text-surface-0" href="/u/{{n.actor.handle}}">{{n.actor.name}}</a> <span class="text-surface-600 dark:text-surface-300">@{{n.actor.handle}}</span>
         {{#if n.kind == 'follow'}}{{t 'notif.follows'}}{{/if}}
-        {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
-        {{#if n.kind == 'reply'}}<a href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
+        {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a class="underline" href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
+        {{#if n.kind == 'reply'}}<a class="underline" href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
       </p>
       <p class="flex items-center gap-2 text-sm text-surface-600 dark:text-surface-300">{{#if n.seen}}{{else}}<span ui="tag">{{t 'notif.new'}}</span>{{/if}}{{t 'common.when' at=n.created_at}}</p>
     </div>
