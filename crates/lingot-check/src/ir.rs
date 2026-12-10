@@ -2204,6 +2204,20 @@ impl Program {
         posted
     }
 
+    /// Un formulaire d'une page poste l'action (sinon, si elle a une route
+    /// de formulaire, c'est qu'un module client l'appelle).
+    pub fn posted_by_form(&self, action: usize) -> bool {
+        fn posts(ops: &[Op], action: usize) -> bool {
+            ops.iter().any(|op| match op {
+                Op::Form { action: a, .. } => *a == action,
+                Op::If { then, els, .. } => posts(then, action) || posts(els, action),
+                Op::Each { body, els, .. } => posts(body, action) || posts(els, action),
+                _ => false,
+            })
+        }
+        self.pages.iter().any(|p| posts(&p.template, action))
+    }
+
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
     /// `load` n'a aucune vue `public`.
     pub fn page_session(&self, page: &Page) -> bool {

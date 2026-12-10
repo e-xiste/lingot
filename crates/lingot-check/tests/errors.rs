@@ -613,6 +613,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n",
         ),
         ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
+        // 10 décembre 2026 : modules client et carte.
+        ("E0540", "", "<div lingot-module=\"chart\">x</div>", TOML),
+        ("E0542", "", "<div lingot-module=\"chart\" lingot-data=\"nope\">x</div>", TOML),
+        ("E0543", "", "<div lingot-module=\"chart\" lingot-actions=\"nope\">x</div>", TOML),
+        ("E0544", "", "<p lingot-module=\"chart\">x</p>", TOML),
+        ("E0545", "", "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\"><a href=\"/\" data-lat=\"48.85\" data-lon=\"2.35\">Paris</a></div>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        ("E0546", "", "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\"><p>None</p></div>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",
@@ -695,6 +702,8 @@ fn every_error_code_has_a_minimal_trigger() {
     seen.extend(["E0108", "E0509"]);
     // E0228 (catalogues de messages) aussi : voir `tests/i18n.rs`.
     seen.push("E0228");
+    // E0541 et E0547 (fichiers de `client/`) aussi : voir `tests/client_modules.rs`.
+    seen.extend(["E0541", "E0547"]);
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }

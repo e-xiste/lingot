@@ -55,7 +55,7 @@ function init(host, rank) {
   host.removeAttribute("aria-label");
   status.setAttribute("role", "status");
   host.prepend(view, status);
-  const map = L.map(view, { zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+  const map = L.map(view, { zoomControl: false, attributionControl: false, scrollWheelZoom: false, boxZoom: false });
   L.control.zoom({ zoomInTitle: labels[0], zoomOutTitle: labels[1] }).addTo(map);
   // Leaflet lit l'attribution comme du HTML : elle est échappée ici.
   const credit = conf.dataset.mapAttribution.replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");

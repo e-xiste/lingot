@@ -143,12 +143,7 @@
 .ui-map .leaflet-pane,
 .ui-map .leaflet-tile,
 .ui-map .leaflet-marker-icon,
-.ui-map .leaflet-marker-shadow,
 .ui-map .leaflet-tile-container,
-.ui-map .leaflet-pane > svg,
-.ui-map .leaflet-pane > canvas,
-.ui-map .leaflet-zoom-box,
-.ui-map .leaflet-image-layer,
 .ui-map .leaflet-layer {
     position: absolute;
     left: 0;
@@ -161,40 +156,17 @@
 }
 
 .ui-map .leaflet-tile,
-.ui-map .leaflet-marker-icon,
-.ui-map .leaflet-marker-shadow {
+.ui-map .leaflet-marker-icon {
     user-select: none;
     -webkit-user-drag: none;
 }
 
-.ui-map .leaflet-tile::selection {
-    background: transparent;
-}
-
-.ui-map .leaflet-safari .leaflet-tile {
-    image-rendering: -webkit-optimize-contrast;
-}
-
-.ui-map .leaflet-safari .leaflet-tile-container {
-    width: 1600px;
-    height: 1600px;
-    -webkit-transform-origin: 0 0;
-}
-
-.ui-map .leaflet-marker-icon,
-.ui-map .leaflet-marker-shadow {
+.ui-map .leaflet-marker-icon {
     display: block;
 }
 
-.ui-map .leaflet-container .leaflet-overlay-pane svg {
-    max-width: none !important;
-    max-height: none !important;
-}
-
 .ui-map .leaflet-container .leaflet-marker-pane img,
-.ui-map .leaflet-container .leaflet-shadow-pane img,
 .ui-map .leaflet-container .leaflet-tile-pane img,
-.ui-map .leaflet-container img.leaflet-image-layer,
 .ui-map .leaflet-container .leaflet-tile {
     max-width: none !important;
     max-height: none !important;
@@ -227,19 +199,6 @@
     visibility: inherit;
 }
 
-.ui-map .leaflet-zoom-box {
-    width: 0;
-    height: 0;
-    box-sizing: border-box;
-    z-index: 800;
-    border: 2px dotted dt('primary.color');
-    background: rgba(255, 255, 255, 0.4);
-}
-
-.ui-map .leaflet-overlay-pane svg {
-    user-select: none;
-}
-
 .ui-map .leaflet-pane {
     z-index: 400;
 }
@@ -248,32 +207,12 @@
     z-index: 200;
 }
 
-.ui-map .leaflet-overlay-pane {
-    z-index: 400;
-}
-
-.ui-map .leaflet-shadow-pane {
-    z-index: 500;
-}
-
 .ui-map .leaflet-marker-pane {
     z-index: 600;
 }
 
-.ui-map .leaflet-tooltip-pane {
-    z-index: 650;
-}
-
 .ui-map .leaflet-popup-pane {
     z-index: 700;
-}
-
-.ui-map .leaflet-map-pane canvas {
-    z-index: 100;
-}
-
-.ui-map .leaflet-map-pane svg {
-    z-index: 200;
 }
 
 .ui-map .leaflet-control {
@@ -341,10 +280,6 @@
     transform-origin: 0 0;
 }
 
-.ui-map svg.leaflet-zoom-animated {
-    will-change: transform;
-}
-
 .ui-map .leaflet-zoom-anim .leaflet-zoom-animated {
     transition: transform 0.25s cubic-bezier(0, 0, 0.25, 1);
 }
@@ -366,33 +301,21 @@
     cursor: grab;
 }
 
-.ui-map .leaflet-crosshair,
-.ui-map .leaflet-crosshair .leaflet-interactive {
-    cursor: crosshair;
-}
-
 .ui-map .leaflet-popup-pane {
     cursor: auto;
 }
 
 .ui-map .leaflet-dragging .leaflet-grab,
-.ui-map .leaflet-dragging .leaflet-grab .leaflet-interactive,
-.ui-map .leaflet-dragging .leaflet-marker-draggable {
+.ui-map .leaflet-dragging .leaflet-grab .leaflet-interactive {
     cursor: grabbing;
 }
 
 .ui-map .leaflet-marker-icon,
-.ui-map .leaflet-marker-shadow,
-.ui-map .leaflet-image-layer,
-.ui-map .leaflet-pane > svg path,
 .ui-map .leaflet-tile-container {
     pointer-events: none;
 }
 
-.ui-map .leaflet-marker-icon.leaflet-interactive,
-.ui-map .leaflet-image-layer.leaflet-interactive,
-.ui-map .leaflet-pane > svg path.leaflet-interactive,
-.ui-map svg.leaflet-image-layer.leaflet-interactive path {
+.ui-map .leaflet-marker-icon.leaflet-interactive {
     pointer-events: auto;
 }
 

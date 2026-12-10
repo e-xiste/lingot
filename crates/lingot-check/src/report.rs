@@ -1047,7 +1047,8 @@ pub fn routes(p: &Program) -> Vec<Route> {
         out.push(Route {
             method: "post",
             path: format!("/_action/{}", p.actions[ai].name),
-            via: "form",
+            // Appelée par un module client seulement (10 décembre 2026).
+            via: if p.posted_by_form(ai) { "form" } else { "module" },
             policy: p.actions[ai].policy_text.clone(),
             targets: vec![action_target(p, ai)],
         });
@@ -1259,6 +1260,21 @@ pub fn settings(p: &Program) -> Vec<Setting> {
     }
     // Fournisseurs d'identité : qui peut ouvrir une session (8 décembre
     // 2026). Le nom du secret, jamais sa valeur.
+    // Hôtes tiers ouverts dans la politique de contenu (10 décembre 2026).
+    if let Some(m) = &c.map {
+        out.push(Setting {
+            name: "[map] tiles",
+            value: json_str(&m.tiles),
+            default: "null".to_string(),
+        });
+    }
+    if let Some(cl) = c.client.as_ref().filter(|cl| !cl.hosts.is_empty()) {
+        out.push(Setting {
+            name: "[client] hosts",
+            value: json_str(&cl.hosts.join(" ")),
+            default: "\"\"".to_string(),
+        });
+    }
     if !c.oidc.is_empty() {
         let list: Vec<String> = c
             .oidc
@@ -1742,6 +1758,47 @@ pub fn access_json(p: &Program) -> String {
                 .map_or(String::new(), |w| format!(",\"why\":{}", json_str(w)))
         ));
     }
+    for m in client_modules(p) {
+        let reads: Vec<String> = m
+            .reads
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"page\":{},\"load\":{},\"view\":{},\"policy\":{}}}",
+                    json_str(&r.0),
+                    json_str(&r.1),
+                    json_str(&r.2),
+                    json_str(&r.3)
+                )
+            })
+            .collect();
+        let calls: Vec<String> = m
+            .calls
+            .iter()
+            .map(|c| format!("{{\"action\":{},\"policy\":{}}}", json_str(&c.0), json_str(&c.1)))
+            .collect();
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"module\",\"file\":{},\"bytes\":{},\"gzip_bytes\":{},\"pages\":{},\"reads\":[{}],\"calls\":[{}]}}",
+            json_str(&m.name),
+            json_str(&format!("client/{}.js", m.name)),
+            m.bytes,
+            m.gzip_bytes,
+            json_list(&m.pages),
+            reads.join(","),
+            calls.join(",")
+        ));
+    }
+    for l in client_libraries(p) {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"library\",\"version\":{},\"license\":{},\"bytes\":{},\"gzip_bytes\":{},\"pages\":{}}}",
+            json_str(&l.name),
+            json_str(l.version),
+            json_str(l.license),
+            l.bytes,
+            l.gzip_bytes,
+            json_list(&l.pages)
+        ));
+    }
     for s in settings(p) {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"setting\",\"value\":{},\"default\":{}}}",
@@ -1755,7 +1812,7 @@ pub fn access_json(p: &Program) -> String {
 
 /// Ce qu'un relecteur regarde d'abord : les unités ouvertes, celles que rien
 /// ne cloisonne, les dispenses. Une ligne par famille, absente si vide.
-fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[AuthorityCol]) -> String {
+fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[AuthorityCol], modules: &str) -> String {
     let reachable = |e: &&AccessEntry| !e.routes.is_empty();
     let names = |v: Vec<&AccessEntry>| v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ");
     let scope = |e: &AccessEntry, kinds: &[&str]| e.scope.as_ref().is_some_and(|s| kinds.contains(&s.kind));
@@ -1856,6 +1913,7 @@ fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[Authorit
             "views with a declared `scan`",
             names(entries.iter().filter(|e| !e.declared_scans.is_empty()).collect()),
         ),
+        ("JavaScript the application ships (see `client`)", modules.to_string()),
         (
             "security settings away from their default",
             if nsettings == 0 {
@@ -1931,7 +1989,12 @@ fn authority_text(all: &[AuthorityCol]) -> String {
 
 pub fn access_text(p: &Program) -> String {
     let untrusted: Vec<AuthorityCol> = p.authority.iter().filter(|a| !a.trusted).cloned().collect();
-    let mut out = review_first(&access(p), settings(p).len(), &untrusted);
+    let modules = client_modules(p)
+        .iter()
+        .map(|m| format!("client/{}.js", m.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = review_first(&access(p), settings(p).len(), &untrusted, &modules);
     for e in access(p) {
         out.push_str(&format!("{} {}\n  policy: {}\n", e.kind, e.name, e.policy));
         if !e.reads.is_empty() {
@@ -2119,9 +2182,206 @@ pub fn access_text(p: &Program) -> String {
                         )
                     })
                     .collect(),
+                ("[map] tiles", _) => format!(
+                    "  [map] tiles = {} (default: no map; its host is allowed in `img-src` of the pages that hold a map)\n",
+                    s.value
+                ),
+                ("[client] hosts", _) => format!(
+                    "  [client] hosts = {} (default: none; allowed in `connect-src` and `img-src` of the pages that load a client module)\n",
+                    s.value
+                ),
                 _ => format!("  {} = {} (default {})\n", s.name, s.value, s.default),
             });
         }
+    }
+    out.push_str(&client_text(p));
+    out
+}
+
+/// Un module client de l'application, pour le relecteur (10 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientModule {
+    pub name: String,
+    pub bytes: usize,
+    pub gzip_bytes: usize,
+    /// Pages qui le chargent.
+    pub pages: Vec<String>,
+    /// Ce qu'il lit : (page, chargement, vue, règle de la vue).
+    pub reads: Vec<(String, String, String, String)>,
+    /// Ce qu'il appelle : (action, règle de l'action).
+    pub calls: Vec<(String, String)>,
+}
+
+/// Une bibliothèque embarquée dans le binaire, servie aux pages qui portent
+/// son composant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientLibrary {
+    pub name: String,
+    pub version: &'static str,
+    pub license: &'static str,
+    pub bytes: usize,
+    pub gzip_bytes: usize,
+    pub pages: Vec<String>,
+}
+
+fn module_ops<'a>(ops: &'a [Op], out: &mut Vec<&'a Op>) {
+    for op in ops {
+        match op {
+            Op::Module { .. } => out.push(op),
+            Op::If { then, els, .. } => {
+                module_ops(then, out);
+                module_ops(els, out);
+            }
+            Op::Each { body, els, .. } => {
+                module_ops(body, out);
+                module_ops(els, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Les modules client : leur poids, les pages qui les chargent, les vues
+/// qu'ils lisent (sous la règle de chacune) et les actions qu'ils appellent.
+pub fn client_modules(p: &Program) -> Vec<ClientModule> {
+    let Some(client) = &p.client else {
+        return Vec::new();
+    };
+    client
+        .modules
+        .iter()
+        .map(|m| {
+            let mut out = ClientModule {
+                name: m.name.clone(),
+                bytes: m.js.len(),
+                gzip_bytes: m.gzip.len(),
+                pages: Vec::new(),
+                reads: Vec::new(),
+                calls: Vec::new(),
+            };
+            for page in &p.pages {
+                let mut hosts = Vec::new();
+                module_ops(&page.template, &mut hosts);
+                for op in hosts {
+                    let Op::Module { name, data, actions } = op else {
+                        continue;
+                    };
+                    if *name != m.name {
+                        continue;
+                    }
+                    if !out.pages.contains(&page.path) {
+                        out.pages.push(page.path.clone());
+                    }
+                    if let Some(d) = data {
+                        let load = &page.loads[d.load];
+                        for c in load.calls() {
+                            let v = &p.views[c.0];
+                            out.reads
+                                .push((page.path.clone(), load.name.clone(), v.name.clone(), v.policy_text.clone()));
+                        }
+                    }
+                    for a in actions {
+                        let call = (p.actions[*a].name.clone(), p.actions[*a].policy_text.clone());
+                        if !out.calls.contains(&call) {
+                            out.calls.push(call);
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// Les bibliothèques embarquées que des pages chargent.
+pub fn client_libraries(p: &Program) -> Vec<ClientLibrary> {
+    lingot_ui::scripts::LIBRARIES
+        .iter()
+        .filter_map(|l| {
+            let pages: Vec<String> = p
+                .page_js
+                .iter()
+                .filter(|j| j.libraries.iter().any(|n| n == l.name))
+                .map(|j| j.page.clone())
+                .collect();
+            let script = p.scripts().find(|s| s.name == l.name)?;
+            (!pages.is_empty()).then(|| ClientLibrary {
+                name: l.name.to_string(),
+                version: l.version,
+                license: l.license,
+                bytes: script.js.len(),
+                gzip_bytes: script.gzip.len(),
+                pages,
+            })
+        })
+        .collect()
+}
+
+/// Section `client` de `lingot access` : le JavaScript que l'application
+/// livre et les bibliothèques embarquées qu'elle charge. Vide sans eux.
+fn client_text(p: &Program) -> String {
+    let (modules, libraries) = (client_modules(p), client_libraries(p));
+    if modules.is_empty() && libraries.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("client (JavaScript beyond the modules of Lingot: read each file of `client/`)\n");
+    for m in &modules {
+        out.push_str(&format!(
+            "  module {}  client/{}.js  {} B ({} B gzip)\n    pages: {}\n",
+            m.name,
+            m.name,
+            m.bytes,
+            m.gzip_bytes,
+            m.pages.join(", ")
+        ));
+        for (page, load, view, policy) in &m.reads {
+            out.push_str(&format!("    reads: load {load} of {page} = view {view} ({policy})\n"));
+        }
+        if m.reads.is_empty() {
+            out.push_str("    reads: nothing\n");
+        }
+        out.push_str(&match m.calls.is_empty() {
+            true => "    calls: no action\n".to_string(),
+            false => format!(
+                "    calls: {}\n",
+                m.calls
+                    .iter()
+                    .map(|c| format!("{} ({})", c.0, c.1))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        });
+    }
+    for l in &libraries {
+        out.push_str(&format!(
+            "  library {} {} ({}), embedded  {} B ({} B gzip)\n    pages: {}\n",
+            l.name,
+            l.version,
+            l.license,
+            l.bytes,
+            l.gzip_bytes,
+            l.pages.join(", ")
+        ));
+    }
+    let mut hosts: Vec<String> = Vec::new();
+    if let Some(m) = p.config.map.as_ref().filter(|_| !libraries.is_empty()) {
+        hosts.push(format!("{} (map tiles: `img-src`)", m.origin));
+    }
+    if let Some(c) = p.config.client.as_ref().filter(|_| !modules.is_empty()) {
+        hosts.extend(c.hosts.iter().map(|h| format!("{h} (`connect-src`, `img-src`)")));
+    }
+    out.push_str(&match hosts.is_empty() {
+        true => "  third-party hosts: none\n".to_string(),
+        false => format!("  third-party hosts: {}\n", hosts.join(", ")),
+    });
+    for j in p.page_js.iter().filter(|j| !j.modules.is_empty() || !j.libraries.is_empty()) {
+        out.push_str(&format!(
+            "  page {}: {} B ({} B gzip) of JavaScript ({})\n",
+            j.page,
+            j.bytes,
+            j.gzip_bytes,
+            j.names.join(", ")
+        ));
     }
     out
 }

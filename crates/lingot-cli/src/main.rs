@@ -106,6 +106,42 @@ fn main() -> ExitCode {
                     ));
                     sheet_text.push_str(&format!(", JavaScript at most {raw} B ({gz} B gzip) on \"{page}\""));
                 }
+                // Modules client et bibliothèques embarquées (10 décembre
+                // 2026) : le poids de chaque page qui en charge.
+                let heavy: Vec<_> = p
+                    .page_js
+                    .iter()
+                    .filter(|j| !j.modules.is_empty() || !j.libraries.is_empty())
+                    .collect();
+                let mut client_text = String::new();
+                if !heavy.is_empty() {
+                    let q = lingot_syntax::diag::json_str;
+                    let list = |v: &[String]| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(",");
+                    let each: Vec<String> = heavy
+                        .iter()
+                        .map(|j| {
+                            format!(
+                                "{{\"page\":{},\"js_bytes\":{},\"js_gzip_bytes\":{},\"modules\":[{}],\"libraries\":[{}]}}",
+                                q(&j.page),
+                                j.bytes,
+                                j.gzip_bytes,
+                                list(&j.modules),
+                                list(&j.libraries)
+                            )
+                        })
+                        .collect();
+                    sheet_json.push_str(&format!(",\"client\":[{}]", each.join(",")));
+                    for j in &heavy {
+                        client_text.push_str(&format!(
+                            "\n  page \"{}\": {} B ({} B gzip) of JavaScript ({})",
+                            j.page,
+                            j.bytes,
+                            j.gzip_bytes,
+                            j.names.join(", ")
+                        ));
+                    }
+                }
+                let sheet_text = sheet_text + &client_text;
                 if json {
                     println!(
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}{sheet_json}}}",

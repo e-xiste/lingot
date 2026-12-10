@@ -3714,6 +3714,15 @@ impl<'a> P<'a> {
         // Carte et module client (10 décembre 2026).
         self.place_rules(&name, place, seen_attrs.iter().any(|a| a == "href"), tag_span)?;
         if ui_component == Some("map") {
+            // Le module porte le nom sur la zone de la carte : `aria-label`.
+            if !aria_label_seen {
+                return self.fail(
+                    "E0518",
+                    tag_span,
+                    "a `ui=\"map\"` has no name",
+                    "name the map with `aria-label`, in the language of the page: `<div ui=\"map\" aria-label=\"Shops near you\" ...>`; a screen reader announces it on the region of the map",
+                );
+            }
             self.map_rules(tag_span, closed_here, &seen_attrs, &map_labels, &map_view)?;
         } else if let Some(a) = ["data-map-labels", "data-map-view"]
             .into_iter()
