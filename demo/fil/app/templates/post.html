@@ -1,30 +1,61 @@
 <h1 class="sr-only">{{t 'post.title'}}</h1>
-{{#if post.reply_to}}<p><a href="/p/{{post.reply_to}}">{{t 'post.see_quoted'}}</a></p>{{/if}}
-<article ui="card" class="flex-row items-start gap-3">
-  <a class="shrink-0" tabindex="-1" aria-hidden="true" href="/u/{{post.author.handle}}">{{#if post.author.has_avatar}}<img ui="avatar large circle" src="/u/{{post.author.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{post.author.handle}}</span>{{/if}}</a>
-  <div class="flex min-w-0 flex-1 flex-col gap-2">
-    <p class="text-sm text-surface-500 dark:text-surface-400">
-      <a class="no-underline" href="/u/{{post.author.handle}}"><strong class="text-surface-900 dark:text-surface-0">{{post.author.name}}</strong> @{{post.author.handle}}</a>
-      · {{t 'common.when' at=post.created_at}}
-    </p>
-    <p class="text-lg break-words whitespace-pre-wrap">{{post.body}}</p>
-    {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="h-auto max-w-full rounded-lg border border-surface-200 dark:border-surface-700" src="/p/{{post.id}}/photo" alt="{{t 'post.photo_alt' handle=post.author.handle}}" width="1600" height="1200"></a>{{/if}}
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-surface-500 dark:text-surface-400">
-      <span>{{t 'post.likes' count=post.like_count}}</span>
-      <span>{{t 'post.replies' count=post.reply_count}}</span>
+{{#if post.reply_to}}<p><a ui="button text secondary small" href="/p/{{post.reply_to}}"><svg ui="icon arrow-up"></svg> {{t 'post.see_quoted'}}</a></p>{{/if}}
+<div class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
+  <article class="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+    <a class="flex items-center gap-3 no-underline" href="/u/{{post.author.handle}}">{{#if post.author.has_avatar}}<img ui="avatar large circle" src="/u/{{post.author.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{post.author.handle}}</span>{{/if}}<span class="flex min-w-0 flex-col"><strong class="text-surface-900 dark:text-surface-0">{{post.author.name}}</strong><span class="text-sm text-surface-600 dark:text-surface-300">@{{post.author.handle}}</span></span></a>
+    <p class="break-words whitespace-pre-wrap font-serif text-2xl leading-snug text-surface-900 sm:text-3xl dark:text-surface-0">{{post.body}}</p>
+    {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="h-auto w-full rounded-xl border border-surface-200 dark:border-surface-700" src="/p/{{post.id}}/photo" alt="{{t 'post.photo_alt' handle=post.author.handle}}" width="1600" height="1200"></a>{{/if}}
+    <p class="text-sm text-surface-600 dark:text-surface-300">{{t 'common.when' at=post.created_at}}</p>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-surface-200 pt-4 text-sm text-surface-600 dark:border-surface-800 dark:text-surface-300">
+      <span><strong class="text-surface-900 dark:text-surface-0">{{t 'post.likes' count=post.like_count}}</strong></span>
+      <span><strong class="text-surface-900 dark:text-surface-0">{{t 'post.replies' count=post.reply_count}}</strong></span>
       {{#if session.user_id}}
+      <span class="ml-auto flex items-center gap-2">
       {{#if post.liked}}
-      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small"><svg ui="icon heart solid"></svg>{{t 'post.unlike'}}</button></form>
+      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small rounded"><svg ui="icon heart solid"></svg>{{t 'post.unlike'}}</button></form>
       {{else}}
-      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small outlined"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
+      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small outlined rounded"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
       {{/if}}
       {{#if post.mine}}
-      <button ui="button small text danger" class="px-2 print:hidden" type="button" commandfor="delete-post" command="show-modal"><svg ui="icon trash"></svg><span class="hidden sm:inline">{{t 'post.delete'}}</span><span class="sr-only sm:hidden">{{t 'post.delete'}}</span></button>
+      <button ui="button small text danger" class="print:hidden" type="button" commandfor="delete-post" command="show-modal"><svg ui="icon trash"></svg><span ui="tooltip">{{t 'post.delete'}}</span></button>
       {{/if}}
+      </span>
       {{/if}}
     </div>
-  </div>
-</article>
+  </article>
+  {{#if session.user_id}}
+  <form ui="form" lingot-action="publish" class="flex gap-3 border-t border-surface-200 bg-surface-50 px-4 py-4 sm:gap-4 sm:px-6 dark:border-surface-800 dark:bg-surface-950 print:hidden" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-gone="{{t 'compose.gone'}}" data-form-too-large="{{t 'compose.too_large'}}">
+    <input type="hidden" name="reply_to" value="{{post.id}}">
+    <span class="hidden shrink-0 sm:block" aria-hidden="true">{{#if me.has_avatar}}<img ui="avatar circle" src="/u/{{me.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle">{{me.handle}}</span>{{/if}}</span>
+    <div class="flex min-w-0 flex-1 flex-col gap-3">
+      <label ui="label">
+        <span class="sr-only">{{t 'compose.reply'}}</span>
+        <textarea ui="textarea fluid" name="body" maxlength="280" rows="2" required placeholder="{{t 'compose.reply_placeholder' handle=post.author.handle}}">{{request.input.body}}</textarea>
+      </label>
+      <small ui="error">{{t 'compose.body_error'}}</small>
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="flex min-w-0 flex-col gap-1">
+          <label ui="label" class="text-sm font-normal text-surface-600 dark:text-surface-300">{{t 'compose.photo'}} <input ui="file" class="w-full max-w-xs text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+          <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+        </div>
+        <button ui="button rounded"><svg ui="icon reply"></svg>{{t 'compose.reply'}}</button>
+      </div>
+    </div>
+  </form>
+  {{/if}}
+  <h2 class="border-t border-surface-200 px-4 pt-5 pb-1 font-serif text-xl font-semibold sm:px-6 dark:border-surface-800">{{t 'post.replies_title'}}</h2>
+  <section lingot-live>
+    {{#each replies.rows as p}}
+    {{> post}}
+    {{else}}
+    <p class="px-4 pb-6 text-surface-600 sm:px-6 dark:text-surface-300">{{t 'post.no_replies'}}</p>
+    {{/each}}
+  </section>
+</div>
+<nav ui="paginator replies" class="bg-transparent print:hidden" aria-label="{{t 'common.pages'}}">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.first'}}</a>
+  <a rel="next">{{t 'common.next'}} <svg ui="icon angle-right"></svg></a>
+</nav>
 {{#if post.mine}}
 <dialog ui="dialog small" id="delete-post" aria-labelledby="delete-post-title">
   <h2 id="delete-post-title">{{t 'post.delete_title'}}</h2>
@@ -35,34 +66,3 @@
   </footer>
 </dialog>
 {{/if}}
-{{#if session.user_id}}
-<div ui="card" class="print:hidden">
-<form ui="form" lingot-action="publish" class="flex flex-col gap-3" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-gone="{{t 'compose.gone'}}" data-form-too-large="{{t 'compose.too_large'}}">
-  <input type="hidden" name="reply_to" value="{{post.id}}">
-  <label ui="label">
-    <span class="sr-only">{{t 'compose.reply'}}</span>
-    <textarea ui="textarea fluid" name="body" maxlength="280" rows="3" required placeholder="{{t 'compose.reply'}}">{{request.input.body}}</textarea>
-  </label>
-  <small ui="error">{{t 'compose.body_error'}}</small>
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="flex flex-col gap-1">
-      <label ui="label" class="text-sm font-normal text-surface-500 dark:text-surface-400">{{t 'compose.photo'}} <input ui="file" class="w-72 text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-      <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
-    </div>
-    <button ui="button"><svg ui="icon reply"></svg>{{t 'compose.reply'}}</button>
-  </div>
-</form>
-</div>
-{{/if}}
-<h2 class="text-lg font-semibold">{{t 'post.replies_title'}}</h2>
-<section class="flex flex-col gap-3" lingot-live>
-  {{#each replies.rows as p}}
-  {{> post}}
-  {{else}}
-  <p ui="message secondary">{{t 'post.no_replies'}}</p>
-  {{/each}}
-  <nav ui="paginator replies" aria-label="{{t 'common.pages'}}">
-    <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.first'}}</a>
-    <a rel="next">{{t 'common.next'}} <svg ui="icon angle-right"></svg></a>
-  </nav>
-</section>

@@ -9,9 +9,9 @@ RUN cargo build --release --locked -p lingot-cli
 
 FROM debian:trixie-slim
 COPY --from=build /src/target/release/lingot /usr/local/bin/lingot
-COPY reference/reservations/app /apps/reservations/app
+COPY demo/reservations/app /apps/reservations/app
 COPY demo/fil/app /apps/fil/app
-COPY examples/notes/app /apps/notes/app
+COPY demo/notes/app /apps/notes/app
 COPY examples/ui/app /apps/ui/app
 COPY examples/lingot-run/app /apps/site/app
 COPY demo/seed/reservations /seed/reservations

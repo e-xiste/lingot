@@ -1,12 +1,17 @@
-<h1 class="text-2xl font-bold">{{t 'search.results' q=params.q}}</h1>
-<form method="get" action="/search/results" class="flex gap-2">
-  <input ui="input fluid" name="q" minlength="2" required value="{{params.q}}" aria-label="{{t 'search.title'}}">
-  <button ui="button">{{t 'search.submit'}}</button>
-</form>
-<ul class="flex flex-col gap-2">
+<header class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'search.results' q=params.q}}</h1>
+  <p class="text-surface-600 dark:text-surface-300">{{t 'search.lede'}}</p>
+</header>
+<search>
+  <form method="get" action="/search/results" class="flex gap-2">
+    <input ui="input fluid large" type="search" name="q" minlength="2" required value="{{params.q}}" aria-label="{{t 'search.title'}}">
+    <button ui="button large"><svg ui="icon search"></svg><span class="hidden sm:inline">{{t 'search.submit'}}</span><span class="sr-only sm:hidden">{{t 'search.submit'}}</span></button>
+  </form>
+</search>
+<ul class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
   {{#each results.rows as u}}
-  <li ui="card" class="flex-row items-center gap-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a> <span class="ml-auto text-sm text-surface-500 dark:text-surface-400">{{t 'profile.followers' count=u.follower_count}}</span></li>
+  <li class="border-b border-surface-200 dark:border-surface-800"><a class="flex items-center gap-3 px-4 py-3 no-underline hover:bg-surface-50 sm:px-6 dark:hover:bg-surface-800" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar large circle" src="/u/{{u.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span class="flex min-w-0 flex-col"><strong class="truncate text-surface-900 dark:text-surface-0">{{u.name}}</strong><span class="truncate text-sm text-surface-600 dark:text-surface-300">@{{u.handle}}</span></span><span class="ml-auto shrink-0 text-sm text-surface-600 dark:text-surface-300">{{t 'profile.followers' count=u.follower_count}}</span></a></li>
   {{else}}
-  <li><p ui="message secondary">{{t 'search.none'}}</p></li>
+  <li ui="empty"><svg ui="icon search xlarge"></svg><p>{{t 'search.none'}}</p></li>
   {{/each}}
 </ul>

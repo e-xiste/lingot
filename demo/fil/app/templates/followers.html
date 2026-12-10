@@ -1,12 +1,15 @@
-<h1 class="text-2xl font-bold">{{t 'people.followers_of'}} <a href="/u/{{profile.handle}}">@{{profile.handle}}</a></h1>
-<ul class="flex flex-col gap-2">
+<header class="flex flex-col gap-1">
+  <p><a class="text-sm text-surface-600 dark:text-surface-300" href="/u/{{profile.handle}}">{{profile.name}}</a></p>
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'people.followers_of'}} @{{profile.handle}}</h1>
+</header>
+<ul class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
   {{#each people.rows as u}}
-  <li ui="card" class="p-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a></li>
+  <li class="border-b border-surface-200 dark:border-surface-800"><a class="flex items-center gap-3 px-4 py-3 no-underline hover:bg-surface-50 sm:px-6 dark:hover:bg-surface-800" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar large circle" src="/u/{{u.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span class="flex min-w-0 flex-col"><strong class="truncate text-surface-900 dark:text-surface-0">{{u.name}}</strong><span class="truncate text-sm text-surface-600 dark:text-surface-300">@{{u.handle}}</span></span><svg ui="icon angle-right" class="ml-auto text-surface-500 dark:text-surface-400"></svg></a></li>
   {{else}}
-  <li><p ui="message secondary">{{t 'people.no_followers'}}</p></li>
+  <li ui="empty"><svg ui="icon users xlarge"></svg><p>{{t 'people.no_followers'}}</p></li>
   {{/each}}
 </ul>
-<nav ui="paginator people" aria-label="{{t 'common.pages'}}">
+<nav ui="paginator people" class="bg-transparent print:hidden" aria-label="{{t 'common.pages'}}">
   <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.first'}}</a>
   <a rel="next">{{t 'common.next'}} <svg ui="icon angle-right"></svg></a>
 </nav>

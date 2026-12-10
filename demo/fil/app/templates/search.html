@@ -2,7 +2,9 @@
   <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'search.title'}}</h1>
   <p class="text-surface-600 dark:text-surface-300">{{t 'search.lede'}}</p>
 </header>
-<form method="get" action="/search/results" class="flex gap-2">
-  <input ui="input fluid" name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}" aria-label="{{t 'search.title'}}">
-  <button ui="button">{{t 'search.submit'}}</button>
-</form>
+<search>
+  <form method="get" action="/search/results" class="flex gap-2">
+    <input ui="input fluid large" type="search" name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}" aria-label="{{t 'search.title'}}">
+    <button ui="button large"><svg ui="icon search"></svg><span class="hidden sm:inline">{{t 'search.submit'}}</span><span class="sr-only sm:hidden">{{t 'search.submit'}}</span></button>
+  </form>
+</search>

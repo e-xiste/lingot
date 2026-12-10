@@ -1,29 +1,32 @@
 {{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>{{t 'compose.published'}} <a href="/p/{{request.result.id}}">{{t 'compose.see'}}</a></p></div>{{/if}}
 <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'home.title'}}</h1>
-<section class="rounded-xl border border-surface-200 bg-white p-4 sm:p-5 dark:border-surface-800 dark:bg-surface-900 print:hidden">
-<form ui="form" lingot-action="publish" lingot-then="/" class="flex flex-col gap-3" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-too-large="{{t 'compose.too_large'}}">
-  <label ui="label">
-    <span class="sr-only">{{t 'home.placeholder'}}</span>
-    <textarea ui="textarea fluid" class="text-lg" name="body" maxlength="280" rows="3" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
-  </label>
-  <small ui="error">{{t 'compose.body_error'}}</small>
-  <div class="flex flex-wrap items-end justify-between gap-3">
-    <div class="flex min-w-0 flex-col gap-1">
-      <label ui="label" class="text-sm font-normal text-surface-600 dark:text-surface-300">{{t 'compose.photo'}} <input ui="file" class="w-full max-w-xs text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-      <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+<div class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
+  <form ui="form" lingot-action="publish" lingot-then="/" class="flex gap-3 px-4 py-4 sm:gap-4 sm:px-6 sm:py-5 print:hidden" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-too-large="{{t 'compose.too_large'}}">
+    <span class="hidden shrink-0 sm:block" aria-hidden="true">{{#if me.has_avatar}}<img ui="avatar large circle" src="/u/{{me.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle">{{me.handle}}</span>{{/if}}</span>
+    <div class="flex min-w-0 flex-1 flex-col gap-3">
+      <label ui="label">
+        <span class="sr-only">{{t 'home.placeholder'}}</span>
+        <textarea ui="textarea fluid" class="text-lg" name="body" maxlength="280" rows="3" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
+      </label>
+      <small ui="error">{{t 'compose.body_error'}}</small>
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="flex min-w-0 flex-col gap-1">
+          <label ui="label" class="text-sm font-normal text-surface-600 dark:text-surface-300">{{t 'compose.photo'}} <input ui="file" class="w-full max-w-xs text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+          <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+        </div>
+        <button ui="button rounded"><svg ui="icon send"></svg>{{t 'compose.publish'}}</button>
+      </div>
     </div>
-    <button ui="button rounded"><svg ui="icon send"></svg>{{t 'compose.publish'}}</button>
+  </form>
+  <div lingot-live>
+    {{#each posts.rows as p}}
+    {{> post}}
+    {{else}}
+    <div ui="empty" class="border-t border-surface-200 dark:border-surface-800"><svg ui="icon comments xlarge"></svg><p>{{t 'home.empty'}}</p><a ui="button outlined" href="/search">{{t 'nav.search'}}</a></div>
+    {{/each}}
   </div>
-</form>
-</section>
-<section class="flex flex-col gap-3" lingot-live>
-  {{#each posts.rows as p}}
-  {{> post}}
-  {{else}}
-  <p ui="empty"><svg ui="icon comments xlarge"></svg>{{t 'home.empty'}}</p>
-  {{/each}}
-</section>
-<nav ui="paginator posts" aria-label="{{t 'common.pages'}}">
+</div>
+<nav ui="paginator posts" class="bg-transparent print:hidden" aria-label="{{t 'common.pages'}}">
   <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.newest'}}</a>
   <a rel="next">{{t 'common.older'}} <svg ui="icon angle-right"></svg></a>
 </nav>

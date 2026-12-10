@@ -1,31 +1,35 @@
-<h1 class="text-2xl font-bold">{{t 'nav.settings'}}</h1>
-<section ui="card">
-  <h2 class="text-lg font-semibold">{{t 'settings.avatar'}}</h2>
-  <div class="flex flex-wrap items-center gap-4">
-    {{#if me.has_avatar}}<img ui="avatar xlarge circle" src="/u/{{me.handle}}/avatar" alt="{{t 'settings.your_avatar'}}" width="96" height="96">{{else}}<span ui="avatar xlarge circle" aria-hidden="true">{{me.handle}}</span>{{/if}}
-    <div class="flex flex-col gap-3">
-      <form lingot-action="set_avatar" lingot-then="/settings" class="flex flex-col gap-3">
-        <label ui="label">{{t 'settings.avatar_hint'}} <input ui="file" class="text-sm" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required></label>
-        <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
-        <button ui="button small" class="self-start">{{t 'settings.upload'}}</button>
-      </form>
-      {{#if me.has_avatar}}
-      <form lingot-action="remove_avatar" lingot-then="/settings"><button ui="button small text danger">{{t 'settings.remove_avatar'}}</button></form>
-      {{/if}}
+<h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'nav.settings'}}</h1>
+<div class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
+  <section class="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+    <h2 class="font-serif text-xl font-semibold">{{t 'settings.avatar'}}</h2>
+    <div class="flex flex-wrap items-center gap-5">
+      {{#if me.has_avatar}}<img ui="avatar xlarge circle" src="/u/{{me.handle}}/avatar" alt="{{t 'settings.your_avatar'}}" width="96" height="96">{{else}}<span ui="avatar xlarge circle" aria-hidden="true">{{me.handle}}</span>{{/if}}
+      <div class="flex min-w-0 flex-col gap-3">
+        <form lingot-action="set_avatar" lingot-then="/settings" class="flex flex-col gap-3">
+          <label ui="label">{{t 'settings.avatar_hint'}} <input ui="file" class="w-full text-sm" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required></label>
+          <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+          <div class="flex flex-wrap gap-2">
+            <button ui="button small"><svg ui="icon upload"></svg> {{t 'settings.upload'}}</button>
+          </div>
+        </form>
+        {{#if me.has_avatar}}
+        <form lingot-action="remove_avatar" lingot-then="/settings"><button ui="button small text danger"><svg ui="icon trash"></svg> {{t 'settings.remove_avatar'}}</button></form>
+        {{/if}}
+      </div>
     </div>
-  </div>
-</section>
-<section ui="card">
-  <h2 class="text-lg font-semibold">{{t 'settings.data'}}</h2>
-  <p><a href="/settings/posts.csv" download>{{t 'settings.export_posts'}}</a></p>
-</section>
-<section ui="card">
-  <h2 class="text-lg font-semibold">{{t 'settings.api'}}</h2>
-  {{#if request.result.token}}
-  <div ui="message success">{{t 'settings.token_once'}} <code class="break-all font-mono">{{request.result.token}}</code></div>
-  {{/if}}
-  <form lingot-action="auth_create_token" class="flex flex-wrap items-end gap-3">
-    <label ui="label">{{t 'settings.token_label'}} <input ui="input" name="label" value="api"></label>
-    <button ui="button outlined">{{t 'settings.create_token'}}</button>
-  </form>
-</section>
+  </section>
+  <section class="flex flex-col gap-3 border-t border-surface-200 px-4 py-5 sm:px-6 sm:py-6 dark:border-surface-800">
+    <h2 class="font-serif text-xl font-semibold">{{t 'settings.data'}}</h2>
+    <p><a ui="button outlined secondary" href="/settings/posts.csv" download><svg ui="icon download"></svg> {{t 'settings.export_posts'}}</a></p>
+  </section>
+  <section class="flex flex-col gap-3 border-t border-surface-200 px-4 py-5 sm:px-6 sm:py-6 dark:border-surface-800">
+    <h2 class="font-serif text-xl font-semibold">{{t 'settings.api'}}</h2>
+    {{#if request.result.token}}
+    <div ui="message success">{{t 'settings.token_once'}} <code class="break-all font-mono">{{request.result.token}}</code></div>
+    {{/if}}
+    <form lingot-action="auth_create_token" class="flex flex-wrap items-end gap-3">
+      <label ui="label">{{t 'settings.token_label'}} <input ui="input" name="label" value="api"></label>
+      <button ui="button outlined"><svg ui="icon key"></svg> {{t 'settings.create_token'}}</button>
+    </form>
+  </section>
+</div>

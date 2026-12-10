@@ -3,23 +3,27 @@
     <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'nav.notifications'}}</h1>
     <p class="text-surface-600 dark:text-surface-300">{{t 'notif.lede'}}</p>
   </header>
-  <form lingot-action="mark_all_read" class="print:hidden"><button ui="button small outlined">{{t 'notif.mark_all'}}</button></form>
+  <form lingot-action="mark_all_read" class="print:hidden"><button ui="button small outlined rounded"><svg ui="icon check"></svg> {{t 'notif.mark_all'}}</button></form>
 </div>
-<ul class="flex flex-col gap-2" lingot-live>
+<ul class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900" lingot-live>
   {{#each notifs.rows as n}}
-  <li ui="card" class="block text-sm">
-    {{#if n.seen}}{{else}}<span ui="tag info">{{t 'notif.new'}}</span>{{/if}}
-    <a href="/u/{{n.actor.handle}}">{{n.actor.name}} @{{n.actor.handle}}</a>
-    {{#if n.kind == 'follow'}}{{t 'notif.follows'}}{{/if}}
-    {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
-    {{#if n.kind == 'reply'}}<a href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
-    <small class="text-surface-500 dark:text-surface-400">{{t 'common.when' at=n.created_at}}</small>
+  <li class="flex items-start gap-3 border-b border-surface-200 px-4 py-4 sm:gap-4 sm:px-6 dark:border-surface-800">
+    <span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-700 dark:bg-primary-950 dark:text-primary-300" aria-hidden="true">{{#if n.kind == 'follow'}}<svg ui="icon user-plus"></svg>{{/if}}{{#if n.kind == 'like'}}<svg ui="icon heart solid"></svg>{{/if}}{{#if n.kind == 'reply'}}<svg ui="icon reply"></svg>{{/if}}</span>
+    <div class="flex min-w-0 flex-1 flex-col gap-1">
+      <p class="break-words leading-relaxed">
+        <a class="font-semibold text-surface-900 no-underline hover:underline dark:text-surface-0" href="/u/{{n.actor.handle}}">{{n.actor.name}}</a> <span class="text-surface-600 dark:text-surface-300">@{{n.actor.handle}}</span>
+        {{#if n.kind == 'follow'}}{{t 'notif.follows'}}{{/if}}
+        {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
+        {{#if n.kind == 'reply'}}<a href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
+      </p>
+      <p class="flex items-center gap-2 text-sm text-surface-600 dark:text-surface-300">{{#if n.seen}}{{else}}<span ui="tag">{{t 'notif.new'}}</span>{{/if}}{{t 'common.when' at=n.created_at}}</p>
+    </div>
   </li>
   {{else}}
-  <li><p ui="message secondary">{{t 'notif.none'}}</p></li>
+  <li ui="empty"><svg ui="icon bell xlarge"></svg><p>{{t 'notif.none'}}</p></li>
   {{/each}}
 </ul>
-<nav ui="paginator notifs" aria-label="{{t 'common.pages'}}">
+<nav ui="paginator notifs" class="bg-transparent print:hidden" aria-label="{{t 'common.pages'}}">
   <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.newest'}}</a>
   <a rel="next">{{t 'common.older'}} <svg ui="icon angle-right"></svg></a>
 </nav>
