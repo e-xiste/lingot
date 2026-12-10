@@ -3913,3 +3913,149 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 
 - **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
 - **m1** : fait pour les objets d'au plus 4 Mio (voir M1).
+
+## Refonte du stockage : adresses signées, envoi direct, client S3 sur `rusty-s3` (10 décembre 2026)
+
+Mise en œuvre de la décision « Stockage : les octets ne passent plus par le serveur quand un seau est déclaré ». Le disque local reste le mode sans configuration et ne change pas de forme.
+
+**Bibliothèque retenue : `rusty-s3` 0.12.0** (`default-features = false`, `rustcrypto`, `xml`), sur le transport déjà présent (hyper 1, rustls, ring). Elle signe les requêtes et les adresses (SigV4) et lit les réponses XML ; elle ne fait aucune entrée-sortie. Le client écrit à la main (signature, canonisation, XML) disparaît de `crates/lingot-web/src/s3.rs` ; ce qui reste est l'envoi d'une requête par hyper, les délais et les reprises. `jiff` 1.1 devient une dépendance directe de `lingot-web` (déjà dans l'arbre par `rusty-s3`) : l'instant de signature s'y exprime.
+
+Versions relevées sur crates.io le 10 décembre 2026, API lues dans les sources des crates (Context7 n'avait presque rien) :
+
+| Crate | Version | Publiée | Téléchargements | Notes |
+|---|---|---|---|---|
+| `object_store` | 0.14.2 | 2026-09-15 | 123 M | S3, GCS, Azure ; tire `reqwest`, `h2`, `aws-lc-rs`, `chrono`, `quick-xml` |
+| `rusty-s3` | 0.12.0 | 2026-11-18 | 2,7 M | S3 seul, sans entrée-sortie, BSD-2 |
+| `rust-s3` | 0.39.0 | | | non mesurée |
+| `aws-sdk-s3` | 1.165.0 | | | non mesurée (arbre AWS entier) |
+| `opendal` | 0.60.0 | | | non mesurée |
+
+Mesures, même profil que le binaire (opt 3, LTO, une unité, `panic = abort`), constructions à froid d'un prototype qui fait les mêmes opérations (envoi en flux, HEAD, lecture d'une plage, copie, liste, adresses signées de lecture et d'envoi, suppression), rejoué contre MinIO :
+
+| Prototype | Binaire | Écart | Construction | Crates compilées |
+|---|---|---|---|---|
+| Transport seul (hyper, rustls, ring) | 2 371 936 o | | 29,0 s | 42 |
+| `rusty-s3` + ce transport | 3 087 264 o | **+ 715 Ko** | 39,1 s (+ 10 s) | 86 |
+| `object_store` (`aws`, `ring`) | 7 403 520 o | **+ 5,03 Mo** | 179,3 s (+ 150 s) | 148 |
+
+Le binaire `lingot` entier : 11 738 776 octets avant, **12 742 872 après** la refonte, 12 744 040 avec les corrections du rapport n° 60 (+ 1,00 Mo, + 8,6 %, dont les quelque 0,7 Mo de la bibliothèque et de ce qu'elle tire, le reste étant le code neuf de cette tranche) ; construction à froid 3 min 31 → 3 min 58 (temps utilisateur 218 → 253 s, machine occupée par d'autres travaux pendant la seconde mesure).
+
+Pourquoi pas `object_store`, qui ouvrait GCS et Azure : 5 Mo de plus (43 % du binaire) et deux minutes et demie de construction pour un second client HTTP et une seconde pile de chiffrement ; et deux manques relevés à l'essai, tous deux au cœur de ce modèle de menaces : elle **refuse de signer `content-length`** dans une adresse d'envoi (« is controlled by the signer »), donc le seau ne peut pas tenir la taille admise, et elle ne laisse pas choisir l'instant de signature, donc pas d'adresse stable pour le cache du navigateur. Troisième voie non mesurée : `object_store` en `aws-base` avec notre propre connecteur HTTP.
+
+**Téléchargement.** Avec un seau, une route `download` juge la règle de sa vue comme avant, puis répond `302`. L'adresse est signée pour `[storage] signed_url_seconds` (60 par défaut, 10 à 604 800) ; `response-content-type` (le type reconnu au contenu), `response-content-disposition` (`attachment` et le nom nettoyé, ou `inline` pour une route `as image`) et `response-cache-control` font partie de la signature. L'instant de signature est arrondi à la moitié de la durée : deux demandes proches reçoivent la même adresse, que le navigateur reconnaît dans son cache (image : `private, max-age` de cette moitié ; document : `private, no-store`). La redirection est `private, no-store`, `Referrer-Policy: no-referrer`. `HEAD`, 304 et 416 se répondent sans le seau. Un contenu resté dans la base (avant `lingot migrate`) est toujours servi par le serveur. Politique de contenu : l'origine du seau dans `img-src` et `media-src` de toute page, dans `connect-src` des pages à formulaire de fichier ; `lingot access` l'écrit.
+
+**Envoi.** Le module `upload` (2 481 octets, servi sous `/_lingot/upload.<empreinte>.js`, compté dans le budget JavaScript de la page) intercepte l'envoi d'un formulaire à fichier :
+1. **Admission** : `POST /_action/<action>` avec `X-Lingot-Upload: 1`, les champs texte du formulaire, le nom du champ, la taille et le nom du fichier. Le serveur juge l'origine, la session, le jeton CSRF, la règle de l'action (avec les champs reçus), `max_file_bytes`, les quotas, puis les octets déjà en attente pour cet envoyeur (un formulaire au plus ; un nouvel envoi du même champ remplace le précédent). Il tire un nom d'attente de 128 bits et rend un jeton et une adresse d'envoi signée pour `content-length` exact et `content-type: application/octet-stream`.
+2. **Envoi** au seau par `PUT`, avec une barre `<progress>`.
+3. **Confirmation** : le formulaire part avec le jeton à la place du fichier. Le serveur retire le jeton de sa table (usage unique, lié au compte ou à l'adresse, à l'action et au champ), juge la règle, **copie** l'objet d'attente sous un nom définitif qu'il tire (16 octets au hasard, 16 à zéro : pas une empreinte), relit la taille et les seize premiers octets **sur la copie**, reconnaît le type, attache la référence dans la transaction de l'action, retire l'objet d'attente.
+
+Sans JavaScript, si l'admission échoue, ou si le `PUT` échoue (CORS), le formulaire part comme avant et le serveur relaie en flux. Un paramètre `as image(n)` passe toujours par le serveur (404 `no_direct_upload` à l'admission) : il doit décoder l'image.
+
+**Modèle de menaces.**
+
+| Menace | Réponse | Essai |
+|---|---|---|
+| Adresse de lecture qui fuit (journal, historique, copie) | Un seul objet, `GET` seul, `signed_url_seconds` au plus ; pas de `Referer` vers le seau ; la redirection n'est gardée par aucun cache | adresse d'une heure refusée (403), adresse retouchée refusée, sans signature refusée |
+| Accès retiré pendant la validité | **Accepté** : la fenêtre est `signed_url_seconds` ; la règle est rejugée à chaque demande au serveur | un autre compte, un anonyme : aucun `Location` |
+| Fichier servi comme une page (XSS depuis le seau) | Type et disposition signés ; jamais `text/html` ; le seau est une autre origine que l'application | HTML nommé `.png` : `application/octet-stream`, `attachment`, route d'image 404 |
+| Adresse d'envoi qui fuit | Elle ne nomme qu'un objet d'attente, pour une taille exacte ; elle ne lit rien ; l'objet attaché est une copie sous un autre nom | `GET` sur l'adresse d'envoi refusé ; réécriture après confirmation : l'objet attaché ne change pas |
+| Taille mentie | `content-length` signé (le seau refuse autre chose), puis taille relue sur la copie | 1 000 octets et taille + 4 : 403 |
+| Type menti | Le type du navigateur n'est jamais lu : `application/octet-stream` à l'envoi, type reconnu aux premiers octets de la copie | voir XSS |
+| Objet envoyé, jamais confirmé (orphelins, quota) | Octets en attente bornés par envoyeur à un formulaire, 4 096 attentes au plus, jeton de 24 h ; les objets d'attente de plus de 24 h sont ramassés (`sweep_pending`) ; un objet d'attente ne compte dans aucun quota et ne se lit par aucune route | attente recréée puis ramassée ; rien dans le magasin avant confirmation |
+| Quota contourné | Jugé à l'admission (taille annoncée contre le plafond) puis dans la transaction (`link`) sur la taille relue ; l'objet copié d'une action refusée est retiré aussitôt | fichier hors quota : pas d'adresse, `quota_exceeded` au champ ; second fichier : action défaite, objet retiré |
+| Remplacement d'un objet existant | Aucune adresse d'envoi ne nomme un objet définitif ; les noms définitifs sont tirés par le serveur après l'envoi | voir « adresse d'envoi » |
+| Course entre deux confirmations | Le jeton est retiré de la table sous verrou avant toute copie | second envoi du même jeton : `invalid_param`, une seule ligne |
+| Jeton volé par un autre compte | Lié à l'envoyeur, à l'action et au champ | un autre compte : `invalid_param`, le jeton reste valable pour son propriétaire |
+| CORS du seau | L'envoi direct demande `PUT` et `Content-Type` depuis l'origine de l'application ; sans règle, le navigateur refuse et le repli relaie ; une règle large n'ouvre rien (toute requête au seau porte une signature) | Chrome réel contre MinIO, dont le CORS est ouvert par défaut (`scripts/browser/upload.mjs`, 11 contrôles) ; le refus par une règle stricte et le repli qui suit ne sont **pas essayés** |
+| Politique de contenu | Après une redirection le navigateur ne compare que l'origine : tout le point d'accès S3 est admis dans `img-src`, `media-src` (et `connect-src` des pages à formulaire de fichier), pas le seul seau | politique exacte des pages vérifiée |
+| Horloge du serveur fausse | Les adresses naissent expirées ou pas encore valables : le seau refuse (échec fermé) | non essayé |
+| Seau public par erreur | Hors de portée de Lingot : la documentation exige un seau privé | non vérifiable ici |
+
+L'identifiant de la clé d'accès (pas le secret) est visible dans toute adresse signée : c'est le protocole.
+
+**Points reportés du rapport n° 59, côté seau.**
+- **M1 (S3)** et **G3 (S3)** disparaissent : le serveur ne sert plus les octets d'un seau. Essais : `a_download_is_a_redirect…` (302 sans corps), `many_downloads_at_once_hold_nothing_of_the_server` (cent connexions ouvertes ensemble reçoivent chacune leur redirection ; le relais en admettait 32 par adresse). La vérification d'empreinte à la lecture est laissée au seau (prix accepté par la décision).
+- **m2** (un objet abîmé dans le seau n'était jamais réparé, l'envoi étant sauté quand l'objet existait) : corrigé, le relais envoie toujours. Essai : objet altéré dans MinIO, réparé par un nouvel envoi du même contenu.
+- **m6** (une clé écrite à la place du nom du secret) : E0130 pour une valeur en forme de clé (`AKIA`/`ASIA` et 16 caractères, `SCW` et 17, 32 ou 40 chiffres hexadécimaux), correction qui dit de la révoquer, sans la recopier. Essai dans `crates/lingot-check/tests/storage.rs`.
+- **m8** (seau injoignable : erreur muette) : chaque erreur nomme l'opération, le seau et le point d'accès, jamais une clé (`S3 PUT failed on bucket … at …`), délais de 10 s à la connexion et 30 s sans octet, trois essais sur 5xx ; l'envoi relayé répond `503 storage` avec `Retry-After` ; `lingot storage <app>` (l'usage) s'ouvre sans les clés du seau. Essai : `a_bucket_that_does_not_answer_is_named`.
+- **m9** (analyse HTTP à la main) : disparaît, hyper lit les réponses ; une lecture de plage exige 206 et le `Content-Range` demandé.
+
+**Limites, dites.**
+- Pas d'envoi en plusieurs parties : un `PUT` par fichier, 4 Gio au plus (la décision de principe parlait de parties ; à faire quand un cas le demande, la signature de `UploadPart` est dans la bibliothèque).
+- S3 et compatibles seulement (GCS par son interface compatible, non essayé ; Azure non).
+- Un fichier envoyé directement n'est pas dédoublonné et n'a pas d'empreinte : `storage verify --deep` contrôle présence et taille.
+- La table des envois admis est en mémoire : un redémarrage ou une passation entre l'envoi et la confirmation fait renvoyer le fichier (« send the file again »).
+- Une image de plus de la moitié de `signed_url_seconds` est redemandée au seau (pas de 304 du seau à travers une adresse qui a changé).
+- Le relais n'envoie pas d'empreinte de contenu au seau (`UNSIGNED-PAYLOAD`), comme avant.
+- Non essayé : un vrai fournisseur (Scaleway, R2), une règle CORS restrictive, Firefox et Safari, IPv6.
+
+**Mesures, 500 Mio vers MinIO local** (même machine, client Python ; `scratchpad/m500`), binaire d'avant → d'après :
+
+| | Avant (relais) | Après (seau direct) | Après, sans JavaScript (relais) |
+|---|---|---|---|
+| Envoi, temps | 6,3 s | 4,9 s | 7,8 s |
+| Envoi, processeur du serveur | 2,37 s | 0,00 s | 2,63 s |
+| Lecture, temps | 7,0 s | 2,2 à 3,3 s | comme « après » |
+| Lecture, processeur du serveur | 2,45 s | 0,00 s | 0,00 s |
+| Mémoire résidente du serveur | 14 à 16 Mio | 15 Mio | 16 Mio |
+
+La mémoire ne bouge pas (le relais était déjà en flux) ; ce qui disparaît est le travail du serveur : 2,4 s de processeur par 500 Mio dans chaque sens, et sa bande passante. Les temps sont ceux d'une machine occupée par la suite de tests ; les secondes de processeur, elles, sont fiables.
+
+**Tests.** `crates/lingot-web/tests/storage_direct.rs` (six essais ; ceux qui demandent un seau sont sautés sans `LINGOT_TEST_S3` ; le sixième montre qu'un objet quitte le seau avec sa dernière référence, G1 du rapport n° 60 côté seau), `crates/lingot-web/tests/s3.rs` (inchangé, passe sur le nouveau client), `crates/lingot-web/src/s3.rs` et `direct.rs` (unitaires), `crates/lingot-check/tests/storage.rs` (trois essais ajoutés), `scripts/browser/upload.mjs` (Chrome réel et MinIO : envoi direct, puis JavaScript coupé).
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit rien, ni module ni route ; `[storage]` suffit, et `lingot access` dit ce que le seau ouvre. Pour qui entretient Lingot, la signature SigV4, la canonisation et l'analyse du XML ne sont plus à nous ; le fichier `s3.rs` grossit pourtant (603 → 951 lignes), parce qu'il porte maintenant les adresses signées, l'attente, la copie, un transport asynchrone et ses essais. Performance : le serveur ne dépense plus de processeur ni de bande passante pour les fichiers d'un seau (2,4 s par 500 Mio dans chaque sens, mesuré) ; un téléchargement ne prend plus de place parmi les 512. Capacité : rien n'est retiré, le relais reste pour un navigateur sans JavaScript. Défavorable : 1,0 Mo de plus dans le binaire et 27 s de construction ; 2,5 Ko de JavaScript sur les pages à formulaire de fichier d'une application à seau ; une fenêtre de `signed_url_seconds` après un retrait d'accès ; l'exploitant doit poser une règle CORS sur son seau ; pas d'autre fournisseur que S3.
+
+## Rapport n° 60 : stockage, après le second contre-test (10 décembre 2026)
+
+Le testeur a rejoué les corrections du rapport n° 59 sur le disque local. Deux défauts graves restaient dans la correction des quotas, deux moyens dans le service des fichiers, cinq mineurs. Chaque constat a son essai, et l'outil du testeur a été rejoué sur le binaire corrigé (copie de `essais/testeur-60/stockage/` hors du dépôt, port 8103).
+
+**G1. Un objet part avec sa dernière référence.** Avant : l'objet d'une ligne supprimée ou d'un fichier remplacé attendait le ramasse-miettes, une à deux heures ; un compte sous un quota de 2 Mio écrivait 118 Mo en 2,2 s.
+- `objects::unlink` note dans la transaction l'objet dont la dernière référence tombe ; à la validation, `Store::write` le remet à `Inflight`, et le serveur le retire aussitôt sur un fil bloquant (`objects::reap`), par le protocole du ramasse-miettes : marque, relecture de la base, retrait. Un envoi du même contenu qui trouve la marque attend et range l'objet de nouveau.
+- Une validation sans `fsync` (les lots) ne libère rien avant la validation durable suivante : après une panne, la base peut revenir à l'état où elle référence encore l'objet.
+- Choix écarté : compter les octets orphelins dans le quota. Il fallait un second compteur par compte, tenu hors transaction, pour un état qui ne dure plus que quelques millisecondes.
+- Vaut pour le disque et pour un seau (le même `delete`).
+
+**G2. Les retraits ne s'excluent plus.** `discard` prenait le verrou `pause` en écriture par `try_write` et abandonnait s'il était pris : un objet refusé sur trois restait dès que plusieurs comptes envoyaient ensemble. Le verrou est inversé : une sauvegarde qui recopie les objets le prend en écriture, tout retrait en lecture, autant ensemble qu'il en vient. Pendant une sauvegarde, le retrait est remis dans la file de `reap`, repris au retrait suivant et au passage horaire. `Placed` examine aussi l'objet qui existait déjà quand l'envoi l'a pris : il a pu perdre sa dernière référence entre-temps.
+
+**M1. Seize adresses ne prennent plus toutes les places.** Une adresse ou un compte ne tient jamais plus d'un huitième des places **encore libres** (`serve::share`) : 32 tant que la moitié des 512 est libre, puis de moins en moins. Dix-sept adresses qui prennent tout ce qu'on leur donne en obtiennent 410 et en laissent une centaine. Les lectures de morceaux sont bornées à 32 ensemble et les vérifications d'objet entier à 4 : le nombre de fils ne suit plus le nombre de téléchargements. Le tampon d'une connexion passe de 400 à 128 Kio (`CONN_BUFFER`) : un téléchargement muet tenait 0,65 Mio, pas les 256 Kio annoncés par la décision du rapport n° 59. **Limite** : avec assez d'adresses (48 au calcul, contre 16 ; en IPv6, autant de préfixes /64), les places s'épuisent toujours ; la borne recule d'un facteur trois, elle ne disparaît pas. Avec un seau, il n'y a plus de places à prendre.
+
+**M2. Le délai d'écriture vise l'absence de progrès.** Une écriture en attente ne reprend que lorsque le client a vidé environ un tiers du tampon d'émission du noyau, que Linux laisse grossir à plusieurs Mio : un lecteur régulier à 10 ou 30 Kio/s passait plus de 30 s sans écriture aboutie. Dès qu'une réponse dépasse 128 Kio, `IdleWrite` borne le tampon d'émission de la connexion à 128 Kio (`SO_SNDBUF`, par `rustix`, sans `unsafe`). Une écriture ne reprend alors qu'après un tiers de ce tampon lu, plus un segment : un lecteur par à-coups (94 Ko toutes les 20 s, `g3b.py`) restait coupé avec 30 s (au rejeu, entre 40 et 60 s). Le délai d'un envoi en volume est donc doublé (60 s) ; il ne touche plus qu'un lecteur sous 2 Kio/s environ (calcul, non mesuré), et un client muet tient sa place 60 s au lieu de 30. Choix écarté : lire la file d'émission (`SIOCOUTQ`, `TCP_INFO`), que `rustix` n'expose pas sans `unsafe`. **Prix** : sur une liaison longue, le débit d'un gros téléchargement depuis le disque local est borné à environ ce tampon par aller-retour (de l'ordre de 1 à 2 Mio/s à 100 ms ; calcul, non mesuré : les essais sont en boucle locale) ; un seau n'a pas cette borne.
+
+**m9.** Au démarrage, `sweep_spools_at_start` retire aussi les fichiers d'attente au numéro de ce processus écrits avant qu'il n'en crée un : dans un conteneur, le serveur est toujours le processus 1.
+
+**m10.** `verify-backup` ne dit plus « intact » d'une sauvegarde écrite avec `--skip-damaged` : « readable but partial », les objets nommés, `error[backup_partial]`, code 2. `restore` nomme les lignes dont l'objet n'est ni dans la sauvegarde ni dans le magasin, et sort en 2 (0 si le magasin les a). **Essai modifié, règle changée délibérément** : `crates/lingot-cli/tests/rapport_59.rs` attendait le code 0 de ces deux commandes sur une sauvegarde partielle ; il attend maintenant 2 et le message. De même `crates/lingot-web/tests/objects.rs`, `the_collector_removes_only_unreferenced_objects` (G1) : il attendait l'objet d'une ligne supprimée encore sur le disque jusqu'au ramasse-miettes ; il vérifie maintenant que l'objet est parti, puis le remet sans ligne, comme le reste d'un envoi abandonné, et la suite de l'essai est inchangée.
+
+**m11.** Un objet manquant ou altéré est jugé avant le premier en-tête (`serve::precheck`) : `500`, `X-Lingot-Error: storage`, corps vide, la cause au journal (`error[object_unreadable]`, avec la référence du fichier). `lingot export` nomme l'objet, la référence et le nom du fichier (`export_unreadable`).
+
+**m12.** Un import refusé retire les objets qu'il a rangés (`WriteTx::placed`, puis `reap` à la sortie). **Non fait** : les messages de l'import gardent leur forme (`fichier:ligne: code: …`), commune à toutes ses erreurs ; la passer à `error[...]` puis `fix:` touche tous leurs essais et se décide à part.
+
+**m13.** Le seuil de vérification avant le premier octet passe de 4 à 64 Mio (quelques dixièmes de seconde, une fois par objet tant que sa marque ne change pas). Au-delà, la première lecture entière d'un objet altéré est toujours coupée avant sa fin, mais l'objet est retenu comme altéré avec sa marque : les demandes suivantes reçoivent `500` sans le relire. Une plage vérifie toujours l'objet entier d'abord. **Reste** : un objet altéré de plus de 64 Mio part une fois, presque entier.
+
+**Avec un seau.** G1 et G2 passent par le même retrait (`reap`, `release`) : essayé sur MinIO. M1, M2 et m13 n'ont plus d'objet : le serveur répond `302` et ne sert aucun octet (essai `many_downloads_at_once_hold_nothing_of_the_server`, cent connexions ouvertes ensemble). m11 : le serveur redirige sans regarder le seau, qui répondra 404 pour un objet absent ; **non essayé**. m9, m10 et m12 ne dépendent pas du magasin, sauf que `backup` n'embarque pas les objets d'un seau.
+
+**Prix de ces corrections.**
+- Un export ou un téléchargement qui lit un objet au moment où sa ligne est supprimée échoue (erreur nommée) : l'heure de grâce du ramasse-miettes le cachait.
+- Les en-têtes d'une requête tiennent dans 128 Kio (400 avant).
+- Débit des gros téléchargements locaux borné sur liaison longue (M2).
+
+**Rejeu des outils du testeur** (binaire corrigé, mêmes commandes, port 8103) :
+
+| Constat | Outil du testeur | Rapport n° 60 | Binaire corrigé |
+|---|---|---|---|
+| G1 | `g2churn.py` | 30 ajouts et suppressions : 58 368 000 octets, 30 objets ; 30 remplacements : 118 681 600 octets, 61 objets | 0 octet, 0 objet ; puis 1 945 600 octets, 1 objet (celui de la ligne) |
+| G2 | `g2leak.py 4 20`, puis `8 20` | de 65 à 94 objets, 56 Mo de plus | 3 objets et 3 891 300 octets avant comme après les douze rondes ; `lingot storage` : 3 références, 3 objets |
+| M1 | `g3.py`, partie 3 | 512 admis sur 544, adresse neuve et propriétaire : `503 busy` ; 523 fils | 421 admis, 123 refusés ; adresse neuve et propriétaire servis ; 133 fils, 195 Mio |
+| M1 | `g3hold.py 100` | 146 sondes refusées sur 200 ; 523 fils, 361 Mio | 0 refusée sur 196 ; 83 fils, 228 Mio |
+| M2 | `g3rate.py 280 10 30 60 120 250` | 10 Kio/s fermé à 259 s, 30 Kio/s à 118 s | 10 et 30 Kio/s encore ouverts à 280 s, à leur rythme (2 868 144 et 8 603 525 octets reçus) ; 120 et 250 Kio/s complets |
+| M2 | `g3b.py 20 131072 90` | 32 lecteurs par à-coups coupés à 40 s | aucun coupé, sonde de la même adresse refusée jusqu'au bout (les 32 places sont tenues), 32 fichiers complets sur 32 |
+| m9 | `m5ns.sh` | le fichier d'attente de 22 Mo reste, aucun retrait | un retrait annoncé, rien ne reste |
+| m10 | `bkfill.py`, objet altéré, `backup --skip-damaged` | `verify-backup` : « intact », code 0 ; `restore` : code 0 | code 2 et `error[backup_partial]` pour les deux ; `restore` nomme l'objet absent |
+| m11 | lecture de la ligne dont l'objet manque | `200`, corps vide | `500 storage`, 0 octet (`GET`, plage, `HEAD`) ; la ligne saine : 200 ; `export` : `error[export_unreadable]` qui nomme l'objet, la référence et le fichier |
+| m12 | `import --dir` dans une application au quota trop petit | objets laissés | `import_quota`, code 1, magasin vide |
+| m13 | `m1.py` | 4 Mio + 1 : 4 194 304 octets livrés ; 20 Mio : 20 905 984 | `500`, 0 octet dans les deux cas, plages comprises ; 20 Mio vérifié puis altéré : `500`, 0 octet |
+
+Non rejoué : aucun objet altéré de plus de 64 Mio (la limite dite de m13), ni l'attaque de M1 avec 48 adresses.
+
+**Tests.** `crates/lingot-web/tests/rapport_60.rs` (G1, G2, G2 pendant une sauvegarde, m11 et m13), `crates/lingot-web/tests/storage_direct.rs` (`an_object_leaves_the_bucket_with_its_last_reference` : G1 et G2 sur un seau, relais et envoi direct), `crates/lingot-web/src/serve.rs` (`a_few_addresses_cannot_take_every_place`), `crates/lingot-web/src/lib.rs` (`r60_tests` : un lecteur à 200 Kio/s sous un délai de 1,5 s n'est pas coupé, et l'essai échoue sans la borne du tampon ; un client muet est toujours coupé), `crates/lingot-store/tests/rapport_60.rs` (m9), `crates/lingot-cli/tests/rapport_59.rs` (m10, m12).
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent qui écrit une application ; l'exploitant lit dans le message quelle ligne a perdu son fichier. Performance : le disque d'une application reste sous ses quotas sans attendre une heure ; un fichier supprimé coûte un `unlink` de plus, hors de la requête ; la première lecture d'un objet de 4 à 64 Mio attend sa vérification. Capacité : rien n'est retiré. Défavorable : le débit des gros téléchargements depuis le disque local est borné sur une liaison longue, la borne des téléchargements reste épuisable avec beaucoup d'adresses, et un objet altéré de plus de 64 Mio part encore une fois ; la réponse de fond à ces trois points est le seau.

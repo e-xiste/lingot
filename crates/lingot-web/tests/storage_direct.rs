@@ -154,6 +154,8 @@ action add(doc file) as begin insert into docs (owner, doc) values (session.user
 policy add: authenticated;
 action add_picture(doc file as image(64)) as begin insert into docs (owner, doc) values (session.user_id, :doc); end;
 policy add_picture: authenticated;
+action remove(id id) as begin delete from docs where id = :id and owner = session.user_id; end;
+policy remove: authenticated;
 view doc_file(id id) returns one as select d.doc from docs d where d.id = :id;
 policy doc_file: exists (select 1 from docs d where d.id = :id and d.owner = session.user_id);
 download \"/docs/{id}\" (id id) from doc_file(id => :id);
@@ -174,7 +176,7 @@ const TEMPLATES: [(&str, &str); 3] = [
     ),
     (
         "home.html",
-        "<html><body><p>e={{request.error}} f={{request.error_field}}</p><form lingot-action=\"add\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"add_picture\"><input type=\"file\" name=\"doc\"></form></body></html>",
+        "<html><body><p>e={{request.error}} f={{request.error_field}}</p><form lingot-action=\"add\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"add_picture\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"remove\"><input name=\"id\"></form></body></html>",
     ),
 ];
 
@@ -804,4 +806,56 @@ async fn a_bucket_that_does_not_answer_is_named() {
         "{e}"
     );
     assert!(!e.contains("lingottestsecret"));
+}
+
+/// Rapport n° 60, G1 et G2 côté seau : l'objet d'une ligne supprimée quitte
+/// le seau dès la validation, qu'il soit venu par le relais ou par envoi
+/// direct ; le quota ne laisse donc rien s'accumuler dans le seau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_object_leaves_the_bucket_with_its_last_reference() {
+    let Some(served) = start_on_minio("leave", "max_account_bytes = 1500000\n").await else {
+        eprintln!("LINGOT_TEST_S3 is not set: bucket test skipped");
+        return;
+    };
+    let port = served.port;
+    let s3 = served.s3.clone().unwrap();
+    let a = signup(port, "a@example.org").await;
+    assert_eq!(stored(&s3), 0);
+    // Six fois le quota en ajouts et retraits : trois par le relais, trois
+    // en direct.
+    for round in 0..3u8 {
+        let relayed = pdf(1_000_000, round);
+        let done = post(port, &a, "add", &[("doc", Some("r.pdf"), &relayed)]).await;
+        assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+        let direct = pdf(400_000, 100 + round);
+        let admitted = admit(port, &a, "add", direct.len() as u64, "d.pdf").await;
+        let url = admitted.json("url").unwrap();
+        assert_eq!(bucket("PUT", &url, &[OCTETS], &direct).await.status, 200);
+        let done = confirm(port, &a, &admitted.json("token").unwrap()).await;
+        assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+        assert_eq!(rows(&served.store), 2);
+        for id in [round as u64 * 2 + 1, round as u64 * 2 + 2] {
+            let token = csrf(port, &a).await;
+            let body = format!("_csrf={token}&_back=%2F&id={id}");
+            let gone = send(
+                port,
+                "POST",
+                "/_action/remove",
+                &[FORM, ("cookie", &a)],
+                body.as_bytes(),
+            )
+            .await;
+            assert_eq!((gone.status, gone.error()), (303, None), "{}", gone.head);
+        }
+        assert_eq!(rows(&served.store), 0);
+    }
+    let mut left = stored(&s3);
+    for _ in 0..100 {
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        left = stored(&s3);
+    }
+    assert_eq!(left, 0, "nothing stays in the bucket once the rows are gone");
 }

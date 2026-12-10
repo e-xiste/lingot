@@ -721,8 +721,9 @@ pub const WRITE_IDLE: Duration = Duration::from_secs(30);
 /// alors plus de 30 s sans qu'aucune écriture n'aboutisse, et il était
 /// coupé. Dès qu'une réponse dépasse `BULK_AFTER` octets, le tampon
 /// d'émission de la connexion est borné à `BULK_SEND_BUFFER` : une écriture
-/// reprend après quelques dizaines de Kio lus, et le délai ne touche plus
-/// qu'un client qui lit moins d'environ 3 Kio/s.
+/// reprend après une centaine de Kio lus. Le délai d'un envoi en volume
+/// est alors `2 × idle` (60 s) : il ne touche plus qu'un client qui lit
+/// moins d'environ 2 Kio/s.
 pub(crate) struct IdleWrite<S> {
     io: S,
     idle: Duration,
@@ -808,7 +809,13 @@ impl<S> IdleWrite<S> {
                 Poll::Ready(x)
             }
             Poll::Pending => {
-                let idle = self.idle;
+                // Envoi en volume : une écriture ne reprend qu'après un
+                // tiers du tampon borné lu, plus un segment. Un lecteur
+                // par à-coups (94 Ko toutes les 20 s, outil `g3b.py` du
+                // rapport n° 60) passait juste sous ce seuil une fois sur
+                // deux : le délai est doublé, ce qui lui laisse trois
+                // lectures.
+                let idle = if self.bounded { self.idle * 2 } else { self.idle };
                 let timer = self.timer.get_or_insert_with(|| Box::pin(tokio::time::sleep(idle)));
                 match timer.as_mut().poll(cx) {
                     Poll::Ready(()) => {

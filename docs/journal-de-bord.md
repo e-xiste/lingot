@@ -888,3 +888,29 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **M2 et m7, faits** : `storage verify` nomme table, ligne, colonne et fichier ; `restore` remplace un objet d'empreinte fausse ; `backup --skip-damaged` (code de sortie 2, `backup_partial`).
   - Écart : G3 et M1 sont dans le même commit, les deux réécrivent `serve.rs`.
 - **Reportés à la refonte** : M1 côté S3, m2, m6, m8, m9. **Non fait** : export partiel.
+
+## Refonte du stockage et rapport n° 60 (10 décembre 2026)
+
+**Fait, refonte.**
+- Client S3 : la signature et l'analyse XML passent à `rusty-s3` 0.12.0 sur le transport hyper/rustls déjà présent. `object_store` 0.14.2 pesée et écartée (+ 5,0 Mo et + 150 s de construction contre + 0,7 Mo et + 10 s ; elle refuse de signer `content-length`).
+- Téléchargement avec un seau : règle jugée, puis `302` vers une adresse signée (`[storage] signed_url_seconds`, 60 s par défaut), type et disposition dans la signature, origine du seau dans la politique de contenu.
+- Envoi direct : module `upload` (2 481 octets), admission avant signature, `PUT` signé pour la taille exacte, confirmation par jeton à usage unique, copie sous un nom tiré par le serveur, taille et type relus sur la copie. Repli par le relais sans JavaScript.
+- Points reportés du rapport n° 59 : M1 et G3 côté S3 disparus (le serveur ne sert plus ces octets), m2, m6, m8, m9 faits.
+
+**Fait, rapport n° 60.** G1 (un objet part avec sa dernière référence), G2 (retraits concurrents, verrou inversé), M1 (part des places libres, lectures et vérifications bornées, tampon de connexion à 128 Kio), M2 (tampon d'émission borné pour un envoi en volume, délai doublé), m9 à m13.
+
+**Mesures.**
+- Binaire : 11 738 776 → 12 742 872 octets à la refonte, 12 744 040 avec le rapport n° 60 ; construction à froid 3 min 31 → 3 min 58.
+- 500 Mio vers MinIO local, avant → après : processeur du serveur 2,37 s → 0,00 s à l'envoi, 2,45 s → 0,00 s à la lecture ; mémoire inchangée (15 Mio).
+- Outils du testeur rejoués sur le binaire corrigé : voir le tableau de l'entrée « Rapport n° 60 » de `docs/08-decisions.md`.
+
+**Écarts.**
+- Deux essais existants changés délibérément, la règle ayant changé : `crates/lingot-cli/tests/rapport_59.rs` (sauvegarde partielle : code 2 au lieu de 0 pour `verify-backup` et `restore`) et `crates/lingot-web/tests/objects.rs` (`the_collector_removes_only_unreferenced_objects` : l'objet d'une ligne supprimée part avant le ramasse-miettes ; l'essai le remet comme un reste d'envoi abandonné).
+- Pas d'envoi en plusieurs parties, alors que la décision de principe en parlait : un `PUT` par fichier, 4 Gio au plus.
+- Le premier binaire reconstruit ne corrigeait pas G1 alors que l'essai Rust passait : le signal de retrait était posé à la construction de l'application, hors du moteur asynchrone dans `lingot serve`. Il est posé au démarrage du service. Trouvé en rejouant `g2churn.py`.
+
+**Questions ouvertes.**
+- M1 : la borne des téléchargements reste épuisable avec une cinquantaine d'adresses ; faut-il une borne par /24, ou dire que le disque local n'est pas fait pour un service public de fichiers ?
+- M2 : le tampon d'émission borné limite le débit d'un gros téléchargement local sur une liaison longue. Sans `unsafe`, `rustix` ne donne pas la file d'émission.
+- Envoi direct : parties multiples, fournisseurs hors S3, essai sur un vrai fournisseur avec une règle CORS restrictive.
+- Messages de `lingot import` : forme `fichier:ligne: code`, pas `error[...]` et `fix:`.

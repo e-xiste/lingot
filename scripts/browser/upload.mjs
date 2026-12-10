@@ -66,7 +66,7 @@ writeFileSync(
 );
 action add(title text, doc file) as begin insert into docs (owner, title, doc) values (session.user_id, :title, :doc); end;
 policy add: authenticated;
-view mine() as select d.id, d.title, file_name(d.doc) as name, file_size(d.doc) as size from docs d where d.owner = session.user_id order by d.id;
+view mine() as select d.id, d.title, file_name(d.doc) as name, file_size(d.doc) as size from docs d where d.owner = session.user_id order by d.id limit 100;
 policy mine: authenticated;
 view doc_file(id id) returns one as select d.doc from docs d where d.id = :id;
 policy doc_file: exists (select 1 from docs d where d.id = :id and d.owner = session.user_id);
@@ -82,7 +82,7 @@ writeFileSync(join(dir, "app/templates/login.html"), form("auth_login"));
 writeFileSync(join(dir, "app/templates/signup.html"), form("auth_signup"));
 writeFileSync(
   join(dir, "app/templates/home.html"),
-  `<html lang="en"><head><title>t</title></head><body><p id="err">{{request.error}}</p><ul>{{#each docs as d}}<li data-id="{{d.id}}">{{d.title}} {{d.name}} {{d.size}}</li>{{/each}}</ul><form lingot-action="add"><input name="title"><input type="file" name="doc"><button id="go">send</button></form></body></html>`,
+  `<html lang="en"><head><title>t</title></head><body><p id="err">{{request.error}}</p><ul>{{#each docs.rows as d}}<li data-id="{{d.id}}">{{d.title}} {{d.name}} {{d.size}}</li>{{/each}}</ul><form lingot-action="add"><input name="title"><input type="file" name="doc"><button id="go">send</button></form></body></html>`,
 );
 const content = randomBytes(3_000_000);
 const file = join(dir, "photo.bin");
@@ -185,7 +185,7 @@ try {
 } finally {
   chrome?.close();
   server.kill("SIGTERM");
-  await new Promise((r) => server.once("exit", r));
+  if (server.exitCode === null) await new Promise((r) => server.once("exit", r));
   rmSync(dir, { recursive: true, force: true });
 }
 console.log(failed ? `${failed} failed` : "all passed");
