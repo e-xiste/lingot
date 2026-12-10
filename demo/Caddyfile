@@ -118,6 +118,8 @@ ui.lingot.run {
 # action.
 lingot.run {
 	tls internal
+	# HSTS (rapport n° 56) : un an, sans includeSubDomains ni preload.
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 64KB
 	}
