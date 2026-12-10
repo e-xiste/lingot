@@ -1,0 +1,24 @@
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Toutes les réservations</h1>
+    <p class="text-surface-600 dark:text-surface-300">Cherchez par client ou par prestation, filtrez par état.</p>
+  </div>
+  <form method="get" action="/staff/bookings" class="flex w-full gap-2 sm:w-auto">
+    <input type="hidden" name="status" value="{{params.status}}">
+    <input ui="input fluid" type="search" name="q" data-testid="search-q" value="{{params.q}}" aria-label="Recherche" placeholder="Client ou prestation">
+    <button ui="button outlined" data-testid="search-submit"><svg ui="icon search"></svg> Chercher</button>
+  </form>
+</div>
+{{#if params.status == 'pending'}}
+<nav ui="tabs" aria-label="État"><a href="/staff/bookings?q={{params.q}}">Toutes</a><a href="/staff/bookings?status=pending&amp;q={{params.q}}" aria-current="page">En attente</a><a href="/staff/bookings?status=confirmed&amp;q={{params.q}}">Confirmées</a><a href="/staff/bookings?status=cancelled&amp;q={{params.q}}">Annulées</a></nav>
+{{else}}{{#if params.status == 'confirmed'}}
+<nav ui="tabs" aria-label="État"><a href="/staff/bookings?q={{params.q}}">Toutes</a><a href="/staff/bookings?status=pending&amp;q={{params.q}}">En attente</a><a href="/staff/bookings?status=confirmed&amp;q={{params.q}}" aria-current="page">Confirmées</a><a href="/staff/bookings?status=cancelled&amp;q={{params.q}}">Annulées</a></nav>
+{{else}}{{#if params.status == 'cancelled'}}
+<nav ui="tabs" aria-label="État"><a href="/staff/bookings?q={{params.q}}">Toutes</a><a href="/staff/bookings?status=pending&amp;q={{params.q}}">En attente</a><a href="/staff/bookings?status=confirmed&amp;q={{params.q}}">Confirmées</a><a href="/staff/bookings?status=cancelled&amp;q={{params.q}}" aria-current="page">Annulées</a></nav>
+{{else}}
+<nav ui="tabs" aria-label="État"><a href="/staff/bookings?q={{params.q}}" aria-current="page">Toutes</a><a href="/staff/bookings?status=pending&amp;q={{params.q}}">En attente</a><a href="/staff/bookings?status=confirmed&amp;q={{params.q}}">Confirmées</a><a href="/staff/bookings?status=cancelled&amp;q={{params.q}}">Annulées</a></nav>
+{{/if}}{{/if}}{{/if}}
+{{#each checked.rows as c}}
+{{#if c.ok}}{{else}}<p ui="message error" data-testid="form-error">Le terme de recherche dépasse 100 caractères.</p>{{/if}}
+{{/each}}
+{{> rows}}

@@ -1,0 +1,15 @@
+<div class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Réglages</h1>
+  <p class="text-surface-600 dark:text-surface-300">L'accès à vos réservations par l'API JSON.</p>
+</div>
+<section ui="card" class="max-w-2xl" aria-labelledby="api-title">
+  <h2 id="api-title" class="font-serif text-lg font-semibold">Jeton d'API</h2>
+  <p class="text-sm text-surface-600 dark:text-surface-300">Un jeton ouvre <code>/api/bookings</code> à un programme, par l'en-tête <code>Authorization: Bearer</code>.</p>
+  {{#if request.result.token}}
+  <div ui="message success">Votre jeton, affiché une seule fois : <code class="break-all font-mono" data-testid="token-value">{{request.result.token}}</code></div>
+  {{/if}}
+  <form lingot-action="auth_create_token">
+    <input type="hidden" name="label" value="api">
+    <button ui="button outlined" data-testid="create-token"><svg ui="icon key"></svg> Créer un jeton d'API</button>
+  </form>
+</section>

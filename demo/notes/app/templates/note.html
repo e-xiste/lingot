@@ -1,0 +1,56 @@
+<nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Carnets</a></li><li><a href="/notebooks/{{note.notebook_id}}">{{note.notebook_name}}</a></li><li><span aria-current="page">{{note.title}}</span></li></ol></nav>
+<div class="flex flex-col gap-2">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{note.title}}</h1>
+  <p class="flex flex-wrap items-center gap-3 text-sm text-surface-600 dark:text-surface-300">
+    {{#if note.pinned}}<span class="flex items-center gap-1.5"><svg ui="icon thumbtack solid" class="text-primary-600 dark:text-primary-400"></svg> Épinglée</span>{{/if}}
+    {{#if note.remind_on}}<span class="flex items-center gap-1.5"><svg ui="icon bell"></svg> Rappel le {{t 'date' d=note.remind_on}}</span>{{/if}}
+    {{#if note.role == 'reader'}}<span ui="tag secondary">Lecture seule</span>{{/if}}
+  </p>
+</div>
+{{#if note.role == 'reader'}}
+<article class="rounded-xl border border-surface-200 bg-white p-6 sm:p-10 dark:border-surface-800 dark:bg-surface-900">
+  <div class="max-w-prose font-serif text-lg leading-relaxed">{{#if note.body}}{{markdown note.body}}{{else}}<p class="text-surface-500 dark:text-surface-400">Cette note n'a pas encore de texte.</p>{{/if}}</div>
+</article>
+{{else}}
+<div class="grid gap-6 lg:grid-cols-3">
+  <section ui="card" class="lg:col-span-2" aria-labelledby="edit-title">
+    <h2 id="edit-title" class="sr-only">Modifier la note</h2>
+    <form ui="form" lingot-action="update_note" lingot-then="/notebooks/{{note.notebook_id}}" class="flex flex-col gap-4" data-form-offline="Note non enregistrée : la connexion semble coupée. Le texte est gardé ; réessayez." data-form-failed="Note non enregistrée : le serveur l'a refusée. Copiez le texte, puis rechargez la page." data-form-expired="Votre session a expiré. Copiez le texte, puis reconnectez-vous." data-form-gone="Cette note n'existe plus. Copiez le texte si vous en avez besoin." data-form-too-large="Trop long pour être enregistré : raccourcissez le texte.">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      <label ui="label">Titre <input ui="input fluid" class="font-serif text-lg" name="title" maxlength="120" required value="{{note.title}}"></label>
+      <small ui="error">Entre 1 et 120 caractères.</small>
+      <label ui="label">Texte <textarea ui="textarea markdown fluid" class="font-serif text-lg leading-relaxed" name="body" rows="14" data-markdown-labels="Mise en forme|Gras|Italique|Lien|Titre|Liste à puces|Liste numérotée|Citation|Code|Aperçu">{{note.body}}</textarea></label>
+      <small ui="error">10 000 caractères au plus.</small>
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <label ui="label">Rappel <input ui="input" type="date" name="remind_on" value="{{note.remind_on}}"></label>
+        <small ui="error">Une date du calendrier.</small>
+        <button ui="button"><svg ui="icon save"></svg> Enregistrer</button>
+      </div>
+    </form>
+  </section>
+  <aside class="flex flex-col gap-6">
+    <section ui="card" aria-labelledby="pin-title">
+      <h2 id="pin-title" class="font-serif text-lg font-semibold">Épingle</h2>
+      <p class="text-sm text-surface-600 dark:text-surface-300">Une note épinglée se retrouve sous l'onglet Épinglées du carnet.</p>
+      <form lingot-action="set_pinned">
+        <input type="hidden" name="note_id" value="{{note.id}}">
+        {{#if note.pinned}}
+        <input type="hidden" name="pinned" value="false"><button ui="button outlined secondary"><svg ui="icon thumbtack"></svg> Désépingler</button>
+        {{else}}
+        <input type="hidden" name="pinned" value="true"><button ui="button outlined secondary"><svg ui="icon thumbtack"></svg> Épingler</button>
+        {{/if}}
+      </form>
+    </section>
+    <section ui="card" aria-labelledby="keyword-title">
+      <h2 id="keyword-title" class="font-serif text-lg font-semibold">Mots-clés</h2>
+      <p class="text-sm text-surface-600 dark:text-surface-300">Ils servent de filtres dans le carnet, où vous revenez après l'ajout.</p>
+      <form lingot-action="add_keyword" lingot-then="/notebooks/{{note.notebook_id}}" class="flex flex-col gap-3">
+        <input type="hidden" name="note_id" value="{{note.id}}">
+        <label ui="label">Mot-clé <input ui="input fluid" name="word" maxlength="40" required value="{{request.input.word}}"></label>
+        <small ui="error">Entre 1 et 40 caractères.</small>
+        <button ui="button outlined" class="self-start"><svg ui="icon hashtag"></svg> Ajouter</button>
+      </form>
+    </section>
+  </aside>
+</div>
+{{/if}}

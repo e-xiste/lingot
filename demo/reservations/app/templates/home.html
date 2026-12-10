@@ -1,0 +1,38 @@
+<div class="grid gap-10 lg:grid-cols-3">
+  <div class="flex flex-col gap-6 lg:col-span-2">
+    <div class="flex flex-col gap-2">
+      <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Nos prestations</h1>
+      <p class="max-w-prose text-surface-600 dark:text-surface-300">Choisissez une intervention, puis le jour et le mécanicien. Le créneau vous est réservé dès l'envoi ; l'atelier le confirme ensuite.</p>
+    </div>
+    <ul class="flex flex-col gap-2">
+      {{#each services.rows as s}}
+      <li class="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-surface-200 bg-white px-4 py-4 sm:flex-nowrap sm:px-5 dark:border-surface-800 dark:bg-surface-900" data-testid="service-card" data-service-id="{{s.id}}">
+        <span class="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-700 dark:bg-primary-950 dark:text-primary-300"><svg ui="icon wrench large"></svg></span>
+        <div class="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 class="font-serif text-lg font-semibold leading-snug" data-testid="service-name">{{s.name}}</h2>
+          <p class="flex items-center gap-1.5 text-sm text-surface-600 dark:text-surface-300" data-testid="service-duration" data-minutes="{{s.duration_min}}"><svg ui="icon clock"></svg> {{t 'minutes' n=s.duration_min}}</p>
+        </div>
+        <p class="text-lg font-semibold tabular-nums" data-testid="service-price" data-cents="{{s.price_cents}}">{{s.price_eur}}</p>
+        <a ui="button" data-testid="service-book-link" href="/services/{{s.id}}/slots">Réserver<span class="sr-only"> : {{s.name}}</span></a>
+      </li>
+      {{else}}
+      <li ui="empty"><svg ui="icon wrench xlarge"></svg><p>Aucune prestation pour le moment.</p></li>
+      {{/each}}
+    </ul>
+  </div>
+  <aside class="flex flex-col gap-6">
+    <section ui="card" aria-labelledby="how-title">
+      <h2 id="how-title" class="font-serif text-lg font-semibold">Comment réserver</h2>
+      <ol ui="steps vertical">
+        <li><span aria-current="step">Choisir la prestation</span></li>
+        <li><span>Choisir le créneau</span></li>
+        <li><span>Vérifier, puis réserver</span></li>
+      </ol>
+    </section>
+    <section ui="card" aria-labelledby="hours-title">
+      <h2 id="hours-title" class="font-serif text-lg font-semibold">Horaires</h2>
+      <p class="flex items-center gap-2 text-sm"><svg ui="icon calendar-clock"></svg> Du lundi au dimanche, de 9&nbsp;h à 18&nbsp;h, jusqu'à 60 jours à l'avance.</p>
+      <p class="flex items-center gap-2 text-sm"><svg ui="icon ban"></svg> Annulation gratuite jusqu'à 24&nbsp;heures avant.</p>
+    </section>
+  </aside>
+</div>

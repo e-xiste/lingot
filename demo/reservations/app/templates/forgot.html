@@ -1,0 +1,16 @@
+<div class="mx-auto flex w-full max-w-sm flex-col gap-6 py-6">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight">Mot de passe oublié</h1>
+    <p class="text-surface-600 dark:text-surface-300">Nous envoyons un lien pour en choisir un nouveau.</p>
+  </div>
+  {{#if params.sent}}
+  <div ui="message success" data-testid="forgot-done">Si cette adresse est connue, un lien vient de lui être envoyé.</div>
+  {{/if}}
+  <section ui="card">
+    <form lingot-action="forgot_password" lingot-then="/forgot?sent=true" class="flex flex-col gap-4">
+      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" autocomplete="email" data-testid="forgot-email" required></label>
+      <button ui="button fluid" data-testid="forgot-submit"><svg ui="icon envelope"></svg> Recevoir le lien</button>
+    </form>
+  </section>
+  <p class="text-sm"><a href="/login">Retour à la connexion</a></p>
+</div>

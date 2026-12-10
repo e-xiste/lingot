@@ -1,9 +1,15 @@
-<div ui="card" class="mx-auto w-full max-w-sm">
-  <h1 class="text-2xl font-bold">{{t 'login.title'}}</h1>
-  <form lingot-action="auth_login" lingot-then="/" class="flex flex-col gap-4">
-    <label ui="label">{{t 'account.email'}} <input ui="input fluid" type="email" name="email" autocomplete="email" required></label>
-    <label ui="label">{{t 'account.password'}} <input ui="input fluid" type="password" name="password" autocomplete="current-password" required></label>
-    <button ui="button fluid">{{t 'login.submit'}}</button>
-  </form>
-  <a class="text-sm" href="/signup">{{t 'login.create'}}</a>
+<div class="mx-auto flex w-full max-w-sm flex-col gap-6 py-6">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight">{{t 'login.title'}}</h1>
+    <p class="text-surface-600 dark:text-surface-300">{{t 'login.lede'}}</p>
+  </div>
+  <section ui="card">
+    <form lingot-action="auth_login" lingot-then="/" class="flex flex-col gap-4">
+      <label ui="label">{{t 'account.email'}} <input ui="input fluid" type="email" name="email" autocomplete="email" required></label>
+      <label ui="label">{{t 'account.password'}} <input ui="input fluid" type="password" name="password" autocomplete="current-password" required></label>
+      <button ui="button fluid"><svg ui="icon sign-in"></svg> {{t 'login.submit'}}</button>
+    </form>
+  </section>
+  <div ui="message secondary simple small">{{t 'login.demo'}}</div>
+  <p class="text-sm"><a href="/signup">{{t 'login.create'}}</a></p>
 </div>

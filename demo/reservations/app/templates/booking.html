@@ -1,0 +1,80 @@
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Réservation n° {{b.id}}</h1>
+    {{#if b.status == 'cancelled'}}
+    <p class="flex flex-wrap items-center gap-2" data-testid="booking-status" data-status="{{b.status}}" data-cancel-reason="{{b.cancel_reason}}"><span ui="tag secondary">Annulée</span> <span class="text-surface-600 dark:text-surface-300">{{#if b.cancel_reason == 'client'}}par le client{{/if}}{{#if b.cancel_reason == 'staff'}}par l'atelier{{/if}}{{#if b.cancel_reason == 'expired'}}faute de confirmation{{/if}}</span></p>
+    {{else}}
+    <p data-testid="booking-status" data-status="{{b.status}}">{{#if b.status == 'pending'}}<span ui="tag warn">En attente de confirmation</span>{{/if}}{{#if b.status == 'confirmed'}}<span ui="tag success">Confirmée</span>{{/if}}</p>
+    {{/if}}
+  </div>
+  <div class="flex flex-wrap gap-2">
+    {{#if b.can_cancel}}<button ui="button outlined danger" commandfor="cancel" command="show-modal"><svg ui="icon times"></svg> Annuler</button>{{/if}}
+    {{#if b.can_confirm}}
+    <form lingot-action="confirm_booking">
+      <input type="hidden" name="id" value="{{b.id}}">
+      <button ui="button success" data-testid="booking-confirm"><svg ui="icon check"></svg> Confirmer</button>
+    </form>
+    {{/if}}
+  </div>
+</div>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <section class="rounded-xl border border-surface-200 bg-white p-6 sm:p-8 lg:col-span-2 dark:border-surface-800 dark:bg-surface-900" aria-labelledby="detail-title">
+    <h2 id="detail-title" class="sr-only">Détail</h2>
+    <dl class="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Prestation</dt><dd class="font-serif text-lg font-semibold" data-testid="booking-service">{{b.service_name}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Avec</dt><dd data-testid="booking-staff">{{b.staff_name}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Début</dt><dd data-testid="booking-start" data-start="{{b.start}}">{{t 'when' at=b.start}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Fin</dt><dd data-testid="booking-end" data-end="{{b.end}}">{{t 'when' at=b.end}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Client</dt><dd data-testid="booking-client">{{b.client_name}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Code de remise</dt><dd data-testid="booking-code">{{#if b.code}}<span ui="tag info">{{b.code}}</span>{{else}}Aucun{{/if}}</dd></div>
+    </dl>
+    <dl class="mt-6 flex flex-col gap-2 border-t border-surface-200 pt-6 tabular-nums dark:border-surface-800">
+      <div class="flex justify-between gap-4"><dt>Prix</dt><dd data-testid="booking-price" data-cents="{{b.price_cents}}">{{b.price_eur}}</dd></div>
+      <div class="flex justify-between gap-4"><dt>Remise</dt><dd data-testid="booking-discount" data-cents="{{b.discount_cents}}">{{b.discount_eur}}</dd></div>
+      <div class="flex justify-between gap-4 text-lg font-semibold"><dt>Total</dt><dd data-testid="booking-total" data-cents="{{b.total_cents}}">{{b.total_eur}}</dd></div>
+    </dl>
+  </section>
+  <section ui="card" aria-labelledby="files-title">
+    <h2 id="files-title" class="font-serif text-lg font-semibold">Pièces jointes</h2>
+    <ul class="flex flex-col gap-2">
+      {{#each atts.rows as a}}
+      <li class="flex items-center gap-2" data-testid="attachment-row" data-attachment-id="{{a.id}}">
+        <svg ui="icon paperclip" class="shrink-0"></svg>
+        <span class="flex min-w-0 flex-1 flex-col">
+          <a class="truncate" data-testid="attachment-name" href="/attachments/{{a.id}}">{{a.name}}</a>
+          <span class="text-sm text-surface-600 dark:text-surface-300" data-testid="attachment-size" data-bytes="{{a.bytes}}">{{t 'bytes' n=a.bytes}}</span>
+        </span>
+        {{#if b.can_attach}}
+        <form lingot-action="detach">
+          <input type="hidden" name="id" value="{{a.id}}">
+          <button ui="button text danger small" data-testid="attachment-delete"><svg ui="icon trash"></svg><span class="sr-only">Supprimer {{a.name}}</span></button>
+        </form>
+        {{/if}}
+      </li>
+      {{else}}
+      <li class="text-sm text-surface-600 dark:text-surface-300">Aucune pièce jointe.</li>
+      {{/each}}
+    </ul>
+    {{#if b.can_attach and b.attachment_count != 3}}
+    <form lingot-action="attach" class="flex flex-col gap-3">
+      <input type="hidden" name="booking_id" value="{{b.id}}">
+      <label ui="label">Joindre un document (PDF, PNG ou JPEG) <input ui="file fluid" type="file" name="doc" accept="application/pdf,image/png,image/jpeg" data-testid="attachment-file" required></label>
+      <small ui="error">PDF, PNG ou JPEG, 2 Mio au plus.</small>
+      <button ui="button outlined" class="self-start" data-testid="attachment-submit"><svg ui="icon upload"></svg> Joindre</button>
+    </form>
+    {{/if}}
+  </section>
+</div>
+{{#if b.can_cancel}}
+<dialog ui="dialog small" id="cancel" aria-labelledby="cancel-title">
+  <h2 id="cancel-title">Annuler la réservation ?</h2>
+  <p>Le créneau redevient libre pour les autres clients. L'annulation est définitive.</p>
+  <footer>
+    <button ui="button text secondary" commandfor="cancel" command="close">Garder</button>
+    <form lingot-action="cancel_booking">
+      <input type="hidden" name="id" value="{{b.id}}">
+      <button ui="button danger" data-testid="booking-cancel"><svg ui="icon times"></svg> Annuler la réservation</button>
+    </form>
+  </footer>
+</dialog>
+{{/if}}

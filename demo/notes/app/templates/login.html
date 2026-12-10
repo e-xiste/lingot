@@ -1,0 +1,15 @@
+<div class="mx-auto flex w-full max-w-sm flex-col gap-6 py-6">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight">Connexion</h1>
+    <p class="text-surface-500 dark:text-surface-400">Retrouvez vos carnets et ceux qu'on partage avec vous.</p>
+  </div>
+  <section ui="card">
+    <form lingot-action="auth_login" lingot-then="/" class="flex flex-col gap-4">
+      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" autocomplete="email" required></label>
+      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" autocomplete="current-password" required></label>
+      <button ui="button fluid"><svg ui="icon sign-in"></svg> Se connecter</button>
+    </form>
+  </section>
+  <div ui="message secondary simple small">Compte de démonstration : alice@example.test ou bob@example.test, mot de passe demo-lingot.</div>
+  <p class="text-sm">Pas encore de compte ? <a href="/signup">Créer un compte</a></p>
+</div>

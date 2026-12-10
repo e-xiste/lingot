@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="{{request.lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Notes : des carnets partagés, des notes en Markdown, des mots-clés et des rappels. Une démonstration de Lingot.">
+  <title>Notes : carnets partagés</title>
+</head>
+<body class="flex min-h-screen flex-col bg-surface-50 dark:bg-surface-950">
+  <div class="h-1 bg-primary-500" aria-hidden="true"></div>
+  <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900 print:hidden">
+    <div class="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:px-6">
+      {{#if session.user_id}}<button ui="button text secondary" class="md:hidden" commandfor="nav" command="show-modal"><svg ui="icon bars"></svg><span class="sr-only">Menu</span></button>{{/if}}
+      <a class="flex items-center gap-3 no-underline" href="/">
+        <span class="flex size-8 items-center justify-center rounded-md bg-primary-700 font-serif text-lg font-bold text-white dark:bg-primary-400 dark:text-surface-950" aria-hidden="true">N</span>
+        <span class="font-serif text-xl font-semibold tracking-tight text-surface-900 dark:text-surface-0">Notes</span>
+      </a>
+      {{#if session.user_id}}
+      <nav class="ml-6 hidden items-center gap-1 md:flex" aria-label="Principale">
+        <a ui="button text secondary" href="/"><svg ui="icon book"></svg> Carnets</a>
+        <a ui="button text secondary" href="/reminders"><svg ui="icon bell"></svg> Rappels</a>
+      </nav>
+      <button ui="button text secondary" class="ml-auto" popovertarget="account"><svg ui="icon user"></svg><span class="sr-only">Compte</span><svg ui="icon chevron-down small"></svg></button>
+      <div ui="menu end" id="account">
+        <p>Mon compte</p>
+        <a href="/settings"><svg ui="icon cog"></svg> Réglages</a>
+        <hr>
+        <form lingot-action="auth_logout" lingot-then="/login"><button><svg ui="icon sign-out"></svg> Se déconnecter</button></form>
+      </div>
+      {{else}}
+      <nav class="ml-auto flex items-center gap-1" aria-label="Compte">
+        <a ui="button text secondary" href="/login">Connexion</a>
+        <a ui="button outlined" href="/signup">Créer un compte</a>
+      </nav>
+      {{/if}}
+    </div>
+  </header>
+  {{#if session.user_id}}
+  <dialog ui="drawer" id="nav" aria-label="Navigation">
+    <h2 class="font-serif">Notes</h2>
+    <nav class="flex flex-col gap-1">
+      <a ui="button text secondary" class="justify-start" href="/"><svg ui="icon book"></svg> Carnets</a>
+      <a ui="button text secondary" class="justify-start" href="/reminders"><svg ui="icon bell"></svg> Rappels</a>
+      <a ui="button text secondary" class="justify-start" href="/settings"><svg ui="icon cog"></svg> Réglages</a>
+    </nav>
+    <footer><button ui="button outlined secondary fluid" commandfor="nav" command="close"><svg ui="icon times"></svg> Fermer</button></footer>
+  </dialog>
+  {{/if}}
+  <main class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
+    {{#if request.error_field}}{{else}}{{#if request.error == 'already_member'}}<div ui="message error">Cette personne est déjà membre du carnet.</div>{{else}}{{#if request.error == 'user_not_found'}}<div ui="message error">Aucun compte n'a cette adresse : la personne doit d'abord s'inscrire.</div>{{else}}{{#if request.error}}<div ui="message error">L'action n'a pas abouti. Vérifiez la saisie, puis recommencez.</div>{{/if}}{{/if}}{{/if}}{{/if}}
+    {{> content}}
+  </main>
+  <footer class="mt-auto border-t border-surface-200 dark:border-surface-800 print:hidden">
+    <div class="mx-auto flex max-w-5xl flex-wrap justify-between gap-x-6 gap-y-1 px-4 py-6 text-sm text-surface-500 sm:px-6 dark:text-surface-400">
+      <p>Démonstration servie par <a href="https://lingot.run">Lingot</a>, un seul binaire.</p>
+      <p>Les données reviennent à leur état de départ chaque nuit.</p>
+    </div>
+  </footer>
+</body>
+</html>

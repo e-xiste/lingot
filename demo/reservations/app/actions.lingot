@@ -1,0 +1,247 @@
+-- Comptes --------------------------------------------------------------------
+
+action register(name text, email text, password text) as
+begin
+  check length(:name) between 1 and 100 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, :name);
+  return '/bookings' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'client' then '/bookings' else '/staff/bookings' end as redirect;
+end;
+policy sign_in: public;
+
+action forgot_password(email text) as
+begin
+  let token = random_token();
+  let uid = select u.id from auth_user u where u.email = lower(trim(:email));
+  delete from password_resets where user_id = :uid;
+  insert into password_resets (user_id, token, expires_at)
+    select u.id, :token, now() + interval '60 minutes'
+    from auth_user u where u.email = lower(trim(:email));
+  insert into outbox (kind, recipient, subject, body)
+    select 'password_reset', u.email, 'Réinitialisation du mot de passe',
+           'Pour choisir un nouveau mot de passe : http://localhost:8080/reset/' || :token
+    from auth_user u where u.email = lower(trim(:email));
+end;
+policy forgot_password: public unscoped (password_resets);
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token';
+  auth_set_password(:uid, :password);
+  delete from password_resets where user_id = :uid;
+  return '/login' as redirect;
+end;
+policy reset_password: public unscoped (password_resets, auth_user);
+
+-- Administration -------------------------------------------------------------
+
+action create_service(name text, duration_min int, price_cents int) as
+begin
+  check length(:name) between 1 and 100 else 'name_length';
+  check :duration_min between 15 and 240 and :duration_min % 15 = 0 else 'duration_invalid';
+  check :price_cents between 0 and 1000000 else 'price_invalid';
+  insert into services (name, duration_min, price_cents) values (:name, :duration_min, :price_cents);
+end;
+policy create_service: is_admin();
+
+action update_service(id id, name text, duration_min int, price_cents int) as
+begin
+  check length(:name) between 1 and 100 else 'name_length';
+  check :duration_min between 15 and 240 and :duration_min % 15 = 0 else 'duration_invalid';
+  check :price_cents between 0 and 1000000 else 'price_invalid';
+  update services set name = :name, duration_min = :duration_min, price_cents = :price_cents
+    where id = :id;
+end;
+policy update_service: is_admin() unscoped (services);
+
+action toggle_service(id id) as
+begin
+  update services set active = not active where id = :id;
+end;
+policy toggle_service: is_admin() unscoped (services);
+
+-- Le jeu de caractères A-Z, 0-9 ne se vérifie pas (ni expression régulière, ni
+-- découpage) : on refuse les minuscules et quelques caractères courants.
+action create_code(code text, percent int, valid_until date = null, max_uses int = null) as
+begin
+  check length(:code) between 3 and 20 else 'code_length';
+  check :code = upper(:code) and :code = trim(:code)
+    and not contains(:code, ' ') and not contains(:code, '-') and not contains(:code, '_')
+    and not contains(:code, '.') and not contains(:code, '%') and not contains(:code, '*')
+    and not contains(:code, '<') and not contains(:code, '''') and not contains(:code, '"')
+    and not contains(:code, '!') and not contains(:code, '/') and not contains(:code, '+')
+    else 'code_invalid';
+  check :percent between 1 and 100 else 'percent_invalid';
+  check :max_uses is null or :max_uses >= 1 else 'max_uses_invalid';
+  insert into codes (code, percent, valid_until, max_uses)
+    values (:code, :percent, :valid_until, :max_uses);
+end;
+policy create_code: is_admin();
+
+action toggle_code(id id) as
+begin
+  update codes set active = not active where id = :id;
+end;
+policy toggle_code: is_admin() unscoped (codes);
+
+-- Réservations ---------------------------------------------------------------
+
+action create_booking(service_id id, staff_id id, start timestamp, code text = null) as
+begin
+  let duration = select s.duration_min from services s where s.id = :service_id and s.active = true;
+  let price = select s.price_cents from services s where s.id = :service_id and s.active = true;
+  check :duration is not null else 'invalid';
+  check is_staff_member(:staff_id) else 'invalid';
+  check extract(minute from :start) % 15 = 0 and extract(second from :start) = 0 else 'invalid';
+  check :start >= date(:start) + interval '9 hours'
+    and :start + :duration * interval '1 minute' <= date(:start) + interval '18 hours' else 'invalid';
+  check :start > now() else 'invalid';
+  check date(:start) <= today() + 60 else 'invalid';
+
+  let wanted = upper(trim(coalesce(:code, '')));
+  let code_id = select c.id from codes c where c.code = :wanted;
+  let percent = select c.percent from codes c
+    where c.code = :wanted and c.active = true
+      and (c.valid_until is null or c.valid_until >= today());
+  let max_uses = select c.max_uses from codes c where c.code = :wanted;
+  let uses = select count(*) from bookings b where b.code_id = :code_id;
+  check :wanted = '' or (:percent is not null and (:max_uses is null or :uses < :max_uses))
+    else 'invalid_code';
+
+  check not exists (select 1 from bookings b
+      where b.staff_id = :staff_id
+        and b.start < :start + :duration * interval '1 minute'
+        and b.start > :start - interval '4 hours'
+        and b.status in ('pending', 'confirmed')
+        and b.start + b.duration_min * interval '1 minute' > :start)
+    else 'slot_taken' status 409;
+
+  let pct = case when :wanted = '' then 0 else :percent end;
+  let discount = (:price * :pct + 50) / 100;
+  let id = insert into bookings (client_id, staff_id, service_id, start, duration_min, price_cents,
+                                 code_id, discount_percent, discount_cents, total_cents)
+    values (session.user_id, :staff_id, :service_id, :start, coalesce(:duration, 0), coalesce(:price, 0),
+            :code_id, coalesce(:pct, 0), coalesce(:discount, 0), coalesce(:price - :discount, 0)) returning id;
+  insert into outbox (kind, recipient, booking_id, subject, body)
+    select 'booking_created', u.email, b.id, 'Réservation enregistrée',
+           s.name || ' le ' || b.start || ', total : '
+             || euros(b.total_cents)
+    from bookings b
+    join auth_user u on u.id = b.client_id
+    join services s on s.id = b.service_id
+    where b.id = :id;
+  return :id as id, '/bookings/' || :id as redirect;
+end;
+policy create_booking: is_client();
+
+action confirm_booking(id id) as
+begin
+  let st = select b.status from bookings b where b.id = :id;
+  check :st is not null else 'not_found' status 404;
+  check :st = 'pending' else 'invalid_state' status 409;
+  update bookings set status = 'confirmed' where id = :id;
+  insert into outbox (kind, recipient, booking_id, subject, body)
+    select 'booking_confirmed', u.email, b.id, 'Réservation confirmée',
+           s.name || ' le ' || b.start
+    from bookings b
+    join auth_user u on u.id = b.client_id
+    join services s on s.id = b.service_id
+    where b.id = :id;
+end;
+policy confirm_booking: can_see_booking(:id) unscoped (bookings);
+
+action cancel_booking(id id) as
+begin
+  let st = select b.status from bookings b where b.id = :id;
+  let start = select b.start from bookings b where b.id = :id;
+  let role = select p.role from profiles p where p.user_id = session.user_id;
+  check :st is not null else 'not_found' status 404;
+  check :st in ('pending', 'confirmed') else 'invalid_state' status 409;
+  check (:role = 'client' and now() <= :start - interval '24 hours')
+     or (:role <> 'client' and now() < :start) else 'too_late' status 409;
+  update bookings
+    set status = 'cancelled',
+        cancel_reason = case when :role = 'client' then 'client' else 'staff' end
+    where id = :id;
+  insert into outbox (kind, recipient, booking_id, subject, body)
+    select 'booking_cancelled', u.email, b.id, 'Réservation annulée',
+           s.name || ' le ' || b.start || ', motif : ' || case when :role = 'client' then 'client' else 'staff' end
+    from bookings b
+    join auth_user u on u.id = b.client_id
+    join services s on s.id = b.service_id
+    where b.id = :id;
+end;
+policy cancel_booking: can_see_booking(:id) unscoped (bookings);
+
+-- Pièces jointes -------------------------------------------------------------
+
+action attach(booking_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  check length(file_name(:doc)) between 1 and 100 else 'file_name';
+  let st = select b.status from bookings b where b.id = :booking_id;
+  check :st in ('pending', 'confirmed') else 'invalid_state';
+  let n = select count(*) from attachments a where a.booking_id = :booking_id;
+  check :n < 3 else 'too_many';
+  insert into attachments (booking_id, doc) values (:booking_id, :doc);
+end;
+policy attach: owns_booking(:booking_id);
+
+action detach(id id) as
+begin
+  delete from attachments
+    where id = :id
+      and exists (select 1 from bookings b
+                  where b.id = attachments.booking_id and b.client_id = session.user_id
+                    and b.status in ('pending', 'confirmed'));
+end;
+policy detach: authenticated;
+
+-- Tâche planifiée et points d'accès de test ----------------------------------
+
+action run_jobs() as
+begin
+  insert into outbox (kind, recipient, booking_id, subject, body)
+    select 'booking_cancelled', u.email, b.id, 'Réservation annulée',
+           s.name || ' le ' || b.start || ', motif : expired'
+    from bookings b
+    join auth_user u on u.id = b.client_id
+    join services s on s.id = b.service_id
+    where b.status = 'pending'
+      and (b.created_at <= now() - interval '2 hours' or b.start <= now());
+  let expired = update bookings set status = 'cancelled', cancel_reason = 'expired'
+    where status = 'pending'
+      and (created_at <= now() - interval '2 hours' or start <= now());
+  insert into outbox (kind, recipient, booking_id, subject, body)
+    select 'booking_reminder', u.email, b.id, 'Rappel de rendez-vous',
+           s.name || ' le ' || b.start
+    from bookings b
+    join auth_user u on u.id = b.client_id
+    join services s on s.id = b.service_id
+    where b.status = 'confirmed'
+      and b.start > now() and b.start <= now() + interval '24 hours'
+      and b.reminded_at is null;
+  let reminded = update bookings set reminded_at = now()
+    where status = 'confirmed'
+      and start > now() and start <= now() + interval '24 hours'
+      and reminded_at is null;
+  return :expired as expired, :reminded as reminded;
+end;
+policy run_jobs: operator;
+schedule run_jobs every interval '60 seconds';
+
+action clear_outbox() as
+begin
+  let n = delete from outbox;
+  return :n as deleted;
+end;
+policy clear_outbox: operator;
