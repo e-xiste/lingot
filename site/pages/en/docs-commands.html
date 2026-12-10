@@ -133,7 +133,8 @@ acme_webroot = "/var/lib/lingot/acme"   # optional, for certbot --webroot
 ```
 <ul>
 <li>The certificate is read at start: an unreadable file, or a key that does not go with the certificate, stops the start with an <code>error[tls]</code> and its fix.</li>
-<li>It reloads without a restart: on SIGHUP, and when the date or size of either file changes (checked every 10 s). A refused pair leaves the previous one in service and says so. The following connections get the new certificate.</li>
+<li>It reloads without a restart: on SIGHUP, and when the date or size of either file changes (checked every 10 s). A refused pair leaves the previous one in service and says so: a certificate that has expired or is not yet valid, a file that is not a regular file (a FIFO, a device) or is larger than 1 MiB. The files are read off the serving path, in 10 s at most. The following connections get the new certificate.</li>
+<li>At start, the console warns of a certificate that has expired or expires within 14 days, and of a key readable by other accounts (<code>chmod 600</code>). A requested name the certificate does not cover is reported once. A plain HTTP request on the TLS port gets a readable 400.</li>
 <li>Lingot does not obtain certificates itself (no built-in ACME). With certbot: <code>certbot certonly --webroot -w /var/lib/lingot/acme -d app.example.com</code>; the redirect port serves the challenge, and the renewal is picked up by itself.</li>
 <li>Every request received over TLS is marked <code>https</code> (<code>Secure</code> cookies, the monitor dashboard); whatever the client writes in <code>X-Forwarded-Proto</code> is replaced.</li>
 <li>Ports 443 and 80: give the service the <code>CAP_NET_BIND_SERVICE</code> capability (see the systemd unit), never the root account.</li>
@@ -146,16 +147,19 @@ install -m 755 lingot-new /usr/local/bin/lingot   # or the new source in app/
 kill -USR2 "$(systemctl show -p MainPID --value lingot)"   # or: systemctl reload lingot
 ```
 <ol>
-<li>The server starts <code>&lt;binary&gt; serve &lt;app&gt; --takeover</code>. The new process checks the source, the certificate and the secrets without opening anything: on an error it exits, and the old one goes on as if nothing happened.</li>
-<li>It asks the old one for the listening sockets through its Unix socket (the one of <code>lingot backup</code>): they pass from one process to the other without being closed.</li>
-<li>The old one stops accepting, finishes the requests in progress, closes the data file. Connections that arrive meanwhile wait in the kernel's queue.</li>
-<li>The new one opens the data file and accepts: <code>lingot: took over from process N; new connections waited 35 ms</code>. The old one exits (<code>lingot: handed over to process M</code>, code 0).</li>
+<li>The server starts <code>&lt;binary&gt; serve &lt;app&gt; --takeover</code>, with a one-time token in its environment. The new process checks the source, the certificate and the secrets without opening anything: on an error it exits, and the old one goes on as if nothing happened.</li>
+<li>It asks the old one for the listening sockets through its Unix socket (the one of <code>lingot backup</code>): the old one checks the token and that the caller is the child it has just started, then passes its sockets and its lock on the data file, without closing them. A <code>--takeover</code> started by hand is refused and gives the <code>kill -USR2</code> command to use.</li>
+<li>If a file is being uploaded, the old one keeps serving until the upload ends (<code>LINGOT_STOP_SECONDS</code>, 10 s at most). Then it stops accepting, finishes the requests in progress, closes the data file. Connections that arrive meanwhile wait in the kernel's queue.</li>
+<li>The new one opens the data file and accepts: <code>lingot: took over from process N; new connections waited 35 ms</code>. The old one exits (<code>lingot: handed over to process M</code>, code 0). A new process that says nothing for 10 s (<code>LINGOT_TAKEOVER_SECONDS</code>) is stopped, and the old one goes on.</li>
 </ol>
 <ul>
 <li>Measured waiting window: 32 to 56 ms (optimised binary, empty data file or one million rows), no request lost under a continuous flow of reads and writes (<code>scripts/upgrade-under-load.py</code>).</li>
 <li><code>lingot-live</code> streams end cleanly; the browser reconnects to the new process and reads the page again.</li>
 <li>An idle kept-alive connection is closed: a browser then resends its <code>GET</code> on a new connection, as HTTP/1.1 provides. A request sent on that connection at the very instant it closes can fail at a proxy; that is the limit of HTTP/1.1, shared by every server.</li>
 <li><b>Schema change</b>: <code>serve</code> never migrates. The new process sees the different schema, says so, and the old one reopens the data file and goes on. Run <code>lingot migrate &lt;app&gt;</code> with the server stopped (<code>--dry-run</code> first, and a hot backup before), then start.</li>
+<li>During an update, <code>lingot backup</code> and <code>lingot export</code> wait for the handover to end (60 s at most), then go through the server; <code>lingot import</code>, <code>restore</code>, <code>migrate</code> and a second <code>serve</code> refuse while a server holds the data file (<code>error[data_file_in_use]</code>). The lock is the file <code>.&lt;file&gt;.lock</code> next to the data file: do not delete it.</li>
+<li>Limit: the token protects from other accounts, not from a hostile program already running under the service's account. Give the service an account of its own.</li>
+<li>A version from before 10 December 2026 does not hand over to this one (the protocol changed): stop, then start, once.</li>
 <li>A new <code>port</code> or <code>http_redirect_port</code> needs a restart. Updating without downtime needs Linux; <code>lingot dev</code> ignores SIGUSR2 (it reloads by itself).</li>
 </ul>
 

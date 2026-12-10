@@ -672,3 +672,19 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : `form.js` 10 809 → 13 491 octets, 3 924 → 4 808 compressés ; page la plus lourde de la vitrine 18 843 / 7 483 (budget 24 000 / 8 000) ; suite navigateur 102 / 102.
 - **Écarts** : changement cassant (deux textes requis de plus, un avec `autosave`) ; trois tests changés délibérément (protocole, textes requis, F8).
 - **Questions ouvertes** : l'heuristique de version ne prouve ni la même ligne ni le changement de la colonne ; deux formulaires de même action aux champs cachés identiques restent désignés par leur rang ; la notification est annoncée par deux régions `status`.
+
+## Rapport n° 55 : production, après l'attaque du testeur (10 décembre 2026)
+
+- **Fait** :
+  - G1 : verrou de service (`flock` sur `.<fichier>.lock`) tenu par `serve` et `dev`, transmis au nouveau avec les ports ; `backup` et `export` passent par la socket (et attendent la fin d'une passation, 60 s au plus), `import`, `restore`, `migrate` et un second `serve` refusent ; le serveur attend une sauvegarde à chaud en cours avant de fermer la base ;
+  - M1 : certificat et clé : fichier ordinaire, 1 Mio au plus, lus hors de la boucle d'acceptation, 10 s au plus ;
+  - M2 : successeur muet 10 s après `closed` (`LINGOT_TAKEOVER_SECONDS`) : tué, la base rouverte, le service repris ;
+  - M3 : protocole 2, jeton de 128 bits dans l'environnement de l'enfant et pid vérifié par `SO_PEERCRED` ; `--takeover` à la main refusé avec `kill -USR2 <pid>` ;
+  - M4 : un téléversement en cours prolonge l'ancien (il continue d'accepter et de servir), `LINGOT_STOP_SECONDS` au plus ;
+  - M5 : `form.js` ne laisse plus partir un texte restauré par le navigateur avec la version du nouveau rendu ; page restaurée du cache avant-arrière rechargée ;
+  - mineurs : certificat expiré refusé au rechargement, avertissements au démarrage (dates, droits de la clé), SNI non couvert signalé, messages PEM et clé lisibles, `Host` strict, défi ACME (GET/HEAD, `nosniff`, dossiers vérifiés), 400 pour HTTP en clair sur le port TLS, `WWW-Authenticate` sur tout 401, champs cachés d'un refus tels qu'envoyés, `X-Lingot-Location` limité aux pages ;
+  - documentation : spécification, décisions, recette `production`, pages `docs-commands` du site (fr, en).
+- **Rejouages** (binaire `3c379ce`, puis corrigé) : `backup` en boucle pendant 40 mises à jour : panne à la deuxième, puis 40 sur 40 et 255 sauvegardes réussies ; `serve`, `import` et `export` pendant 8 mises à jour : panne à la première, puis 8 sur 8, 0 requête en échec, 0 écriture perdue ; faux successeur muet : coupure jusqu'à sa fin, puis reprise en 10,1 s ; voleur de ports avec un jeton deviné : `err denied` ; téléversement de 3 Mio à 1 Mio/s : coupé après 2 Mio, puis `303` ; clé sur `/dev/zero` et sur une FIFO : refus immédiat, service intact, mémoire stable (14 Mo) ; retour arrière (Chrome) : version d'un autre écrasée en silence, puis texte du serveur dans le champ et saisie gardée à côté.
+- **Mesures** : nouvelles connexions en attente 28 à 35 ms sur 5 mises à jour, 43 373 requêtes, 0 échec, 0 écriture perdue (`scripts/upgrade-under-load.py`) ; avec un téléversement en cours, 33 ms au lieu de 1 040 ; `form.js` 13 879 octets, 4 828 compressés ; binaire 10 576 904 → 10 643 160 octets (+0,6 %) ; aucune crate nouvelle.
+- **Écarts** : un test changé délibérément (le fichier de verrou admis à côté de la base) ; tests unitaires de `upgrade.rs` réécrits pour le protocole 2 ; un serveur d'avant ce rapport ne passe pas la main à un binaire d'après (arrêt et démarrage une fois).
+- **Questions ouvertes** : un processus hostile du même compte peut encore lire le jeton dans `/proc/<pid>/environ` de l'enfant ; le nom du certificat n'est comparé à aucun domaine déclaré ; un téléversement plus long que `LINGOT_STOP_SECONDS` reste coupé.
