@@ -155,7 +155,7 @@ Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` re
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue qui admet l'appelant répond, sinon le dernier refus ; deux à quatre vues de mêmes colonnes et forme (E0607).
 
-Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : recette `effets`. Écritures en masse (`in batches`) : recette `lots`.
+Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP (`effect`) : recette `effets` ; `in batches` : `lots` ; Rust (`extern function`) : `extensions`.
 
 ## Gabarits
 

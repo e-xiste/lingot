@@ -1899,7 +1899,7 @@ fn extensions_text(p: &Program) -> String {
         for f in p.externs.iter().filter(|f| f.module_name == m) {
             let callers = extern_callers(p, f);
             out.push_str(&format!(
-                "    {}{}, at most {} fuel and {} MiB per call; called by: {}\n",
+                "    {}{}, at most {} fuel per action and {} MiB per call; called by: {}\n",
                 f.name,
                 extern_signature(p, f),
                 f.limits.fuel,
@@ -3236,17 +3236,26 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                 ex.sub(expr, &names, 1);
             }
             CStmt::LetToken { param } => ex.line(0, format!("Let {} = random_token()", let_name(*param))),
-            CStmt::LetExtern { param, func, args } => {
+            CStmt::LetExtern {
+                param,
+                func,
+                args,
+                early,
+            } => {
                 let list: Vec<String> = args.iter().map(|a| ex.expr(a, &names)).collect();
                 ex.line(
                     0,
                     format!(
-                        "Let {} = {}({}) in ext/{}, in the transaction, at most {} fuel",
+                        "Let {} = {}({}) in ext/{}, {}",
                         let_name(*param),
                         func.name,
                         list.join(", "),
                         func.module_name,
-                        func.limits.fuel
+                        if *early {
+                            "before the transaction (arguments from the input only)"
+                        } else {
+                            "in the transaction (an argument comes from a read; holds the write thread)"
+                        }
                     ),
                 );
             }

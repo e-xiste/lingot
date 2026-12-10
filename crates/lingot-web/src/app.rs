@@ -419,6 +419,8 @@ pub struct App {
     /// Une place est tenue jusqu'à la fin du hachage, même si la requête est
     /// abandonnée entre-temps.
     hash_slots: Arc<tokio::sync::Semaphore>,
+    /// Appels d'extension faits avant la transaction : un par cœur.
+    ext_slots: Arc<tokio::sync::Semaphore>,
     /// Hachages admis (en attente ou en cours), bornés en tout et par
     /// client : un client au-delà de ses places est refusé tout de suite
     /// (`rate_limited`) ; une file pleine fait attendre au plus
@@ -2224,6 +2226,7 @@ impl App {
             dev,
             dev_error: RwLock::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
+            ext_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
             hash_queue: HashQueue::new(
                 hash_queue_bound(cores),
                 HASH_PLACES_PER_CLIENT,
@@ -4250,6 +4253,21 @@ impl App {
                 let ticket = self.hash_ticket(peer).await?;
                 input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
+        }
+        // Appels d'extension dont les arguments ne dépendent que de l'entrée :
+        // faits ici, hors du fil d'écriture, un par cœur au plus. La place
+        // part avec le travail : une requête abandonnée ne la rend qu'à la
+        // fin de l'appel, borné par son carburant.
+        if lingot_exec::ext::has_early(action) {
+            let internal = || ExecError::Store(lingot_store::StoreError("extension call failed".into()));
+            let slot = self.ext_slots.clone().acquire_owned().await.map_err(|_| internal())?;
+            let (program, params) = (program.clone(), params.clone());
+            input.ext = tokio::task::spawn_blocking(move || {
+                let _held = slot;
+                lingot_exec::ext::prepare(&program.schema, &program.actions[idx], &params, user, operator)
+            })
+            .await
+            .map_err(|_| internal())?;
         }
         let write = Write::Action {
             action: idx,

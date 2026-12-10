@@ -704,9 +704,9 @@ fn every_error_code_has_a_minimal_trigger() {
     seen.push("E0228");
     // E0541 et E0547 (fichiers de `client/`) aussi : voir `tests/client_modules.rs`.
     seen.extend(["E0541", "E0547"]);
-    // E0550 à E0553 (fonctions d'extension) demandent un module dans `ext/` :
+    // E0550 à E0554 (fonctions d'extension) demandent un module dans `ext/` :
     // voir `tests/extern.rs`.
-    seen.extend(["E0550", "E0551", "E0552", "E0553"]);
+    seen.extend(["E0550", "E0551", "E0552", "E0553", "E0554"]);
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }

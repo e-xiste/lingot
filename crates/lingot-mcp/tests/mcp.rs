@@ -53,7 +53,9 @@ fn every_resource_answers_and_fits_its_budget() {
     // (changement délibéré).
     // Modules client et carte (10 décembre 2026) : recettes `modules-client`
     // et `carte`, 50 → 52 (changement délibéré).
-    assert_eq!(items.len(), 52, "spec, example, catalog, classes, forty-eight recipes");
+    // Point d'extension serveur (10 décembre 2026) : recettes `extensions`
+    // et `extensions-module`, 52 → 54 (changement délibéré).
+    assert_eq!(items.len(), 54, "spec, example, catalog, classes, fifty recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");

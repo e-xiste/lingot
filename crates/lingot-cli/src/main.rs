@@ -142,6 +142,28 @@ fn main() -> ExitCode {
                     }
                 }
                 let sheet_text = sheet_text + &client_text;
+                // Modules d'extension : leur empreinte est enregistrée,
+                // `lingot serve` ne sert que ceux-là (E0554).
+                let modules = match lingot_check::ext::record_lock(Path::new(app), &p) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        eprintln!(
+                            "lingot: cannot record the extension modules in `{}`: {e}\n  fix: make the `ext/` folder writable; `lingot serve` refuses a module whose fingerprint is not recorded",
+                            lingot_check::ext::LOCK_FILE
+                        );
+                        return ExitCode::from(2);
+                    }
+                };
+                let sheet_text = match modules {
+                    0 => sheet_text,
+                    n => {
+                        sheet_json.push_str(&format!(",\"extension_modules\":{n}"));
+                        format!(
+                            "{sheet_text}, {n} extension module(s) recorded in {}",
+                            lingot_check::ext::LOCK_FILE
+                        )
+                    }
+                };
                 if json {
                     println!(
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}{sheet_json}}}",

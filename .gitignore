@@ -18,3 +18,4 @@ essais/
 .cockpit/
 /demo/seed/
 /examples/extension/guest/target/
+/crates/lingot-ext/fixtures/bornes/target/

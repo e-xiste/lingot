@@ -129,7 +129,9 @@ fn the_review_report_shows_where_the_application_leaves_the_verified_source() {
     );
     let explain = report::explain_text(&report::explain_action(&p, "price").unwrap());
     assert!(
-        explain.contains("Let total = quote(:base, :nights, :guests, :season) in ext/tarifs.wasm, in the transaction"),
+        explain.contains(
+            "Let total = quote(:base, :nights, :guests, :season) in ext/tarifs.wasm, before the transaction (arguments from the input only)"
+        ),
         "{explain}"
     );
     // Une application sans extension ne voit rien changer.
@@ -354,4 +356,102 @@ policy feed_received: operator;
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     let text = report::access_text(&res.program.unwrap());
     assert!(text.contains("called by: feed_received"), "{text}");
+}
+
+/// Livraison (10 décembre 2026) : un appel dont les arguments ne dépendent
+/// que de l'entrée de l'action se fait avant la transaction ; un argument qui
+/// vient d'une lecture, ou de l'horloge, garde l'appel dans la transaction.
+#[test]
+fn a_call_fed_by_the_input_alone_runs_before_the_transaction() {
+    let src = format!(
+        "{QUOTE}
+action mixed(base int, nights int, season text) as
+begin
+  check :nights > 0 else 'no_night';
+  let a = quote(:base * 2, :nights, 2, lower(:season));
+  let b = quote(:a, :nights, 2, 'mid');
+  let stored = select q.total from quotes q where q.owner = session.user_id and q.id = session.user_id;
+  let c = quote(coalesce(:stored, 0), :nights, 2, 'mid');
+  let d = quote(:c, 1, 2, 'mid');
+  let e = quote(extract(epoch from now()), 1, 2, 'mid');
+  let f = quote(:base, 1, 2, 'low');
+  insert into quotes (total) values (:a + :b + :c + :d + :e + :f);
+end;
+policy mixed: authenticated;"
+    );
+    let res = check(&with_module(&src));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let a = p.actions.iter().find(|a| a.name == "mixed").unwrap();
+    let early: Vec<bool> = a
+        .stmts
+        .iter()
+        .filter_map(|s| match s {
+            CStmt::LetExtern { early, .. } => Some(*early),
+            _ => None,
+        })
+        .collect();
+    // a : entrée seule. b : résultat d'un appel fait avant. c : une lecture.
+    // d : résultat d'un appel fait dans la transaction. e : l'horloge.
+    // f : entrée seule, même après des appels tardifs.
+    assert_eq!(early, [true, true, false, false, false, true]);
+    let explain = report::explain_text(&report::explain_action(&p, "mixed").unwrap());
+    assert_eq!(
+        explain
+            .matches("before the transaction (arguments from the input only)")
+            .count(),
+        3,
+        "{explain}"
+    );
+    assert_eq!(
+        explain
+            .matches("in the transaction (an argument comes from a read; holds the write thread)")
+            .count(),
+        3,
+        "{explain}"
+    );
+}
+
+/// `lingot check` enregistre l'empreinte de chaque module ; `lingot serve`
+/// refuse un module qui n'est pas celui-là (E0554).
+#[test]
+fn e0554_a_module_changed_since_the_check_is_not_served() {
+    let p = check(&with_module(&format!("{QUOTE}\n{CALL}"))).program.unwrap();
+    let lock = lingot_check::ext::lock_text(&p);
+    let sha = p.externs[0].module.sha256_hex();
+    assert_eq!(lock, format!("{sha}  tarifs.wasm\n"));
+    assert!(lingot_check::ext::lock_errors(&p, Some(&lock)).is_empty());
+
+    // Le module altéré après la vérification : une section personnalisée
+    // de plus, toujours valide, autre empreinte.
+    let mut altered = tarifs();
+    altered.extend([0, 2, 1, b'x']);
+    let p2 = check(&app(&format!("{QUOTE}\n{CALL}"), vec![("tarifs.wasm".into(), altered)]))
+        .program
+        .unwrap();
+    for (lock, said) in [
+        (Some(lock.as_str()), "is not the one `lingot check` recorded"),
+        (None, "no fingerprint is recorded"),
+        (Some("garbage\n"), "no fingerprint is recorded"),
+    ] {
+        let errs = lingot_check::ext::lock_errors(&p2, lock);
+        assert_eq!(errs.len(), 1, "{errs:#?}");
+        let e = &errs[0];
+        assert_eq!(e.code, "E0554");
+        assert_eq!(e.file, "app.lingot");
+        assert!(e.line > 0 && e.column > 0, "{e:?}");
+        assert!(
+            e.message.contains("ext/tarifs.wasm") && e.message.contains(said),
+            "{e:?}"
+        );
+        assert!(e.message.contains(&p2.externs[0].module.sha256_hex()), "{e:?}");
+        assert!(
+            e.fix.contains("lingot check") && e.fix.contains("ext/modules.lock"),
+            "{e:?}"
+        );
+    }
+    // Sans extension : pas de fichier, pas d'erreur.
+    let plain = check(&app("", Vec::new())).program.unwrap();
+    assert_eq!(lingot_check::ext::lock_text(&plain), "");
+    assert!(lingot_check::ext::lock_errors(&plain, None).is_empty());
 }

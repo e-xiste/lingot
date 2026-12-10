@@ -147,6 +147,33 @@ policy clear_done: owns_list(:list_id);
 <li>Actions fournies : <code>auth_signup</code>, <code>auth_login</code>, <code>auth_logout</code>, <code>auth_create_token</code>, <code>auth_revoke_tokens</code> (voir <a href="/docs/access/">Accès et comptes</a>).</li>
 </ul>
 
+<h2 id="extensions">Fonctions d'extension : du code métier en Rust</h2>
+<p>Quand la source ne sait pas écrire un calcul (un barème, la lecture d'un flux CSV ou XML, un algorithme), l'application livre un module WebAssembly dans <code>ext/</code>, écrit en Rust ou dans tout langage qui compile vers <code>wasm32-unknown-unknown</code>. La source déclare ses fonctions et les appelle depuis une action.</p>
+```lingot
+extern function quote(base_cents int, nights int, guests int, season text) returns int
+  from "tarifs.wasm";
+
+action quote_stay(listing_id id, nights int, guests int) as
+begin
+  let base = select l.base_cents from listings l
+             where l.id = :listing_id and l.owner = session.user_id;
+  check :base is not null else 'not_found' status 404;
+  let total = quote(coalesce(:base, 0), :nights, :guests, 'high');
+  check :total >= 0 else 'out_of_range';
+  insert into quotes (listing_id, total_cents) values (:listing_id, :total);
+  return :total as total_cents;
+end;
+```
+<ul>
+<li><strong>Bac à sable.</strong> Le module n'importe rien : ni réseau, ni disque, ni base, ni horloge, ni aléa, et rien ne survit d'un appel au suivant. Tout ce qui lit ou écrit reste dans la source, sous ses règles d'accès. Un module qui importe quoi que ce soit est refusé par <code>lingot check</code> (E0550).</li>
+<li><strong>Types à la frontière</strong> : <code>int</code>, <code>decimal(s)</code>, <code>bool</code>, <code>text</code>, <code>json</code>. <code>lingot check</code> compare chaque déclaration aux exports du module (E0551) et donne la signature Rust attendue.</li>
+<li><strong>Une seule place d'appel</strong> : <code>let v = f(args);</code> dans une action (E0553). Pas d'appel dans une vue dans cette version. Un argument <code>null</code> donne <code>null</code> sans appel.</li>
+<li><strong>Où l'appel s'exécute.</strong> Si ses arguments ne viennent que des paramètres de l'action, l'appel se fait avant la transaction, hors du fil d'écriture : un module lent ne retarde aucune autre écriture. Si un argument vient d'une lecture de l'action, l'appel se fait dans la transaction. <code>lingot explain &lt;app&gt; &lt;action&gt;</code> dit lequel.</li>
+<li><strong>Bornes</strong>, par action : 100 millions d'unités de carburant pour les appels faits avant la transaction, autant pour ceux faits dedans (75 ms environ sur notre machine de mesure), 32 Mio de mémoire, 1 Mio de résultat. Au-delà, l'action est défaite et rend <code>too_costly</code> (400) ; une panique du module rend <code>extension_failed</code> (500). Le serveur continue.</li>
+<li><strong>Empreinte.</strong> <code>lingot check</code> note l'empreinte SHA-256 de chaque module dans <code>ext/modules.lock</code> ; <code>lingot serve</code> refuse un module changé depuis (E0554). <code>lingot access</code> liste les modules, leurs fonctions et les actions qui les appellent.</li>
+</ul>
+<p>Le moteur est l'interpréteur <code>wasmi</code> : un appel court coûte 9 à 12 µs, un calcul lourd est 25 à 30 fois plus lent que le même code natif. L'exemple complet, module compris, est dans <a href="{{github}}/tree/main/examples/extension">examples/extension</a>.</p>
+
 <h2 id="acces">Règles d'accès</h2>
 ```lingot
 predicate can_read(notebook_id id) as
@@ -438,7 +465,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E02xx</th><td>Noms et types</td></tr>
 <tr><th>E03xx</th><td>Accès : règle absente, en double, qui ne dépend pas de l'utilisateur, écriture non couverte, <code>operator</code></td></tr>
 <tr><th>E04xx</th><td>Performance : parcours complet, vue non bornée, tri, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
-<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants, classes et cache (E0517 à E0523)</td></tr>
+<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants, classes et cache (E0517 à E0523), modules client (E0540 à E0547), fonctions d'extension (E0550 à E0554)</td></tr>
 <tr><th>E06xx</th><td>Routes : <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx à E09xx</th><td>Migrations, effets externes, écritures par lots</td></tr>
 </tbody>

@@ -98,6 +98,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0551", "extension function not exported with the declared types"),
     ("E0552", "invalid `extern function` declaration"),
     ("E0553", "misplaced or mistyped call of an extension function"),
+    ("E0554", "extension module changed since `lingot check`"),
     ("E0601", "exposed path outside `/api/`"),
     ("E0602", "conflicting routes"),
     ("E0603", "invalid exposition"),

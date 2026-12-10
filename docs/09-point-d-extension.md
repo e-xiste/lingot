@@ -1,6 +1,45 @@
-# Point d'extension serveur : étude et prototype
+# Point d'extension serveur : étude, prototype et livraison
 
-10 décembre 2026. Étude de conception appuyée sur un prototype qui tourne. Ce n'est pas la livraison finale : la section « Plan des tranches » dit ce qui reste.
+10 décembre 2026. Étude de conception appuyée sur un prototype, puis première livraison le même jour. La section qui suit dit ce qui est livré et ce qui a changé depuis le prototype ; le reste du document est l'étude, gardée telle qu'elle a été écrite, corrigée là où la livraison la contredit. La section « Plan des tranches » dit ce qui reste.
+
+## Livraison du 10 décembre 2026
+
+**Décisions prises par le porteur du projet** (questions de la fin de ce document) :
+
+1. La forme : un langage compilé en WebAssembly (Rust d'abord), exécuté en bac à sable, sans accès au réseau, au disque ni à la base.
+2. Le moteur : `wasmi` d'abord. `wasmtime` reste la voie de sortie si une application bute sur le calcul lourd (mesure : un flux CSV de 500 lignes est 25 à 30 fois plus lent qu'en natif sous `wasmi`, 2 à 3 fois sous `wasmtime`, qui coûte +10,3 Mo de binaire et 3 min 41 s de compilation).
+3. La chaîne Rust et la cible `wasm32-unknown-unknown` vivent sur la machine de l'agent qui écrit l'application. Le `.wasm` est un artefact de l'application ; `lingot check` enregistre son empreinte, `lingot serve` la vérifie.
+4. Pas d'appel depuis une vue dans cette tranche.
+
+**Ce qui a changé depuis le prototype.**
+
+- **L'appel ne retient plus le fil d'écriture** quand ses arguments ne dépendent que de l'entrée de l'action (paramètres, constantes, `session.user_id`, calculs sur eux, résultat d'un appel fait lui-même avant). Le serveur fait ces appels avant d'ouvrir la transaction, sur un fil de calcul, un par cœur au plus. Dans la transaction, l'instruction réévalue ses arguments et prend le résultat préparé s'ils sont les mêmes : le module étant une fonction pure, c'est le résultat qu'un appel sur place aurait rendu. Un échec préparé (borne, piège) n'est rendu que si l'action atteint l'instruction : l'ordre des `check` et des codes est celui d'avant. Rien n'est préparé pour un appelant que la règle refuse d'avance (anonyme sur une action `authenticated`), ni au-delà d'un `check` de l'entrée qui échoue.
+- **Les autres appels restent dans la transaction** (un argument vient d'une lecture, de `now()`, d'un appel fait dans la transaction ; action planifiée ; suite d'un effet). C'est la limite documentée, et elle est bornée : voir le point suivant. `lingot explain <app> <action>` dit, pour chaque appel, « before the transaction » ou « in the transaction ».
+- **Le carburant se compte par action**, plus par appel : 100 millions d'unités pour les appels faits avant la transaction, autant pour ceux faits dedans. Le prototype donnait 100 millions à chaque appel : une action de dix appels pouvait retenir le fil d'écriture dix fois plus longtemps. Désormais une action préparée le retient au plus un budget (75 à 80 ms mesurés dans une boucle serrée), une action non préparée au plus deux. Le compte est le même que l'appel ait été préparé ou non : l'issue d'une action n'en dépend pas.
+- **Empreinte enregistrée et vérifiée** : `ext/modules.lock`, écrit par `lingot check` et par l'outil `lingot_check`, contrôlé par `lingot serve` (E0554, avec position, message et correction). Un module remplacé après la vérification arrête le démarrage, avant l'ouverture de la base.
+- **Bornes éprouvées par des tests**, à l'exécution et par HTTP : boucle sans fin, mémoire qui gonfle, récursion sans fin, résultat d'un octet de trop, panique, lecture hors mémoire, division par zéro, `json` invalide ou trop long, module absent, signature qui ne correspond pas, module altéré après `check`, module tronqué. Le serveur reste vivant, l'action est refusée par un code et défaite.
+- **Documentation pour agents** : recettes MCP `extensions` (déclarer, appeler, bornes, où l'appel s'exécute) et `extensions-module` (écrire le module en Rust), cinq fiches d'erreur, renvoi dans la spécification servie ; page « Le langage » du site.
+
+**Mesures de la correction.** Binaire optimisé, machine de développement à 8 cœurs, chargée par d'autres travaux pendant la mesure. Quatre clients appellent en boucle un module lent (`spin`, 8 millions de tours, 65 à 75 ms par appel) pendant que quatre autres font une écriture simple (une insertion, validation durable). « Avant » : le même binaire avec la préparation désactivée, soit le comportement du prototype.
+
+| Écritures simples, pendant 10 s | Débit | Médiane | 95e centile | 99e centile | Appels lents aboutis |
+|---|---|---|---|---|---|
+| Sans module lent | 484 à 550 par seconde | 6,8 à 7,6 ms | 9,6 à 12,4 ms | 14 à 16 ms | aucun |
+| Avant : appel sur le fil d'écriture | 16 par seconde | 260 ms | 273 ms | 280 ms | 15,6 par seconde |
+| Après : appel avant la transaction | 472 à 473 par seconde | 7,7 à 7,8 ms | 12,9 ms | 16 à 17,7 ms | 49,5 à 52,1 par seconde |
+| Témoin, après : argument lu dans une table (appel dans la transaction) | 15 par seconde | 264 ms | 289 à 326 ms | 292 à 375 ms | 14,8 à 15,2 par seconde |
+
+Lecture : un module lent appelé avec les paramètres de l'action ne coûte plus rien aux autres écritures (473 contre 484 par seconde sans lui), et les appels lents eux-mêmes passent trois fois plus vite, puisqu'ils se font en parallèle. Le témoin montre la limite qui reste.
+
+**Limites de cette livraison.**
+
+- Un appel dont un argument vient d'une lecture retient encore le fil d'écriture, au plus un budget de carburant par action (deux pour une action planifiée ou la suite d'un effet). Contournement pour l'agent : passer la valeur en paramètre de l'action quand l'appelant la connaît, ou garder le calcul court.
+- Les appels faits avant la transaction n'ont pas de limite de débit par client : ils sont bornés par le carburant et par un appel par cœur à la fois. Une action à règle calculée (`policy a: <expr>`) prépare ses appels avant que la règle soit jugée.
+- Bornes fixes, non réglables par l'application. Pas de kit : la colle du module (une quinzaine de lignes, dans la recette `extensions-module`) est recopiée par l'agent.
+- 65 536 octets par résultat `json`, 1 Mio par `text` ; ni `file` ni octets ; pas d'appel dans une vue.
+- La cause d'une panique reste muette (`unreachable`).
+- L'empreinte est vérifiée au démarrage de `lingot serve`, pas consignée au journal des actions.
+- Non éprouvé : un agent neuf avec la seule documentation MCP ; une attaque du testeur ; le déterminisme entre architectures.
 
 ## Le besoin
 
@@ -199,8 +238,8 @@ Dans les trois cas l'action est défaite. La cause détaillée va sur la sortie 
 |---|---|---|
 | Accès refusé par défaut | Le module n'a aucun import. Il reçoit des valeurs que l'action a lues sous sa règle, et rend une valeur que l'action écrit sous sa règle | `a_module_that_imports_anything_is_refused` ; E0550 |
 | Vérification à la compilation | `lingot check` charge le module, valide tout son code, compare chaque export à sa déclaration | `crates/lingot-check/tests/extern.rs`, 14 tests |
-| Transaction | L'appel a lieu dans la transaction de l'action. Tout échec rend un code et défait l'action | `fuel_memory_and_a_panic_each_undo_the_action` : la base est, octet pour octet, celle d'avant |
-| Budget | Par appel : 100 millions d'unités de carburant, 32 Mio de mémoire, 1 Mio de résultat. Les unités `operator` y sont soumises aussi : la borne protège le processus | `an_endless_loop_runs_out_of_fuel`, `endless_allocation_hits_the_memory_bound`, `a_result_over_the_bound_is_refused` |
+| Transaction | L'appel a lieu dans la transaction de l'action, ou juste avant elle quand ses arguments ne dépendent que de l'entrée (livraison). Tout échec rend un code et défait l'action | `fuel_memory_and_a_panic_each_undo_the_action` : la base est, octet pour octet, celle d'avant |
+| Budget | Par action (livraison ; par appel dans le prototype) : 100 millions d'unités de carburant de chaque côté de la transaction ; par appel : 32 Mio de mémoire, 1 Mio de résultat. Les unités `operator` y sont soumises aussi : la borne protège le processus | `an_endless_loop_runs_out_of_fuel`, `endless_allocation_hits_the_memory_bound`, `a_result_over_the_bound_is_refused` |
 | Rejeu | Pas d'horloge, pas d'aléa, pas d'état : chaque appel reçoit une instance neuve. NaN canoniques. Tout le code est traduit au chargement, donc le carburant d'un appel ne dépend pas des précédents | `the_same_call_spends_the_same_fuel` (même machine seulement) |
 | Un binaire | Le binaire `lingot` reste générique. L'application gagne un fichier dans `ext/` | L'exemple tourne avec le binaire du dépôt |
 | Visibilité | `lingot access` ouvre sur la liste des modules ; chaque action porte une ligne `extension:` ; `lingot explain` montre l'appel | `the_review_report_shows_where_the_application_leaves_the_verified_source` |
@@ -378,7 +417,7 @@ Trois enseignements :
 ## Limites du prototype
 
 - **Une seule place d'appel** : pas d'appel dans une vue, une règle, une `function`.
-- **Sur le fil d'écriture.** Un calcul de 90 ms retient les autres écritures pendant 90 ms. La tranche 2 sort du fil les appels qui ne dépendent que des paramètres.
+- **Sur le fil d'écriture.** Un calcul de 90 ms retient les autres écritures pendant 90 ms. La tranche 2 sort du fil les appels qui ne dépendent que des paramètres. *Corrigé à la livraison pour ces appels-là ; voir « Livraison du 10 décembre 2026 ».*
 - **64 Kio par document `json`**, 1 Mio par `text` rendu : trop peu pour un vrai flux.
 - **Pas de `file`, pas d'octets.** Le cas (iii) ne s'écrit pas.
 - **Bornes fixes**, non réglables par l'application.
@@ -387,7 +426,7 @@ Trois enseignements :
 - **Le module construit est commité** dans `ext/`. `lingot check` ne le reconstruit pas et ne sait pas s'il correspond à sa source.
 - **L'empreinte du module n'est pas au journal.** Un rejeu après un changement de module emploierait le nouveau code.
 - **`lingot dev` recharge** quand `ext/` change (une ligne ajoutée), sans test de bout en bout.
-- **Fiches MCP minimales** : les quatre codes ont leur fiche, sans exemple fautif (il faudrait un module). Ni recette, ni mention dans la spécification servie aux agents.
+- **Fiches MCP minimales** : les quatre codes ont leur fiche, sans exemple fautif (il faudrait un module). Ni recette, ni mention dans la spécification servie aux agents. *Livré : deux recettes, cinq fiches, renvoi dans la spécification.*
 
 ## Ce que le prototype prouve, et ce qu'il ne prouve pas
 
@@ -412,7 +451,7 @@ Il ne prouve pas :
 | Tranche | Contenu | Critère de sortie |
 |---|---|---|
 | **1. Livrable minimal** | Ce prototype, durci : bornes réglables (`[extensions]` ou clause de la déclaration), empreinte du module au journal, message d'une panique remis à l'opérateur. Kit : `lingot ext new <nom>` crée la crate (convention, pile de 64 Kio, profil), une macro cache la colle, `lingot ext build` construit et copie. Documentation MCP : recette `extension`, paragraphe de la spécification, exemple publié, fiches avec exemples. Attaque du testeur | Un agent neuf écrit la tarification et l'import de flux avec la seule documentation MCP ; rapport du testeur sans défaut grave |
-| **2. Hors du fil d'écriture** | Un appel dont les arguments ne dépendent que des paramètres de l'action s'exécute avant d'entrer dans le fil d'écriture, comme le hachage d'un mot de passe. Borne de carburant plus large pour ces appels | Un calcul de 200 ms ne retarde aucune autre écriture, mesuré |
+| **2. Hors du fil d'écriture** (livrée le 10 décembre 2026, sans la borne élargie) | Un appel dont les arguments ne dépendent que des paramètres de l'action s'exécute avant d'entrer dans le fil d'écriture, comme le hachage d'un mot de passe. Borne de carburant plus large pour ces appels | Un calcul de 200 ms ne retarde aucune autre écriture, mesuré. Atteint pour un calcul de 65 à 75 ms, le plus long que la borne admette |
 | **3. Données en masse** | `let x = <vue>(...)` (lignes d'une vue en `json`) ; `file` en argument ; type `bytes` et `file(octets, nom, type)` vers le magasin d'objets ; document de travail au-delà de 64 Kio quand il n'est pas rangé ; lecture d'un flux par morceaux avec `in batches` | Les cas (ii) sur un flux XML de 20 Mo et (iii) sur un PDF tournent dans un exemple |
 | **4. Lectures** | Appel dans la projection d'une vue, avec un carburant partagé par requête, comme `max_rows_read` | Une vue de 1 000 lignes qui appelle un module tient sous une borne mesurée |
 | **5. Selon le besoin** | Second moteur (`wasmtime`) derrière une option de compilation, si une application montre un calcul lourd. Modules écrits dans un autre langage (JavaScript compilé en WebAssembly) | Décidé sur une mesure d'application réelle |

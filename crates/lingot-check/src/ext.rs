@@ -298,7 +298,88 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
             ret,
             sig,
             limits: Limits::default(),
+            at: (
+                c.files.get(fspan.file as usize).cloned().unwrap_or_default(),
+                fspan.line,
+                fspan.col,
+            ),
         }));
+    }
+    out
+}
+
+/// Le fichier où `lingot check` enregistre l'empreinte des modules.
+pub const LOCK_FILE: &str = "ext/modules.lock";
+
+/// Le contenu de `ext/modules.lock` pour ce programme : une ligne par module,
+/// triée, au format de `sha256sum` (`sha256sum -c` le relit). Vide sans
+/// module.
+pub fn lock_text(p: &crate::ir::Program) -> String {
+    let mut lines: Vec<String> = p
+        .externs
+        .iter()
+        .map(|f| format!("{}  {}\n", f.module.sha256_hex(), f.module_name))
+        .collect();
+    lines.sort();
+    lines.dedup();
+    lines.concat()
+}
+
+/// Enregistre l'empreinte des modules dans `ext/modules.lock`, à la fin d'une
+/// vérification réussie (`lingot check`, outil `lingot_check`). N'écrit que
+/// si le contenu change. Rend le nombre de modules ; 0 : rien à écrire.
+pub fn record_lock(app_dir: &std::path::Path, p: &crate::ir::Program) -> std::io::Result<usize> {
+    let lock = lock_text(p);
+    if lock.is_empty() {
+        return Ok(0);
+    }
+    let path = app_dir.join(LOCK_FILE);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(lock.as_str()) {
+        std::fs::write(&path, &lock)?;
+    }
+    Ok(lock.lines().count())
+}
+
+/// `lingot serve` : chaque module est celui que `lingot check` a enregistré
+/// (E0554). `lock` : le contenu de `ext/modules.lock`, `None` s'il manque.
+/// Un module construit ou remplacé après la vérification ne se sert pas.
+pub fn lock_errors(p: &crate::ir::Program, lock: Option<&str>) -> Vec<lingot_syntax::diag::Diagnostic> {
+    let recorded = |name: &str| {
+        lock.and_then(|l| {
+            l.lines()
+                .filter_map(|line| line.split_once("  "))
+                .find(|(_, n)| *n == name)
+                .map(|(sha, _)| sha.to_string())
+        })
+    };
+    let mut out = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for f in &p.externs {
+        if seen.contains(&f.module_name.as_str()) {
+            continue;
+        }
+        seen.push(&f.module_name);
+        let found = f.module.sha256_hex();
+        let msg = match recorded(&f.module_name) {
+            Some(sha) if sha == found => continue,
+            Some(sha) => format!(
+                "extension module `ext/{}` is not the one `lingot check` recorded: sha256 {found}, recorded {sha}",
+                f.module_name
+            ),
+            None => format!(
+                "no fingerprint is recorded for extension module `ext/{}` (sha256 {found})",
+                f.module_name
+            ),
+        };
+        out.push(lingot_syntax::diag::Diagnostic::new(
+            "E0554",
+            &f.at.0,
+            lingot_syntax::diag::Span::new(0, f.at.1, f.at.2),
+            msg,
+            format!(
+                "run `lingot check <app>` after each build of the module: it verifies the module and records its fingerprint in `{LOCK_FILE}`; deploy that file with the module"
+            ),
+        ));
     }
     out
 }

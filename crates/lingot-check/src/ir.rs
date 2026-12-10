@@ -1338,12 +1338,16 @@ pub enum CStmt {
         expr: CExpr,
     },
     /// `let nom = f(args);`, `f` étant une `extern function` : l'appel d'un
-    /// module d'extension, dans la transaction de l'action. Un argument
-    /// `null` donne `null` sans appel.
+    /// module d'extension. Un argument `null` donne `null` sans appel.
     LetExtern {
         param: usize,
         func: std::sync::Arc<ExtFn>,
         args: Vec<CExpr>,
+        /// Les arguments ne dépendent que de l'entrée de l'action (ses
+        /// paramètres, des constantes, le résultat d'un appel lui-même
+        /// `early`) : le serveur fait l'appel avant d'ouvrir la transaction,
+        /// hors du fil d'écriture. Sinon l'appel a lieu dans la transaction.
+        early: bool,
     },
     /// `let nom = random_token();` : 32 octets d'aléa, en base64 d'URL.
     LetToken {
@@ -1945,6 +1949,8 @@ pub struct ExtFn {
     pub sig: lingot_ext::Sig,
     /// Bornes d'un appel.
     pub limits: lingot_ext::Limits,
+    /// Où la déclaration nomme le module : fichier, ligne, colonne.
+    pub at: (String, u32, u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -904,3 +904,30 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **Vérifications** : par HTTP sur le binaire optimisé, boucle sans fin et allocation sans fin rendent 400 `too_costly`, une panique rend 500 `extension_failed`, et aucune ligne n'est écrite.
 - **Écarts** : ajout au langage (`extern function`), marqué prototype dans la spécification. Appel sur le fil d'écriture. Pas d'appel dans une vue, pas de fichier en entrée ni en sortie, `json` limité à 64 Kio. Le troisième cas d'usage (document généré) reste sur le papier.
 - **Questions ouvertes** : les cinq questions de `docs/09-point-d-extension.md`. Les audits de `wasmi` et son emploi en production sont cités de mémoire et restent à vérifier. Le chemin d'un formulaire HTML n'a pas été éprouvé avec les deux codes d'erreur de l'appel.
+
+## Point d'extension serveur : livraison (10 décembre 2026)
+
+- **Fait** :
+  - Prototype (`worktree-agent-a2419a76c4506d852`) fusionné dans `main` ; conflits résolus, aucune ligne de `main` perdue (contrôlé : la fusion n'en retire aucune).
+  - Défaut du prototype corrigé : un appel d'extension dont les arguments ne dépendent que de l'entrée de l'action se fait avant la transaction, hors du fil d'écriture (`lingot_exec::ext::prepare`, drapeau `early` posé par `lingot check`, affiché par `lingot explain`). Les autres appels restent dans la transaction.
+  - Carburant compté par action (100 millions avant la transaction, autant dedans), plus par appel.
+  - Empreinte des modules : `ext/modules.lock` écrit par `lingot check` et l'outil `lingot_check`, contrôlé par `lingot serve` (E0554).
+  - Tests des bornes : module d'essai `crates/lingot-ext/fixtures/bornes.wasm` (source à côté) ; boucle, mémoire, récursion, résultat trop gros, panique, lecture hors mémoire, division par zéro, `json` invalide, module absent, tronqué, altéré, signature fausse.
+  - Documentation : recettes MCP `extensions` (1 989 octets) et `extensions-module` (1 971 octets), fiches E0550 à E0554, renvoi dans `spec.md` (19 496 octets) ; `docs/02`, `docs/09` ; site (Avancement, Le langage, Commandes, fr et en).
+- **Mesures** (binaire optimisé, 8 cœurs, machine chargée par d'autres travaux ; quatre clients sur un module de 65 à 75 ms, quatre autres en écriture simple, 10 s) :
+  - Écritures simples sans module lent : 484 à 550 par seconde, médiane 6,8 à 7,6 ms.
+  - Avant (préparation désactivée, comportement du prototype) : 16 par seconde, médiane 260 ms, 99e centile 280 ms.
+  - Après : 472 à 473 par seconde, médiane 7,7 à 7,8 ms, 99e centile 16 à 17,7 ms ; appels lents : 15,6 → 49,5 à 52,1 par seconde.
+  - Témoin (argument lu dans une table, appel dans la transaction) : 15 par seconde, médiane 264 ms.
+  - Budget de carburant épuisé par une boucle serrée : 75 à 80 ms par HTTP.
+  - Binaire `lingot` optimisé : 13 368 176 octets.
+- **Écarts** :
+  - Ajout au langage : aucun depuis le prototype ; un code d'erreur de plus (E0554), levé par `lingot serve` et non par `lingot check`.
+  - `lingot check` écrit désormais un fichier (`ext/modules.lock`) quand l'application a un module.
+  - Le carburant par action est plus strict que le prototype (par appel) : décision à confirmer par le porteur du projet, voir `docs/08-decisions.md`.
+  - Trois tests existants modifiés délibérément (détail dans `docs/08-decisions.md`).
+  - Le module de l'exemple n'a pas été touché : un test du prototype fixe la liste de ses exports ; les fonctions d'essai vivent dans un module à part.
+- **Questions ouvertes** :
+  - Un appel nourri par une lecture retient encore le fil d'écriture (un budget par action). Faut-il aller plus loin (relecture optimiste), ou la borne suffit-elle ?
+  - Bornes réglables par déclaration, kit de module (`lingot ext new`), fichiers en entrée et en sortie, appel dans une vue : tranches suivantes de `docs/09-point-d-extension.md`.
+  - Non éprouvé : un agent neuf avec la seule documentation MCP ; une attaque du testeur ; `lingot dev` qui recharge sur `ext/` (pas de test de bout en bout) ; déterminisme entre architectures.

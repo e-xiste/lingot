@@ -14,7 +14,7 @@ pub mod compile;
 pub mod config;
 mod derived;
 pub(crate) mod effects;
-mod ext;
+pub mod ext;
 mod formrules;
 mod history;
 pub mod i18n;

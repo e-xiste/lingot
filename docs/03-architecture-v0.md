@@ -30,7 +30,7 @@ Une lecture traverse le serveur, le routeur, l'exécuteur et redb en lecture seu
 | `lingot-store` | redb : encodage des lignes et des clés, tables, index, journal, compteurs, import et export CSV, sauvegarde | redb |
 | `lingot-exec` | Interprétation des plans de vues et des actions, évaluation des règles | `lingot-check`, `lingot-store` |
 | `lingot-image` | Réduction des images envoyées (`as image(n)`) : lecture JPEG, PNG, WebP, réduction, orientation, encodage JPEG ou PNG, sans métadonnées | jpeg-decoder, png, image-webp, jpeg-encoder |
-| `lingot-ext` | Bac à sable des fonctions d'extension (`extern function`, prototype du 10 décembre 2026, `docs/09-point-d-extension.md`) : charge un module WebAssembly, contrôle ses exports, exécute un appel sous bornes | wasmi |
+| `lingot-ext` | Bac à sable des fonctions d'extension (`extern function`, 10 décembre 2026, `docs/09-point-d-extension.md`) : charge un module WebAssembly, contrôle ses exports, exécute un appel sous bornes | wasmi |
 | `lingot-web` | Serveur hyper, routeur, sessions, authentification, formulaires, rendu des gabarits, passerelle JSON | `lingot-exec` |
 | `lingot-cli` | Binaire `lingot` et ses commandes | tous |
 | `lingot-mcp` | Serveur MCP (jalon 9) | `lingot-check` |

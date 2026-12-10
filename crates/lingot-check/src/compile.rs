@@ -5133,6 +5133,8 @@ impl<'a> Compiler<'a> {
             param,
             func: func.clone(),
             args: out,
+            // Posé par `mark_early_externs`, une fois le corps compilé.
+            early: false,
         })
     }
 
@@ -6417,6 +6419,7 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        mark_early_externs(nparams, &mut out);
         ok.then_some((out, returns, codes))
     }
 }
@@ -6688,6 +6691,58 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         }
         // Les sous-requêtes sont rendues au visiteur, qui y descend lui-même.
         _ => {}
+    }
+}
+
+/// Vrai si `e` ne dépend que de l'entrée d'une action : des constantes, ses
+/// paramètres déclarés (les `nparams` premiers), `session.user_id`, et les
+/// variables de `known`. Ni table, ni horloge (`now()` est fixé à l'ouverture
+/// de la transaction).
+pub fn input_only(e: &CExpr, nparams: usize, known: &[usize]) -> bool {
+    let mut ok = true;
+    visit_expr(e, &mut |x| match x {
+        CExpr::Param(i) => ok &= *i < nparams || known.contains(i),
+        CExpr::Const(_)
+        | CExpr::SessionUser
+        | CExpr::Interval(_)
+        | CExpr::Decimal(..)
+        | CExpr::Lower(_)
+        | CExpr::Length(_)
+        | CExpr::Contains(..)
+        | CExpr::StartsWith(..)
+        | CExpr::Only(..)
+        | CExpr::Coalesce(..)
+        | CExpr::Case(..)
+        | CExpr::Arith(..)
+        | CExpr::Round(..)
+        | CExpr::Concat(_)
+        | CExpr::Not(_)
+        | CExpr::And(_)
+        | CExpr::Or(_)
+        | CExpr::Cmp(..)
+        | CExpr::IsNull(..)
+        | CExpr::InList(..)
+        | CExpr::Unary(..)
+        | CExpr::Json(..) => {}
+        // Tout le reste (colonne, horloge, sous-requête...) : dans la
+        // transaction, l'option la plus stricte.
+        _ => ok = false,
+    });
+    ok
+}
+
+/// Pose `early` sur les appels d'extension d'une action dont les arguments
+/// ne dépendent que de son entrée (voir `input_only`). Le résultat d'un
+/// appel `early` est lui-même connu avant la transaction.
+pub fn mark_early_externs(nparams: usize, stmts: &mut [CStmt]) {
+    let mut known = Vec::new();
+    for s in stmts {
+        if let CStmt::LetExtern { param, args, early, .. } = s {
+            *early = args.iter().all(|a| input_only(a, nparams, &known));
+            if *early {
+                known.push(*param);
+            }
+        }
     }
 }
 
