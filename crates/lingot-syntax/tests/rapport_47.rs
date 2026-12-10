@@ -120,11 +120,10 @@ fn m7_tabs_are_details_of_one_name_one_open() {
         "E0518",
         "a `<nav ui=\"tabs\">` has no name",
     );
-    refused(
-        r#"<nav ui="tabs" aria-label="S"><a href="/">a</a></nav>"#,
-        "E0517",
-        "no link of the `<nav ui=\"tabs\">` has `aria-current`",
-    );
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : sans
+    // `aria-current` écrit, Lingot marque lui-même le lien de la page
+    // (un `href` interpolé ne pouvait pas le porter) ; c'était E0517.
+    parse(r#"<nav ui="tabs" aria-label="S"><a href="/">a</a></nav>"#);
     refused(
         r#"<nav ui="tabs" aria-label="S"><span>a</span></nav>"#,
         "E0517",

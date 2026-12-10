@@ -1942,7 +1942,13 @@ fn extensions_text(p: &Program) -> String {
     out
 }
 
-fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[AuthorityCol], modules: &str) -> String {
+fn review_first(
+    entries: &[AccessEntry],
+    nsettings: usize,
+    untrusted: &[AuthorityCol],
+    modules: &str,
+    unguarded: &[Unguarded],
+) -> String {
     let reachable = |e: &&AccessEntry| !e.routes.is_empty();
     let names = |v: Vec<&AccessEntry>| v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ");
     let scope = |e: &AccessEntry, kinds: &[&str]| e.scope.as_ref().is_some_and(|s| kinds.contains(&s.kind));
@@ -2028,6 +2034,19 @@ fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[Authorit
             ),
         ),
         (
+            "views reading a table without the predicate most other views apply to it",
+            unguarded
+                .iter()
+                .map(|u| {
+                    format!(
+                        "{} (`{}` without `{}`, applied by {} views)",
+                        u.view, u.table, u.predicate, u.by
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        (
             "actions with `unscoped` writes",
             names(entries.iter().filter(|e| !e.unscoped.is_empty()).collect()),
         ),
@@ -2073,6 +2092,7 @@ fn authority_text(all: &[AuthorityCol]) -> String {
         return String::new();
     }
     let mut out = "authority (columns a policy may tie a row to the user through)\n".to_string();
+    let mut shortened = false;
     let plain: Vec<AuthorityCol> = all.iter().filter(|a| !a.derived).cloned().collect();
     let cols = &plain[..];
     for role in [false, true] {
@@ -2096,12 +2116,9 @@ fn authority_text(all: &[AuthorityCol]) -> String {
             }
         }
         for a in cols.iter().filter(|a| !a.trusted && a.role == role) {
-            out.push_str(&format!(
-                "  {no}: {}.{}: {}\n",
-                a.table,
-                a.column,
-                a.why.as_deref().unwrap_or("written freely")
-            ));
+            let (why, cut) = short_why(a.why.as_deref().unwrap_or("written freely"));
+            shortened |= cut;
+            out.push_str(&format!("  {no}: {}.{}: {why}\n", a.table, a.column));
         }
     }
     // Les tables de preuve dérivées (`derived.rs`) : retenues par leur
@@ -2114,7 +2131,28 @@ fn authority_text(all: &[AuthorityCol]) -> String {
         };
         out.push_str(&format!("  {label}: {what}: {}\n", a.why.as_deref().unwrap_or("")));
     }
+    if shortened {
+        out.push_str("  (first cause of each column; every cause, in full: `lingot access --json`, field `why`)\n");
+    }
     out
+}
+
+/// La raison d'une colonne écartée, en une ligne lisible (banc n° 1 : des
+/// lignes de 600 caractères) : la première écriture en cause, sans sa
+/// parenthèse d'explication, puis le nom des autres actions. Vrai si
+/// quelque chose a été retiré ; le JSON garde tout.
+fn short_why(why: &str) -> (String, bool) {
+    let mut causes = why.split("; action ");
+    let first = causes.next().unwrap_or("");
+    let head = first.split(" (the row of ").next().unwrap_or(first);
+    let mut out = head.to_string();
+    let mut cut = head.len() != first.len();
+    let others: Vec<&str> = causes.map(|c| c.split(" writes ").next().unwrap_or(c)).collect();
+    if !others.is_empty() {
+        cut = true;
+        out.push_str(&format!("; also action {}", others.join(", action ")));
+    }
+    (out, cut)
 }
 
 pub fn access_text(p: &Program) -> String {
@@ -2124,7 +2162,7 @@ pub fn access_text(p: &Program) -> String {
         .map(|m| format!("client/{}.js", m.name))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut out = review_first(&access(p), settings(p).len(), &untrusted, &modules);
+    let mut out = review_first(&access(p), settings(p).len(), &untrusted, &modules, &p.unguarded);
     out.push_str(&extensions_text(p));
     for e in access(p) {
         out.push_str(&format!("{} {}\n  policy: {}\n", e.kind, e.name, e.policy));

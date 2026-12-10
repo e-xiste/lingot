@@ -1022,7 +1022,7 @@ pub fn markdown_in_text_includes(
 fn zone_includes(nodes: &[TNode], zone: &[Span], out: &mut Vec<(String, Span)>) {
     for n in nodes {
         match n {
-            TNode::Include { name, span } if zone.contains(span) => out.push((name.clone(), *span)),
+            TNode::Include { name, span, .. } if zone.contains(span) => out.push((name.clone(), *span)),
             TNode::If { then, els, .. } => {
                 zone_includes(then, zone, out);
                 zone_includes(els, zone, out);

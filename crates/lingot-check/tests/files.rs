@@ -245,11 +245,15 @@ fn a_file_is_not_a_value_like_the_others() {
         "E0219",
         "download \"/x\" (doc file = null) from attachment_file(id => 1);",
     );
-    // Comparaison, tri, `||`, groupement, agrégat, `is null`, `coalesce`, `case`.
+    // Comparaison, tri, `||`, groupement, agrégat, `coalesce`, `case`.
     let view = |body: &str| format!("view v(booking_id id) as {body}; policy v: can_see_booking(:booking_id);");
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : `f is [not] null`
+    // se lit (« y a-t-il un fichier ? ») ; il était refusé (E0219).
+    program(&view(
+        "select a.id from attachments a where a.booking_id = :booking_id and a.doc is not null limit 5",
+    ));
     for body in [
         "select a.id from attachments a where a.booking_id = :booking_id and a.doc = a.doc limit 5",
-        "select a.id from attachments a where a.booking_id = :booking_id and a.doc is not null limit 5",
         "select a.id from attachments a where a.booking_id = :booking_id order by a.doc limit 5",
         "select a.id, 'x' || a.doc as label from attachments a where a.booking_id = :booking_id limit 5",
         "select count(a.doc) as n from attachments a where a.booking_id = :booking_id limit 5",
@@ -321,13 +325,15 @@ fn a_file_is_projected_alone_for_a_download() {
         "let d = :doc;",
         "let d = select a.doc from attachments a where a.id = :booking_id;",
         "let d = insert into attachments (booking_id, doc) values (:booking_id, :doc) returning doc;",
-        "check :doc is not null else 'x';",
         "check :doc = :doc else 'x';",
         "return file_name(:doc) || :doc as n;",
     ] {
         let got = errors(&action(body), BOOKING, TOML);
         assert!(got.iter().any(|e| e.0 == "E0219"), "{body}\n-> {got:#?}");
     }
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : `:doc is not null`
+    // se lit dans une action ; il était refusé (E0219).
+    program(&action("check :doc is not null else 'x';"));
     // Les trois fonctions, elles, se lisent partout dans une action.
     program(&action(
         "check file_size(:doc) is null or file_size(:doc) < 1000 else 'big'; let n = file_name(:doc); return :n as name, file_size(:doc) as bytes, file_type(:doc) as kind;",

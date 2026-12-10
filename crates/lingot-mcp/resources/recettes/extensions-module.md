@@ -16,6 +16,8 @@ opt-level = "s"
 lto = true
 panic = "abort"
 strip = true
+
+[workspace] # vide : un dossier parent est déjà un workspace
 ```
 
 `src/lib.rs`, pour `extern function quote(base_cents int, nights int, guests int, season text) returns int` :
@@ -29,7 +31,7 @@ pub unsafe extern "C" fn quote(base_cents: i64, nights: i64, guests: i64, season
     base_cents * nights * rate / 100
 }
 
-// Colle, une fois par module. Lingot y écrit chaque argument `text` ou `json`.
+// Colle, une fois par module : Lingot y écrit `text` et `json`.
 #[unsafe(no_mangle)]
 pub extern "C" fn lingot_alloc(len: u32) -> u32 {
     let mut buf = Vec::<u8>::with_capacity(len.max(1) as usize);
@@ -55,5 +57,5 @@ cp target/wasm32-unknown-unknown/release/tarifs.wasm ../app/ext/
 ```
 
 - `int`, `decimal(s)` : `i64` (12,50 en `decimal(2)` vaut 1250) ; `bool` : `i32` ; `text`, `json` : deux `u32`.
-- Aucun import (E0550) : ni `std::time`, ni `std::fs`, ni aléa, ni `wasm-bindgen`. Crates de calcul pur admises.
+- Aucun import (E0550) : ni `std::time`, `std::fs`, aléa, `wasm-bindgen`. Calcul pur admis.
 - Teste la logique en natif par `cargo test`, puis `lingot_check`.

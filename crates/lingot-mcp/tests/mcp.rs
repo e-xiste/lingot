@@ -55,7 +55,9 @@ fn every_resource_answers_and_fits_its_budget() {
     // et `carte`, 50 → 52 (changement délibéré).
     // Point d'extension serveur (10 décembre 2026) : recettes `extensions`
     // et `extensions-module`, 52 → 54 (changement délibéré).
-    assert_eq!(items.len(), 54, "spec, example, catalog, classes, fifty recipes");
+    // Banc n° 1 (10 décembre 2026) : recettes `gabarits`, `fonctions`,
+    // `mentions` et `fil`, 54 → 58 (changement délibéré).
+    assert_eq!(items.len(), 58, "spec, example, catalog, classes, fifty-four recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");
@@ -306,7 +308,12 @@ fn tools_answer_and_usage_is_logged() {
         "lingot_check took {:?}",
         started.elapsed()
     );
-    assert_eq!(text_of(&ok, "content"), r#"{"ok":true,"total":0,"errors":[]}"#);
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : le format porte
+    // le nombre de causes (erreurs identiques regroupées).
+    assert_eq!(
+        text_of(&ok, "content"),
+        r#"{"ok":true,"total":0,"causes":0,"errors":[]}"#
+    );
 
     // Une application fautive : au plus 20 erreurs, et le total.
     let broken = log_dir.join("broken");

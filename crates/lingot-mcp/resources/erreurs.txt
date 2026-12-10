@@ -1,5 +1,5 @@
 # E0101 Jeton inattendu
-Le texte ne suit pas la grammaire Lingot à cet endroit. Deux causes fréquentes : un mot réservé (`group`, `order`, `set`, `values`, `session`, `left`...) pris comme nom, que le message nomme et qu'il suffit de renommer (`grp`) ; un paramètre écrit `$1`, `?` ou `@nom` au lieu de `:nom`.
+Le texte ne suit pas la grammaire Lingot à cet endroit. Deux causes fréquentes : un mot réservé (`group`, `order`, `set`, `values`, `session`, `left`...) pris comme nom, que le message nomme et qu'il suffit de renommer (`grp`) ; un paramètre écrit `$1`, `?` ou `@nom` au lieu de `:nom`. `extract` n'est que `extract(year from x)`.
 --- bad lingot
 view v(a id) as select n.id from notes n where n.id = $1 limit 1;
 policy v: authenticated;
@@ -56,7 +56,7 @@ policy v: authenticated;
 view v(q text) as select n.id from notes n where n.owner = session.user_id and lower(n.title) = lower(:q) limit 10;
 policy v: authenticated;
 # E0120 Syntaxe de gabarit
-Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom}}`, `{{#head}}` et `{{#code langage}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`. Un bloc `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `css`, `text`) est fermé, hors d'un `<p>`, d'un lien ou d'un titre. `{{markdown x}}` va là où va un `<div>` : ni dans `<p>`, `<a>`, un titre, ni enfant direct de `<table>`, `<tr>`, `<ul>`, `<select>`, ni dans `<template>`, `<noscript>`, même par une inclusion ou le `{{> content}}` de la mise en page.
+Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom [p=ligne]}}`, `{{date x}}`, `{{links x tag='/t/'}}`, `{{#head}}`, `{{#code langage}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`. Un bloc `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `css`, `text`) est fermé, hors d'un `<p>`, d'un lien ou d'un titre. `{{markdown x}}` va là où va un `<div>` : ni dans `<p>`, `<a>`, un titre, ni enfant direct de `<table>`, `<tr>`, `<ul>`, `<select>`, ni dans `<template>`, `<noscript>`, même par une inclusion ou le `{{> content}}` de la mise en page.
 --- bad home
 {{#if notes.rows}}a{{else if notes.rows}}b{{/if}}
 --- good home
@@ -100,7 +100,7 @@ policy v: authenticated;
 view v(note_id id) as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
 policy v: authenticated;
 # E0204 Fonction ou prédicat inconnu, ou mauvais nombre d'arguments
-Fonctions : `now()`, `today()`, `date(ts)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : un texte se compose par `||`.
+Fonctions : `now()`, `today()`, `date(ts)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : `||`. Liste : recette `fonctions`. `columns c(p, a)` : seule dans une projection, `select c(p, a), ...`, autant d'alias de la vue, sans `as`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and substr(n.title, 1, 1) = 'x' limit 10;
 policy v: authenticated;
@@ -108,7 +108,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id and lower(n.title) = 'x' limit 10;
 policy v: authenticated;
 # E0205 Types incompatibles
-Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` se teste par `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Un paramètre de page optionnel (`= null`) ne va pas à un paramètre de vue obligatoire : rends-le optionnel. Un `interval` se lit par `extract(epoch from x)`. `||` : un côté `text`, pas de `bool` ni `id`.
+Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` : `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Paramètre de page optionnel (`= null`) vers paramètre de vue obligatoire : rends-le optionnel. `interval` : `extract(epoch from x)`. `||` : un côté `text`, ni `bool` ni `id`. Un `bool` (`only`) s'écrit seul.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and n.color = 'green' limit 10;
 policy v: authenticated;
@@ -124,7 +124,7 @@ policy v: authenticated;
 view v() as select lower(n.title) as title_lower from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
 # E0207 Nom en double
-Deux déclarations, deux colonnes, deux paramètres ou deux champs projetés portent le même nom. Tables, vues, actions et prédicats partagent leurs noms avec leurs semblables.
+Deux déclarations, deux colonnes, deux paramètres ou deux champs projetés portent le même nom. Tables, vues, actions et prédicats partagent leurs noms avec leurs semblables ; fonctions, prédicats, `extern function`, `columns` ne prennent pas un nom intégré (`extract`, `count` : recette `fonctions`).
 --- bad lingot
 view v() as select n.id, n.title as id from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
@@ -208,7 +208,7 @@ policy enroll: public;
 action enroll(email text, password text) as begin let uid = auth_signup(:email, :password); return :uid as id; end;
 policy enroll: public;
 # E0219 Usage invalide d'un `file`
-Un `file` est une colonne ou un paramètre d'action. Lu par `file_name(f)`, `file_size(f)`, `file_type(f)` ; écrit depuis le paramètre (`set doc = :doc`) ; projeté seul, par une vue `returns one` servie par `download`. Ni défaut, `unique`, comparaison, tri, `let`, `return`, `insert ... select`, `load` ; ni paramètre de vue, page ou prédicat ; 4 par action. `lingot://recettes/fichiers`.
+Un `file` est une colonne ou un paramètre d'action. Lu par `f is [not] null`, `file_name(f)`, `file_size(f)`, `file_type(f)` ; écrit depuis le paramètre (`set doc = :doc`) ; projeté seul, par une vue `returns one` servie par `download`. Ni défaut, `unique`, comparaison, tri, `let`, `return`, `insert ... select`, `load` ; ni paramètre de vue, page ou prédicat ; 4 par action. Recette `fichiers`.
 --- bad lingot
 table scans (id id primary key, doc file);
 view scan(id id) returns one as select s.id, s.doc from scans s where s.id = :id;
@@ -400,7 +400,7 @@ policy v: public;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
 policy a: authenticated;
 # E0409 Table lue par un flux sans lien avec l'utilisateur
-Hors `operator`, chaque table lue sous `json_each` porte `x.<compte> = session.user_id`, ou un `exists` sur `x.id` d'une table de membres aux écritures contrôlées, sans chaîne. Partagée : `operator`, ou `unscoped (t)` (tu réponds du contrôle). `lingot://recettes/flux`.
+Hors `operator`, chaque table lue sous `json_each` porte `x.<compte> = session.user_id`, ou un `exists` sur `x.id` d'une table de membres aux écritures contrôlées, sans chaîne. Nommer d'autres comptes : `unscoped (t)` (ni `auth_user`, ni `public`). Recette `mentions`.
 --- bad lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
 policy a: authenticated;
@@ -440,7 +440,7 @@ Chaque paramètre sans défaut de l'action a un champ (`input`, `select`, `texta
 --- good home
 <form lingot-action="add_note"><input name="title"><button>Ajouter</button></form>
 # E0505 Chemin de gabarit inconnu ou mal typé
-Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.rows` dans un `{{#each}}` ; une énumération se compare à l'une de ses valeurs. `request.input.<champ>` et `request.error_field == '<champ>'` nomment un champ d'un formulaire de la page, jamais un mot de passe ni un fichier pour `request.input`. `{{markdown x}}` lit un `text`.
+Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.rows` dans un `{{#each}}` ; une énumération se compare à l'une de ses valeurs. `request.input.<champ>` et `request.error_field == '<champ>'` nomment un champ d'un formulaire de la page, jamais un mot de passe ni un fichier pour `request.input`. `{{markdown x}}`, `{{links x}}` lisent un `text` ; `{{date x 'fr'}}` une date, langue nommée sans `[i18n]` ; `<`, `>` : nombres, dates ; `{{> n p=x}}` : `x` est une ligne.
 --- bad home
 {{notes.title}}
 --- good home

@@ -10,6 +10,7 @@ mod authority;
 pub mod batches;
 pub mod catalog;
 pub mod client;
+mod columns;
 pub mod compile;
 pub mod config;
 mod derived;
@@ -824,6 +825,9 @@ pub fn check(src: &SourceSet) -> Checked {
         errs.extend(e);
         broken.extend(b);
     }
+    // Listes de colonnes nommées : recopiées dans les vues avant tout
+    // jugement (banc n° 1).
+    let column_names = columns::expand(&mut decls, &files, &mut errs);
     let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
     let statics = static_files(src, &mut errs);
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
@@ -976,6 +980,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Migrate(x) => d.migrations.push(x),
             Decl::Effect(x) => d.effects.push(x),
             Decl::Extern(x) => d.externs.push(x),
+            Decl::Columns(_) => {}
         }
     }
 
@@ -987,6 +992,7 @@ pub fn check(src: &SourceSet) -> Checked {
             _ => Vec::new(),
         },
         errs,
+        columns: column_names,
         schema: Schema::default(),
         enum_vals: Vec::new(),
         predicates: HashMap::new(),
@@ -1127,6 +1133,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let authority = std::mem::take(&mut c.authority);
+    let unguarded = columns::unguarded(&decls);
     let i18n = match std::mem::take(&mut c.messages) {
         i18n::Keys::Ready(i) => Some(i),
         _ => None,
@@ -1143,6 +1150,7 @@ pub fn check(src: &SourceSet) -> Checked {
         ("policy", &["E0301"]),
         ("effect", &["E0802"]),
         ("extern", &["E0204"]),
+        ("columns", &["E0204"]),
     ];
     for (kind, codes) in consequences {
         if broken_kind(kind) {
@@ -1193,6 +1201,7 @@ pub fn check(src: &SourceSet) -> Checked {
             effects,
             externs,
             authority,
+            unguarded,
             downloads,
             i18n,
             multi_params: pickers.multi,
@@ -3428,15 +3437,18 @@ fn check_writes(
         for (k, query) in ingests.enumerate() {
             let sel = sources.get(k).copied();
             for u in ingest::untied(&c.schema, query, public, trust) {
-                // Une table partagée, déclarée par `unscoped (t)` : l'auteur
-                // répond lui-même du contrôle (rapport n° 33, H1). La
-                // dérogation ne couvre qu'une table sans colonne de compte
-                // (sinon la correction est de la comparer), et jamais une
-                // action `public`, qui n'a pas d'utilisateur ; elle compte
-                // alors comme employée, l'E0409 dit quoi faire.
+                // Une table que le flux a le droit de nommer chez autrui,
+                // déclarée par `unscoped (t)` : l'auteur répond lui-même du
+                // contrôle (rapport n° 33, H1). Depuis le banc n° 1 (10
+                // décembre 2026) la dérogation couvre aussi une table qui a
+                // une colonne de compte (un annuaire de profils : notifier
+                // les comptes qu'un message nomme), mais jamais `auth_user`
+                // (adresses), ni une action `public`, qui n'a pas
+                // d'utilisateur ; elle compte alors comme employée, l'E0409
+                // dit quoi faire.
                 if let Some(i) = unscoped.iter().position(|t| *t == u.table) {
                     used[i] = true;
-                    if !public && ingest::tie(&c.schema, u.table, "x").is_none() {
+                    if !public && u.table != TABLE_AUTH_USER {
                         continue;
                     }
                 }

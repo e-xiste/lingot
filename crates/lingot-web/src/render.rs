@@ -200,7 +200,9 @@ impl<'a> Render<'a> {
             return !self.rows(src, vars).is_empty();
         }
         match &*self.value(src, vars) {
-            Value::Null | Value::Bool(false) => false,
+            // Banc n° 1 (10 décembre 2026) : le nombre zéro est faux, comme
+            // dans Handlebars (`{{#if me.unread}}` n'affiche pas « 0 »).
+            Value::Null | Value::Bool(false) | Value::Int(0) => false,
             Value::Text(t) => !t.is_empty(),
             Value::List(l) => !l.is_empty(),
             _ => true,
@@ -219,6 +221,11 @@ impl<'a> Render<'a> {
                 let (x, y) = (self.value(a, vars), self.value(b, vars));
                 !x.is_null() && *x == *y
             }
+            Cond::Ord(s, op, v) => self.value(s, vars).compare(v).is_some_and(|o| op.holds(o)),
+            Cond::OrdSrc(a, op, b) => self
+                .value(a, vars)
+                .compare(&self.value(b, vars))
+                .is_some_and(|o| op.holds(o)),
             Cond::Const(b) => *b,
             Cond::Not(a) => !self.cond(a, vars, forms),
             Cond::And(a, b) => self.cond(a, vars, forms) && self.cond(b, vars, forms),
@@ -395,6 +402,30 @@ impl<'a> Render<'a> {
                         (v, _) => write_text(v, *ty, self.enums, out),
                     }
                 }
+                Op::Fmt { src, kind } => {
+                    let v = self.value(src, vars);
+                    match (kind, &*v) {
+                        (FmtOp::Date(locale), Value::Date(_) | Value::Ts(_)) => {
+                            let at = locale.or_else(|| {
+                                let i18n = self.program.i18n.as_ref()?;
+                                Some(i18n.langs[self.lang.min(i18n.langs.len() - 1)].locale)
+                            });
+                            let loc = &lingot_check::i18n::LOCALES[at.unwrap_or(0)];
+                            match &*v {
+                                Value::Date(d) => loc.date(*d, out),
+                                Value::Ts(t) => {
+                                    let tz = lingot_store::tz::current();
+                                    loc.datetime(lingot_store::tz::local_secs(tz.as_deref(), *t), out)
+                                }
+                                _ => {}
+                            }
+                        }
+                        (FmtOp::Links { tag, mention }, Value::Text(t)) => {
+                            crate::text::links(t, tag.as_deref(), mention.as_deref(), out)
+                        }
+                        _ => {}
+                    }
+                }
                 Op::If { cond, then, els } => {
                     if self.cond(cond, vars, forms) {
                         self.ops(then, vars, forms, out);
@@ -461,6 +492,14 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::HeadLinks => self.head_links(out),
+                Op::Current { href } => {
+                    let mut to = String::new();
+                    self.ops(href, vars, forms, &mut to);
+                    let path = to.split(['?', '#']).next().unwrap_or("");
+                    if !path.is_empty() && path == self.bare_path() {
+                        out.push_str(" aria-current=\"page\"");
+                    }
+                }
                 // Hôte d'un module client : ses données, en JSON comme les
                 // rend l'API, échappées pour un attribut ; le jeton CSRF
                 // s'il appelle des actions.

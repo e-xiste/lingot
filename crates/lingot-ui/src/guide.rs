@@ -219,7 +219,7 @@ pub const GUIDES: &[Guide] = &[
         required: &[],
         rules: &[(
             "",
-            "mise en page par classes : `flex flex-col gap-3` ; un titre, et `aria-labelledby` vers lui",
+            "empile ses enfants en colonne (`gap-3` règle l'écart) ; une rangée : un `<div class=\"flex gap-3\">` enfant, pas `flex` sur la carte ; un titre, et `aria-labelledby` vers lui",
         )],
         example: "<section ui=\"card\" class=\"flex flex-col gap-3\" aria-labelledby=\"soon\">\n  <h2 id=\"soon\" class=\"text-lg font-semibold\">Due soon</h2>\n  <p class=\"text-surface-500 dark:text-surface-400\">Nothing this week.</p>\n</section>",
     },

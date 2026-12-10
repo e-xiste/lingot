@@ -262,6 +262,26 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Écrire un module d'extension : Cargo.toml, fonction exportée, colle text/json, construire pour wasm32-unknown-unknown",
         include_str!("../resources/recettes/extensions-module.md"),
     ),
+    (
+        "gabarits",
+        "Gabarits : partiel qui reçoit une ligne, date en toutes lettres, liens #mot et @nom, comparaisons < >, onglet courant",
+        include_str!("../resources/recettes/gabarits.md"),
+    ),
+    (
+        "fonctions",
+        "Fonctions intégrées et type rendu (only rend un bool), noms réservés, fichier présent ou facultatif",
+        include_str!("../resources/recettes/fonctions.md"),
+    ),
+    (
+        "mentions",
+        "Notifier les comptes nommés par leur nom ou identifiant dans un tableau JSON (json_each, unscoped)",
+        include_str!("../resources/recettes/mentions.md"),
+    ),
+    (
+        "fil",
+        "Fil d'actualité paginé : lignes écrites à la publication, rattrapage, refiltre ; colonnes reprises (columns)",
+        include_str!("../resources/recettes/fil.md"),
+    ),
 ];
 
 macro_rules! example_files {

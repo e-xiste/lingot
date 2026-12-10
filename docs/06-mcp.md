@@ -57,7 +57,7 @@ Elle passe `lingot check` et tourne avec `lingot dev`. Elle reste volontairement
 
 | Outil | Entrée | Sortie |
 |---|---|---|
-| `lingot_check` | `path` | `{"ok": bool, "errors": [...]}` au format de la spécification, section Erreurs |
+| `lingot_check` | `path` | `{"ok": bool, "total": n, "causes": c, "errors": [...]}` : une entrée par cause, au format de la spécification, section Erreurs, avec `"also": [{"file", "line", "column"}]` pour les autres positions de la même faute et `"more": n` au-delà de 50 |
 | `lingot_explain` | `path`, `view` | `{"plan": [...], "indexes": [...], "rows_read_bound": n ou null}` |
 | `lingot_access` | `path` | `{"entries": [...]}` : pour chaque vue et action, `{"name", "kind", "policy", "reads": [...], "writes": [...]}`, plus `scope` (vues), `routes`, `form` (actions) et `api` ; puis les éléments de `kind` `predicate`, `route` et `setting` (même tableau que `lingot access --json`) |
 | `lingot_dev` | `path`, `command` : `start`, `stop` ou `status` | `{"running": bool, "url": "...", "last_error": ...}` |
@@ -66,7 +66,9 @@ Elle passe `lingot check` et tourne avec `lingot dev`. Elle reste volontairement
 
 Les outils appellent les mêmes fonctions que la ligne de commande. `lingot_check` répond en moins de 100 ms sur une application de la taille de la Todo : mesure-le.
 
-`lingot_check` limite sa sortie aux 20 premières erreurs et indique le total.
+`lingot_check` limite sa sortie aux 20 premières causes et indique le total des erreurs (`total`) et des causes (`causes`). Deux erreurs sont la même cause quand elles ont le même code, le même message et la même correction : elles ne diffèrent que par leur position (banc n° 1, 10 décembre 2026).
+
+Recettes ajoutées après le banc n° 1 (10 décembre 2026) : `gabarits` (partiel à argument, `{{date}}`, `{{links}}`, comparaisons d'ordre, onglet courant), `fonctions` (fonctions intégrées, type rendu, noms réservés), `mentions` (notifier les comptes nommés dans un tableau JSON), `fil` (fil d'actualité écrit à la publication, `columns`).
 
 ## Journal d'usage
 

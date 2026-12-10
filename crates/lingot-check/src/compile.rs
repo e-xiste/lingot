@@ -145,6 +145,9 @@ pub struct Planned {
 
 pub struct Compiler<'a> {
     pub files: &'a [String],
+    /// Noms des listes `columns` déclarées : pour dire où elles se
+    /// reprennent quand l'une est appelée ailleurs.
+    pub columns: Vec<String>,
     /// Langue dans le chemin (`[i18n] path = true`) : routes des pages
     /// (vrai) et des téléchargements (faux), segment `None` pour un
     /// paramètre. Un lien n'est préfixé de la langue que s'il peut mener à
@@ -327,7 +330,7 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 pub const JSON_FIX: &str = "a `json` value is stored, passed and returned as is; read a part of it with a literal JSON Pointer (RFC 6901): `json_text(j, '/a/0/b')` (a `text`), `json_int(j, '/n')` (an `int`), `json_decimal(j, '/price', 2)` (a `decimal(2)`), `json_bool(j, '/ok')` (a `bool`), `json_get(j, '/items')` (a `json`); each gives `null` when the path is absent, holds JSON `null` or a value of another type, and the value it gives is compared, sorted or grouped like any other";
 
 /// Ce qu'on fait d'un fichier, et rien d'autre.
-pub const FILE_FIX: &str = "a `file` is read only by `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
+pub const FILE_FIX: &str = "a `file` is read only by `f is [not] null` (is there a file?), `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
 
 /// Correction proposée quand une durée arrive là où une valeur se stocke, se
 /// rend ou se compare à un nombre.
@@ -1185,7 +1188,20 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::IsNull { expr, negated } => {
-                let t = self.expr(unit, scopes, penv, expr, None, aggs)?;
+                // « Ce fichier existe-t-il ? » (banc n° 1) : `f is [not]
+                // null` sur une colonne ou un paramètre `file` se lit comme
+                // `file_size(f) is [not] null`.
+                self.file_ok = matches!(expr.kind, ExprKind::Param(_) | ExprKind::Column { .. });
+                let t = self.expr(unit, scopes, penv, expr, None, aggs);
+                self.file_ok = false;
+                let mut t = t?;
+                if t.ty == Some(ColType::File) {
+                    t = Typed {
+                        e: CExpr::Unary(UnOp::FileSize, Box::new(t.e)),
+                        ty: Some(ColType::Int),
+                        nullable: t.nullable,
+                    };
+                }
                 // Dans un `where`, un `json` ne se lit qu'à travers une
                 // fonction `json_*` : `json_get(x.data, '/a') is null`.
                 if self.in_where > 0 && t.ty == Some(ColType::Json) && !matches!(t.e, CExpr::Json(..)) {
@@ -1662,8 +1678,16 @@ impl<'a> Compiler<'a> {
                         if x < y { &ta } else { &tb },
                         x.max(y)
                     )
+                } else if a.ty == Some(ColType::Bool) || b.ty == Some(ColType::Bool) {
+                    // Banc n° 1 : `only(t, 'abc') = t`. Le côté `bool` est
+                    // déjà la condition.
+                    format!(
+                        "the `bool` side is already a condition: write it alone, without the comparison (`only(:code, 'abc')`, `contains(a, b)`, `starts_with(a, b)`, `matches(a, b)` and a predicate give `true` or `false`, not a text), or compare it to `true` or `false`; the two sides of a comparison have the same type (here `{ta}` and `{tb}`)"
+                    )
                 } else {
-                    format!("both sides must have the same type; declare the parameter or column as `{ta}`")
+                    format!(
+                        "both sides must have the same type (here `{ta}` on the left, `{tb}` on the right): compare two `{ta}` values or two `{tb}` values; types never convert implicitly"
+                    )
                 },
             );
             return None;
@@ -2389,6 +2413,15 @@ impl<'a> Compiler<'a> {
                 None
             }
             _ => {
+                if self.columns.iter().any(|c| c == name) {
+                    self.err(
+                        "E0204",
+                        e.span,
+                        format!("columns `{name}` used outside the column list of a view"),
+                        format!("`{name}(...)` is taken alone in the `select` of a view, between its other columns: `view v() as select {name}(p), p.extra from posts p ...`; not in `where`, `order by`, a subquery, an `array(...)` or an action"),
+                    );
+                    return None;
+                }
                 let Some(pred) = self.predicates.get(name).copied() else {
                     let preds = self.predicates.keys().map(|k| format!("`{k}`")).collect::<Vec<_>>();
                     let mut preds = preds;

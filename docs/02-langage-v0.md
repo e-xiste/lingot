@@ -3190,3 +3190,55 @@ end;
 - **`lingot access`** : en tête, la liste des modules (`extension modules`), avec empreinte SHA-256, taille, fonctions, bornes et actions appelantes ; une ligne `extension: quote from ext/tarifs.wasm` sous chaque action ; en JSON, la clé `extensions` de l'action et une entrée `"kind":"extension"` par fonction.
 - Exemple : `examples/extension/` (application dans `app/`, source du module dans `guest/`). Recettes servies aux agents : `extensions`, `extensions-module`.
 - Hors de cette tranche : appel depuis une vue ; fichier ou octets en entrée ou en sortie ; bornes réglables par l'application ; kit qui écrit la colle du module.
+
+## Banc n° 1 : ajouts (10 décembre 2026)
+
+Un agent neuf a écrit un réseau social avec la seule documentation MCP. Ses frictions ont donné les ajouts suivants ; la décision est dans `docs/08-decisions.md`.
+
+### `columns` : une liste de colonnes reprise par plusieurs vues
+
+```sql
+columns card(p, a) as
+  p.id, p.body, a.handle, p.author_id = session.user_id as mine,
+  (select count(*) from likes l where l.post_id = p.id) as like_count;
+
+view feed() as
+  select card(p, x), t.id as position
+  from timeline t join posts p on p.id = t.post_id join profiles x on x.user_id = p.author_id
+  where t.owner = session.user_id order by t.id desc page 20;
+```
+
+- `columns <nom>(<alias>, ...) as <colonnes>;` : les colonnes s'écrivent comme dans un `select`, avec les alias déclarés. Ce n'est ni une vue ni une fonction : `select nom(p, x)` recopie la liste dans la vue, chaque alias déclaré remplacé, dans l'ordre, par l'alias de table donné. La vue est ensuite vérifiée comme si les colonnes y étaient écrites : types, accès, plan et coût sont ceux de la vue.
+- Un alias de sous-requête de la liste (`l` ci-dessus) masque un alias déclaré de même nom.
+- Refusés, avec correction : nom déjà pris par une fonction, un prédicat ou une autre liste (E0207) ; alias déclaré deux fois (E0207) ; liste qui en reprend une autre, reprise avec `as`, nombre d'alias différent, argument qui n'est pas un alias de table de la vue, emploi hors de la liste de colonnes d'une vue (E0204).
+- Une faute dans la liste est rendue à sa place dans la liste, une fois par vue qui la reprend.
+
+### Fichier : `f is [not] null`
+
+`f is null` et `f is not null` se lisent sur une colonne ou un paramètre `file`, partout où une condition s'écrit (projection, `where`, `check`) : « y a-t-il un fichier ? ». Les autres lectures restent `file_name`, `file_size`, `file_type` (E0219 sinon).
+
+### `unscoped` et `json_each`
+
+Hors `operator`, une table lue sous `json_each` porte l'égalité de session (E0409). `unscoped (t)`, après la règle, déclare la lecture des lignes d'autres comptes pour une table qui a une colonne de compte : c'est la forme de « notifier les comptes nommés ». La dérogation ne couvre jamais `auth_user`, ni une action `public` ; `lingot access` la liste en tête. Avant le 10 décembre 2026, elle ne valait que pour une table sans colonne de compte.
+
+### Gabarits
+
+- **Zéro est faux.** `{{#if n}}` est faux pour `null`, `false`, le texte vide, une liste vide, et pour le nombre zéro (`int` ou `decimal`). Avant, un `int` à zéro était vrai.
+- **Comparaisons d'ordre.** `<`, `<=`, `>`, `>=` dans `{{#if}}` : un chemin `int`, `decimal` ou `date` contre un littéral (`{{#if cart.count > 0}}`, `'9.99'`, `'2027-01-01'`), ou deux chemins de même type (`timestamp` compris). Tout autre type : E0505.
+- **`{{date chemin}}`** écrit un `date` ou un `timestamp` en toutes lettres (« 2 mars 2027 », « 2 mars 2027 à 09:00 », à l'heure de `[server] timezone`), dans la langue de la requête quand l'application déclare `[i18n]`. Sans `[i18n]`, la langue se nomme : `{{date chemin 'fr'}}` (les codes de `[i18n] languages`) ; l'omettre est une erreur E0505 dont la correction donne la forme. `{{chemin}}` reste la forme ISO. Refusé dans un attribut (E0501).
+- **`{{links chemin tag='/tag/' mention='/u/'}}`** écrit un `text` échappé, les sauts de ligne en `<br>`, et fait un lien de chaque `#mot` (vers `tag` suivi du mot) et de chaque `@nom` (vers `mention` suivi du nom). Un mot : lettres, chiffres, `_`, 64 caractères au plus, non précédé d'une lettre ou d'un chiffre (`a#b`, `x@y.z` ne sont pas des liens). Le mot est mis en minuscules et encodé dans l'adresse. Un préfixe au moins, chacun commençant par `/` (jamais `//`). Rien d'autre n'est interprété : ce n'est pas du Markdown, et aucun HTML de l'utilisateur ne sort. Refusé dans `<a>`, `<button>`, `<label>`, `<title>`, `<option>`, `<summary>` (E0120) et dans un attribut (E0501).
+- **Partiel à argument.** `{{> post p=post}}` inclut `_post.html` en lui donnant une ligne sous le nom qu'il lit : un chargement `returns one` ou une variable de boucle. Plusieurs arguments se suivent (`{{> pair a=x b=y}}`). Sans argument, un partiel lit comme avant les chargements, `params` et les variables de boucle de qui l'inclut. Une liste ou un nom inconnu : E0505.
+- **Onglet courant.** Dans `<nav ui="tabs">`, un lien sans `aria-current` écrit reçoit `aria-current="page"` quand son `href`, sans chaîne de requête ni ancre, est le chemin de la page. L'exigence d'un `aria-current` écrit est levée : un `href` interpolé ne pouvait pas la tenir.
+
+### Messages
+
+- Erreurs identiques (même code, même message, même correction) : une seule est rendue, suivie de `also at:` et des autres positions ; la correction n'est écrite qu'une fois. La dernière ligne compte erreurs et causes (`4 error(s), 1 cause(s)`). En JSON : `total`, `causes`, et par erreur `also` (50 positions au plus) et `more`.
+- Une icône inconnue reçoit toujours des voisines qui existent (mots communs, synonymes d'autres jeux d'icônes, puis distance d'édition).
+- Un `bool` comparé à une autre valeur (`only(t, 'abc') = t`) : la correction dit d'écrire la condition seule.
+- `extract(` suivi d'autre chose que `<champ> from` : le message dit que `extract` est intégrée, et qu'une fonction de l'application doit changer de nom.
+- `lingot serve` écrit au démarrage le chemin entier du fichier de données : `[data] path` se lit depuis le dossier de lancement.
+
+### `lingot access`
+
+- Nouvelle ligne de `review first` : `views reading a table without the predicate most other views apply to it`. Un prédicat garde une table quand la majorité stricte des vues qui la lisent (deux au moins, hors vues bornées à l'utilisateur par une colonne de cette table) l'appellent sur une de ses colonnes ; les autres sont nommées, avec la table, le prédicat et le nombre de vues qui l'appliquent. C'est un signalement, pas un refus.
+- Section `authority` : une ligne par colonne écartée ne porte plus que la première écriture en cause, sans sa parenthèse, puis le nom des autres actions ; le JSON (`why`) garde tout.

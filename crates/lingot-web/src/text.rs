@@ -41,6 +41,57 @@ pub fn esc_attr(s: &str, out: &mut String) {
 /// Encode en pourcent tout ce qui n'est pas un caractère non réservé. `/` est
 /// encodé : une valeur ne peut pas ajouter de segment ni changer d'hôte. Le
 /// résultat est sûr dans un attribut.
+/// `{{links x tag='/tag/' mention='/u/'}}` (banc n° 1) : le texte, chaque
+/// caractère échappé, les sauts de ligne en `<br>`, et `#mot`, `@nom`
+/// devenus des liens vers `<préfixe><mot en minuscules, encodé en pourcent>`. Un mot :
+/// lettres, chiffres et `_`, 64 caractères au plus, après un début de texte
+/// ou un caractère qui n'est ni lettre ni chiffre (`a#b`, `x@y.z` ne lient
+/// rien). Rien d'autre n'est interprété.
+pub fn links(text: &str, tag: Option<&str>, mention: Option<&str>, out: &mut String) {
+    const WORD_MAX: usize = 64;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut prev: Option<char> = None;
+    let mut rest = text;
+    let mut plain = String::new();
+    while let Some(c) = rest.chars().next() {
+        let prefix = match c {
+            '#' => tag,
+            '@' => mention,
+            _ => None,
+        };
+        let after = &rest[c.len_utf8()..];
+        let len: usize = after.chars().take_while(|x| word(*x)).map(char::len_utf8).sum();
+        let name = &after[..len];
+        match prefix {
+            Some(p) if !prev.is_some_and(word) && !name.is_empty() && name.chars().count() <= WORD_MAX => {
+                esc_text(&plain, out);
+                plain.clear();
+                out.push_str("<a href=\"");
+                esc_attr(p, out);
+                pct_encode(&name.to_lowercase(), out);
+                out.push_str("\">");
+                out.push(c);
+                esc_text(name, out);
+                out.push_str("</a>");
+                prev = name.chars().last();
+                rest = &after[len..];
+            }
+            _ => {
+                if c == '\n' {
+                    esc_text(&plain, out);
+                    plain.clear();
+                    out.push_str("<br>");
+                } else {
+                    plain.push(c);
+                }
+                prev = Some(c);
+                rest = after;
+            }
+        }
+    }
+    esc_text(&plain, out);
+}
+
 pub fn pct_encode(s: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for b in s.bytes() {
