@@ -270,6 +270,24 @@ pub struct ClientAssets {
     pub loader: Script,
     /// Les fichiers de `client/` : `/_lingot/client/<nom>.<empreinte>.js`.
     pub modules: Vec<Script>,
+    /// Rapport n° 60, M4 : ce que la politique des pages bloquera dans un
+    /// module si le code y passe (`eval`, `Function(...)`, `import()`).
+    /// Jamais un refus : `lingot check` et `lingot access` les affichent.
+    pub notes: Vec<ClientNote>,
+    /// Rapport n° 60, m2 : origines des cibles littérales de formulaires
+    /// hors de l'application (`form-action`), et présence d'un `<base>`
+    /// dans un gabarit (alors pas de `base-uri 'none'`).
+    pub form_targets: Vec<String>,
+    pub base_tag: bool,
+}
+
+/// Une remarque sur le code d'un module client, sans refus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientNote {
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
 }
 
 /// Le JavaScript qu'une page charge : son poids et ce qui le compose

@@ -851,6 +851,9 @@ pub fn check(src: &SourceSet) -> Checked {
         Some(cfg) => ui::stylesheet(cfg.ui.as_ref(), &mut templates, &files, toml_file as u32, &mut errs),
         None => None,
     };
+    // Rapport n° 60, M5 : `<meta name="viewport">` pour qui ne l'écrit pas,
+    // en dernier dans `<head>`, après le lien de la feuille.
+    ui::viewport(&mut templates);
     // Modules client et cartes (10 décembre 2026).
     let client_assets = client::assets(&src.client, &templates, &files, &mut errs);
     if let Some(cfg) = &config {

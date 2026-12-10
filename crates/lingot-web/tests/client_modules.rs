@@ -234,10 +234,13 @@ async fn a_host_receives_its_rows_its_token_and_its_module() {
     assert!(home.body.ends_with("\"></script></body></html>"), "{}", home.body);
     assert_eq!(home.body.matches("<script").count(), 1);
     // La politique : l'hôte déclaré par `[client] hosts`, rien d'autre.
+    // Règle changée le 10 décembre 2026 (rapport n° 60, m2) : une page qui
+    // charge un module de l'application ferme aussi `form-action` et
+    // `base-uri`.
     assert_eq!(
         home.header("content-security-policy"),
         Some(
-            "default-src 'self'; img-src 'self' https://api.example.org; connect-src 'self' https://api.example.org; frame-ancestors 'none'"
+            "default-src 'self'; img-src 'self' https://api.example.org; connect-src 'self' https://api.example.org; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
     );
     // Le fichier : tel qu'écrit, immuable, jamais exécutable hors d'une page.

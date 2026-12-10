@@ -527,11 +527,11 @@ Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 
 --- bad none
 --- good none
 # E0520 Page sans titre, `<h1>`, langue ou image sans dimensions
-Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>` (dans le `{{#head}}` de la page s'il en a un, et de chaque version par langue), et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
+Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>` (`<meta name="viewport">` est posé par Lingot s'il manque) (dans le `{{#head}}` de la page s'il en a un, et de chaque version par langue), et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids ; pour le JavaScript, l'erreur donne les valeurs à écrire, les deux d'un coup si les deux plafonds sont dépassés. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0522 Tableau ou pagination sans chargement
@@ -575,11 +575,11 @@ Un `ui="map"` exige `[map]` dans `lingot.toml` : `tiles = "https://tiles.example
 --- bad none
 --- good none
 # E0546 Carte mal formée
-Une carte contient au moins un lieu, `<a href="..." data-lat="..." data-lon="...">Nom</a>` (les deux coordonnées, sur un lien, dans la carte). `data-map-view="48.85,2.35,12"` est littéral (zoom de 0 à 19). Pas de carte dans une carte ni dans une zone `lingot-live` (pose `lingot-live` sur la carte). Avec `search`, la page déclare `south`, `west`, `north`, `east` en `decimal` avec un défaut. `lingot://recettes/carte`.
+Une carte contient au moins un lieu, `<a href="..." data-lat="..." data-lon="...">Nom</a>` (les deux coordonnées, sur un lien, dans la carte). Une coordonnée est un nombre littéral (latitude de -90 à 90, longitude de -180 à 180) ou une seule valeur `int` ou `decimal` (`{{p.lat}}`). `data-map-view="48.85,2.35,12"` est littéral (zoom de 0 à 19). Pas de carte dans une carte ni dans une zone `lingot-live` (pose `lingot-live` sur la carte). Avec `search`, la page déclare `south`, `west`, `north`, `east` en `decimal` avec un défaut. `lingot://recettes/carte`.
 --- bad none
 --- good none
-# E0547 Module client hors de la politique des pages
-Un module est un seul fichier autonome : ni `import` (son adresse porte une empreinte qu'un chemin relatif ne suit pas), ni `import()`, ni `eval`, ni `new Function` (la politique `script-src 'self'` les bloque). Colle dans le fichier le code dont il a besoin, bibliothèque minifiée comprise.
+# E0547 Module client qui importe un autre fichier
+Un module est un seul fichier autonome : aucun `import ... from` ni `export ... from` d'un autre fichier (son adresse porte une empreinte qu'un chemin relatif ne suit pas, et la politique des pages bloque un autre hôte). L'erreur donne la ligne : colle dans le fichier le code importé (bibliothèque minifiée comprise), puis retire l'`import`. `eval`, `Function(...)` et `import()` ne sont pas refusés : le navigateur les bloque si le code y passe, et `lingot check` les signale par une `note` avec leur position.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

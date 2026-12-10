@@ -30,6 +30,7 @@ page "/login" () render "login.html" layout "base.html";
 - La vue est `public`, sans `scan` (E0511). Filtre-la toi-même par `session.user_id` : rien ne t'y oblige, et une vue non filtrée montrerait ses lignes à tout visiteur.
 - `returns one` sans ligne (anonyme, compte sans profil) : les champs valent `null`, la page n'est pas refusée. « Connecté ? » se teste par `session.user_id`. Dans un `load` de page, la même vue répondrait 404.
 - Arguments : littéraux ou `session.user_id`, jamais un paramètre de page. Plusieurs `load` à la suite, une déclaration par gabarit.
+- `<meta name="viewport">` : Lingot le pose dans `<head>` s'il manque.
 - Le nom (`me`) est lu par le gabarit commun, la page et leurs inclusions ; une page ne déclare pas un `load` du même nom.
 - Un gabarit ne compare pas par `<` ni `>` : projette le drapeau dans la vue (`p.role = 'admin' as admin`).
 - Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`. Les pages d'erreur 4xx (page refusée, formulaire refusé, route inconnue : gabarit de `login_page`) s'y affichent avec ses seuls `load`, au statut inchangé ; un gabarit qui lit un `load` ou `params` de la page les laisse nues.

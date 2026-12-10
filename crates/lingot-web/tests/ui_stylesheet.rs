@@ -148,9 +148,11 @@ async fn the_stylesheet_is_linked_hashed_cached_and_compressed() {
     let path = sheet_path(&html);
     assert!(path.starts_with("/_lingot/ui/") && path.ends_with(".css"), "{path}");
     // Le lien va avant le vrai `</head>`, pas dans le commentaire.
+    // Changé le 10 décembre 2026 (rapport n° 60, M5) : Lingot pose ensuite
+    // `<meta name="viewport">`, que ce gabarit n'écrit pas.
     assert!(
         html.contains(&format!(
-            "<title>Notes</title><link rel=\"stylesheet\" href=\"{path}\"></head>"
+            "<title>Notes</title><link rel=\"stylesheet\" href=\"{path}\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head>"
         )),
         "{html}"
     );

@@ -30,7 +30,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 </div>
 ```
 
-- Un marqueur par `<a href data-lat data-lon>` ; sa bulle porte le lien. Sans JavaScript, la liste seule.
+- Un marqueur par `<a href data-lat data-lon>` (nombres, E0546) ; sa bulle porte le lien. Sans JavaScript, la liste seule.
 - `[map]` obligatoire (E0545), aucun serveur de tuiles par défaut : `tile.openstreetmap.org` ne sert pas la production. `tiles` : `https://`, un hôte (ajouté à `img-src`), `{z}`, `{x}`, `{y}`.
 - `search` : quand la carte bouge, la page est relue avec `south`, `west`, `north`, `east` (déclarés avec un défaut, E0546) ; liste, marqueurs et adresse suivent. Sans `search` : liste fixe.
 - `data-map-labels` : zoom avant, zoom arrière, fermer, nombre de lieux (`#`), dans la langue de la page. `aria-label` nomme la carte (E0518).

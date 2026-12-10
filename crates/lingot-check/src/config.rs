@@ -238,6 +238,21 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
             keys_seen.push(id);
         }
+        // Rapport n° 60, m8 : une chaîne entre apostrophes est du TOML
+        // valide que Lingot ne lit pas ; le dire, plutôt que le message de
+        // la clé.
+        if val.len() >= 2 && val.starts_with('\'') && val.ends_with('\'') {
+            fail(
+                ln,
+                format!("`{key}` is written between apostrophes"),
+                &format!(
+                    "write the value between double quotes, the only string form Lingot reads: `{key} = \"{}\"`",
+                    &val[1..val.len() - 1]
+                ),
+            );
+            ok = false;
+            continue;
+        }
         let as_str = |v: &str| {
             v.strip_prefix('"')
                 .and_then(|x| x.strip_suffix('"'))

@@ -365,6 +365,11 @@ fn join(variants: Vec<(String, Template, u32)>, langs: &[String]) -> Template {
         merged.seo.title = t.seo.title && (first || merged.seo.title);
         merged.seo.h1 = t.seo.h1 && (first || merged.seo.h1);
         merged.seo.head_end |= t.seo.head_end;
+        merged.seo.viewport = t.seo.viewport && (first || merged.seo.viewport);
+        merged.modules.extend(t.modules);
+        merged.coords.extend(t.coords);
+        merged.form_targets.extend(t.form_targets);
+        merged.base_tag |= t.base_tag;
         merged.seo.html.extend(t.seo.html);
         merged.seo.images.extend(t.seo.images);
         merged.ids.extend(t.ids);

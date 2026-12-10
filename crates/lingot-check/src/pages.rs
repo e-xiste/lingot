@@ -3449,6 +3449,12 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            // Rapport n° 60, M5 : sauf si le gabarit de la page écrit le sien.
+            TNode::Viewport => {
+                if !content.is_some_and(|page| page.seo.viewport) {
+                    out.push(Op::Text(crate::ui::VIEWPORT.into()));
+                }
+            }
             // Rapport n° 51 : `{{#head}}`. Dans la mise en page, celui de la
             // page s'il y en a un, sinon le sien ; dans la page placée par
             // `{{> content}}`, rien (il est déjà placé) ; sans mise en page
@@ -3497,6 +3503,20 @@ fn compile_nodes(
                             "`{{{{markdown ...}}}}` renders a `text` column written in Markdown; print this value with `{{{{{}}}}}`",
                             path.join(".")
                         ),
+                    );
+                    ok = false;
+                }
+                // Rapport n° 60, m4 : la coordonnée d'un lieu est un nombre.
+                Some(Resolved::Scalar(_, ty))
+                    if !matches!(ty, ColType::Int | ColType::Decimal(_))
+                        && tpl.coords.iter().any(|(sp, _)| sp == span) =>
+                {
+                    let which = tpl.coords.iter().find(|(sp, _)| sp == span).map_or("data-lat", |c| c.1);
+                    c.err(
+                        "E0546",
+                        *span,
+                        format!("`{which}` reads `{}`, which is not a number", path.join(".")),
+                        lingot_syntax::template::COORD_FIX,
                     );
                     ok = false;
                 }

@@ -178,15 +178,26 @@ fn a_host_names_a_file_and_a_file_is_named_by_a_host() {
 
 #[test]
 fn a_module_stays_inside_the_page_policy() {
-    for (body, what) in [
-        (
+    let res = run(
+        TOML,
+        HOME,
+        PLAIN,
+        &[(
+            "chart.js",
             "import { a } from \"./a.js\";\nexport default function () {}\n",
-            "an `import`",
-        ),
-        ("export default function () { return eval(\"1\"); }\n", "`eval`"),
+        )],
+    );
+    let fix = refused(&res, "E0547", "`client/chart.js` uses an `import`");
+    assert!(fix.contains("one self-contained file"), "{fix}");
+    // Règle changée le 10 décembre 2026 (rapport n° 60, M4) : `eval`,
+    // `new Function` et `import()` ne sont plus refusés à la compilation.
+    // La politique des pages les bloque à l'exécution ; `lingot check` les
+    // signale par une note, avec leur position (`tests/rapport_60.rs`).
+    for (body, what) in [
+        ("export default function () { return eval(\"1\"); }\n", "`eval(...)`"),
         (
             "export default function () { return new Function(\"1\"); }\n",
-            "`new Function`",
+            "`Function(...)`",
         ),
         (
             "export default async function () { await import(\"https://cdn.example.org/x.js\"); }\n",
@@ -194,8 +205,9 @@ fn a_module_stays_inside_the_page_policy() {
         ),
     ] {
         let res = run(TOML, HOME, PLAIN, &[("chart.js", body)]);
-        let fix = refused(&res, "E0547", &format!("`client/chart.js` uses {what}"));
-        assert!(fix.contains("one self-contained file"), "{fix}");
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        let notes = &res.program.as_ref().unwrap().client.as_ref().unwrap().notes;
+        assert!(notes.iter().any(|n| n.message.starts_with(what)), "{notes:?}");
     }
 }
 
