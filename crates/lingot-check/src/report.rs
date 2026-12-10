@@ -157,6 +157,9 @@ pub struct AccessEntry {
     /// Lignes qu'une action tire d'un document par `json_each` : `json_each
     /// over :doc at '/offers', at most 10000 rows, into offers`.
     pub ingests: Vec<String>,
+    /// Appels d'une action à un module d'extension : `quote from
+    /// ext/tarifs.wasm`. Du code hors de la source vérifiée.
+    pub extensions: Vec<String>,
     /// Mises à jour sur conflit d'une action : `offers on conflict (owner,
     /// ref) do update set price, title`. La table figure aussi dans `writes`.
     pub upserts: Vec<String>,
@@ -1362,6 +1365,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             unscoped: Vec::new(),
             batched: Vec::new(),
             ingests: Vec::new(),
+            extensions: Vec::new(),
             upserts: Vec::new(),
             or_routes: or_routes(p, vi),
             scope: Some(view_scope(p, v)),
@@ -1440,6 +1444,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
                 CStmt::Let { expr, .. } => expr_tables(expr, &mut reads),
                 CStmt::LetToken { .. } => {}
+                CStmt::LetExtern { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 CStmt::Perform { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 // Les comptes vivent dans `auth_user` (table 0).
                 CStmt::Signup { .. } | CStmt::SetPassword { .. } => {
@@ -1479,6 +1484,18 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 names(p, &tables)
             },
             ingests: ingests(p, a),
+            extensions: {
+                let mut calls: Vec<String> = a
+                    .stmts
+                    .iter()
+                    .filter_map(|s| match s {
+                        CStmt::LetExtern { func, .. } => Some(format!("{} from ext/{}", func.name, func.module_name)),
+                        _ => None,
+                    })
+                    .collect();
+                calls.dedup();
+                calls
+            },
             upserts: upserts(p, a),
             or_routes: Vec::new(),
             scope: None,
@@ -1639,6 +1656,12 @@ pub fn access_json(p: &Program) -> String {
             } else {
                 format!("{unscoped},\"ingests\":{}", json_list(&e.ingests))
             };
+            // `extensions` n'apparaît que pour une action qui appelle un module.
+            let unscoped = if e.extensions.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"extensions\":{}", json_list(&e.extensions))
+            };
             // `upserts` n'apparaît que pour une action qui met à jour sur conflit.
             let unscoped = if e.upserts.is_empty() {
                 unscoped
@@ -1705,6 +1728,19 @@ pub fn access_json(p: &Program) -> String {
             )
         })
         .collect();
+    for f in &p.externs {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"extension\",\"module\":{},\"sha256\":{},\"bytes\":{},\"signature\":{},\"fuel\":{},\"memory_bytes\":{},\"callers\":{}}}",
+            json_str(&f.name),
+            json_str(&format!("ext/{}", f.module_name)),
+            json_str(&f.module.sha256_hex()),
+            f.module.size(),
+            json_str(&extern_signature(p, f)),
+            f.limits.fuel,
+            f.limits.memory_bytes,
+            json_list(&extern_callers(p, f))
+        ));
+    }
     for d in &p.predicates {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"predicate\",\"params\":{},\"body\":{}}}",
@@ -1812,6 +1848,74 @@ pub fn access_json(p: &Program) -> String {
 
 /// Ce qu'un relecteur regarde d'abord : les unités ouvertes, celles que rien
 /// ne cloisonne, les dispenses. Une ligne par famille, absente si vide.
+/// `(base_cents int, nights int) returns int` : la signature déclarée.
+fn extern_signature(p: &Program, f: &ExtFn) -> String {
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .map(|(n, t)| format!("{n} {}", crate::compile::type_name(&p.schema, *t)))
+        .collect();
+    format!(
+        "({}) returns {}",
+        params.join(", "),
+        crate::compile::type_name(&p.schema, f.ret)
+    )
+}
+
+/// Actions qui appellent une fonction d'extension.
+fn extern_callers(p: &Program, f: &ExtFn) -> Vec<String> {
+    p.actions
+        .iter()
+        .filter(|a| {
+            a.stmts
+                .iter()
+                .any(|s| matches!(s, CStmt::LetExtern { func, .. } if func.name == f.name))
+        })
+        .map(|a| a.name.clone())
+        .collect()
+}
+
+/// Les modules d'extension d'une application : ce qui sort de la source
+/// vérifiée, en tête du rapport de relecture.
+fn extensions_text(p: &Program) -> String {
+    if p.externs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "extension modules (code outside the verified source; sandboxed: no I/O, no state between calls, bounded fuel and memory)\n",
+    );
+    let mut seen: Vec<&str> = Vec::new();
+    for first in &p.externs {
+        let m = first.module_name.as_str();
+        if seen.contains(&m) {
+            continue;
+        }
+        seen.push(m);
+        out.push_str(&format!(
+            "  ext/{m}: {} bytes, sha256 {}\n",
+            first.module.size(),
+            first.module.sha256_hex()
+        ));
+        for f in p.externs.iter().filter(|f| f.module_name == m) {
+            let callers = extern_callers(p, f);
+            out.push_str(&format!(
+                "    {}{}, at most {} fuel and {} MiB per call; called by: {}\n",
+                f.name,
+                extern_signature(p, f),
+                f.limits.fuel,
+                f.limits.memory_bytes >> 20,
+                if callers.is_empty() {
+                    "no action".to_string()
+                } else {
+                    callers.join(", ")
+                }
+            ));
+        }
+    }
+    out.push('\n');
+    out
+}
+
 fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[AuthorityCol], modules: &str) -> String {
     let reachable = |e: &&AccessEntry| !e.routes.is_empty();
     let names = |v: Vec<&AccessEntry>| v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -1995,6 +2099,7 @@ pub fn access_text(p: &Program) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut out = review_first(&access(p), settings(p).len(), &untrusted, &modules);
+    out.push_str(&extensions_text(p));
     for e in access(p) {
         out.push_str(&format!("{} {}\n  policy: {}\n", e.kind, e.name, e.policy));
         if !e.reads.is_empty() {
@@ -2048,6 +2153,11 @@ pub fn access_text(p: &Program) -> String {
         }
         for i in &e.ingests {
             out.push_str(&format!("  ingests: {i}\n"));
+        }
+        for x in &e.extensions {
+            out.push_str(&format!(
+                "  extension: {x} (code outside the verified source, sandboxed)\n"
+            ));
         }
         for u in &e.upserts {
             out.push_str(&format!(
@@ -3126,6 +3236,20 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                 ex.sub(expr, &names, 1);
             }
             CStmt::LetToken { param } => ex.line(0, format!("Let {} = random_token()", let_name(*param))),
+            CStmt::LetExtern { param, func, args } => {
+                let list: Vec<String> = args.iter().map(|a| ex.expr(a, &names)).collect();
+                ex.line(
+                    0,
+                    format!(
+                        "Let {} = {}({}) in ext/{}, in the transaction, at most {} fuel",
+                        let_name(*param),
+                        func.name,
+                        list.join(", "),
+                        func.module_name,
+                        func.limits.fuel
+                    ),
+                );
+            }
             CStmt::Signup { param } => ex.line(0, format!("Let {} = auth_signup(...)", let_name(*param))),
             CStmt::Login { param } => ex.line(0, format!("Let {} = auth_login(...)", let_name(*param))),
             CStmt::SetPassword { .. } => ex.line(0, "Call auth_set_password(...)".into()),

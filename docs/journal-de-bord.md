@@ -888,3 +888,19 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **M2 et m7, faits** : `storage verify` nomme table, ligne, colonne et fichier ; `restore` remplace un objet d'empreinte fausse ; `backup --skip-damaged` (code de sortie 2, `backup_partial`).
   - Écart : G3 et M1 sont dans le même commit, les deux réécrivent `serve.rs`.
 - **Reportés à la refonte** : M1 côté S3, m2, m6, m8, m9. **Non fait** : export partiel.
+
+## Point d'extension serveur : étude et prototype (10 décembre 2026)
+
+- **Fait** :
+  - Étude `docs/09-point-d-extension.md` : quatre formes comparées, d'abord sur les quatre points de la boussole ; trois cas d'usage ; plan en cinq tranches ; cinq questions.
+  - Prototype de la forme recommandée, des fonctions typées en WebAssembly : crate `lingot-ext`, déclaration `extern function`, codes E0550 à E0553, appel `let v = f(args);` dans la transaction d'une action, bornes de carburant, de mémoire et de résultat, bloc des modules dans `lingot access`.
+  - Exemple `examples/extension/` : tarification à règles et import d'un flux CSV ; source du module dans `guest/`, module construit dans `app/ext/`.
+- **Mesures** (machine de développement, mode optimisé) :
+  - Binaire `lingot` : 11 231 840 → 12 787 264 octets (+1,5 Mo).
+  - Appel court : 9 à 12 µs, instance neuve à chaque appel. Action complète avec un appel, sans `fsync` : 58 µs, 17 000 par seconde.
+  - Flux CSV de 500 lignes : 7,7 à 10 ms dans le module (0,3 ms en natif) ; action d'import durable, 43 ms.
+  - Boucle de l'agent : tests natifs du code métier 0,25 s, module reconstruit en 0,6 s, `lingot check` de l'exemple en 10 à 30 ms.
+  - `wasmtime` 47.0.4, pour comparaison : +10,3 Mo, 3 min 41 s de compilation à froid, flux en 0,6 à 0,9 ms, chargement du module en 55 à 120 ms.
+- **Vérifications** : par HTTP sur le binaire optimisé, boucle sans fin et allocation sans fin rendent 400 `too_costly`, une panique rend 500 `extension_failed`, et aucune ligne n'est écrite.
+- **Écarts** : ajout au langage (`extern function`), marqué prototype dans la spécification. Appel sur le fil d'écriture. Pas d'appel dans une vue, pas de fichier en entrée ni en sortie, `json` limité à 64 Kio. Le troisième cas d'usage (document généré) reste sur le papier.
+- **Questions ouvertes** : les cinq questions de `docs/09-point-d-extension.md`. Les audits de `wasmi` et son emploi en production sont cités de mémoire et restent à vérifier. Le chemin d'un formulaire HTML n'a pas été éprouvé avec les deux codes d'erreur de l'appel.

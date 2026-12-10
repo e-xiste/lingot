@@ -1366,6 +1366,10 @@ Liste complète des codes :
 | E0545 | `ui="map"` sans section `[map]` |
 | E0546 | Carte mal formée : aucun lieu, coordonnée seule ou hors d'un lien, lieu hors d'une carte, `data-map-view` illisible, carte dans une carte ou dans une zone `lingot-live`, `search` sur une page sans `south`, `west`, `north`, `east` |
 | E0547 | Module client qui emploie `import`, `import()`, `eval` ou `new Function` |
+| E0550 | Module d'extension absent, invalide ou non isolé (prototype, section « Fonctions d'extension ») |
+| E0551 | Fonction d'extension non exportée avec les types déclarés |
+| E0552 | Déclaration `extern function` invalide |
+| E0553 | Appel d'une fonction d'extension mal placé ou mal typé |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -3142,3 +3146,26 @@ Première bibliothèque éprouvée embarquée : Leaflet 1.9.4 (BSD-2-Clause, not
 - Tenues : aucun script en ligne, aucun code tiers exécuté, aucun `eval` (politique `default-src 'self'`) ; les données d'un module passent par une vue et sa règle ; ses écritures par une action, son `check` et le jeton CSRF ; rien ne sort vers un hôte non déclaré ; le poids de chaque page est borné et affiché.
 - Cédées : le compilateur ne lit pas le code d'un module. Un module peut afficher ce qu'il veut dans la page, y compris du HTML qu'il construit lui-même (`innerHTML`) : l'échappement automatique des gabarits ne le couvre pas. Il peut appeler les actions de son hôte quand il veut. Le relecteur lit donc chaque fichier de `client/`.
 
+## Fonctions d'extension : `extern function` (prototype, 10 décembre 2026)
+
+Prototype de l'étude `docs/09-point-d-extension.md`, qui porte la comparaison des formes, les mesures, les limites et le plan. La syntaxe peut encore changer avant la livraison.
+
+```lingot
+extern function quote(base_cents int, nights int, guests int, season text) returns int
+  from "tarifs.wasm";
+
+action quote_stay(base int, nights int, guests int, season text) as
+begin
+  let total = quote(:base, :nights, :guests, :season);
+  check :total >= 0 else 'out_of_range';
+  return :total as total_cents;
+end;
+```
+
+- **Module.** `ext/tarifs.wasm`, à côté de `lingot.toml` : un module WebAssembly de 16 Mio au plus, qui exporte sa mémoire (`memory`), n'importe rien et n'a pas de fonction de démarrage (E0550). Nom simple : minuscules, chiffres, `_`, `-`, puis `.wasm`. Un lien symbolique n'est pas lu.
+- **Types à la frontière** : `int`, `decimal(s)`, `bool`, `text`, `json`, en paramètre et en résultat. Tout autre type, ou une valeur par défaut, est une E0552. Un `id` ne passe pas : un module ne nomme jamais une ligne.
+- **Contrôle à la vérification** : la fonction est exportée sous le nom déclaré, avec `i64` pour `int` et `decimal(s)`, `i32` pour `bool`, deux `i32` (adresse, longueur) pour `text` et `json` ; un résultat `text` ou `json` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text` ou un `json` demande l'export `lingot_alloc(i32) -> i32`. Sinon E0551, dont la correction donne la signature Rust.
+- **Appel** : toute la valeur d'un `let` d'une action, `let v = f(args);`, et nulle part ailleurs (E0553). Arguments : le nombre et les types déclarés, sans lecture de table. Un argument `null` donne `null` sans appel. Un résultat `text` ou `json` peut être `null` ; un nombre ou un booléen ne l'est que si un argument peut l'être. Le nom partage l'espace des fonctions et des prédicats (E0207).
+- **Exécution** : dans la transaction de l'action, dans une instance neuve à chaque appel (aucun état d'un appel au suivant, ni horloge, ni aléa). Bornes par appel, pour toute unité, `operator` compris : 100 000 000 d'unités de carburant, 32 Mio de mémoire, 1 Mio de résultat. Au-delà : `too_costly` (400). Piège du module (panique, accès hors mémoire) ou résultat qui n'a pas le type déclaré (UTF-8 invalide, `json` invalide ou de plus de 65 536 octets) : `extension_failed` (500), cause sur la sortie d'erreur du serveur. Dans les deux cas l'action est défaite.
+- **`lingot access`** : en tête, la liste des modules (`extension modules`), avec empreinte SHA-256, taille, fonctions, bornes et actions appelantes ; une ligne `extension: quote from ext/tarifs.wasm` sous chaque action ; en JSON, la clé `extensions` de l'action et une entrée `"kind":"extension"` par fonction. `lingot explain <app> <action>` montre l'appel.
+- Exemple : `examples/extension/` (application dans `app/`, source du module dans `guest/`).

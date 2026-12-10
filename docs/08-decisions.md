@@ -3913,3 +3913,41 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 
 - **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
 - **m1** : fait pour les objets d'au plus 4 Mio (voir M1).
+
+## Point d'extension serveur : étude et prototype (10 décembre 2026)
+
+**Demande.** Première des décisions validées au recadrage : du code métier que la déclaration ne décrit pas (calcul, transformation de flux, génération de documents), sans perdre l'accès refusé par défaut, la vérification à la compilation, les transactions, le budget ni le journal rejouable. Étude et comparaison : `docs/09-point-d-extension.md`.
+
+**Recommandation.** Des fonctions typées en WebAssembly, exécutées en bac à sable, déclarées par `extern function` et appelées depuis une action. Écartés : le Rust natif lié au binaire (ni bac à sable, ni binaire unique), le service externe par les effets (pas de réponse dans la transaction, pas de rejeu), un langage embarqué (types vérifiés à l'exécution seulement, pas de bibliothèques).
+
+**Face à l'objectif.**
+- Rapidité de développement pour l'agent : favorable. Boucle mesurée de moins d'une seconde (tests natifs du code métier 0,25 s, module reconstruit en 0,6 s, `lingot check` en 10 à 30 ms). Défavorable tant que le kit n'existe pas : une dizaine de lignes de colle `unsafe` par fonction, écrites par l'agent.
+- Coût de développement : favorable pour le langage (Rust et ses crates, déjà connus). Défavorable pour l'outillage : la chaîne Rust et la cible `wasm32-unknown-unknown` sont requises sur le poste de l'agent, et une application a désormais deux sources à tenir d'accord, vérifiées l'une contre l'autre par `lingot check`.
+- Performance de l'application : neutre pour un calcul court (9 à 12 µs par appel, contre 6 ms de `fsync` pour une écriture isolée). Défavorable pour un calcul long : l'interpréteur est 25 à 30 fois plus lent que le même code natif, et l'appel se fait sur le fil d'écriture. Binaire : +1,5 Mo.
+- Capacité : un agent n'est plus bloqué pour un calcul pur ni pour un flux de moins de 64 Kio. Il le reste pour un fichier en entrée ou en sortie, un document plus gros et un appel dans une vue, jusqu'aux tranches 3 et 4 du plan.
+
+**Prototype livré.**
+- Crate `lingot-ext` : charge un module, refuse tout import et toute fonction de démarrage, contrôle les exports, exécute un appel dans une instance neuve sous trois bornes (carburant, mémoire, taille du résultat).
+- Syntaxe : `extern function nom(params) returns <type> from "module.wasm";`, le module étant un fichier de `ext/`. Types à la frontière : `int`, `decimal(s)`, `bool`, `text`, `json`.
+- Appel : `let v = f(args);` dans une action, seule place admise. Option la plus stricte : un appel par instruction, jamais par ligne.
+- Codes E0550 (module absent, invalide ou non isolé), E0551 (export absent ou mal typé), E0552 (déclaration invalide), E0553 (appel mal placé ou mal typé), chacun avec sa correction.
+- Exécution : dépassement d'une borne, `too_costly` (400) ; piège ou résultat mal typé, `extension_failed` (500), cause sur la sortie d'erreur. L'action est défaite dans les deux cas.
+- `lingot access` : liste des modules en tête (empreinte SHA-256, taille, fonctions, bornes, actions appelantes), ligne `extension:` par action, entrées `"kind":"extension"` en JSON. `lingot explain` montre l'appel.
+- Exemple `examples/extension/` : tarification à règles et import d'un flux CSV. `lingot dev` recharge quand `ext/` change.
+
+**Choix du moteur.** `wasmi` 2.0.5, avec la fonctionnalité `portable-dispatch`. Sans elle, une boucle sans fin d'un module a débordé la pile du processus en profil `dev` : la boucle d'interprétation par appels terminaux repose sur une optimisation que LLVM ne garantit pas. `wasmtime` 47.0.4 mesuré et non retenu : dix fois plus rapide que `wasmi` sur un flux (0,6 à 0,9 ms contre 8 à 10 ms pour `wasmi`, 0,3 ms en natif), mais +10,3 Mo de binaire contre +1,5 Mo, 3 min 41 s de compilation à froid contre 37 s, 55 à 120 ms pour charger le module contre 1 ms, et un appel court plus lent (25 à 43 µs contre 9 à 12 µs).
+
+**Dépendances ajoutées.**
+
+| Crate | Version | Utilisé par | Raison |
+|---|---|---|---|
+| wasmi | 2.0.5 (sans défauts ; `std`, `validate`, `deterministic`, `portable-dispatch`) | lingot-ext | Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions d'extension. Carburant déterministe, plafond de mémoire, NaN canoniques. Seize entrées nouvelles dans `Cargo.lock` (`wasmi_core`, `wasmi_ir`, `wasmi_collections`, `wasmparser` et leurs dépendances). Contient de l'`unsafe` ; version relevée sur crates.io le 10 décembre 2026 |
+| sha2 (lingot-ext en plus) | 0.11 | lingot-ext | Empreinte d'un module, affichée par `lingot access`. Déjà compilée, même version : aucune crate nouvelle |
+
+**Tests.** 13 dans `lingot-ext` (dont un de mesure, ignoré), 14 dans `lingot-check/tests/extern.rs`, 6 dans `lingot-exec/tests/extension.rs` (dont un de mesure, ignoré).
+
+Tests existants modifiés, délibérément :
+- `crates/lingot-check/tests/errors.rs` : E0550 à E0553 ajoutés à la liste des codes couverts par un autre fichier de tests, comme E0228. Leur déclenchement demande un module dans `ext/`, que ce test ne sait pas fournir.
+- `crates/lingot-mcp/resources/erreurs.txt` : quatre fiches, exigées par `every_error_code_has_a_true_sheet`. Sans exemple fautif pour la même raison.
+
+**Écarts et questions.** Les limites du prototype, ce qu'il ne prouve pas, le plan en cinq tranches et cinq questions pour le porteur du projet sont dans `docs/09-point-d-extension.md`. La première tranche comprend la documentation MCP et une épreuve par un agent neuf : c'est elle, pas ce prototype, qui dira si la forme tient.
