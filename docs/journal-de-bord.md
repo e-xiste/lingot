@@ -701,3 +701,19 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : `scripts/upgrade-under-load.py` 5 mises à jour, 38 623 requêtes, 0 échec, 0 écriture perdue, attente 31 à 46 ms ; navigateur 102 sur 102 ; acceptation Todo 95 sur 95, Réservations 312 sur 312 ; `cargo test` 1 637 réussis, 0 échec ; `form.js` 13 895 octets, 4 793 compressés ; binaire +0,5 % ; aucune crate nouvelle.
 - **Écarts** : deux tests changés délibérément (`only_the_child_the_server_started_receives_the_ports`, formulaire de `rapport_54.rs`) ; changement cassant : un formulaire sans `autosave` vers une action à version doit porter les deux textes.
 - **Questions ouvertes** : un successeur qui envoie `ready` puis se bloque garde le service ; des passations plus rapprochées que la durée d'une sauvegarde la repoussent ; entre deux contrôles (10 s), un verrou supprimé laisse une fenêtre.
+
+## Interface riche, tranche 2 : tableau éditable et texte mis en forme (10 décembre 2026)
+
+- **Fait** :
+  - `ui="datatable editable"` : une cellule éditable = un `<form ui="form">` (clés cachées, un champ visible, un bouton), grille au clavier (module `datatable`, APG *Data Grid*), version recopiée dans la ligne après un succès, refus et conflit dans la cellule ; forme vérifiée (E0517), action, paramètres et textes par les contrôles de `ui="form"` ;
+  - `{{markdown x}}` : Markdown restreint rendu par un analyseur écrit à la main (`lingot_ui::markdown`), douze balises, `href` sûr et `rel="nofollow ugc"`, temps linéaire ; placement et type vérifiés (E0120, E0501, E0505) ;
+  - `ui="textarea markdown"` : barre d'outils accessible (module `markdown`, APG *Toolbar*), raccourcis, aperçu rendu par le serveur (`POST /_lingot/ui/markdown`) ; libellés `data-markdown-labels` (E0518), hors zone `lingot-live` (E0517) ;
+  - alias (`markdown`, `editor`, `richtext`, `wysiwyg`, `datagrid`, `grid`, `spreadsheet`) ;
+  - vitrine `examples/ui` : texte d'un brouillon en Markdown, rendu en direct ; plan du brouillon en tableau éditable (`/drafts/{token}/outline`) ;
+  - MCP : fiches `datatable` et `textarea`, recettes `tableau-editable` et `markdown`, fiches E0505, E0517, E0518, renvoi dans `spec.md` (19 491 octets) ;
+  - documentation : spécification, décisions, pages `docs-interface` du site (fr, en) ; captures dans `essais/interface-riche-2/` (quatre thèmes, clair et sombre, erreur, aperçu, sans JavaScript).
+- **Trouvé en route** : `lingot check` s'arrêtait sur un `check` portant sur une variable `let` (indice hors des bornes dans `client_rules`) ; Lara n'a pas d'anneau `outline` (cellule active et outils sans focus visible) ; le bouton d'aperçu pressé perdait son fond au survol ; l'espacement d'un formulaire en colonne séparait la barre de son champ.
+- **Mesures** : module `datatable` 6 277 octets (2 319 compressés), `markdown` 6 967 (2 938), `form` 13 909 (4 800) ; vitrine `/drafts/{token}` 26 228 / 10 413 (budget relevé dans `examples/ui`), `/drafts/{token}/outline` 21 152 ; `cargo test` 1 652 réussis, 0 échec ; navigateur 114 sur 114 ; acceptation Todo 95 sur 95, Réservations 312 sur 312 ; `lingot check` des huit applications sans erreur ; aucune crate nouvelle.
+- **Écarts** : un test changé délibérément (inventaire MCP 46 → 48) ; filtre de la vitrine dans `run.mjs` étendu aux préfixes `E` et `R` ; exemple de la fiche `datatable` raccourci pour tenir sous 1 000 octets.
+- **Non fait** : sélecteurs (choix multiple filtrable, ligne d'une autre table trouvée par recherche) ; catalogue `site/components` non régénéré (pas de démo des deux options).
+- **Questions ouvertes** : une cellule s'enregistre seule (pas de ligne entière) ; ni ajout ni suppression de ligne dans la grille ; l'aperçu Markdown demande le réseau ; la fiche E0517 est à 999 octets, plus de place pour une règle.
