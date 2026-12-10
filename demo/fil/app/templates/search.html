@@ -1,4 +1,7 @@
-<h1 class="text-2xl font-bold">{{t 'search.title'}}</h1>
+<header class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'search.title'}}</h1>
+  <p class="text-surface-600 dark:text-surface-300">{{t 'search.lede'}}</p>
+</header>
 <form method="get" action="/search/results" class="flex gap-2">
   <input ui="input fluid" name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}" aria-label="{{t 'search.title'}}">
   <button ui="button">{{t 'search.submit'}}</button>

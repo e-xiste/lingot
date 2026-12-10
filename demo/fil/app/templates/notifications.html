@@ -1,5 +1,8 @@
-<div class="flex flex-wrap items-center justify-between gap-3">
-  <h1 class="text-2xl font-bold">{{t 'nav.notifications'}}</h1>
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <header class="flex flex-col gap-1">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{t 'nav.notifications'}}</h1>
+    <p class="text-surface-600 dark:text-surface-300">{{t 'notif.lede'}}</p>
+  </header>
   <form lingot-action="mark_all_read" class="print:hidden"><button ui="button small outlined">{{t 'notif.mark_all'}}</button></form>
 </div>
 <ul class="flex flex-col gap-2" lingot-live>
