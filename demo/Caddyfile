@@ -2,7 +2,9 @@
 # sur la VM mutualisée mutu-1. Certificats Let's Encrypt obtenus par Caddy (HTTP-01), DNS direct.
 todo-lingot.lingot.run {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 1MB
 	}
@@ -19,7 +21,9 @@ todo-lingot.lingot.run {
 }
 
 todo-symfony.lingot.run {
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 1MB
 	}
@@ -37,7 +41,9 @@ todo-symfony.lingot.run {
 
 reservations.lingot.run {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 4MB
 	}
@@ -55,7 +61,9 @@ reservations.lingot.run {
 
 fil.lingot.run {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	# Lingot borne lui-même les envois ([uploads] max_request_bytes, 32 Mio) et ramène un fichier
 	# trop gros au formulaire (file_too_large) : le proxy ne doit pas couper avant lui (413 vide).
 	request_body {
@@ -75,7 +83,9 @@ fil.lingot.run {
 
 notes.lingot.run {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 4MB
 	}
@@ -93,7 +103,9 @@ notes.lingot.run {
 
 ui.lingot.run {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 1MB
 	}

@@ -3262,3 +3262,8 @@ Rapport : `essais/rapport-testeur-57.md`. Aucune fuite de HTML ; deux défauts g
 - Navigateur : E8 (G2 : grille triée par la colonne modifiée, versions à 0) et E9 (M1 : 600 ms de latence, titre, Tab, quantité ; deux `200`, aucun `409`).
 
 **Dépendances.** Aucune.
+
+## Production : en-têtes et obfuscation des e-mails (10 décembre 2026, rapport n° 58, m7 et m8)
+
+- **Obfuscation des e-mails.** L'option *Email Obfuscation* de Cloudflare, active sur la zone, remplaçait par « [email protected] » les adresses des exemples de code de lingot.run et injectait un script `email-decode`. Or le site n'envoie aucun JavaScript. Une règle de configuration (`http_config_settings`, `http.host eq "lingot.run"`, `email_obfuscation: false`) la coupe pour lingot.run seulement. Le réglage de la zone reste inchangé pour les autres hôtes.
+- **En-têtes des démos.** Les blocs Caddy des démos posaient `X-Robots-Tag` en plus de celui que Lingot écrit sur ses erreurs, d'où un en-tête en double. Ils le remplacent désormais (`header >X-Robots-Tag`). Ils envoient aussi HSTS, un an, sans `includeSubDomains`.
