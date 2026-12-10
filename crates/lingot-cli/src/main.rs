@@ -379,7 +379,13 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
     let run = || -> Result<bool, String> {
         let program = lingot_web::load_program(Path::new(app))?;
         let _lock = lingot_web::data_lock(&program)?;
-        let store = lingot_web::open_store(&program)?;
+        // L'usage se lit dans la base : les clés d'un seau ne sont exigées
+        // que pour ce qui lui parle (`gc`, `verify`).
+        let store = if what.is_empty() {
+            lingot_web::open_store_unkeyed(&program)?
+        } else {
+            lingot_web::open_store(&program)?
+        };
         let objects = store.objects();
         match what {
             "" => {

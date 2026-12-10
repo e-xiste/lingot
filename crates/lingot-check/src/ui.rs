@@ -545,6 +545,7 @@ pub fn page_scripts(
     let mut out: Vec<PageJs> = Vec::new();
     let live = lingot_ui::scripts::LIVE.as_bytes();
     let live_gz = lingot_ui::gzip::gzip(live).len();
+    let upload_gz = lingot_ui::gzip::gzip(lingot_ui::scripts::UPLOAD.as_bytes()).len();
     let mut heaviest: Option<(String, usize, usize)> = None;
     for page in pages {
         let ts = page_templates(page, templates);
@@ -587,6 +588,17 @@ pub fn page_scripts(
                     modules.push(m.name.clone());
                 }
             }
+        }
+        // Envoi direct au seau (refonte du stockage) : le module `upload`
+        // part sur les pages qui portent un formulaire à fichier.
+        if config.storage.s3.is_some()
+            && ts
+                .iter()
+                .any(|(t, _)| t.forms.iter().any(|f| f.fields.iter().any(|x| x.file)))
+        {
+            raw += lingot_ui::scripts::UPLOAD.len();
+            gz += upload_gz;
+            names.push("lingot-upload");
         }
         if raw > cfg.max_js_bytes || gz > cfg.max_js_gzip_bytes {
             let (what, size, max, key) = if raw > cfg.max_js_bytes {

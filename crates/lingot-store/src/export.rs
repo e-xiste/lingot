@@ -327,7 +327,19 @@ fn write_file(
         // Copié en flux depuis le magasin, empreinte vérifiée : un objet
         // abîmé arrête l'export.
         Content::Object(objects, r) => {
-            let mut src = objects.read(&r.sha, 0, r.size)?;
+            // Rapport n° 60, m11 : un objet que le magasin n'a pas est
+            // nommé, avec sa référence, comme le fait `lingot backup`.
+            let mut src = objects.read(&r.sha, 0, r.size).map_err(|e| {
+                BackupError::new(
+                    "export_unreadable",
+                    format!(
+                        "object {} (file reference {blob}, `{name}`) cannot be read from the object store ({}): {e}",
+                        crate::objects::hex(&r.sha),
+                        objects.describe()
+                    ),
+                    "run `lingot storage <app> verify` to find the row; `lingot restore <app> <backup>` puts the object back, or delete the row, then export again; nothing usable was exported",
+                )
+            })?;
             let mut h = crate::objects::Hasher::new();
             let mut buf = vec![0u8; 1 << 16];
             let mut n_total = 0u64;

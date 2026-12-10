@@ -334,6 +334,13 @@ pub fn import_dir_limited(
         }
         w.put(TREE_META, b"imported_at", &now_micros().to_le_bytes())?;
         Ok(())
+    })
+    .inspect_err(|_: &ImportError| {
+        // Import refusé : ses objets ne restent pas dans le magasin.
+        let objects = store.objects();
+        if let Err(e) = crate::objects::reap(store, &*objects) {
+            eprintln!("lingot: cannot remove the objects of the refused import: {e}");
+        }
     })?;
     Ok(stats)
 }
@@ -655,9 +662,10 @@ fn load_file(
     files.used.insert(reference);
     files.loaded += 1;
     // Le contenu va au magasin d'objets, puis sa référence dans la
-    // transaction de l'import : un import refusé laisse un objet que
-    // personne ne référence, que le ramasse-miettes retire.
+    // transaction de l'import : un import refusé retire à sa sortie les
+    // objets qu'il a rangés et que rien ne référence (rapport n° 60, m12).
     let spooled = &loaded.spooled;
+    w.placed(spooled.sha);
     spooled.place(objects).map_err(|e| {
         at(
             "import_file_store",

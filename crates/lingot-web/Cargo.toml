@@ -21,6 +21,13 @@ http-body-util = "0.1.5"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1.0.12"
 ring = "0.17.14"
+# Refonte du stockage (10 décembre 2026) : signature AWS SigV4 des adresses
+# du seau (lecture, envoi, appels du serveur) et lecture des listes XML.
+# Aucune entrée-sortie : hyper reste le client HTTP. `jiff` est la date de
+# rusty-s3 (déjà compilée avec elle), nommée pour signer à un instant choisi.
+# Voir docs/08-decisions.md, « Refonte du stockage ».
+rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto", "xml"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal", "process", "io-util"] }
 
 # Appels système sans `unsafe` dans Lingot : limites du processus de

@@ -827,6 +827,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             "storage.backend"
             | "storage.max_bytes"
             | "storage.max_account_bytes"
+            | "storage.signed_url_seconds"
             | "storage.endpoint"
             | "storage.region"
             | "storage.bucket"
@@ -862,7 +863,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1253,6 +1254,7 @@ const KEYS: &[&str] = &[
     "storage.backend",
     "storage.max_bytes",
     "storage.max_account_bytes",
+    "storage.signed_url_seconds",
     "storage.endpoint",
     "storage.region",
     "storage.bucket",
@@ -1296,6 +1298,19 @@ struct StorageKeys {
     prefix: Option<String>,
     access_key: Option<String>,
     secret_key: Option<String>,
+    signed_url_seconds: Option<u64>,
+}
+
+/// Rapport n° 59, m6 : la valeur ressemble à une clé d'accès elle-même
+/// (AWS `AKIA`/`ASIA` et seize caractères, Scaleway `SCW` et dix-sept, ou
+/// trente-deux chiffres hexadécimaux : R2, MinIO), pas au nom d'un secret.
+fn looks_like_access_key(s: &str) -> bool {
+    let alnum = |t: &str| t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    let hex = |t: &str| t.bytes().all(|b| b.is_ascii_hexdigit());
+    ((s.starts_with("AKIA") || s.starts_with("ASIA")) && s.len() == 20 && alnum(s))
+        || (s.starts_with("SCW") && s.len() == 20 && alnum(s))
+        || (s.len() == 32 && hex(s))
+        || (s.len() == 40 && hex(s))
 }
 
 const STORAGE_FORM: &str = "a local store needs no key; an S3 store is `[storage]`, `backend = \"s3\"`, `endpoint = \"https://s3.fr-par.scw.cloud\"`, `region = \"fr-par\"`, `bucket = \"my-app-files\"`, `access_key = \"S3_ACCESS\"`, `secret_key = \"S3_SECRET\"` (names of secrets, read from `LINGOT_SECRET_S3_ACCESS` and `LINGOT_SECRET_S3_SECRET`)";
@@ -1339,6 +1354,21 @@ fn storage_key(
         },
         "max_bytes" => st.max_bytes = Some(bytes("max_bytes")?),
         "max_account_bytes" => st.max_account_bytes = Some(bytes("max_account_bytes")?),
+        "signed_url_seconds" => match val.parse::<u64>() {
+            Ok(n) if (crate::ir::SIGNED_URL_MIN..=crate::ir::SIGNED_URL_MAX).contains(&n) => {
+                st.signed_url_seconds = Some(n)
+            }
+            _ => {
+                return Err((
+                    format!(
+                        "`signed_url_seconds` must be a number of seconds from {} to {}",
+                        crate::ir::SIGNED_URL_MIN,
+                        crate::ir::SIGNED_URL_MAX
+                    ),
+                    "write `signed_url_seconds = 60` (the default), without quotes: how long a signed address of the bucket stays valid after the access rule was judged; shorter closes a revoked access sooner, longer lets the browser keep an image".into(),
+                ));
+            }
+        },
         "endpoint" => {
             let fix = "write `endpoint = \"https://s3.fr-par.scw.cloud\"`: `https://`, a host and an optional port, no path, no bucket (`http://` only for `localhost`, a local MinIO)";
             let Some(raw) = text else {
@@ -1407,6 +1437,17 @@ fn storage_key(
             }
         },
         "access_key" | "secret_key" => match text {
+            Some(s) if looks_like_access_key(&s) => {
+                let name = if key == "access_key" { "S3_ACCESS" } else { "S3_SECRET" };
+                return Err((
+                    format!(
+                        "`{key}` looks like a key itself, not the name of a secret: a key written in lingot.toml ends up in the repository"
+                    ),
+                    format!(
+                        "revoke that key at the provider if it was real, then write `{key} = \"{name}\"` and set `LINGOT_SECRET_{name}` in the environment: lingot.toml never holds a key"
+                    ),
+                ));
+            }
             Some(s) if secret_name(&s) => {
                 if key == "access_key" {
                     st.access_key = Some(s)
@@ -1442,6 +1483,7 @@ fn storage_complete(st: &mut StorageKeys) -> Result<crate::ir::StorageConfig, (S
         ("prefix", st.prefix.is_some()),
         ("access_key", st.access_key.is_some()),
         ("secret_key", st.secret_key.is_some()),
+        ("signed_url_seconds", st.signed_url_seconds.is_some()),
     ]
     .iter()
     .filter(|(_, set)| *set)
@@ -1493,6 +1535,7 @@ fn storage_complete(st: &mut StorageKeys) -> Result<crate::ir::StorageConfig, (S
         s3,
         max_bytes: st.max_bytes,
         max_account_bytes: st.max_account_bytes,
+        signed_url_seconds: st.signed_url_seconds.unwrap_or(crate::ir::SIGNED_URL_DEFAULT),
     })
 }
 

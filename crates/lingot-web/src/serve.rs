@@ -38,8 +38,16 @@ const AHEAD: usize = 1;
 const VERIFIED_MAX: usize = 4096;
 /// Un objet entier d'au plus cette taille est vérifié avant d'envoyer son
 /// premier octet (rapport n° 59, m1) ; au-delà, il est vérifié au passage et
-/// la réponse est coupée avant sa fin.
-pub const VERIFY_FIRST: u64 = 4 << 20;
+/// la réponse est coupée avant sa fin. Rapport n° 60, m13 : 64 Mio (4
+/// avant), soit quelques dixièmes de seconde une fois par objet, et un
+/// objet altéré plus gros n'est livré qu'une fois (`is_damaged`).
+pub const VERIFY_FIRST: u64 = 64 << 20;
+/// Vérifications d'objets entiers menées ensemble, au plus : chacune lit
+/// tout un objet.
+const VERIFYING: usize = 4;
+/// Lectures de morceaux menées ensemble, au plus (rapport n° 60, M1 : 512
+/// téléchargements ouverts ensemble prenaient 523 fils).
+const READING: usize = 32;
 
 /// Téléchargements en cours admis pour une adresse (IPv4, ou /64 en IPv6).
 pub const PER_CLIENT: usize = 32;
@@ -47,6 +55,17 @@ pub const PER_CLIENT: usize = 32;
 pub const PER_ACCOUNT: usize = 32;
 /// Téléchargements en cours admis en tout : environ 256 Kio chacun.
 pub const TOTAL: usize = 512;
+/// Rapport n° 60, M1 : une adresse ou un compte ne prend jamais plus de
+/// cette part des places **encore libres**. Tant que la moitié des places
+/// est libre, la borne reste `PER_CLIENT` ; ensuite elle se resserre, et
+/// seize adresses ne peuvent plus tout prendre.
+pub const SHARE_OF_FREE: usize = 8;
+
+/// Ce qu'une adresse ou un compte peut tenir quand `held` places sont
+/// prises en tout.
+pub fn share(held: usize) -> usize {
+    (TOTAL.saturating_sub(held) / SHARE_OF_FREE).clamp(1, PER_CLIENT)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Who {
@@ -79,10 +98,11 @@ impl Downloads {
         if held.0 >= TOTAL {
             return None;
         }
+        let share = share(held.0);
         for w in who.iter().flatten() {
             let max = match w {
-                Who::Account(_) => PER_ACCOUNT,
-                Who::Client(_) => PER_CLIENT,
+                Who::Account(_) => PER_ACCOUNT.min(share),
+                Who::Client(_) => PER_CLIENT.min(share),
             };
             if held.1.get(w).is_some_and(|n| *n >= max) {
                 return None;
@@ -144,6 +164,90 @@ fn mark_verified(sha: &Sha, stamp: Option<Stamp>) {
 fn forget(sha: &Sha) {
     if let Ok(mut s) = verified().lock() {
         s.remove(sha);
+    }
+}
+
+/// Objets trouvés altérés, avec leur marque d'alors (magasin local).
+fn faulty() -> &'static Mutex<HashMap<Sha, Stamp>> {
+    static SET: OnceLock<Mutex<HashMap<Sha, Stamp>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// L'objet a été trouvé altéré et porte toujours la même marque : inutile
+/// de le relire, et rien n'en part (rapport n° 60, m13). Un objet remis en
+/// état change de marque et se relit.
+fn is_damaged(sha: &Sha, stamp: &Option<Stamp>) -> bool {
+    stamp.is_some() && faulty().lock().map(|s| s.get(sha) == stamp.as_ref()).unwrap_or(false)
+}
+
+fn mark_damaged(sha: &Sha, stamp: Option<Stamp>) {
+    forget(sha);
+    if let (Some(stamp), Ok(mut s)) = (stamp, faulty().lock()) {
+        if s.len() >= VERIFIED_MAX {
+            s.clear();
+        }
+        s.insert(*sha, stamp);
+    }
+}
+
+fn verifying() -> &'static tokio::sync::Semaphore {
+    static S: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    S.get_or_init(|| tokio::sync::Semaphore::new(VERIFYING))
+}
+
+fn reading() -> &'static tokio::sync::Semaphore {
+    static S: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    S.get_or_init(|| tokio::sync::Semaphore::new(READING))
+}
+
+/// L'état d'un objet avant d'écrire le premier en-tête de sa réponse.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ready {
+    Good,
+    /// La base le référence, le magasin ne l'a pas.
+    Missing,
+    /// Il ne correspond pas à son empreinte.
+    Damaged,
+}
+
+/// Juge l'objet **avant** la réponse (rapport n° 60, m11) : un objet
+/// manquant ou altéré reçoit une erreur, pas un 200 au corps vide.
+/// `verify` : relire l'objet entier s'il n'est pas déjà vérifié (toujours
+/// pour une plage, et pour un objet d'au plus `VERIFY_FIRST` octets).
+pub async fn precheck(objects: Arc<dyn ObjectStore>, sha: Sha, size: u64, verify: bool) -> std::io::Result<Ready> {
+    let opaque = lingot_store::objects::is_opaque(&sha);
+    let o = objects.clone();
+    let seen = {
+        let _turn = reading().acquire().await;
+        tokio::task::spawn_blocking(move || -> std::io::Result<Option<Option<Stamp>>> {
+            Ok(o.size(&sha)?.map(|_| o.stamp(&sha)))
+        })
+        .await
+        .map_err(std::io::Error::other)??
+    };
+    let Some(stamp) = seen else {
+        return Ok(Ready::Missing);
+    };
+    if is_damaged(&sha, &stamp) {
+        return Ok(Ready::Damaged);
+    }
+    if !verify || opaque || is_verified(&sha, &stamp) {
+        return Ok(Ready::Good);
+    }
+    let _turn = verifying().acquire().await;
+    // Un autre lecteur du même objet l'a peut-être vérifié entre-temps.
+    if is_verified(&sha, &stamp) {
+        return Ok(Ready::Good);
+    }
+    let good = tokio::task::spawn_blocking(move || check(&*objects, &sha, size))
+        .await
+        .map_err(std::io::Error::other)??;
+    if good {
+        mark_verified(&sha, stamp);
+        Ok(Ready::Good)
+    } else {
+        damaged(&sha, stamp);
+        Ok(Ready::Damaged)
     }
 }
 
@@ -236,7 +340,7 @@ pub fn stream(source: Source, sha: Sha, size: u64, start: u64, len: u64, slot: O
 }
 
 enum Fault {
-    Damaged,
+    Damaged(Option<Stamp>),
     Io(std::io::Error),
 }
 
@@ -253,10 +357,16 @@ fn open(
     // La marque d'avant la lecture : un objet modifié pendant qu'on le lit
     // sera relu la prochaine fois.
     let stamp = objects.stamp(sha);
-    if (!whole || size <= VERIFY_FIRST) && !is_verified(sha, &stamp) {
+    // Un objet envoyé directement à un seau n'a pas d'empreinte (son nom
+    // est tiré au hasard) : rien à comparer s'il se retrouve sur un disque.
+    let opaque = lingot_store::objects::is_opaque(sha);
+    if is_damaged(sha, &stamp) {
+        return Err(Fault::Damaged(stamp));
+    }
+    if (!whole || size <= VERIFY_FIRST) && !opaque && !is_verified(sha, &stamp) {
         match check(objects, sha, size) {
             Ok(true) => mark_verified(sha, stamp),
-            Ok(false) => return Err(Fault::Damaged),
+            Ok(false) => return Err(Fault::Damaged(stamp)),
             Err(e) => return Err(Fault::Io(e)),
         }
     }
@@ -280,11 +390,14 @@ async fn serve_object(
         forget(&sha);
         eprintln!("lingot: cannot read object {}: {e}", lingot_store::objects::hex(&sha));
     };
-    let opened = tokio::task::spawn_blocking(move || open(&*objects, &sha, size, start, len)).await;
+    let opened = {
+        let _turn = reading().acquire().await;
+        tokio::task::spawn_blocking(move || open(&*objects, &sha, size, start, len)).await
+    };
     let (mut rd, stamp) = match opened {
         Ok(Ok(x)) => x,
-        Ok(Err(Fault::Damaged)) => {
-            damaged(&sha);
+        Ok(Err(Fault::Damaged(stamp))) => {
+            damaged(&sha, stamp);
             let _ = tx.send(Err(Cut)).await;
             return;
         }
@@ -304,6 +417,7 @@ async fn serve_object(
     let mut sent = 0u64;
     loop {
         // Un morceau plein, sauf le dernier ; son empreinte au passage.
+        let turn = reading().acquire().await;
         let read = tokio::task::spawn_blocking(move || {
             let mut buf = vec![0u8; CHUNK];
             let mut n = 0;
@@ -326,6 +440,7 @@ async fn serve_object(
             (rd, hasher, buf, fault)
         })
         .await;
+        drop(turn);
         let buf;
         let fault;
         (rd, hasher, buf, fault) = match read {
@@ -352,9 +467,9 @@ async fn serve_object(
             return;
         }
     }
-    let good = sent == len && (!whole || hasher.finish() == sha);
+    let good = sent == len && (!whole || lingot_store::objects::is_opaque(&sha) || hasher.finish() == sha);
     if !good {
-        damaged(&sha);
+        damaged(&sha, stamp);
         let _ = tx.send(Err(Cut)).await;
         return;
     }
@@ -383,10 +498,10 @@ fn check(objects: &dyn ObjectStore, sha: &Sha, size: u64) -> std::io::Result<boo
     Ok(n == size && hasher.finish() == *sha)
 }
 
-fn damaged(sha: &Sha) {
-    forget(sha);
+fn damaged(sha: &Sha, stamp: Option<Stamp>) {
+    mark_damaged(sha, stamp);
     eprintln!(
-        "lingot: error[object_damaged]: object {} does not match its SHA-256 fingerprint; the response was cut\n  fix: stop the server, run `lingot storage <app> verify --deep` to find the row, then `lingot restore <app> <backup>` puts the object back",
+        "lingot: error[object_damaged]: object {} does not match its SHA-256 fingerprint; it is not served\n  fix: stop the server, run `lingot storage <app> verify --deep` to find the row, then `lingot restore <app> <backup>` puts the object back",
         lingot_store::objects::hex(sha)
     );
 }
@@ -405,6 +520,41 @@ mod tests {
             );
         }
         m
+    }
+
+    /// Rapport n° 60, M1 : dix-sept adresses qui prennent tout ce qu'on
+    /// leur donne ne privent plus les autres de téléchargements. Avant :
+    /// 16 × 32 = les 512 places.
+    #[test]
+    fn a_few_addresses_cannot_take_every_place() {
+        let d = Downloads::new();
+        let ip = |n: u8| IpAddr::from([127, 0, 0, n]);
+        let mut held = Vec::new();
+        // Une adresse seule garde sa borne de 32.
+        for _ in 0..40 {
+            held.extend(d.start(None, ip(1)));
+        }
+        assert_eq!(held.len(), PER_CLIENT);
+        for n in 2..=17 {
+            for _ in 0..PER_CLIENT {
+                held.extend(d.start(None, ip(n)));
+            }
+        }
+        let taken = d.running();
+        assert!(taken < TOTAL - 64, "{taken} of {TOTAL} places taken by 17 addresses");
+        // Une autre adresse, et un compte connecté depuis une autre
+        // adresse, sont encore servis.
+        let mut others = Vec::new();
+        for _ in 0..8 {
+            others.extend(d.start(None, ip(200)));
+            others.extend(d.start(Some(7), ip(201)));
+        }
+        assert_eq!(others.len(), 16);
+        // Les places rendues se reprennent.
+        drop(held);
+        assert_eq!(d.running(), 16);
+        assert_eq!(share(0), PER_CLIENT);
+        assert_eq!(share(TOTAL), 1);
     }
 
     #[test]

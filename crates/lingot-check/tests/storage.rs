@@ -114,3 +114,86 @@ fn a_faulty_storage_section_is_refused_with_a_fix() {
         );
     }
 }
+
+/// Refonte du stockage (10 décembre 2026) : la durée des adresses signées
+/// du seau, 60 s par défaut, bornée, et sans objet pour un magasin local.
+#[test]
+fn a_bucket_sets_the_life_of_its_signed_addresses() {
+    let p = check(&app(S3)).program.unwrap();
+    assert_eq!(p.config.storage.signed_url_seconds, 60);
+    let p = check(&app(&format!("{S3}\nsigned_url_seconds = 300"))).program.unwrap();
+    assert_eq!(p.config.storage.signed_url_seconds, 300);
+    for bad in [
+        format!("{S3}\nsigned_url_seconds = 5"),
+        format!("{S3}\nsigned_url_seconds = 604801"),
+        format!("{S3}\nsigned_url_seconds = \"60\""),
+        // Sans seau, rien n'est signé.
+        "signed_url_seconds = 60".to_string(),
+    ] {
+        let res = check(&app(&bad));
+        assert!(res.program.is_none(), "{bad}");
+        assert!(
+            res.errors
+                .iter()
+                .all(|e| e.code == "E0130" && !e.fix.is_empty() && e.line > 0),
+            "{bad}: {:?}",
+            res.errors
+        );
+    }
+}
+
+/// Rapport n° 59, m6 : une valeur qui a la forme d'une clé d'accès (et qui
+/// passerait pour un nom de secret : majuscules et chiffres) est refusée,
+/// et la correction dit de la révoquer.
+#[test]
+fn a_key_written_in_place_of_its_secret_name_is_refused() {
+    for key in [
+        "AKIAIOSFODNN7EXAMPLE",
+        "ASIAIOSFODNN7EXAMPLE",
+        "SCWABCDEFGHJKMNPQRST",
+        "0123456789ABCDEF0123456789ABCDEF",
+    ] {
+        let res = check(&app(&S3.replace("\"S3_ACCESS\"", &format!("\"{key}\""))));
+        assert!(res.program.is_none(), "{key}");
+        let e = &res.errors[0];
+        assert_eq!(e.code, "E0130", "{key}");
+        assert!(e.message.contains("looks like a key itself"), "{}", e.message);
+        assert!(
+            e.fix.contains("revoke") && e.fix.contains("LINGOT_SECRET_S3_ACCESS"),
+            "{}",
+            e.fix
+        );
+        // Le message ne recopie pas la clé.
+        assert!(!e.message.contains(key) && !e.fix.contains(key));
+    }
+    // Un nom de secret ordinaire passe toujours.
+    assert!(
+        check(&app(&S3.replace("S3_ACCESS", "FILES_KEY_2026")))
+            .program
+            .is_some()
+    );
+}
+
+/// Avec un seau, le module d'envoi direct compte dans le JavaScript des
+/// pages qui portent un formulaire à fichier, et le rapport d'accès nomme
+/// le seau et ce qu'il ouvre.
+#[test]
+fn the_upload_module_and_the_bucket_are_reported() {
+    let uploads = |p: &lingot_check::ir::Program, page: &str| {
+        p.page_js
+            .iter()
+            .any(|j| j.page == page && j.names.iter().any(|n| n == "lingot-upload"))
+    };
+    let p = check(&app(S3)).program.unwrap();
+    assert!(uploads(&p, "/"), "{:?}", p.page_js);
+    assert!(!uploads(&p, "/login"));
+    let report = lingot_check::report::access_text(&p);
+    assert!(
+        report.contains("[storage] bucket = \"https://s3.fr-par.scw.cloud/my-app-files, signed addresses valid 60 s\""),
+        "{report}"
+    );
+    // Sans seau : ni module ni ligne.
+    let p = check(&app("backend = \"local\"")).program.unwrap();
+    assert!(!uploads(&p, "/"));
+    assert!(!lingot_check::report::access_text(&p).contains("[storage] bucket"));
+}

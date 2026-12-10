@@ -584,7 +584,37 @@ pub fn restore(app: &str, file: &str) -> ExitCode {
                 Some(old) => println!("the previous data file is kept as `{}`", old.display()),
                 None => println!("there was no previous data file"),
             }
-            ExitCode::SUCCESS
+            // Rapport n° 60, m10 : une sauvegarde écrite avec
+            // `--skip-damaged` ne porte pas tous ses objets. La restaurer
+            // sans un mot laissait des lignes sans fichier.
+            if objects.local_root().is_none() {
+                return ExitCode::SUCCESS;
+            }
+            let left = match backup::left_out(Path::new(file), &program.schema) {
+                Ok(l) => l,
+                Err(e) => return fail(&e),
+            };
+            // Ceux que le magasin a déjà (restauration par-dessus un
+            // magasin sain) ne manquent pas.
+            let left: Vec<_> = left
+                .into_iter()
+                .filter(|(sha, _)| !matches!(objects.size(sha), Ok(Some(_))))
+                .collect();
+            if left.is_empty() {
+                return ExitCode::SUCCESS;
+            }
+            for (sha, holders) in &left {
+                eprintln!(
+                    "lingot: object {} is NOT in this backup and not in the object store{}",
+                    lingot_store::objects::hex(sha),
+                    held_by(holders)
+                );
+            }
+            eprintln!(
+                "lingot: error[backup_partial]: the data file was restored, but {} object(s) are missing: this backup was written with `--skip-damaged`\n  fix: `lingot restore {app} <backup>` of an earlier backup puts them back; or delete the rows named above; `lingot storage {app} verify` lists what is still missing",
+                left.len()
+            );
+            ExitCode::from(2)
         }
         Err(e) => fail(&e),
     }
@@ -597,8 +627,17 @@ pub fn verify(file: &str) -> ExitCode {
     };
     let tables = s.table_rows().count();
     let indexes = s.indexes_fp.as_deref().map_or(0, |f| f.lines().count());
+    let missing = match backup::missing_objects(Path::new(file)) {
+        Ok(m) => m.unwrap_or_default(),
+        Err(e) => return fail(&e),
+    };
+    let state = if missing.is_empty() {
+        "is intact"
+    } else {
+        "is readable but partial"
+    };
     println!(
-        "ok: `{file}` is intact: {} bytes, data format {}, {tables} tables, {indexes} indexes, {} trees",
+        "ok: `{file}` {state}: {} bytes, data format {}, {tables} tables, {indexes} indexes, {} trees",
         s.bytes,
         s.format,
         s.trees.len()
@@ -619,7 +658,23 @@ pub fn verify(file: &str) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    ExitCode::SUCCESS
+    // Rapport n° 60, m10 : une sauvegarde écrite avec `--skip-damaged` se
+    // lit bien, mais elle ne porte pas tous les objets que ses lignes
+    // référencent.
+    if missing.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    for sha in &missing {
+        eprintln!(
+            "lingot: object {} is referenced by this backup and NOT in it",
+            lingot_store::objects::hex(sha)
+        );
+    }
+    eprintln!(
+        "lingot: error[backup_partial]: this backup was written without {} object(s) (`--skip-damaged`): restoring it leaves rows without their file\n  fix: keep an earlier backup that holds them; `lingot restore` names the rows",
+        missing.len()
+    );
+    ExitCode::from(2)
 }
 
 #[cfg(all(test, unix))]

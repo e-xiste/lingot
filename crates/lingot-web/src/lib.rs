@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 pub mod csv;
 mod cursor;
+pub mod direct;
 mod effects;
 mod flash;
 pub mod fragment;
@@ -165,6 +166,18 @@ pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<()
 /// Ouvre la base d'une application selon son `lingot.toml`. Le chemin des
 /// données est relatif au répertoire courant.
 pub fn open_store(program: &Program) -> Result<Store, String> {
+    open_store_as(program, false)
+}
+
+/// `open_store` pour lire la base seulement (`lingot storage <app>`, l'usage
+/// du magasin) : un seau dont les clés ne sont pas dans l'environnement
+/// n'empêche pas d'ouvrir (rapport n° 59, m8). Le magasin rendu ne peut
+/// alors rien lire ni écrire dans le seau : chaque appel serait refusé.
+pub fn open_store_unkeyed(program: &Program) -> Result<Store, String> {
+    open_store_as(program, true)
+}
+
+fn open_store_as(program: &Program, unkeyed: bool) -> Result<Store, String> {
     let path = PathBuf::from(&program.config.data_path);
     // Un fichier que le processus précédent n'a pas fermé (coupure, `kill -9`)
     // est relu en entier avant de servir : l'opérateur sait pourquoi il attend.
@@ -180,7 +193,16 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
             path.display()
         );
     }
-    let objects = object_store(program)?;
+    let objects = match (object_store(program), &program.config.storage.s3) {
+        (Ok(o), _) => o,
+        (Err(_), Some(s3)) if unkeyed => Arc::new(s3::S3Objects::new(
+            s3.clone(),
+            String::new(),
+            String::new(),
+            lingot_store::objects::spool_of(&path),
+        )),
+        (Err(e), _) => return Err(e),
+    };
     let store = Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
         if lingot_store::backup::already_open(&e) {
             format!(
@@ -194,7 +216,7 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
     })?;
     store.set_objects(objects, storage_quota(program));
     // Restes d'un arrêt brutal pendant un envoi (rapport n° 59, m5).
-    let swept = lingot_store::objects::sweep_spools(store.objects().spool_dir());
+    let swept = lingot_store::objects::sweep_spools_at_start(store.objects().spool_dir());
     if swept > 0 {
         eprintln!("lingot: removed {swept} upload file(s) left by a stopped process");
     }
@@ -214,12 +236,10 @@ pub fn object_store(program: &Program) -> Result<Arc<dyn lingot_store::objects::
         std::env::var(&var).ok().filter(|v| !v.is_empty())
     };
     match (read(&s3.access_key), read(&s3.secret_key)) {
-        (Some(access), Some(secret)) => Ok(Arc::new(s3::S3Objects::new(
-            s3.clone(),
-            access,
-            secret,
-            lingot_store::objects::spool_of(&path),
-        ))),
+        (Some(access), Some(secret)) => Ok(Arc::new(
+            s3::S3Objects::new(s3.clone(), access, secret, lingot_store::objects::spool_of(&path))
+                .with_ttl(program.config.storage.signed_url_seconds),
+        )),
         _ => Err(format!(
             "error[storage_secret]: `[storage] backend = \"s3\"` needs its keys\n  fix: set `{p}{}` and `{p}{}` in the environment (one line each)",
             s3.access_key,
@@ -717,15 +737,87 @@ pub const WRITE_IDLE: Duration = Duration::from_secs(30);
 /// (`TimedOut`) : hyper ferme alors la connexion. Le délai ne court que
 /// pendant qu'une écriture attend le client ; une connexion au repos, ou
 /// qui reçoit, n'est pas concernée.
+///
+/// Rapport n° 60, M2 : le délai doit viser l'absence de progrès, pas la
+/// lenteur. Or une écriture en attente ne reprend que lorsque le client a
+/// vidé environ un tiers du tampon d'émission du noyau, que Linux laisse
+/// grossir jusqu'à plusieurs Mio : un lecteur régulier à 10 Kio/s restait
+/// alors plus de 30 s sans qu'aucune écriture n'aboutisse, et il était
+/// coupé. Dès qu'une réponse dépasse `BULK_AFTER` octets, le tampon
+/// d'émission de la connexion est borné à `BULK_SEND_BUFFER` : une écriture
+/// reprend après une centaine de Kio lus. Le délai d'un envoi en volume
+/// est alors `2 × idle` (60 s) : il ne touche plus qu'un client qui lit
+/// moins d'environ 2 Kio/s.
 pub(crate) struct IdleWrite<S> {
     io: S,
     idle: Duration,
     timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    /// Octets écrits depuis la dernière requête lue.
+    written: usize,
+    /// Le tampon d'émission est borné (une fois pour la connexion).
+    bounded: bool,
 }
+
+/// Tampon de lecture et d'écriture d'une connexion, au plus (hyper en
+/// prend environ 400 Kio par défaut). Rapport n° 60, M1 : un client qui ne
+/// lit pas sa réponse tenait jusqu'à ce tampon plein en plus des morceaux
+/// du fichier, soit 0,65 Mio par téléchargement muet ; la mesure de la
+/// décision (256 Kio) ne valait que pour les premières secondes. Les
+/// en-têtes d'une requête tiennent donc dans 128 Kio.
+pub const CONN_BUFFER: usize = 128 * 1024;
+
+/// Une réponse plus longue que ceci est un envoi en volume (fichier,
+/// export) : le tampon d'émission de sa connexion est borné.
+pub const BULK_AFTER: usize = 128 * 1024;
+/// Tampon d'émission demandé pour un envoi en volume (Linux en réserve le
+/// double, frais compris). Il borne aussi le débit sur une liaison lente à
+/// répondre : environ ce tampon par aller-retour.
+pub const BULK_SEND_BUFFER: usize = 128 * 1024;
+
+/// Une connexion dont on peut borner le tampon d'émission.
+pub(crate) trait SendBuffer {
+    /// Borne le tampon d'émission à `BULK_SEND_BUFFER`. Sans effet là où ce
+    /// n'est pas possible : le délai d'écriture reste seul juge.
+    fn bound_send_buffer(&self) {}
+}
+
+impl SendBuffer for tokio::net::TcpStream {
+    #[cfg(unix)]
+    fn bound_send_buffer(&self) {
+        let _ = rustix::net::sockopt::set_socket_send_buffer_size(self, BULK_SEND_BUFFER);
+    }
+}
+
+impl SendBuffer for tokio_rustls::server::TlsStream<tokio::net::TcpStream> {
+    fn bound_send_buffer(&self) {
+        self.get_ref().0.bound_send_buffer();
+    }
+}
+
+impl SendBuffer for tokio::io::DuplexStream {}
 
 impl<S> IdleWrite<S> {
     pub(crate) fn new(io: S, idle: Duration) -> IdleWrite<S> {
-        IdleWrite { io, idle, timer: None }
+        IdleWrite {
+            io,
+            idle,
+            timer: None,
+            written: 0,
+            bounded: false,
+        }
+    }
+
+    fn wrote(&mut self, r: &std::task::Poll<std::io::Result<usize>>)
+    where
+        S: SendBuffer,
+    {
+        if let std::task::Poll::Ready(Ok(n)) = r {
+            self.written = self.written.saturating_add(*n);
+            if !self.bounded && self.written >= BULK_AFTER {
+                self.bounded = true;
+                self.io.bound_send_buffer();
+            }
+        }
     }
 
     fn watch<T>(
@@ -741,7 +833,13 @@ impl<S> IdleWrite<S> {
                 Poll::Ready(x)
             }
             Poll::Pending => {
-                let idle = self.idle;
+                // Envoi en volume : une écriture ne reprend qu'après un
+                // tiers du tampon borné lu, plus un segment. Un lecteur
+                // par à-coups (94 Ko toutes les 20 s, outil `g3b.py` du
+                // rapport n° 60) passait juste sous ce seuil une fois sur
+                // deux : le délai est doublé, ce qui lui laisse trois
+                // lectures.
+                let idle = if self.bounded { self.idle * 2 } else { self.idle };
                 let timer = self.timer.get_or_insert_with(|| Box::pin(tokio::time::sleep(idle)));
                 match timer.as_mut().poll(cx) {
                     Poll::Ready(()) => {
@@ -761,17 +859,24 @@ impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for IdleWrite<S> {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+        let before = buf.filled().len();
+        let r = std::pin::Pin::new(&mut self.io).poll_read(cx, buf);
+        // Une requête arrive : la réponse suivante se compte de zéro.
+        if buf.filled().len() > before {
+            self.written = 0;
+        }
+        r
     }
 }
 
-impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for IdleWrite<S> {
+impl<S: tokio::io::AsyncWrite + SendBuffer + Unpin> tokio::io::AsyncWrite for IdleWrite<S> {
     fn poll_write(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
         let r = std::pin::Pin::new(&mut self.io).poll_write(cx, buf);
+        self.wrote(&r);
         self.watch(cx, r)
     }
 
@@ -781,6 +886,7 @@ impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for IdleWrite<S> {
         bufs: &[std::io::IoSlice<'_>],
     ) -> std::task::Poll<std::io::Result<usize>> {
         let r = std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs);
+        self.wrote(&r);
         self.watch(cx, r)
     }
 
@@ -809,7 +915,7 @@ impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for IdleWrite<S> {
 /// l'arrêt : la requête en cours reçoit sa réponse dans le délai.
 async fn connection<S>(io: S, c: Conn)
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + SendBuffer + Unpin + Send + 'static,
 {
     let io = IdleWrite::new(io, WRITE_IDLE);
     let mut stopping = c.app.stopping.subscribe();
@@ -860,6 +966,7 @@ where
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
+        .max_buf_size(CONN_BUFFER)
         .header_read_timeout(Duration::from_secs(30));
     let conn = builder.serve_connection(TokioIo::new(io), service);
     tokio::pin!(conn);
@@ -2138,6 +2245,81 @@ async fn serve_all(
                 };
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod r60_tests {
+    use super::IdleWrite;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Une paire de connexions TCP locales ; le côté lecteur a un petit
+    /// tampon de réception, comme un client lent sur un vrai réseau.
+    async fn pair() -> (tokio::net::TcpStream, tokio::net::TcpStream) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(32 * 1024).unwrap();
+        let (client, served) = tokio::join!(socket.connect(addr), listener.accept());
+        (served.unwrap().0, client.unwrap())
+    }
+
+    /// Rapport n° 60, M2 : un lecteur lent mais régulier n'est plus coupé
+    /// par le délai d'écriture. 200 Kio/s lus par pas de 100 ms, délai de
+    /// 1,5 s : sans borne du tampon d'émission, la première écriture en
+    /// attente ne reprenait qu'après environ un tiers de plusieurs Mio lus,
+    /// soit bien plus que le délai.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_steady_reader_is_not_cut() {
+        const TOTAL: usize = 6 << 20;
+        let (served, mut client) = pair().await;
+        let reader = tokio::spawn(async move {
+            let mut buf = vec![0u8; 20 * 1024];
+            let mut n = 0;
+            // 200 Kio/s pendant 5 s, puis tout le reste d'un trait.
+            let started = Instant::now();
+            while n < TOTAL {
+                if started.elapsed() < Duration::from_secs(5) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                match client.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(k) => n += k,
+                }
+            }
+            n
+        });
+        let mut w = IdleWrite::new(served, Duration::from_millis(1500));
+        let chunk = vec![7u8; 64 * 1024];
+        let mut sent = 0;
+        while sent < TOTAL {
+            w.write_all(&chunk)
+                .await
+                .expect("a slow reader that still reads is not cut");
+            sent += chunk.len();
+        }
+        w.flush().await.unwrap();
+        drop(w);
+        assert_eq!(reader.await.unwrap(), TOTAL);
+    }
+
+    /// Et un client qui ne lit rien est toujours coupé au délai.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reader_that_reads_nothing_is_still_cut() {
+        let (served, _client) = pair().await;
+        let mut w = IdleWrite::new(served, Duration::from_millis(500));
+        let chunk = vec![7u8; 64 * 1024];
+        let started = Instant::now();
+        let err = loop {
+            if let Err(e) = w.write_all(&chunk).await {
+                break e;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "never cut");
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        // Ce qui est parti avant la coupure tient dans les tampons bornés.
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 }
 
