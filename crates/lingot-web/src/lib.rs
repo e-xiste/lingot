@@ -2069,6 +2069,16 @@ async fn serve_all(
             app.live().program.config.name,
             if mode == Mode::Dev { "dev" } else { "production" }
         );
+        // Banc n° 1 : `[data] path` se lit depuis le dossier de lancement,
+        // pas depuis celui de l'application ; le chemin entier le dit.
+        if first {
+            let data = PathBuf::from(&app.live().program.config.data_path);
+            let full = std::path::absolute(&data).unwrap_or(data);
+            eprintln!(
+                "lingot: data in {} (`[data] path`, read from the folder `lingot` is started in)",
+                full.display()
+            );
+        }
         if let Some(r) = redirect.filter(|_| first) {
             eprintln!("lingot: plain HTTP on port {r} redirects to HTTPS");
         }

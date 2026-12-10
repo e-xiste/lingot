@@ -2620,7 +2620,7 @@ impl<'a> Parser<'a> {
                             "E0101",
                             span,
                             format!("unexpected {found}: `extract` is the built-in `extract(<field> from <value>)`"),
-                            "to read a part of a date, write `extract(hour from t.starts_at)` (fields: year, month, day, hour, minute, second, dow, epoch); a function or `extern function` of your own cannot be named `extract`: rename it (`app_extract`) where it is declared and here".to_string(),
+                            "to read a part of a date, write `extract(<field> from <value>)`, as in `extract(hour from t.starts_at)` (fields: year, month, day, hour, minute, second, dow, epoch); a function or `extern function` of your own cannot be named `extract`: rename it (`app_extract`) where it is declared and here".to_string(),
                         );
                     }
                     let field = self.ident("a field name")?;

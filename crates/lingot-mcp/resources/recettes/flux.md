@@ -31,8 +31,7 @@ policy ingest: operator;
 - Pas un tableau : zéro ligne. Plus de 10 000 éléments : 400 `too_costly`, rien d'écrit ; chaque élément compte dans `max_rows_read`.
 - Jointure par égalité sur `id` ou `unique` ; pas de `in batches`.
 - Rattacher : `join lists x on x.id = json_id(e.value, '/list_id') where x.owner = session.user_id`, puis `x.id`. `json_id` n'a pas d'autre place (E0223). Un `id` d'autrui ou invalide : aucune ligne.
-- Hors `operator`, chaque table jointe ou lue porte elle-même `x.<compte> = session.user_id` (E0409), ou un `exists` sur `x.id` de membres aux écritures contrôlées ; pas de chaîne. Partagée : `operator`, ou `unscoped (t)` après la règle : tu réponds du contrôle.
-- Colonne `not null` : `coalesce`.
+- Hors `operator`, chaque table jointe ou lue porte elle-même `x.<compte> = session.user_id` (E0409), ou un `exists` sur `x.id` de membres aux écritures contrôlées ; pas de chaîne. Nommer d'autres comptes : `unscoped (t)`, recette `mentions`.
 - `check :doc is not null` : réponse non JSON ou de plus de 65 536 octets : `response.json` nul. Flux long : par pages.
 - `ingest` qui échoue (`check`, `too_costly`) : travail `failed`, sans reprise. Une suite `then` a le budget JSON, même `operator`.
 - ~150 000 lignes/s : ingestion `operator` ou d'un compte, jamais `public`.

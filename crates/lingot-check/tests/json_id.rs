@@ -204,13 +204,16 @@ fn json_id_names_only_rows_tied_to_the_user() {
     // Une action `public` n'a pas d'utilisateur.
     let e = refused(&action("public", ATTACH), "E0409", "is `public`");
     assert!(e.fix.contains("authenticated"), "{e:?}");
-    // Une dérogation `unscoped` ne couvre pas une table qui a une colonne de
-    // compte (rapport n° 33 : elle ne vaut que pour une table partagée).
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : la dérogation
+    // `unscoped` couvre une table qui a une colonne de compte (nommer les
+    // lignes d'autres comptes, déclaré et listé par `lingot access`). Le
+    // rapport n° 33 ne l'admettait que pour une table partagée, et la
+    // documentation la promettait déjà ici.
     let res = check(&app(&action(
         "authenticated unscoped (lists)",
         "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l');",
     )));
-    assert!(res.errors.iter().any(|e| e.code == "E0409"), "{:#?}", res.errors);
+    assert!(res.errors.iter().all(|e| e.code != "E0409"), "{:#?}", res.errors);
 }
 
 #[test]

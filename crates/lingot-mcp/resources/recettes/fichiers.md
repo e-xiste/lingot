@@ -41,6 +41,6 @@ download "/scans/{id}" (id id) from scan_file(id => :id);
 ```
 
 - `file_type` lit le début du contenu, jamais le nom : `'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'`, sinon `null`. `file_name` : nom d'affichage.
-- Un `file` ne s'écrit que depuis le paramètre (`values`, `set doc = :doc`) et ne se lit que par ces trois fonctions, ou seul dans une vue `returns one` servie par `download`. Refus : E0219.
+- Un `file` ne s'écrit que depuis le paramètre (`values`, `set doc = :doc`) et ne se lit que par elles, `f is [not] null`, ou seul dans une vue `returns one` servie par `download`. Refus : E0219.
 - Le champ est un `<input type="file">`, sans `multiple` ni `enctype`. Vide : défaut du paramètre, sinon `invalid_param`. Trop gros : retour au formulaire, `file_too_large`. 413 au-delà de `max_request_bytes`.
 - `download` : règle de la vue (connexion, 403, 404). Contenu : recette `stockage`. Pas de `schedule`. `expose` : chaque `file` est `= null`, absent de l'API.

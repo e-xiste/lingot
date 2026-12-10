@@ -354,4 +354,18 @@ mod tests {
         assert!(suggest("close").contains("`times`"));
         assert!(suggest("zzzzzzzzzzzzzz").contains("278 icons"));
     }
+
+    /// Banc n° 1 (10 décembre 2026) : `message-circle` n'avait aucun voisin
+    /// proposé. Tout nom inconnu en reçoit, qui existent tous.
+    #[test]
+    fn an_unknown_name_always_gets_existing_neighbours() {
+        let s = suggest("message-circle");
+        assert!(s.contains("`comment`"), "{s}");
+        for name in ["message-circle", "zzzzzzzzzzzzzz", "q", "log-out", "settings-2"] {
+            let s = suggest(name);
+            let named: Vec<&str> = s.split('`').skip(1).step_by(2).collect();
+            let icons: Vec<&&str> = named.iter().filter(|n| get(n).is_some()).collect();
+            assert!(!icons.is_empty(), "{name}: {s}");
+        }
+    }
 }

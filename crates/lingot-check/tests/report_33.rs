@@ -255,13 +255,18 @@ fn unscoped_for_a_feed_is_refused_where_it_is_useless_or_wrong() {
         "`unscoped` names `lists`",
     );
     assert!(e.fix.contains("remove it"), "{e:?}");
-    // Une table qui a une colonne de compte ne se déclare pas partagée :
-    // E0409 dit de comparer la colonne.
+    // Sans dérogation, E0409 dit de comparer la colonne de compte, ou de
+    // déclarer la lecture.
     let open = "insert into items (list_id, title) select x.id, 't' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l');";
-    let errs = errors(&action("authenticated unscoped (lists)", open));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
+    let errs = errors(&action("authenticated", open));
     let e = has(&errs, "E0409", "rows of `lists`");
     assert!(e.fix.contains("x.owner = session.user_id"), "{e:?}");
+    // Banc n° 1 (10 décembre 2026), changement délibéré de règle : une table qui a
+    // une colonne de compte se déclare (`unscoped`), pour nommer les lignes
+    // d'autres comptes ; E0409 n'est plus rendue. Avant, la dérogation ne
+    // valait que pour une table sans colonne de compte.
+    let errs = check(&app(&action("authenticated unscoped (lists)", open))).errors;
+    assert!(errs.iter().all(|e| e.code != "E0409"), "{errs:#?}");
     // Une action `public` n'a pas d'utilisateur : la dérogation ne la
     // couvre pas.
     let bare = "insert into cards (board_id, ref, title) select x.id, 'r', 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b');";
