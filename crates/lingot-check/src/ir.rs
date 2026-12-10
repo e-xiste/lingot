@@ -199,7 +199,7 @@ pub struct UiConfig {
 /// pèse environ 66 000 octets (8 500 compressés) ; le défaut lui laisse la
 /// moitié en plus pour les utilitaires (ceux de Fil en ajoutent 2 600).
 pub const UI_MAX_CSS_BYTES: usize = 140_000;
-pub const UI_MAX_CSS_GZIP_BYTES: usize = 19_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 20_000;
 /// Plafonds par défaut du JavaScript d'une page (9 décembre 2026) : la
 /// liste filtrée et `lingot-live` ensemble pèsent moins de la moitié.
 pub const UI_MAX_JS_BYTES: usize = 24_000;

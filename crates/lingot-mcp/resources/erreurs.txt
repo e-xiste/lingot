@@ -531,7 +531,7 @@ Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs in
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (19000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0522 Tableau ou pagination sans chargement

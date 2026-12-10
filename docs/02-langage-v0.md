@@ -2561,7 +2561,7 @@ themes = "lara nora" # autres thèmes au choix du visiteur (tranche 4)
 primary = "indigo"   # palette de la couleur primaire ; défaut emerald
 dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
 max_css_bytes = 140000       # plafond de la feuille, défaut 140000
-max_css_gzip_bytes = 19000   # plafond compressée, défaut 19000
+max_css_gzip_bytes = 20000   # plafond compressée, défaut 20000
 max_js_bytes = 24000         # JavaScript d'une page, défaut 24000
 max_js_gzip_bytes = 8000     # compressé, défaut 8000
 ```
@@ -2875,7 +2875,7 @@ Refusés : une classe hors de la liste (classe voisine proposée), une valeur ar
 
 ### Budget (E0521)
 
-La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compressée (19000) : tous les composants et toutes leurs options en emploient, selon le thème, de 87 400 à 91 100 et de 11 900 à 12 400 (Aura 91 061 / 12 355, Lara 89 888 / 12 264, Material 90 254 / 12 435, Nora 87 424 / 11 949), il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, 12 800 octets et 4 300 compressés ; celui du calendrier, 9 700 et 3 700 ; le script de mise à jour en direct, 3 000 et 1 400 ; le formulaire sans rechargement, 13 491 et 4 808 depuis le rapport n° 54, le 9 décembre 2026) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) : une page qui emploie les trois dépasse ce budget, qui se relève dans `[ui]` ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`. Depuis le 10 décembre 2026, le même budget compte aussi les bibliothèques embarquées (Leaflet : 147 552 octets, 42 456 compressés) et les modules de l'application ; une application sans `[ui]` l'écrit dans `[client]`.
+La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compressée (20000, relevé de 19000 le 10 décembre 2026 avec la carte) : tous les composants et toutes leurs options en emploient, selon le thème, de 87 400 à 91 100 et de 11 900 à 12 400 (Aura 91 061 / 12 355, Lara 89 888 / 12 264, Material 90 254 / 12 435, Nora 87 424 / 11 949), il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, 12 800 octets et 4 300 compressés ; celui du calendrier, 9 700 et 3 700 ; le script de mise à jour en direct, 3 000 et 1 400 ; le formulaire sans rechargement, 13 491 et 4 808 depuis le rapport n° 54, le 9 décembre 2026) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) : une page qui emploie les trois dépasse ce budget, qui se relève dans `[ui]` ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`. Depuis le 10 décembre 2026, le même budget compte aussi les bibliothèques embarquées (Leaflet : 147 552 octets, 42 456 compressés) et les modules de l'application ; une application sans `[ui]` l'écrit dans `[client]`.
 
 ### Référencement (E0520)
 

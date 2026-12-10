@@ -844,7 +844,7 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 **Mesures.**
 - Leaflet : 147 552 octets, 42 456 compressés. Module de la carte : 7 865 et 3 221. Chargeur des modules client : 2 247 et 1 079.
 - Page `/map` de la vitrine : 163 510 octets de JavaScript, 49 503 compressés (direct, infobulle, Leaflet, carte, chargeur, sondage).
-- Feuille de tous les composants (Aura) : 12 402 octets compressés, dont environ 2 470 pour la carte.
+- Feuille de tous les composants et options, hors classes que posent les modules : Aura 12 648 octets compressés, Material 12 728, dont 86 à 95 pour la carte ; plafond par défaut relevé de 19 000 à 20 000. Les règles Leaflet (environ 2 400 octets compressés) n'entrent que dans la feuille d'une application qui a une carte.
 - Spécification MCP : 19 491 octets (plafond 19 500).
 
 **Écarts et limites.**

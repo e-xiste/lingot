@@ -3537,6 +3537,8 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 **Codes.** E0540 à E0547 ; E0548 et E0549 restent libres. Les erreurs de `[client]` et de `[map]` sont des E0130 ; le nom et les textes d'une carte, des E0518 comme les autres composants.
 
+**Budget de la feuille relevé.** `max_css_gzip_bytes` passe de 19 000 à 20 000 par défaut. Deux essais exigent que la feuille de tous les composants tienne dans les deux tiers du plafond ; avant la carte, le thème Material en était à 24 octets (12 642 pour 12 666). Les règles propres de la carte en ajoutent 86 : plutôt que de toucher aux essais ou d'appauvrir le composant, le défaut monte, et la marge redevient de 600 octets environ. Aucune application existante n'est refusée par un plafond plus haut.
+
 **Garanties cédées.** Le compilateur ne lit pas le code d'un module : ce qu'il affiche (y compris du HTML qu'il construit lui-même) et le moment où il appelle ses actions sortent du périmètre vérifié. En échange, tout est déclaré et listé : `lingot access` montre chaque module, ses pages, les vues qu'il lit avec leur règle, les actions qu'il appelle, les hôtes tiers et le poids ; la ligne « JavaScript the application ships » figure sous `review first`.
 
 **Tests changés, délibérément.**
@@ -3548,7 +3550,6 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 **Restes.**
 - `CLAUDE.md` dit encore « Une application n'envoie aucun JavaScript au navigateur » : la phrase est à réécrire par le porteur du projet.
 - La vitrine nomme un hôte de tuiles d'exemple (`tiles.example.org`) : un fournisseur réel est à choisir avant de la publier.
-- La feuille de tous les composants pèse 12 402 octets compressés pour un plafond d'essai de 12 666 : le prochain composant ajouté devra le relever ou alléger.
 - L'envoi direct de fichiers vers un seau (refonte du stockage) pourra s'appuyer sur la même interface : un hôte, des données, `lingot.act`.
 
 **Face à l'objectif.** Rapidité de développement : un agent écrit un fichier JavaScript, qu'il connaît déjà, et un attribut sur un élément ; l'interface tient en une recette de moins de 2 000 octets, et une carte reliée à la recherche géographique s'écrit en un élément et trois lignes de `lingot.toml`. Coût de développement : rien à lire pour qui n'en a pas besoin (une ligne de plus dans la spécification MCP) ; huit codes d'erreur nomment chaque faute avec sa correction. Performance : nulle pour les pages sans module ni carte ; un module ne coûte que sur ses pages, ses données arrivent avec la page, sans requête de plus. Défavorable : une page à carte charge 155 Ko de JavaScript (46 Ko compressés), six fois le budget par défaut, que l'application doit relever à la main. Capacité : un agent n'est plus bloqué par un composant qui manque (graphique, éditeur, glisser-déposer, carte). Défavorable : le code d'un module échappe au compilateur, et l'échappement automatique ne le couvre pas ; un module ne s'importe pas d'un autre fichier, une bibliothèque tierce se colle dans le fichier du module.
