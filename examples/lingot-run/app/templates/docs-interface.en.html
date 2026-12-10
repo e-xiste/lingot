@@ -365,7 +365,7 @@ end;
 </ul>
 
 <h2 id="modules">JavaScript modules</h2>
-<p>An application never writes a script (<code>&lt;script&gt;</code> stays refused). Lingot itself serves one module per component that needs one, under <code>/_lingot/ui/&lt;name&gt;.&lt;hash&gt;.js</code>, kept a year and compressed, loaded by <code>&lt;script type="module"&gt;</code> only on the pages whose HTML carries the component. Without its module, each component works with the native element.</p>
+<p>A template never carries a script (<code>&lt;script&gt;</code> stays refused; for the application's JavaScript, see <a href="#client-modules">Client modules</a>). Lingot itself serves one module per component that needs one, under <code>/_lingot/ui/&lt;name&gt;.&lt;hash&gt;.js</code>, kept a year and compressed, loaded by <code>&lt;script type="module"&gt;</code> only on the pages whose HTML carries the component. Without its module, each component works with the native element.</p>
 <div class="table-scroll">
 <table>
 <thead><tr><th>Module</th><th>Component</th><th class="n">Bytes</th><th class="n">Compressed</th><th>Without it</th></tr></thead>
@@ -382,7 +382,71 @@ end;
 </tbody>
 </table>
 </div>
-<p>No module uses inline script, <code>eval</code>, <code>innerHTML</code> or inline style; the content policy stays <code>default-src 'self'</code>. A page that uses the filtered list, the calendar and live updates exceeds the default budget of 24,000 bytes: it raises <code>max_js_bytes</code>.</p>
+<p>No module of Lingot uses inline script, <code>eval</code>, <code>innerHTML</code> or inline style; the content policy stays <code>default-src 'self'</code>. A page that uses the filtered list, the calendar and live updates exceeds the default budget of 24,000 bytes: it raises <code>max_js_bytes</code>.</p>
+
+<h2 id="client-modules">Client modules: the application's JavaScript</h2>
+<p>Since December 10, 2026, an application can ship its own JavaScript when no component is enough: a chart, an editor, drag and drop. There is one form: a file <code>client/&lt;name&gt;.js</code> and, in a template, a host element <code>lingot-module="&lt;name&gt;"</code>. Inline script stays refused: <code>&lt;script&gt;</code> and <code>on*</code> attributes still do not compile.</p>
+{{#code text}}
+export default function (host, data, lingot) {
+  const draw = (d) => { host.textContent = d.rows.map((r) => r.total).join(" "); };
+  draw(data);
+  host.addEventListener("click", async () => {
+    await lingot.act("add_sale", { total: 1 });
+    draw(await lingot.read());
+  });
+  return draw;
+}
+{{/code}}
+{{#code html}}
+<div lingot-module="chart" lingot-data="sales" lingot-actions="add_sale" lingot-live>
+  <ul>{{#each sales.rows as s}}<li>{{s.total}}</li>{{/each}}</ul>
+</div>
+{{/code}}
+<ul>
+<li><strong>The interface is four things.</strong> <code>host</code>: the element, whose server-rendered content stays readable without JavaScript. <code>data</code>: the load named by <code>lingot-data</code>, as JSON, written into the page under the access rule of its view. <code>lingot.read(params)</code> reads that load again through the page itself, with other parameters. <code>lingot.act(action, params)</code> calls an action of <code>lingot-actions</code>, with the CSRF token Lingot manages, and returns its values; a refusal throws <code>&#123;status, code, field&#125;</code>. The function returned is called back with fresh data when the host carries <code>lingot-live</code>.</li>
+<li><strong>Served by Lingot.</strong> Under <code>/_lingot/client/&lt;name&gt;.&lt;hash&gt;.js</code>, kept a year, compressed, as <code>type="module"</code>, only on the pages that hold the host. The loader weighs 2,247 bytes (1,079 compressed).</li>
+<li><strong>Checked.</strong> Missing file (E0540), file badly named, without <code>export default</code> or named by nothing (E0541), unknown load (E0542), action that is unknown, built-in, <code>operator</code> or takes a file (E0543), host badly written (E0544), <code>import</code>, <code>eval</code> or <code>new Function</code> in the module (E0547). The weight counts in the budget of the page (E0521).</li>
+<li><strong>Content policy.</strong> It stays <code>default-src 'self'</code>, without <code>unsafe-inline</code> or <code>eval</code>. A third-party host the module must reach is declared: <code>[client] hosts = "https://api.example.org"</code> adds it to <code>connect-src</code> and <code>img-src</code> of the pages that load a module, and no other. Nothing is open by default.</li>
+<li><strong>For the reviewer.</strong> <code>lingot access</code> lists each module, its pages, the views it reads with their rule, the actions it calls, the third-party hosts and the weight. The compiler does not read the code of a module: what it displays is outside the checked perimeter, and the reviewer reads each file of <code>client/</code>.</li>
+</ul>
+<p>MCP recipe <code>lingot://recettes/modules-client</code>. The showcase has one on its <code>/map</code> page: a poll drawn by <code>client/poll.js</code>.</p>
+
+<h2 id="map">Map</h2>
+<p><code>ui="map"</code> puts a Leaflet map above a list of places. Leaflet 1.9.4 (two-clause BSD license) is embedded in the binary and served only to the pages that hold a map: 147,552 bytes, 42,456 compressed, plus 7,865 for Lingot's module.</p>
+{{#code toml}}
+[ui]
+max_js_bytes = 170000
+max_js_gzip_bytes = 52000
+[map]
+tiles = "https://tiles.example.org/{z}/{x}/{y}.png"
+attribution = "© OpenStreetMap contributors"
+{{/code}}
+{{#code lingot}}
+view spots_in(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select s.id, s.name, s.lat, s.lon from spots s
+  where inside(s.lat, s.lon, :south, :west, :north, :east)
+  order by s.id desc page 100;
+policy spots_in: public;
+page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) = 51.0, east decimal(6) = 9.0)
+  load spots = spots_in(south => :south, west => :west, north => :north, east => :east)
+  render "map.html";
+{{/code}}
+{{#code html}}
+<div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots">
+  <ul>{{#each spots.rows as s}}
+    <li><a href="/spots/{{s.id}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}</a></li>
+  {{/each}}</ul>
+</div>
+{{/code}}
+<ul>
+<li><strong>Places.</strong> Each link <code>&lt;a href data-lat data-lon&gt;</code> in the map is a marker, whose bubble carries the link. The list stays under the map; without JavaScript, it is the whole answer.</li>
+<li><strong>Declared tiles.</strong> <code>[map]</code> gives the address of the tiles and their attribution, both mandatory (E0545). Lingot calls no server by default: the usage policy of <code>tile.openstreetmap.org</code> forbids it for production applications. The declared host enters <code>img-src</code> of the pages that hold a map.</li>
+<li><strong>Search.</strong> With <code>search</code>, moving the map reads the page again for the rectangle shown (<code>south</code>, <code>west</code>, <code>north</code>, <code>east</code>, which the page declares, E0546): the list, the markers and the address follow. The view uses <code>inside(...)</code>, the indexed geographic search.</li>
+<li><strong>Keyboard and screen readers.</strong> The map is a named region (<code>aria-label</code>, E0518); markers are named buttons, reached with Tab and opened with Enter; Escape closes the bubble and gives the focus back; the number of places is announced. <code>data-map-labels</code> gives the four texts in the language of the page.</li>
+<li><strong>Weight.</strong> A page with a map exceeds the default budget: the application raises <code>max_js_bytes</code> and <code>max_js_gzip_bytes</code>, as above.</li>
+<li><strong>Limits.</strong> Raster tiles from one host; no paths, no marker clustering.</li>
+</ul>
+<p>MCP recipe <code>lingot://recettes/carte</code>.</p>
 
 <h2 id="icons">Icons</h2>
 {{#code html}}
@@ -455,4 +519,4 @@ end;
 <li>The theme a visitor chooses goes through a cookie, not the address: a shared page opens in the recipient's theme.</li>
 <li>No brand logos among the icons; no computed class; gzip only, no Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#client-modules">Client modules: the application's JavaScript</a></li><li><a href="#map">Map</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>

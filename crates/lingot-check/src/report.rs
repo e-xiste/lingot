@@ -2276,8 +2276,12 @@ pub fn client_modules(p: &Program) -> Vec<ClientModule> {
                         let load = &page.loads[d.load];
                         for c in load.calls() {
                             let v = &p.views[c.0];
-                            out.reads
-                                .push((page.path.clone(), load.name.clone(), v.name.clone(), v.policy_text.clone()));
+                            out.reads.push((
+                                page.path.clone(),
+                                load.name.clone(),
+                                v.name.clone(),
+                                v.policy_text.clone(),
+                            ));
                         }
                     }
                     for a in actions {
@@ -2374,7 +2378,11 @@ fn client_text(p: &Program) -> String {
         true => "  third-party hosts: none\n".to_string(),
         false => format!("  third-party hosts: {}\n", hosts.join(", ")),
     });
-    for j in p.page_js.iter().filter(|j| !j.modules.is_empty() || !j.libraries.is_empty()) {
+    for j in p
+        .page_js
+        .iter()
+        .filter(|j| !j.modules.is_empty() || !j.libraries.is_empty())
+    {
         out.push_str(&format!(
             "  page {}: {} B ({} B gzip) of JavaScript ({})\n",
             j.page,

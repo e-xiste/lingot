@@ -112,7 +112,8 @@ const HOME: &str = "<h1>Sales</h1><div lingot-module=\"chart\" lingot-data=\"sal
 const SHOPS: &str = "<h1>Shops</h1><div ui=\"map search\" aria-label=\"Shops\" data-map-labels=\"Zoom in|Zoom out|Close|# shops\"><ul>{{#each shops.rows as s}}<li><a href=\"/plain?shop={{s.id}}\" data-lat=\"{{s.lat}}\" data-lon=\"{{s.lon}}\">{{s.name}}</a></li>{{/each}}</ul></div>\
 <form lingot-action=\"add_shop\"><label ui=\"label\">Name <input ui=\"input\" name=\"name\"></label><label ui=\"label\">Lat <input ui=\"input\" name=\"lat\"></label><label ui=\"label\">Lon <input ui=\"input\" name=\"lon\"></label><button ui=\"button\">Add</button></form>";
 const PLAIN: &str = "<h1>Plain</h1><p>lingot-module=\"chart\" data-map-tiles=\"x\" are only words here.</p>";
-const CHART: &str = "export default function (host, data, lingot) {\n  host.textContent = String(data.rows.length);\n}\n";
+const CHART: &str =
+    "export default function (host, data, lingot) {\n  host.textContent = String(data.rows.length);\n}\n";
 
 struct Served {
     port: u16,
@@ -157,7 +158,10 @@ async fn start(name: &str) -> Served {
 async fn account(port: u16, email: &str) -> String {
     let shown = send(port, "GET", "/login", &[], "").await;
     let anon = format!("lingot_anon={}", shown.cookie("lingot_anon").expect("anonymous cookie"));
-    let body = format!("_csrf={}&_back=%2Flogin&email={email}&password=motdepasse", shown.hidden("_csrf"));
+    let body = format!(
+        "_csrf={}&_back=%2Flogin&email={email}&password=motdepasse",
+        shown.hidden("_csrf")
+    );
     let r = send(port, "POST", "/_action/auth_signup", &[FORM, ("cookie", &anon)], &body).await;
     format!(
         "lingot_session={}",
@@ -200,40 +204,73 @@ async fn a_host_receives_its_rows_its_token_and_its_module() {
     let home = send(s.port, "GET", "/", &[("cookie", &ada)], "").await;
     assert_eq!(home.status, 200, "{}", home.head);
     // Le repli rendu par le serveur reste dans l'hôte.
-    assert!(home.body.contains("<div lingot-module=\"chart\" lingot-data=\"sales\" lingot-actions=\"add_sale\" data-lingot-json=\""), "{}", home.body);
+    assert!(
+        home.body.contains(
+            "<div lingot-module=\"chart\" lingot-data=\"sales\" lingot-actions=\"add_sale\" data-lingot-json=\""
+        ),
+        "{}",
+        home.body
+    );
     assert!(home.body.contains("<ul></ul></div>"), "{}", home.body);
-    assert_eq!(attr(&home.body, "data-lingot-json").unwrap(), "{\"rows\":[],\"next_cursor\":null}");
+    assert_eq!(
+        attr(&home.body, "data-lingot-json").unwrap(),
+        "{\"rows\":[],\"next_cursor\":null}"
+    );
     let csrf = attr(&home.body, "data-lingot-csrf").unwrap();
     assert!(csrf.len() > 40, "{csrf}");
     // Le module, annoncé par un lien, puis le chargeur ; aucun script en ligne.
     let link = home.body.split("<link rel=\"modulepreload\" href=\"").nth(1).unwrap();
     let module = link.split('"').next().unwrap();
-    assert!(module.starts_with("/_lingot/client/chart.") && module.ends_with(".js"), "{module}");
-    assert!(link.starts_with(&format!("{module}\" data-lingot-module=\"chart\"><script type=\"module\" src=\"/_lingot/client.")), "{link}");
+    assert!(
+        module.starts_with("/_lingot/client/chart.") && module.ends_with(".js"),
+        "{module}"
+    );
+    assert!(
+        link.starts_with(&format!(
+            "{module}\" data-lingot-module=\"chart\"><script type=\"module\" src=\"/_lingot/client."
+        )),
+        "{link}"
+    );
     assert!(home.body.ends_with("\"></script></body></html>"), "{}", home.body);
     assert_eq!(home.body.matches("<script").count(), 1);
     // La politique : l'hôte déclaré par `[client] hosts`, rien d'autre.
     assert_eq!(
         home.header("content-security-policy"),
-        Some("default-src 'self'; img-src 'self' https://api.example.org; connect-src 'self' https://api.example.org; frame-ancestors 'none'")
+        Some(
+            "default-src 'self'; img-src 'self' https://api.example.org; connect-src 'self' https://api.example.org; frame-ancestors 'none'"
+        )
     );
     // Le fichier : tel qu'écrit, immuable, jamais exécutable hors d'une page.
     let js = send(s.port, "GET", module, &[], "").await;
     assert_eq!((js.status, js.body.as_str()), (200, CHART));
     assert_eq!(js.header("content-type"), Some("text/javascript; charset=utf-8"));
     assert_eq!(js.header("cache-control"), Some("public, max-age=31536000, immutable"));
-    let loader = home.body.split("<script type=\"module\" src=\"").nth(1).unwrap().split('"').next().unwrap();
+    let loader = home
+        .body
+        .split("<script type=\"module\" src=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
     let got = send(s.port, "GET", loader, &[], "").await;
     assert_eq!(got.status, 200);
     assert!(got.body.contains("lingot-module"), "{}", got.body);
     let other = module.replace(&module[22..38], "0000000000000000");
     assert_eq!(send(s.port, "GET", &other, &[], "").await.status, 404, "{other}");
-    assert_eq!(send(s.port, "GET", "/_lingot/client/chart.js", &[], "").await.status, 404);
+    assert_eq!(
+        send(s.port, "GET", "/_lingot/client/chart.js", &[], "").await.status,
+        404
+    );
     // Une page sans hôte : ni module, ni chargeur, la politique stricte, même
     // si son texte cite les attributs.
     let plain = send(s.port, "GET", "/plain", &[], "").await;
     assert_eq!(plain.status, 200);
-    assert!(!plain.body.contains("<script") && !plain.body.contains("modulepreload"), "{}", plain.body);
+    assert!(
+        !plain.body.contains("<script") && !plain.body.contains("modulepreload"),
+        "{}",
+        plain.body
+    );
     assert_eq!(plain.header("content-security-policy"), Some(STRICT));
 }
 
@@ -245,7 +282,12 @@ async fn a_module_calls_its_action_and_reads_its_view_again() {
     let csrf = attr(&home.body, "data-lingot-csrf").unwrap();
     // Un appel : les valeurs de `return`, en JSON ; ni redirection ni message.
     let r = call(s.port, &ada, &csrf, "add_sale", "label=Tea&total=12").await;
-    assert_eq!((r.status, r.body.as_str()), (200, "{\"id\":1,\"total\":12}"), "{}", r.head);
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, "{\"id\":1,\"total\":12}"),
+        "{}",
+        r.head
+    );
     assert_eq!(r.header("content-type"), Some("application/json"));
     assert_eq!(r.header("cache-control"), Some("no-store"));
     assert!(r.cookie("lingot_flash").is_none(), "{}", r.head);
@@ -253,11 +295,20 @@ async fn a_module_calls_its_action_and_reads_its_view_again() {
     assert_eq!(r.status, 200);
     // Un refus : le code, son champ, son statut.
     let r = call(s.port, &ada, &csrf, "add_sale", "label=&total=1").await;
-    assert_eq!((r.status, r.body.as_str()), (422, "{\"error\":{\"code\":\"label_length\",\"field\":\"label\"}}"));
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (422, "{\"error\":{\"code\":\"label_length\",\"field\":\"label\"}}")
+    );
     let r = call(s.port, &ada, &csrf, "add_sale", "label=x&total=-1").await;
-    assert_eq!((r.status, r.body.as_str()), (400, "{\"error\":{\"code\":\"negative\",\"field\":\"total\"}}"));
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"negative\",\"field\":\"total\"}}")
+    );
     let r = call(s.port, &ada, &csrf, "add_sale", "label=x&total=abc").await;
-    assert_eq!((r.status, r.body.as_str()), (400, "{\"error\":{\"code\":\"invalid_param\",\"field\":\"total\"}}"));
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"invalid_param\",\"field\":\"total\"}}")
+    );
     // Sans jeton, d'une autre origine, sans session : refusés, en JSON.
     let r = call(s.port, &ada, "nope", "add_sale", "label=x&total=1").await;
     assert_eq!((r.status, r.body.as_str()), (403, "{\"error\":{\"code\":\"csrf\"}}"));
@@ -273,7 +324,12 @@ async fn a_module_calls_its_action_and_reads_its_view_again() {
     let login = send(s.port, "GET", "/login", &[], "").await;
     let anon = format!("lingot_anon={}", login.cookie("lingot_anon").unwrap());
     let r = call(s.port, &anon, &login.hidden("_csrf"), "add_sale", "label=x&total=1").await;
-    assert_eq!((r.status, r.body.as_str()), (401, "{\"error\":{\"code\":\"unauthenticated\"}}"), "{}", r.head);
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (401, "{\"error\":{\"code\":\"unauthenticated\"}}"),
+        "{}",
+        r.head
+    );
     assert!(r.header("location").is_none());
     // Le même envoi sans l'en-tête du module reste un formulaire : 303.
     let r = send(
@@ -296,21 +352,54 @@ async fn a_module_calls_its_action_and_reads_its_view_again() {
     assert_eq!((read.status, read.body.as_str()), (200, rows), "{}", read.head);
     assert_eq!(read.header("content-type"), Some("application/json"));
     assert_eq!(read.header("cache-control"), Some("no-store"));
-    let read = send(s.port, "GET", "/?min=10", &[("cookie", &ada), ("x-lingot-data", "sales")], "").await;
-    assert!(read.body.contains("Tea") && read.body.contains("Cake") && !read.body.contains("Jam"), "{}", read.body);
+    let read = send(
+        s.port,
+        "GET",
+        "/?min=10",
+        &[("cookie", &ada), ("x-lingot-data", "sales")],
+        "",
+    )
+    .await;
+    assert!(
+        read.body.contains("Tea") && read.body.contains("Cake") && !read.body.contains("Jam"),
+        "{}",
+        read.body
+    );
     // Sous la règle de la vue : un autre compte ne lit que ses lignes ; sans
     // session, 401 et non une redirection.
     let bob = account(s.port, "bob@example.org").await;
     let read = send(s.port, "GET", "/", &[("cookie", &bob), ("x-lingot-data", "sales")], "").await;
-    assert_eq!((read.status, read.body.as_str()), (200, "{\"rows\":[],\"next_cursor\":null}"));
+    assert_eq!(
+        (read.status, read.body.as_str()),
+        (200, "{\"rows\":[],\"next_cursor\":null}")
+    );
     let read = send(s.port, "GET", "/", &[("x-lingot-data", "sales")], "").await;
-    assert_eq!((read.status, read.body.as_str()), (401, "{\"error\":{\"code\":\"unauthenticated\"}}"), "{}", read.head);
+    assert_eq!(
+        (read.status, read.body.as_str()),
+        (401, "{\"error\":{\"code\":\"unauthenticated\"}}"),
+        "{}",
+        read.head
+    );
     // Un paramètre mal formé, un chargement qu'aucun hôte ne nomme.
-    let read = send(s.port, "GET", "/?min=x", &[("cookie", &ada), ("x-lingot-data", "sales")], "").await;
-    assert_eq!((read.status, read.body.as_str()), (400, "{\"error\":{\"code\":\"invalid_param\"}}"));
+    let read = send(
+        s.port,
+        "GET",
+        "/?min=x",
+        &[("cookie", &ada), ("x-lingot-data", "sales")],
+        "",
+    )
+    .await;
+    assert_eq!(
+        (read.status, read.body.as_str()),
+        (400, "{\"error\":{\"code\":\"invalid_param\"}}")
+    );
     for (page, load) in [("/", "nope"), ("/shops", "shops"), ("/plain", "sales")] {
         let read = send(s.port, "GET", page, &[("cookie", &ada), ("x-lingot-data", load)], "").await;
-        assert_eq!((read.status, read.body.as_str()), (404, "{\"error\":{\"code\":\"not_found\"}}"), "{page} {load}");
+        assert_eq!(
+            (read.status, read.body.as_str()),
+            (404, "{\"error\":{\"code\":\"not_found\"}}"),
+            "{page} {load}"
+        );
     }
 }
 
@@ -319,13 +408,20 @@ async fn a_map_page_brings_leaflet_its_tiles_and_keeps_its_list() {
     let s = start("map").await;
     let shown = send(s.port, "GET", "/shops", &[], "").await;
     let anon = format!("lingot_anon={}", shown.cookie("lingot_anon").unwrap());
-    for (name, lat, lon) in [("Paris", "48.8566", "2.3522"), ("Lyon", "45.764", "4.8357"), ("Tokyo", "35.6762", "139.6503")] {
+    for (name, lat, lon) in [
+        ("Paris", "48.8566", "2.3522"),
+        ("Lyon", "45.764", "4.8357"),
+        ("Tokyo", "35.6762", "139.6503"),
+    ] {
         let r = send(
             s.port,
             "POST",
             "/_action/add_shop",
             &[FORM, ("cookie", &anon)],
-            &format!("_csrf={}&_back=%2Fshops&name={name}&lat={lat}&lon={lon}", shown.hidden("_csrf")),
+            &format!(
+                "_csrf={}&_back=%2Fshops&name={name}&lat={lat}&lon={lon}",
+                shown.hidden("_csrf")
+            ),
         )
         .await;
         assert_eq!(r.status, 303, "{}", r.head);
@@ -335,26 +431,59 @@ async fn a_map_page_brings_leaflet_its_tiles_and_keeps_its_list() {
     // Sans JavaScript : la liste des lieux, avec leurs liens.
     assert!(page.body.contains("<div aria-label=\"Shops\" data-map-labels=\"Zoom in|Zoom out|Close|# shops\" class=\"ui-map ui-map-search\"><ul><li><a href=\"/plain?shop=2\" data-lat=\"45.764000\" data-lon=\"4.835700\">Lyon</a></li><li><a href=\"/plain?shop=1\" data-lat=\"48.856600\" data-lon=\"2.352200\">Paris</a></li></ul></div>"), "{}", page.body);
     // Leaflet, puis le module de la carte avec la source de tuiles déclarée.
-    let scripts: Vec<&str> = page.body.split("<script type=\"module\" src=\"").skip(1).map(|x| x.split("></script>").next().unwrap()).collect();
+    let scripts: Vec<&str> = page
+        .body
+        .split("<script type=\"module\" src=\"")
+        .skip(1)
+        .map(|x| x.split("></script>").next().unwrap())
+        .collect();
     assert_eq!(scripts.len(), 2, "{scripts:?}");
-    assert!(scripts[0].starts_with("/_lingot/ui/leaflet.") && scripts[0].ends_with(".js\""), "{scripts:?}");
+    assert!(
+        scripts[0].starts_with("/_lingot/ui/leaflet.") && scripts[0].ends_with(".js\""),
+        "{scripts:?}"
+    );
     assert!(scripts[1].starts_with("/_lingot/ui/map."), "{scripts:?}");
     assert!(scripts[1].ends_with(".js\" data-map-tiles=\"https://tiles.example.org/{z}/{x}/{y}.png\" data-map-attribution=\"© Map &amp; &lt;contributors&gt;\""), "{scripts:?}");
     assert_eq!(
         page.header("content-security-policy"),
         Some("default-src 'self'; img-src 'self' https://tiles.example.org; frame-ancestors 'none'")
     );
-    let leaflet = send(s.port, "GET", scripts[0].trim_end_matches('"'), &[("accept-encoding", "gzip")], "").await;
+    let leaflet = send(
+        s.port,
+        "GET",
+        scripts[0].trim_end_matches('"'),
+        &[("accept-encoding", "gzip")],
+        "",
+    )
+    .await;
     assert_eq!(leaflet.status, 200);
     assert_eq!(leaflet.header("content-encoding"), Some("gzip"));
-    assert_eq!(leaflet.header("cache-control"), Some("public, max-age=31536000, immutable"));
+    assert_eq!(
+        leaflet.header("cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
     let length: usize = leaflet.header("content-length").unwrap().parse().unwrap();
     assert!((40_000..50_000).contains(&length), "{length}");
     // La recherche de la carte : la page relue pour un autre rectangle.
-    let moved = send(s.port, "GET", "/shops?south=30&west=130&north=40&east=145", &[("x-lingot-live", "1")], "").await;
-    assert!(moved.body.contains(">Tokyo</a>") && !moved.body.contains(">Paris</a>"), "{}", moved.body);
+    let moved = send(
+        s.port,
+        "GET",
+        "/shops?south=30&west=130&north=40&east=145",
+        &[("x-lingot-live", "1")],
+        "",
+    )
+    .await;
+    assert!(
+        moved.body.contains(">Tokyo</a>") && !moved.body.contains(">Paris</a>"),
+        "{}",
+        moved.body
+    );
     // Les autres pages ne chargent ni Leaflet ni la politique élargie.
     let plain = send(s.port, "GET", "/plain", &[], "").await;
-    assert!(!plain.body.contains("leaflet") && !plain.body.contains("/_lingot/ui/map."), "{}", plain.body);
+    assert!(
+        !plain.body.contains("leaflet") && !plain.body.contains("/_lingot/ui/map."),
+        "{}",
+        plain.body
+    );
     assert_eq!(plain.header("content-security-policy"), Some(STRICT));
 }

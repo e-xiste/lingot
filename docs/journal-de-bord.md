@@ -830,3 +830,31 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **Vérifications** : `lingot check` des trois démos ; navigateur 125 sur 125 ; captures bureau (1 440 px), mobile (390 px) et sombre dans `essais/demos-design/`.
 - **Écarts** : vue de page `slots_page` de la copie Réservations, qui écrit l'heure des créneaux.
 - **Questions ouvertes** : étapes, place d'`aria-current` (voir les décisions) ; pas de sélecteur d'heure ni de vue d'agenda pour le planning.
+
+## Modules client déclarés et carte Leaflet (10 décembre 2026)
+
+**Fait.**
+- Modules client : `client/<nom>.js` et l'hôte `lingot-module` (`lingot-data`, `lingot-actions`), compilés en `Op::Module` ; chargeur de Lingot (`crates/lingot-ui/data/js/client.js`) ; service sous `/_lingot/client/<nom>.<empreinte>.js` aux seules pages de l'hôte ; relecture par `X-Lingot-Data`, appel d'action par `X-Lingot-Module` ; rappel par `lingot-live` (événement `lingot:live`, émis par `live.js` et `form.js`).
+- Carte : `ui="map"` sur Leaflet 1.9.4 embarqué, `[map]` (tuiles et attribution obligatoires), option `search` reliée à la recherche géographique, liste des lieux en repli.
+- `[client]` (`hosts`, budget sans `[ui]`) ; politique de contenu élargie aux seuls hôtes déclarés, sur les seules pages concernées.
+- `lingot check` : poids de chaque page qui charge un module ou une bibliothèque. `lingot access` : section `client`, entrées JSON `module` et `library`, routes marquées `module`.
+- Codes E0540 à E0547, avec leurs fiches MCP ; recettes `modules-client` et `carte` ; fiche du composant `map`.
+- Vitrine : page `/map` (44 villes, recherche par rectangle) et module `client/poll.js` (sondage, action, mise à jour en direct).
+
+**Mesures.**
+- Leaflet : 147 552 octets, 42 456 compressés. Module de la carte : 7 865 et 3 221. Chargeur des modules client : 2 247 et 1 079.
+- Page `/map` de la vitrine : 163 510 octets de JavaScript, 49 503 compressés (direct, infobulle, Leaflet, carte, chargeur, sondage).
+- Feuille de tous les composants (Aura) : 12 402 octets compressés, dont environ 2 470 pour la carte.
+- Spécification MCP : 19 491 octets (plafond 19 500).
+
+**Écarts et limites.**
+- Un module est un seul fichier, sans `import` : une bibliothèque tierce se colle dedans.
+- Le contrôle du code d'un module est textuel (`import`, `eval`, `new Function`), strict jusque dans les commentaires.
+- La carte : tuiles matricielles d'un seul hôte ; ni tracés ni regroupement.
+- La vitrine nomme un hôte de tuiles d'exemple : le fond de carte reste vide tant qu'un fournisseur n'est pas choisi.
+
+**Questions ouvertes.**
+- Quel fournisseur de tuiles pour les démonstrations publiées ?
+- Faut-il sortir les bibliothèques embarquées du budget par défaut, plutôt que de le faire relever par chaque application à carte ?
+- `CLAUDE.md` porte encore l'ancienne règle sur le JavaScript.
+
