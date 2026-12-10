@@ -39,7 +39,7 @@ dark = "auto"
 <tbody>
 <tr><th><code>button</code></th><td><code>button</code>, <code>a</code></td><td><code>secondary</code> <code>success</code> <code>info</code> <code>warn</code> <code>help</code> <code>danger</code> <code>contrast</code>; <code>outlined</code> <code>text</code> <code>link</code>; <code>small</code> <code>large</code>; <code>rounded</code>; <code>raised</code>; <code>fluid</code></td></tr>
 <tr><th><code>input</code></th><td><code>input</code> text, email, password, search, URL, phone, number, date and time</td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>fluid</code>; <code>calendar</code> (on <code>type="date"</code>)</td></tr>
-<tr><th><code>textarea</code></th><td><code>textarea</code></td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>fluid</code></td></tr>
+<tr><th><code>textarea</code></th><td><code>textarea</code></td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>fluid</code>; <code>markdown</code></td></tr>
 <tr><th><code>select</code></th><td><code>select</code></td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>fluid</code>; <code>filter</code></td></tr>
 <tr><th><code>checkbox</code>, <code>radio</code></th><td><code>input</code> of that type</td><td><code>small</code> <code>large</code>; <code>filled</code></td></tr>
 <tr><th><code>switch</code></th><td><code>input type="checkbox"</code></td><td>none</td></tr>
@@ -61,7 +61,7 @@ dark = "auto"
 <tr><th><code>popover</code></th><td><code>div</code>, <code>section</code>, <code>aside</code></td><td><code>top</code>; <code>end</code></td></tr>
 <tr><th><code>tooltip</code></th><td><code>span</code> child of a <code>button</code> or an <code>a</code></td><td><code>top</code> <code>bottom</code> <code>left</code> <code>right</code></td></tr>
 <tr><th><code>toast</code></th><td><code>div</code>, <code>p</code>, <code>section</code>, <code>dialog</code></td><td><code>success</code> <code>warn</code> <code>error</code> <code>secondary</code> <code>contrast</code>; <code>top-left</code> <code>top-center</code> <code>top-right</code> <code>bottom-left</code> <code>bottom-center</code> <code>bottom-right</code>; <code>sticky</code></td></tr>
-<tr><th><code>datatable</code></th><td><code>table</code></td><td><code>striped</code>; <code>gridlines</code>; <code>hover</code>; <code>small</code> <code>large</code>; <code>sticky</code></td></tr>
+<tr><th><code>datatable</code></th><td><code>table</code></td><td><code>striped</code>; <code>gridlines</code>; <code>hover</code>; <code>small</code> <code>large</code>; <code>sticky</code>; <code>editable</code></td></tr>
 <tr><th><code>sort</code></th><td><code>th</code></td><td>the column: <code>ui="sort name"</code></td></tr>
 <tr><th><code>paginator</code></th><td><code>nav</code></td><td>the load: <code>ui="paginator countries"</code></td></tr>
 <tr><th><code>empty</code></th><td><code>div</code>, <code>section</code>, <code>p</code>, <code>td</code>, <code>li</code></td><td>none</td></tr>
@@ -127,6 +127,51 @@ dark = "auto"
 <li>Refused (E0517): <code>ui="form"</code> without <code>lingot-action</code> or inside a <code>lingot-live</code> zone, even through an include, a <code>data-form-*</code> elsewhere. Two language versions of a template do not differ by a <code>ui</code> (E0506). The filtered list and the calendar of a replaced form are enhanced again.</li>
 </ul>
 <p>The showcase shows it on <code>/drafts</code>; <code>demo/fil</code> publishes its posts this way.</p>
+
+<h2 id="editable-table">Editable table</h2>
+<p>Since December 10, 2026, <code>ui="datatable editable"</code> is edited like a spreadsheet. An editable cell holds a <code>ui="form"</code>: its hidden keys, one visible field and its button. The table stays a table of ordinary forms; the <code>datatable</code> module turns it into a keyboard grid.</p>
+{{#code html}}
+<table ui="datatable editable gridlines" aria-labelledby="outline-title">
+  <thead><tr><th>#</th><th id="col-heading">Heading</th></tr></thead>
+  <tbody>{{#each sections.rows as s}}<tr>
+    <th scope="row">{{s.position}}</th>
+    <td><form ui="form" lingot-action="rename_section" data-form-offline="Not saved: you seem to be offline."
+          data-form-failed="Not saved: the server refused it." data-form-expired="Your session has expired: reload the page."
+          data-form-conflict="Changed in another window: reload the page." data-form-kept="Your text, not saved:">
+      <input type="hidden" name="token" value="{{draft.token}}"><input type="hidden" name="id" value="{{s.id}}">
+      <input type="hidden" name="version" value="{{s.version}}">
+      <input ui="input small" name="heading" value="{{s.heading}}" aria-labelledby="col-heading">
+      <small ui="error">Between 1 and 60 characters.</small>
+      <button ui="button small outlined">Save</button>
+    </form></td>
+  </tr>{{/each}}</tbody>
+</table>
+{{/code}}
+<ul>
+<li><strong>Why one form per cell.</strong> HTML allows no form around a <code>&lt;tr&gt;</code> row, and the <code>form=</code> attribute would separate the field from its form: neither the CSRF token, nor the error marked at the field, nor the cut of the answer would find it. One cell, one form, one column, one action: the <code>ui="form"</code> protocol serves as is (error per field, version, 409 conflict, CSRF), and the action keeps its access rule, judged at each sending.</li>
+<li><strong>Keyboard</strong> (APG <em>Data Grid</em> pattern). One tab stop, the active cell. Arrows, Home and End (in the row), Ctrl+Home and Ctrl+End, Page Up and Page Down (five rows). Enter, F2 or a typed letter edit; Enter saves, Escape cancels and restores the original value, Tab saves and moves to the next cell; Space toggles a checkbox and saves it. A click in the field edits it; leaving the cell saves. An unchanged value is not sent.</li>
+<li><strong>Saving.</strong> Without reloading, through the <code>form</code> module. The version written passes to the other cells of the row: columns can be edited one after another without a conflict with oneself. A refusal stays in the cell (<code>ui="error"</code> message, field marked, input kept, editing open); a 409, a deleted row or another refusal write <code>data-form-conflict</code>, <code>data-form-gone</code> or <code>data-form-failed</code> in the cell.</li>
+<li><strong>Accessibility.</strong> <code>role="grid"</code>, named by the table; cells without a form carry <code>aria-readonly</code>; each field is named by its column header (<code>aria-labelledby</code>). The buttons of the cells are hidden by the module; without script, each cell is a small form with its button.</li>
+<li><strong>Checked at compile time</strong> (E0517): an <code>editable</code> table without an editable cell or inside another; a form that is not the direct child of a <code>&lt;td&gt;</code> or not a <code>ui="form"</code>; a cell without a visible field, with two columns, without a button, or a field without <code>ui</code>; a field outside a cell form. A checked or unchecked box is written in <code>&#123;&#123;#if&#125;&#125;</code> and <code>&#123;&#123;else&#125;&#125;</code>, two <code>&lt;input&gt;</code> of the same name: one column. The action exists (E0507), the fields are its parameters (E0503), the required parameters are there (E0504), and so are its texts (E0518). A column without a form stays read-only.</li>
+</ul>
+<p>The showcase shows it on the outline of a draft, <code>/drafts/&#123;token&#125;/outline</code>.</p>
+
+<h2 id="markdown">Formatted text: restricted Markdown</h2>
+<p>Since December 10, 2026, a formatted text is stored in a <code>text</code> column, in restricted Markdown, and shown by <code>&#123;&#123;markdown x&#125;&#125;</code>. Lingot renders it itself, on the server, into escaped HTML: no raw HTML ever comes out of the source or of the data.</p>
+{{#code html}}
+<label ui="label">Text <textarea ui="textarea markdown fluid" name="body" rows="8"
+  data-markdown-labels="Formatting|Bold|Italic|Link|Heading|Bulleted list|Numbered list|Quote|Code|Preview">{{draft.body}}</textarea></label>
+<small ui="error">4,000 characters at most.</small>
+...
+<article lingot-live>{{markdown draft.body}}</article>
+{{/code}}
+<ul>
+<li><strong>What is recognized.</strong> <code>**bold**</code> or <code>__bold__</code>, <code>*italic*</code> or <code>_italic_</code>, <code>`code`</code>, <code>[link](https://…)</code> or relative (<code>/page</code>, <code>#anchor</code>), headings <code>##</code> and <code>###</code>, lists <code>-</code> and <code>1.</code>, quote <code>&gt;</code>, code block between three backticks, paragraphs. Everything else is text, escaped: a written <code>&lt;script&gt;</code> shows as it is.</li>
+<li><strong>Guarantees.</strong> The rendering produces only <code>p</code>, <code>h2</code>, <code>h3</code>, <code>ul</code>, <code>ol</code>, <code>li</code>, <code>blockquote</code>, <code>pre</code>, <code>code</code>, <code>strong</code>, <code>em</code> and <code>a</code>, inside a <code>&lt;div class="markdown"&gt;</code>; the only attribute is the <code>href</code> of a link, followed by <code>rel="nofollow ugc"</code>. A link is taken only toward <code>https:</code> or a relative address: no <code>javascript:</code>, no <code>data:</code>, no <code>//host</code>, no control character. No tag, no <code>on*</code>, no <code>style</code>, no image. Rendering time is linear in the size of the text, even for a text crafted to slow it down. The parser is hand-written, with no dependency.</li>
+<li><strong>Where to write it.</strong> <code>&#123;&#123;markdown x&#125;&#125;</code> renders blocks: it goes where a <code>&lt;div&gt;</code> goes. Refused: in <code>&lt;head&gt;</code>, <code>&lt;title&gt;</code>, <code>&lt;textarea&gt;</code>, <code>&lt;option&gt;</code>, a text element (<code>&lt;p&gt;</code>, <code>&lt;a&gt;</code>, a heading, <code>&lt;span&gt;</code>, <code>&lt;button&gt;</code>…) (E0120), in an attribute (E0501); a value that is not a <code>text</code> (E0505).</li>
+<li><strong>The field.</strong> <code>ui="textarea markdown"</code> adds a toolbar (APG <em>Toolbar</em> pattern: one tab stop, arrows, Home, End): bold, italic, link, heading, list, numbered list, quote, code, and a preview button. Ctrl+B, Ctrl+I and Ctrl+K in the field. The tools write the syntax around the selection, undoable with Ctrl+Z. The preview is rendered by the server, by the same function as <code>&#123;&#123;markdown x&#125;&#125;</code> (<code>POST /_lingot/ui/markdown</code>, 64 KiB at most, kept for the module by a header, never cached): what you see is what readers will see. No <code>contenteditable</code>: the text stays a <code>&lt;textarea&gt;</code>, which the browser, screen readers and the ordinary sending know; without script, only it remains.</li>
+<li><strong>Labels.</strong> <code>data-markdown-labels</code> names the toolbar, its eight tools and the preview, ten texts separated by <code>|</code>, in the language of the page (<code>&#123;&#123;t '...'&#125;&#125;</code> allowed); missing, empty or incomplete: E0518. Elsewhere than on a <code>textarea markdown</code>, or a Markdown field inside a <code>lingot-live</code> zone: E0517.</li>
+</ul>
 
 <h2 id="classes">Classes: Tailwind 4</h2>
 <p>The <code>class</code> attribute takes Tailwind 4 utilities, exact names and values: layout, spacing, text, colors of the 22 palettes and of the theme (<code>primary</code>, <code>surface</code>), borders, radius, shadows, with the prefixes <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> and <code>dark:</code>. Utilities win over components (<code>@layer</code>): <code>&lt;section ui="card" class="flex flex-col gap-4"&gt;</code>.</p>
@@ -303,7 +348,9 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <tr><th><code>tooltip</code></th><td><code>tooltip</code></td><td class="n">966</td><td class="n">569</td><td>Escape does not hide the tooltip</td></tr>
 <tr><th><code>toast</code></th><td><code>toast</code></td><td class="n">1,346</td><td class="n">743</td><td>a toast present at load is not announced</td></tr>
 <tr><th><code>live</code></th><td><code>lingot-live</code> zones</td><td class="n">3,040</td><td class="n">1,365</td><td>the page does not update by itself</td></tr>
-<tr><th><code>form</code></th><td><code>form</code></td><td class="n">13,491</td><td class="n">4,808</td><td>ordinary sending, page reloaded</td></tr>
+<tr><th><code>form</code></th><td><code>form</code></td><td class="n">13,909</td><td class="n">4,800</td><td>ordinary sending, page reloaded</td></tr>
+<tr><th><code>datatable</code></th><td><code>datatable editable</code></td><td class="n">6,277</td><td class="n">2,319</td><td>one form and its button per cell</td></tr>
+<tr><th><code>markdown</code></th><td><code>textarea markdown</code></td><td class="n">6,967</td><td class="n">2,938</td><td>ordinary <code>&lt;textarea&gt;</code>, without toolbar or preview</td></tr>
 </tbody>
 </table>
 </div>
@@ -348,8 +395,8 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <tr><th>E0212</th><td><code>sort =&gt;</code> or <code>cursor =&gt;</code> that does not receive the page parameter of the same name, or that also serves as a filter.</td></tr>
 <tr><th>E0410</th><td>An unknown or repeated column in <code>sort (...)</code>, a subquery, a view that cannot be sorted.</td></tr>
 <tr><th>E0501</th><td>A command or <code>popovertarget</code> target that is missing, interpolated or of the wrong kind; a <code>--x</code> command; <code>style=</code> or <code>&lt;style&gt;</code> in a <code>[ui]</code> application.</td></tr>
-<tr><th>E0517</th><td>An unknown component or option (nearest suggested), two options of one group, an element that does not fit, an interpolated value; an <code>id</code>, <code>aria-*</code>, <code>role</code>, <code>popover</code>, <code>open</code> that Lingot already writes; a wrong structure (tabs, breadcrumb, steps, skeleton, sortable header, paginator, <code>sticky</code> toast, calendar, an include inside these components); <code>ui="form"</code> without <code>lingot-action</code> or inside a <code>lingot-live</code> zone (even through an include), <code>autosave</code> to an action where no <code>check ... status 409</code> compares the written version to a parameter; a theme link to a theme not offered; a <code>ui</code> attribute without <code>[ui]</code>.</td></tr>
-<tr><th>E0518</th><td>A field without a label, two fields in one <code>&lt;label&gt;</code>, an error message that is empty, hidden or separated from its field; an icon-only button or link without a name; a dialog, link tabs, a breadcrumb, a side navigation or a paginator without a name; a calendar without <code>data-calendar-label</code>; a <code>ui="form"</code> without its <code>data-form-*</code> texts; a progress bar or meter without a label.</td></tr>
+<tr><th>E0517</th><td>An unknown component or option (nearest suggested), two options of one group, an element that does not fit, an interpolated value; an <code>id</code>, <code>aria-*</code>, <code>role</code>, <code>popover</code>, <code>open</code> that Lingot already writes; a wrong structure (tabs, breadcrumb, steps, skeleton, sortable header, paginator, <code>sticky</code> toast, calendar, an include inside these components); <code>ui="form"</code> without <code>lingot-action</code> or inside a <code>lingot-live</code> zone (even through an include), <code>autosave</code> to an action where no <code>check ... status 409</code> compares the written version to a parameter; a malformed <code>editable</code> table (a cell without a <code>ui="form"</code>, two fields, no button); a Markdown field inside a <code>lingot-live</code> zone; a theme link to a theme not offered; a <code>ui</code> attribute without <code>[ui]</code>.</td></tr>
+<tr><th>E0518</th><td>A field without a label, two fields in one <code>&lt;label&gt;</code>, an error message that is empty, hidden or separated from its field; an icon-only button or link without a name; a dialog, link tabs, a breadcrumb, a side navigation or a paginator without a name; a calendar without <code>data-calendar-label</code>; a <code>ui="form"</code> without its <code>data-form-*</code> texts; a Markdown field without its ten <code>data-markdown-labels</code>; a progress bar or meter without a label.</td></tr>
 <tr><th>E0519</th><td>A class outside the Tailwind 4 subset, an arbitrary value, an interpolation in <code>class</code>, a <code>ui-*</code> class written by hand, <code>dark:</code> without <code>dark = "auto"</code>.</td></tr>
 <tr><th>E0520</th><td>A page without <code>&lt;html lang&gt;</code>, a <code>&lt;title&gt;</code> in <code>&lt;head&gt;</code> or an <code>&lt;h1&gt;</code> outside any block; an image without integer <code>alt</code>, <code>width</code> or <code>height</code>.</td></tr>
 <tr><th>E0521</th><td>A stylesheet (per theme) or the JavaScript of a page over its budget.</td></tr>
@@ -371,9 +418,12 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <li>No page numbers and no total; no previous page for a view read by search or by distance.</li>
 <li>A table does not stack into cards on a phone; no row selection, no hideable columns, no per-column filter; sorting on one column at a time; a <code>page n</code> view sorts only by the columns of its first table.</li>
 <li>A sortable header cannot live in an include.</li>
+<li>Editable table: a cell edits one column and is saved alone (no validation of a whole row); no adding or deleting rows inside the grid (a form next to it); no copy and paste of several cells; the page of a grid carries the <code>form</code> and <code>datatable</code> modules, 20,186 bytes.</li>
+<li>Markdown: no table, no image, no HTML, no level-1 heading (the page has it); the text of a link holds no brackets; the preview needs the network.</li>
+<li>No filterable multiple choice (tags) nor picker of a row of another table found by search yet: <code>select filter</code> refuses <code>multiple</code> and reads only the options of the page.</li>
 <li>The filtered list reads only the options of the page.</li>
 <li>Forms without reloading: the browser checks only rules of a single parameter; two forms of one action with identical hidden fields are told apart by their rank; an <code>autosave</code> form does not lead to another page; Lingot keeps no version itself (a column written by the application).</li>
 <li>The theme a visitor chooses goes through a cookie, not the address: a shared page opens in the recipient's theme.</li>
 <li>No brand logos among the icons; no computed class; gzip only, no Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
