@@ -64,6 +64,7 @@ end;
 policy link_notes: authenticated;
 action pin_note(id id) as
 begin
+  check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';
   update notes set pinned = true where id = :id and owner = session.user_id;
 end;
 policy pin_note: authenticated;
@@ -78,7 +79,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null)
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)`, `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.

@@ -152,7 +152,7 @@ pub const COMPONENTS: &[Component] = &[
             ("fluid", &[("fluid", "ui-select-fluid")]),
         ],
         control: true,
-        about: "a row of another table, found as you type by a search view: sends its `id`, shows its label",
+        about: "a row of another table found by a search view as you type: sends its `id`, shows its label",
     },
     Component {
         name: "checkbox",

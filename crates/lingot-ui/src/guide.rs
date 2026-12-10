@@ -114,16 +114,13 @@ pub const GUIDES: &[Guide] = &[
         required: &[req(
             "`data-reference-labels` : aucun, un, `#` résultats, échec",
             "E0518",
-            " data-reference-labels=\"No match|1 match|# matches|Search failed\"",
+            " data-reference-labels=\"None|1 match|# matches|Failed\"",
         )],
-        rules: &[
-            (
-                "E0524",
-                "la vue : un paramètre `text` lu par `matches`, `select x.id, <texte> as label`, `limit` ≤ 50 ; l'action reçoit un `id`",
-            ),
-            ("", "options écrites : le choix courant, seuls choix sans JavaScript"),
-        ],
-        example: "<form lingot-action=\"pin_note\">\n  <label ui=\"label\">Note\n    <select ui=\"reference find_notes\" name=\"id\" required data-reference-labels=\"No match|1 match|# matches|Search failed\"><option value=\"\">Search a note</option></select>\n  </label>\n  <button ui=\"button\">Pin</button>\n</form>",
+        rules: &[(
+            "E0524",
+            "vue : un `text` lu par `matches`, `select x.id, <texte non null> as label`, `limit` ≤ 50 ; l'action la relit pour l'`id` reçu : `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`",
+        )],
+        example: "<form lingot-action=\"pin_note\">\n  <label ui=\"label\">Note\n    <select ui=\"reference find_notes\" name=\"id\" required data-reference-labels=\"None|1 match|# matches|Failed\"></select>\n  </label>\n  <button ui=\"button\">Pin</button>\n</form>",
     },
     Guide {
         name: "checkbox",

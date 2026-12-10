@@ -4423,13 +4423,15 @@ impl<'a> P<'a> {
             return Some(format!("`<{e}>`, whose content is not rendered as a page"));
         }
         let last = self.open_elems.last()?;
-        NO_BLOCK_CHILD.contains(&last.as_str()).then(|| match last.as_str() {
+        (!BLOCK_PARENTS.contains(&last.as_str())).then(|| match last.as_str() {
             "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" => {
                 format!("`<{last}>`, whose blocks go inside a `<td>`")
             }
             "ul" | "ol" | "menu" => format!("`<{last}>`, whose blocks go inside a `<li>`"),
             "dl" => "`<dl>`, whose blocks go inside a `<dd>`".to_string(),
-            _ => format!("`<{last}>`, which holds no block"),
+            _ => format!(
+                "`<{last}>`, which holds no block (a block goes directly in `<div>`, `<section>`, `<article>`, `<main>`, `<li>`, `<td>`, `<dd>`, `<blockquote>`, `<details>`...)"
+            ),
         })
     }
 
@@ -6061,19 +6063,53 @@ pub fn invisible_ref(s: &str) -> Option<usize> {
     INVISIBLE_REFS.contains(&&r[..end]).then_some(end + 2)
 }
 
-/// Éléments dont un enfant ne peut pas être un bloc : le navigateur sort
-/// le bloc (`<table>`, `<tr>`, `<ul>`...) ou ne l'affiche pas (`<select>`)
-/// (rapport n° 57, M2). Seul le parent direct compte : un `<td>` ou un
-/// `<li>` ouvert y remet un bloc.
-const NO_BLOCK_CHILD: &[&str] = &[
-    "table", "thead", "tbody", "tfoot", "tr", "colgroup", "ul", "ol", "menu", "dl", "select", "optgroup", "datalist",
-    "hgroup", "picture", "audio", "video", "ruby",
+/// Parents directs admis pour un bloc (`{{markdown}}`, ou une inclusion
+/// qui en apporte un) : les éléments dont le contenu est un flux où
+/// `<p>`, `<ul>`, `<pre>`, `<blockquote>` et `<h2>` sont valides. Rapport
+/// n° 58, m3 : une liste blanche, et non plus la liste des parents refusés
+/// du rapport n° 57, qui en oubliait (`<output>`, `<meter>`, `<bdo>`,
+/// `<rt>`...). Seul le parent direct compte : un `<td>` ou un `<li>` ouvert
+/// y remet un bloc. Exclus malgré un contenu de flux : `<th>`, `<dt>`,
+/// `<summary>` et `<address>`, qui refusent un titre.
+const BLOCK_PARENTS: &[&str] = &[
+    "body",
+    "main",
+    "div",
+    "section",
+    "article",
+    "aside",
+    "nav",
+    "header",
+    "footer",
+    "search",
+    "li",
+    "dd",
+    "td",
+    "blockquote",
+    "details",
+    "figure",
+    "figcaption",
+    "form",
+    "fieldset",
+    "dialog",
 ];
 
 /// Éléments dont le contenu, à toute profondeur, n'est pas rendu comme
 /// une page : gabarit inerte, texte brut, contenu de repli.
 const NO_BLOCK_INSIDE: &[&str] = &[
-    "template", "noscript", "iframe", "xmp", "noembed", "noframes", "object", "svg", "math", "canvas",
+    "template",
+    "noscript",
+    "iframe",
+    "xmp",
+    "plaintext",
+    "listing",
+    "noembed",
+    "noframes",
+    "frameset",
+    "object",
+    "svg",
+    "math",
+    "canvas",
 ];
 
 /// Le texte ne montre rien : il n'a que des caractères invisibles, écrits

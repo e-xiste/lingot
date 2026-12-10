@@ -106,6 +106,9 @@ end;
 policy link_notes: authenticated;
 action pin_note(id id) as
 begin
+  -- Rapport n° 58 (G1), changement de règle délibéré : l'action relit la
+  -- vue de la référence pour l'`id` reçu (E0524).
+  check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';
   insert into links (owner, note_id)
     select session.user_id, x.id from notes x where x.id = :id and x.owner = session.user_id;
 end;
