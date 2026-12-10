@@ -24,6 +24,7 @@ pub enum Decl {
     Layout(LayoutDecl),
     Migrate(MigrateDecl),
     Effect(EffectDecl),
+    Extern(ExternDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,18 @@ pub struct PredicateDecl {
     /// `function` : une expression nommée de n'importe quel type, au lieu
     /// d'une condition.
     pub value: bool,
+}
+
+/// `extern function quote(base int, nights int) returns int from "tarifs.wasm";` :
+/// une fonction du module d'extension `ext/tarifs.wasm`, appelée dans une
+/// action par `let p = quote(:base, :nights);` (`docs/09-point-d-extension.md`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternDecl {
+    pub name: Ident,
+    pub params: Vec<Param>,
+    pub returns: Ident,
+    /// Nom du fichier dans `ext/`.
+    pub module: (String, Span),
 }
 
 /// `layout "base.html" load me = current_user();` : ce que le gabarit commun

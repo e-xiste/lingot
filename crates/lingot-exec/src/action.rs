@@ -595,6 +595,13 @@ fn run_body(
                 params[*param] = v;
             }
             CStmt::LetToken { param } => params[*param] = Value::text(&crate::auth::random_token()),
+            CStmt::LetExtern { param, func, args } => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(ex.eval(a, &mut s)?);
+                }
+                params[*param] = crate::ext::call(&action.name, func, &vals)?;
+            }
             CStmt::Signup { param } => {
                 let (email, hash) = auth.signup.as_ref().ok_or_else(|| unprepared("auth_signup"))?;
                 // `created_at` se lit depuis la source : horloge de la source.

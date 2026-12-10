@@ -695,6 +695,9 @@ fn every_error_code_has_a_minimal_trigger() {
     seen.extend(["E0108", "E0509"]);
     // E0228 (catalogues de messages) aussi : voir `tests/i18n.rs`.
     seen.push("E0228");
+    // E0550 à E0553 (fonctions d'extension) demandent un module dans `ext/` :
+    // voir `tests/extern.rs`.
+    seen.extend(["E0550", "E0551", "E0552", "E0553"]);
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }

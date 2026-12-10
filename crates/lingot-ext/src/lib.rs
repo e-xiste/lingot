@@ -80,7 +80,12 @@ impl Sig {
 }
 
 fn show(params: &[ValType], results: &[ValType]) -> String {
-    let names = |ts: &[ValType]| ts.iter().map(|t| format!("{t:?}").to_lowercase()).collect::<Vec<_>>().join(", ");
+    let names = |ts: &[ValType]| {
+        ts.iter()
+            .map(|t| format!("{t:?}").to_lowercase())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     format!("({}) -> ({})", names(params), names(results))
 }
 
@@ -114,12 +119,12 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// 50 millions d'unités de carburant (de l'ordre de 0,1 à 0,3 s d'un
-    /// cœur, mesuré dans `docs/09-point-d-extension.md`), 32 Mio de mémoire,
+    /// 100 millions d'unités de carburant (de 20 à 90 ms d'un
+    /// cœur selon le code, mesuré dans `docs/09-point-d-extension.md`), 32 Mio de mémoire,
     /// 1 Mio de résultat.
     fn default() -> Self {
         Limits {
-            fuel: 50_000_000,
+            fuel: 100_000_000,
             memory_bytes: 32 << 20,
             result_bytes: 1 << 20,
         }
@@ -213,7 +218,10 @@ impl Module {
                 LoadError::Invalid(text)
             }
         })?;
-        let imports: Vec<String> = module.imports().map(|i| format!("{}.{}", i.module(), i.name())).collect();
+        let imports: Vec<String> = module
+            .imports()
+            .map(|i| format!("{}.{}", i.module(), i.name()))
+            .collect();
         if !imports.is_empty() {
             return Err(LoadError::Imports(imports));
         }
