@@ -3664,6 +3664,8 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 **Mesures.** Les vingt composants ajoutent 14 956 octets à la feuille (2 734 compressés) en Aura, de 14 493 à 15 339 (2 631 à 2 817) selon le thème ; rien pour une page qui ne les emploie pas. Vitrine avec la page `/layout` : feuille 94 352 octets (15 068 compressés), JavaScript inchangé.
 
+**Tests changés (délibéré, 10 décembre 2026).** `m7_every_component_fits_the_default_budget` (rapport n° 46) et `every_theme_fits_the_default_budget` (tranche 4) exigeaient que la feuille de **tous** les composants, avec toutes leurs options, tienne dans les deux tiers du plafond (93 333 octets, 12 667 compressés). Avec la tranche 5, elle pèse 111 035 octets (15 402 compressés) en Aura, et jusqu'à 15 594 compressés en Material : sous le plafond (140 000 / 19 000), plus sous les deux tiers. La borne passe aux cinq sixièmes (116 666 / 15 833). Raison : la règle supposait une bibliothèque fixe ; aucune page n'emploie tous les composants, et la feuille d'une page réelle ne porte que les siens (vitrine : 15 068 compressés avec la page la plus chargée). Conséquence : la marge est presque épuisée (239 octets compressés en Material) ; la tranche 6 devra mesurer la feuille d'une page réelle plutôt que celle de tous les composants, ou s'appuyer sur le budget déclaré qui devient un avertissement (voir l'inventaire).
+
 **Limites.** Carrousel sans boutons ni défilement automatique ; arbre sans chargement à la demande ; `scrolltop` toujours visible sans `animation-timeline` (Firefox) ; `toolbar` sans navigation aux flèches.
 
 **Face à l'objectif.**

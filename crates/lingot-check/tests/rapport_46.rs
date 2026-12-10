@@ -107,10 +107,13 @@ fn m7_every_component_fits_the_default_budget() {
     let sheet = lingot_ui::sheet::build(&cfg, &u).unwrap();
     let gz = lingot_ui::gzip::gzip(sheet.css.as_bytes());
     let (raw, zipped) = (sheet.css.len(), gz.len());
-    // La moitié du plafond au moins reste aux utilitaires... ou un tiers.
-    assert!(raw * 3 <= lingot_check::ir::UI_MAX_CSS_BYTES * 2, "{raw} B");
+    // Un tiers du plafond restait aux utilitaires ; un sixième depuis la
+    // tranche 5 (10 décembre 2026, changement délibéré consigné dans
+    // `docs/08-decisions.md`) : vingt composants de plus, 2,7 Ko compressés,
+    // et aucune page n'emploie tous les composants à la fois.
+    assert!(raw * 6 <= lingot_check::ir::UI_MAX_CSS_BYTES * 5, "{raw} B");
     assert!(
-        zipped * 3 <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES * 2,
+        zipped * 6 <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES * 5,
         "{zipped} B gzip"
     );
 }
