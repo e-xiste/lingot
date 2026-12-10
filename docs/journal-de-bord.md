@@ -717,3 +717,21 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Écarts** : un test changé délibérément (inventaire MCP 46 → 48) ; filtre de la vitrine dans `run.mjs` étendu aux préfixes `E` et `R` ; exemple de la fiche `datatable` raccourci pour tenir sous 1 000 octets.
 - **Non fait** : sélecteurs (choix multiple filtrable, ligne d'une autre table trouvée par recherche) ; catalogue `site/components` non régénéré (pas de démo des deux options).
 - **Questions ouvertes** : une cellule s'enregistre seule (pas de ligne entière) ; ni ajout ni suppression de ligne dans la grille ; l'aperçu Markdown demande le réseau ; la fiche E0517 est à 999 octets, plus de place pour une règle.
+
+## Interface riche, tranche 3 : sélecteurs ; catalogue du site (10 décembre 2026)
+
+- **Fait** :
+  - `ui="multiselect"` sur `<select multiple>` : étiquettes retirables au clavier, filtre qui annonce le nombre de résultats (APG *Combobox* à liste multisélectionnable), liste native sans script ;
+  - plusieurs valeurs reçues par un paramètre `json` : le serveur réunit les valeurs d'un `<select multiple>` en `[3,8]` (identifiants canoniques, sinon `invalid_param`), lues par `json_each` et `json_id` sous E0409 ; aucune extension du langage ;
+  - `ui="reference <vue>"` : recherche par une vue (`matches`, `id` puis `label`, `limit` ≤ 50) sur `GET /_lingot/ui/reference/<vue>?q=`, route ouverte pour les seules vues nommées par un champ, sous la règle de la vue et la session, en-tête `X-Lingot-Reference` exigé ; sans script, les options écrites par la page ;
+  - vérifications : E0507 (paramètre `json`, formulaire à fichier, champ simple ailleurs), E0517 (forme, `size`, `multiple`, `data-reference`, zone `lingot-live`), E0518 (quatre textes de chaque composant), nouveau code E0524 (vue et paramètre d'une référence), chacun avec sa correction ;
+  - module `picker` commun aux deux, feuille `picker.css` ; alias (`tags`, `chips`, `lookup`, `typeahead`...) et corrections qui mènent de `select tags` ou `select reference` au bon composant ;
+  - MCP : fiches `multiselect` et `reference` (sous 1 000 octets), recette `selecteurs`, fiche E0524, E0507/E0517/E0518 mises à jour, contexte des exemples étendu ; `spec.md` 19 497 octets ;
+  - vitrine `examples/ui` : page `/drafts/{token}/places` (un pays par recherche parmi 249, pays visités en étiquettes) ;
+  - catalogue du site : démonstrations `datatable-editable`, `textarea-markdown`, `multiselect`, `reference` (fr, en) et leurs actions ; `generate.py` et `build.py` rejoués ;
+  - documentation : spécification, décisions, pages `docs-interface` (fr, en) ; captures dans `essais/interface-riche-3/`.
+- **Trouvé en route** : les étiquettes prenaient le fond translucide de l'option choisie (Material clair : contraste mesuré 1,2) ; elles prennent désormais les jetons opaques de `tag secondary`. Une capture faite sans JavaScript attendait `requestAnimationFrame` sans fin (le test attend désormais un délai fixe).
+- **Mesures** : module `picker` 13 724 octets, 4 412 compressés ; `cargo test` 1 659 réussis, 0 échec (aucun test relancé seul) ; navigateur 122 sur 122 ; acceptation Todo 95 sur 95, Réservations 312 sur 312 ; `lingot check` des huit applications sans erreur ; aucune crate nouvelle.
+- **Écarts** : inventaire MCP 48 → 49 (test changé délibérément) ; cas E0524 ajouté à `errors.rs` ; fiches E0517 et E0518 resserrées ; budget JavaScript de `site/components-app` relevé à 72 000 / 26 000 (application jamais servie en ligne).
+- **Non fait** : les pages `site/pages/*/components.html` ne placent pas encore les quatre nouvelles démonstrations (hors du périmètre permis) ; le choix multiple ne cherche pas au serveur ; la référence ne choisit qu'une ligne et ne cherche pas sans script.
+- **Questions ouvertes** : une vitrine sans comptes ne peut pas joindre une table dans une ingestion `public` (E0409) : elle garde des numéros (`json_int`) ; l'aide d'un champ ne peut pas lui être liée par `aria-describedby` (Lingot le pose pour le message d'erreur).
