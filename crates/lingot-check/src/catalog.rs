@@ -82,6 +82,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0521", "stylesheet over its budget"),
     ("E0522", "sortable table or paginator not tied to a load of the page"),
     ("E0523", "invalid `cache` of a page"),
+    ("E0524", "reference field not tied to a search view"),
     ("E0601", "exposed path outside `/api/`"),
     ("E0602", "conflicting routes"),
     ("E0603", "invalid exposition"),

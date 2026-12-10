@@ -1848,6 +1848,13 @@ pub struct Program {
     pub authority: Vec<AuthorityCol>,
     /// Traductions : langues et catalogues compilés ; `None` sans `[i18n]`.
     pub i18n: Option<crate::i18n::I18n>,
+    /// Interface riche, tranche 3 (10 décembre 2026) : (action, paramètre)
+    /// nommés par un `<select multiple>`. Le formulaire envoie ce nom
+    /// plusieurs fois ; le serveur en fait une liste `json` d'identifiants.
+    pub multi_params: Vec<(usize, usize)>,
+    /// Vues interrogées par un champ `ui="reference <vue>"` : servies sous
+    /// `GET /_lingot/ui/reference/<vue>`.
+    pub references: Vec<usize>,
 }
 
 /// Une colonne qui désigne une ligne : une règle d'accès ne s'appuie sur

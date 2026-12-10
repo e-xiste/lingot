@@ -30,6 +30,10 @@ pub enum Target {
     /// 2026) : `POST /_lingot/ui/markdown`, le texte rendu comme par
     /// `{{markdown x}}`. Seulement si une page a un `textarea markdown`.
     MarkdownPreview,
+    /// Recherche d'un champ `ui="reference <vue>"` (interface riche,
+    /// tranche 3, 10 décembre 2026) : `GET /_lingot/ui/reference/<vue>?q=`,
+    /// la vue de rang `i` sous sa règle. Seulement si un gabarit la nomme.
+    Reference(usize),
     /// Fichier téléversé : route d'un `download`.
     Download(usize),
     Health,
@@ -221,6 +225,19 @@ impl Router {
                 Method::Post,
                 false,
                 Target::MarkdownPreview,
+            );
+        }
+        for &v in &p.references {
+            r.add(
+                &[
+                    Some("_lingot"),
+                    Some("ui"),
+                    Some("reference"),
+                    Some(p.views[v].name.as_str()),
+                ],
+                Method::Get,
+                false,
+                Target::Reference(v),
             );
         }
         r.add(&[Some("_lingot"), Some("health")], Method::Get, false, Target::Health);
