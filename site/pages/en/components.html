@@ -14,12 +14,12 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <div class="catalog">
 <nav class="catalog-nav" aria-label="Component families">
 <ul>
-<li><a href="#forms">Forms</a><ul><li><a href="#input">Field</a></li><li><a href="#textarea">Text area</a></li><li><a href="#select">Select</a></li><li><a href="#filter">Filtered list</a></li><li><a href="#calendar">Calendar</a></li><li><a href="#checkbox">Checkbox and radio</a></li><li><a href="#switch">Switch</a></li><li><a href="#file">File</a></li><li><a href="#error">Rejected field</a></li></ul></li>
+<li><a href="#forms">Forms</a><ul><li><a href="#input">Field</a></li><li><a href="#textarea">Text area</a></li><li><a href="#textarea-markdown">Rich text</a></li><li><a href="#select">Select</a></li><li><a href="#filter">Filtered list</a></li><li><a href="#multiselect">Multiple choice</a></li><li><a href="#reference">Reference</a></li><li><a href="#calendar">Calendar</a></li><li><a href="#checkbox">Checkbox and radio</a></li><li><a href="#switch">Switch</a></li><li><a href="#file">File</a></li><li><a href="#error">Rejected field</a></li></ul></li>
 <li><a href="#buttons">Buttons</a><ul><li><a href="#button">Severities</a></li><li><a href="#button-styles">Variants and sizes</a></li></ul></li>
 <li><a href="#feedback">Feedback</a><ul><li><a href="#message">Message</a></li><li><a href="#toast">Toast</a></li><li><a href="#tag">Tag</a></li><li><a href="#badge">Badge</a></li><li><a href="#avatar">Avatar</a></li><li><a href="#progress">Progress</a></li><li><a href="#meter">Meter</a></li></ul></li>
 <li><a href="#overlays">Overlays</a><ul><li><a href="#dialog">Dialog</a></li><li><a href="#drawer">Drawer</a></li><li><a href="#menu">Menu</a></li><li><a href="#popover">Popover</a></li><li><a href="#tooltip">Tooltip</a></li></ul></li>
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Tabs</a></li><li><a href="#tabs-nav">Link tabs</a></li><li><a href="#accordion">Accordion</a></li><li><a href="#breadcrumb">Breadcrumb</a></li><li><a href="#steps">Steps</a></li><li><a href="#sidenav">Side navigation</a></li></ul></li>
-<li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
+<li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#datatable-editable">Editable table</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
 <li><a href="#icons">Icons</a></li>
 <li><a href="#themes">Themes</a></li>
 <li><a href="#weight">Weight</a></li>
@@ -48,6 +48,15 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><b>Checked</b> E0517 for an option, E0518 for the label.</li>
 </ul>
 
+<h3 id="textarea-markdown">Rich text <code>textarea markdown</code> <span class="js">JS module</span></h3>
+<p>An accessible toolbar inserts Markdown syntax into a <code>&lt;textarea&gt;</code>, and the preview is rendered by the server with the same function as the page. Without the module, the plain text field.</p>
+{{demo textarea-markdown}}
+<ul class="facts">
+<li><b>Rendering</b> <code>{{markdown x}}</code> on a <code>text</code> column: twelve safe tags, <code>https:</code> or relative links with <code>rel="nofollow ugc"</code>, never raw HTML.</li>
+<li><b>Module</b> <code>markdown</code>, 7.0 KB (2.9 KB compressed).</li>
+<li><b>Checked</b> <code>{{markdown}}</code> in an attribute or on something other than a <code>text</code>: E0501, E0505; toolbar labels: E0518; field in a <code>lingot-live</code> zone: E0517.</li>
+</ul>
+
 <h3 id="select">Select <code>select</code></h3>
 {{demo select}}
 <ul class="facts">
@@ -62,6 +71,22 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <ul class="facts">
 <li><b>Module</b> <code>combobox</code>, 12.8 KB (4.3 KB compressed), loaded only on the pages that use it.</li>
 <li><b>Checked</b> <code>multiple</code>, <code>size</code>, or a filtered list inside a <code>lingot-live</code> zone: E0517.</li>
+</ul>
+
+<h3 id="multiselect">Multiple choice <code>multiselect</code> <span class="js">JS module</span></h3>
+<p>With its module, tags removable with the keyboard and a filter that announces the number of results. Without, the native multiple list, which sends the same values.</p>
+{{demo multiselect}}
+<ul class="facts">
+<li><b>Values</b> a <code>&lt;select multiple name="p"&gt;</code> requires a <code>p json</code> parameter; the server receives a list of identifiers, read with <code>json_each</code>.</li>
+<li><b>Checked</b> missing <code>multiple</code>, <code>size</code>: E0517; a parameter of another type: E0507.</li>
+</ul>
+
+<h3 id="reference">Reference by search <code>reference</code> <span class="js">JS module</span></h3>
+<p>Pick a row of a large table without writing it into the page: typing queries a declared view, under its access rule, and the field sends the identifier. Without the module, the current choice.</p>
+{{demo reference}}
+<ul class="facts">
+<li><b>View</b> <code>ui="reference countries_search"</code>: a single <code>text</code> read by <code>matches</code>, <code>id</code> then <code>label</code>, <code>limit</code> of 50 at most (E0524).</li>
+<li><b>Module</b> <code>picker</code>, shared by both, 13.7 KB (4.4 KB compressed).</li>
 </ul>
 
 <h3 id="calendar">Calendar <code>input calendar</code> <span class="js">JS module</span></h3>
@@ -259,6 +284,15 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><b>Sorting</b> <code>&lt;th ui="sort year"&gt;</code>: Lingot writes the link, <code>aria-sort</code> and the icon. The column must be in the view's <code>sort (...)</code> and the page must pass <code>sort =&gt; :sort</code> (E0522, E0212). An unknown key in the address returns 400, never a query made of the data.</li>
 <li><b>Pages</b> <code>&lt;nav ui="paginator languages"&gt;</code>: <code>rel="first"</code>, <code>rel="prev"</code>, <code>rel="next"</code>. Without a page, the link is disabled. The cursor is signed by the server. No page numbers, no total.</li>
 <li><b>Checked</b> a column the view does not sort, a view without <code>page n</code>: E0522; a sortable header inside an <code>{{#each}}</code>, something interactive inside it: E0517.</li>
+</ul>
+
+<h3 id="datatable-editable">Editable table <code>datatable editable</code> <span class="js">JS module</span></h3>
+<p>Each cell is a form without reload to an action: edit in place, and move with the keyboard as in a spreadsheet (arrows, Enter or F2, Escape). Error, version and conflict are those of forms; without the module, each cell submits on its own.</p>
+{{demo datatable-editable}}
+<ul class="facts">
+<li><b>Action</b> the action's access rule applies on every submission; a stale version is refused (409), never overwritten.</li>
+<li><b>Module</b> <code>datatable</code>, 6.3 KB (2.3 KB compressed).</li>
+<li><b>Checked</b> table shape: E0517; action and parameters: E0507, E0503, E0504.</li>
 </ul>
 
 <h3 id="empty">Empty state <code>empty</code></h3>
