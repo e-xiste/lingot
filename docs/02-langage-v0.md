@@ -2609,10 +2609,32 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 | `meter` | `<meter>` (avec libellé) | `small`, `large` |
 | `skeleton` | `<div>`, `<span>` (`aria-hidden` posé) | `circle`, `text` |
 | `sidenav` | `<nav>` nommé | |
+| `divider` (T5) | `<hr>`, `<div>` (un texte court) | `vertical` (`<hr>`) ; `dashed`, `dotted` ; `start`, `end` (`<div>`) |
+| `fieldset` (T5) | `<fieldset>`, `<legend>` en premier | |
+| `panel` (T5) | `<section>`, `<div>`, `<article>`, `<aside>`, `<header>` en premier | |
+| `chip` (T5) | `<span>`, `<a>`, `<li>` | |
+| `inputgroup` (T5) | `<div>`, `<span>` : un champ `input` ou `select`, des `<span>` et des boutons | |
+| `iconfield` (T5) | `<span>`, `<div>` : une icône et un `input` | |
+| `floatlabel` (T5) | `<label>` : un `input` ou `textarea`, puis `<span>` | `in`, `on` |
+| `iftalabel` (T5) | `<label>` : un `input`, `textarea` ou `select`, puis `<span>` | |
+| `slider` (T5) | `<input type="range">` (avec libellé) | `fluid` |
+| `selectbutton` (T5) | `<fieldset>` : `<legend>`, puis des `<label>` à case ou bouton radio sans `ui` | `fluid` |
+| `togglebutton` (T5) | `<label>` à une case sans `ui` | `small`, `large` |
+| `listbox` (T5) | `<select size>` (2 au moins) ou `multiple` | `fluid` |
+| `timeline` (T5) | `<ol>`, `<ul>` de `<li>` | `horizontal` |
+| `buttongroup` (T5) | `<div>` nommé (`role="group"` posé) | |
+| `overlaybadge` (T5) | `<span>` qui contient un `ui="badge"` | |
+| `scrolltop` (T5) | `<a>` nommé (`href="#top"` posé) | |
+| `scrollpanel` (T5) | `<div>`, `<section>` nommés (`tabindex="0"`, `role="region"` posés) | |
+| `toolbar` (T5) | `<div>`, `<header>` | |
+| `carousel` (T5) | `<ul>`, `<ol>` nommés de `<li>` (`tabindex="0"` posé) | `wide` |
+| `tree` (T5) | `<ul>` ; branche `<details>` à `<summary>` en premier | |
+
+`datatable` admet aussi `stack` (T5) : sous 40rem, chaque ligne devient une carte ; chaque `<td>` porte `data-label` (**E0518**) ; `stack` et `editable` s'excluent (**E0517**).
 
 `select` admet aussi `filter` : la liste filtrée (section suivante), sans `multiple` ni `size`.
 
-Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` et `calendar` → `input calendar`, `table` → `datatable`, `pagination` → `paginator`, `stepper` → `steps`, `progressbar` → `progress`, `knob` → `meter`, `panelmenu` → `sidenav`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast` ; depuis le 10 décembre 2026, `markdown`, `editor`, `richtext`, `wysiwyg` → `textarea markdown`, `datagrid`, `grid`, `spreadsheet` → `datatable editable`).
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` et `calendar` → `input calendar`, `table` → `datatable`, `pagination` → `paginator`, `stepper` → `steps`, `progressbar` → `progress`, `knob` → `meter`, `panelmenu` → `sidenav`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast` ; depuis le 10 décembre 2026, `markdown`, `editor`, `richtext`, `wysiwyg` → `textarea markdown`, `datagrid`, `grid`, `spreadsheet` → `datatable editable` ; tranche 5 : `separator` → `divider`, `checkboxgroup` et `radiobuttongroup` → `fieldset`, `splitbutton` → `buttongroup`, `segmented` → `selectbutton`, `inlinemessage` → `message simple small`, `inputnumber` → `input`, `timepicker` → `input` à `type="time"`, `treeview` → `tree`, `backtotop` → `scrolltop`, `range` → `slider`).
 
 Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
 
@@ -2844,6 +2866,18 @@ Le tableau, le tri et les pages passent par l'adresse : chaque état a un lien, 
 - **Refusés aussi (E0517).** Un sélecteur dans une zone `lingot-live`, même inclus (la zone réécrite perdrait le choix en cours). `ui="reference"` avec `multiple` ; `ui="select filter"` avec `multiple` mène à `multiselect`.
 - **Limites.** Le choix multiple filtre les options de la page (pas de recherche au serveur) ; la référence choisit une ligne (pas plusieurs) ; ni création d'une ligne depuis le champ, ni groupes d'options dans les résultats.
 
+### Composants de mise en page et de choix (tranche 5, 10 décembre 2026)
+
+Vingt composants en HTML natif, sans script ; leur CSS vient d'ExhaustiveUI (MIT). Règles vérifiées par `lingot check` :
+
+- **Premier enfant.** `fieldset` et `selectbutton` : `<legend>` (**E0518**) ; `panel` : `<header>` (**E0517**) ; une branche d'arbre : `<summary>` (**E0517**, comme `<details>`).
+- **Contenu (E0517).** `selectbutton` : des `<label>`, au moins un, chacun une case ou un bouton radio sans `ui` ; `togglebutton` : une case sans `ui` ; `inputgroup` : un seul champ `ui="input"` ou `ui="select"` ; `iconfield` : une icône et un `ui="input"` ; `floatlabel`, `iftalabel` : un seul champ `ui`, enfant direct, puis le texte dans un `<span>` ; `overlaybadge` : un `ui="badge"` ; `timeline`, `carousel` : des `<li>` seulement.
+- **Nom (E0518).** `buttongroup`, `scrollpanel`, `carousel` : `aria-label` ou `aria-labelledby` ; `scrolltop`, comme un lien d'icône.
+- **Posé par Lingot (E0517 si écrit).** `placeholder=" "` sur le champ d'un `floatlabel` (`:placeholder-shown` dit qu'il est vide) ; `href="#top"` sur `scrolltop` (la page déclare `id="top"`) ; `tabindex="0"` sur `scrollpanel` et `carousel` ; `role="group"`, `role="region"`, `aria-orientation="vertical"`.
+- **Valeurs littérales (E0517).** `slider` : `min`, `max`, `step`, `value` sont des nombres, `step` > 0 ou `any`, `min` < `max`, `value` entre les deux. `input type="time"` : `min`, `max`, `value` en `HH:MM` ou `HH:MM:SS` ; `step` en secondes, > 0, ou `any` ; `min` > `max` reste permis (plage qui passe minuit). `listbox` : `size` de 2 au moins, ou `multiple`. Une valeur interpolée n'est pas jugée.
+- **Clavier.** Les boutons à choix sont des cases et boutons radio natifs (flèches, Espace) ; l'arbre ouvre ses branches par Entrée ; `scrollpanel` et `carousel` prennent le focus et défilent aux flèches. `toolbar` ne pose pas `role="toolbar"`, qui promettrait une navigation aux flèches que le HTML natif n'a pas : Tab parcourt ses commandes.
+- **Limites.** Le carrousel n'a ni boutons ni défilement automatique ; l'arbre ne charge pas ses branches à la demande ; `scrolltop` n'apparaît après défilement que dans les navigateurs qui ont `animation-timeline` (ailleurs il reste visible).
+
 ### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
 
 Dans une application `[ui]`, chaque classe d'un `class` littéral est un utilitaire de Tailwind 4, nom et valeur exacts, de la liste de Lingot :
@@ -2873,7 +2907,7 @@ La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compre
 
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
-**Limites.** Quatre préréglages (Aura, Lara, Material, Nora) ; pas de logos de marque ; cinq modules JavaScript (liste filtrée, sur les options de la page ; calendrier ; infobulle ; notification ; formulaire, depuis le 9 décembre 2026) ; pagination par curseur sans numéros ni total, et sans page précédente pour une vue lue par recherche ou par distance ; un tableau ne s'empile pas en cartes sur un téléphone (il défile en largeur) ; pas de choix de colonnes, de sélection de lignes ni de filtre par colonne dans le tableau (un formulaire GET de la page filtre) ;  pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
+**Limites.** Quatre préréglages (Aura, Lara, Material, Nora) ; pas de logos de marque ; cinq modules JavaScript (liste filtrée, sur les options de la page ; calendrier ; infobulle ; notification ; formulaire, depuis le 9 décembre 2026) ; pagination par curseur sans numéros ni total, et sans page précédente pour une vue lue par recherche ou par distance ; un tableau défile en largeur sur un téléphone, sauf avec `stack` (tranche 5) ; pas de choix de colonnes, de sélection de lignes ni de filtre par colonne dans le tableau (un formulaire GET de la page filtre) ;  pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
 
 
 ## Sites publics (9 décembre 2026)
