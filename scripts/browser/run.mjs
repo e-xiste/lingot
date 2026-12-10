@@ -1165,7 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F E R S".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F E R S L".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1188,7 +1188,7 @@ if (!only || "W1 W2 F E R S".split(" ").some((n) => n.includes(only) || only.inc
     }
   }
 }
-const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/booking", "/settings"];
+const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/layout", "/booking", "/settings"];
 await test("W1 at 320 px no page of the showcase scrolls sideways", async () => {
   ok(shown, "showcase served");
   await edge(320, 640, async () => {
@@ -2134,6 +2134,121 @@ await test("S9 leaving a reference right after typing searches nothing and keeps
   await new Promise((r) => setTimeout(r, 600));
   const r = await page.eval(`[window.__refs.length, ${refInput}.getAttribute("aria-expanded"), document.getElementById(${refInput}.getAttribute("aria-controls")).hidden, ${refInput}.hasAttribute("aria-activedescendant")]`);
   eq(r, [0, "false", true, false], "no search, list closed");
+});
+
+// ---- L : composants, tranche 5 (10 décembre 2026) ----
+// Page « Layout » de la vitrine : libellé flottant, boutons à choix au
+// clavier, arbre, zones défilantes, tableau empilé, contrastes.
+await test("L1 a float label sits in the empty field and rises when it takes the focus", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/layout"));
+  const top = `(() => { const l = document.querySelector(".ui-floatlabel"); const s = l.querySelector(":scope > span").getBoundingClientRect(); const i = l.querySelector("input").getBoundingClientRect(); return Math.round(s.top - i.top); })()`;
+  const before = await page.eval(top);
+  ok(before > 0, `the text is inside the empty field (${before})`);
+  await page.focus(".ui-floatlabel input");
+  await new Promise((r) => setTimeout(r, 400));
+  const after = await page.eval(top);
+  ok(after < before, `the text rises on focus (${before} then ${after})`);
+  await page.type("Ada");
+  await page.eval(`document.activeElement.blur()`);
+  await new Promise((r) => setTimeout(r, 400));
+  eq(await page.eval(top), after, "a filled field keeps the text above");
+  eq(await page.eval(`document.querySelector(".ui-floatlabel input").getAttribute("placeholder")`), " ", "placeholder set by Lingot");
+});
+await test("L2 toggle and select buttons work with the keyboard and show their state", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/layout"));
+  const tb = `document.querySelector(".ui-togglebutton input")`;
+  const bg = `getComputedStyle(document.querySelector(".ui-togglebutton")).backgroundColor`;
+  const off = await page.eval(bg);
+  await page.focus(".ui-togglebutton input");
+  eq(await page.eval(`getComputedStyle(document.querySelector(".ui-togglebutton")).outlineStyle`), "solid", "focus ring on the button");
+  await page.key(" ", { code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+  eq(await page.eval(`${tb}.checked`), true, "Space checks it");
+  await new Promise((r) => setTimeout(r, 400));
+  ok((await page.eval(bg)) !== off, "the checked button looks pressed");
+  await page.focus(".ui-selectbutton input[value=list]");
+  await page.key("ArrowRight");
+  eq(await page.eval(`document.querySelector(".ui-selectbutton input:checked").value`), "grid", "an arrow moves the choice");
+  const name = await page.eval(`document.querySelector(".ui-selectbutton legend").textContent.trim()`);
+  eq(name, "View", "the group is named by its legend");
+});
+await test("L3 a tree branch opens with Enter, regions and carousels take the focus and scroll", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/layout"));
+  const proj = `[...document.querySelectorAll(".ui-tree summary")].find((s) => s.textContent.trim() === "Projects")`;
+  await page.eval(`${proj}.focus()`);
+  await page.key("Enter");
+  eq(await page.eval(`${proj}.parentElement.open`), true, "Enter opens the branch");
+  eq(await page.eval(`document.querySelector(".ui-tree [aria-current=page]").textContent`), "Invoices", "the current leaf");
+  const sp = `document.querySelector(".ui-scrollpanel")`;
+  eq(await page.eval(`[${sp}.tabIndex, ${sp}.getAttribute("role"), ${sp}.scrollHeight > ${sp}.clientHeight]`), [0, "region", true], "a focusable region that overflows");
+  await page.focus(".ui-scrollpanel");
+  await page.key("PageDown");
+  await until(`${sp}.scrollTop > 0`, "PageDown scrolls the panel");
+  const car = `document.querySelector(".ui-carousel")`;
+  await page.focus(".ui-carousel");
+  await page.key("ArrowRight");
+  await until(`${car}.scrollLeft > 0`, "an arrow scrolls the carousel");
+  eq(await page.eval(`document.querySelector(".ui-scrolltop").getAttribute("href")`), "#top", "back to the top");
+});
+await test("L4 at 360 px the stacked table shows rows as cards, each cell with its column", async () => {
+  ok(shown, "showcase served");
+  await edge(360, 740, async () => {
+    await page.goto(sc("/layout"));
+    const r = await page.eval(`(() => {
+      const t = document.querySelector(".ui-datatable-stack");
+      const td = t.querySelector("tbody td[data-label='Time zones']");
+      return [getComputedStyle(t.tHead).position, getComputedStyle(t.querySelector("tbody tr")).display, getComputedStyle(td, "::before").content.startsWith('"Time zones"') || getComputedStyle(td, "::before").content.includes("attr"), getComputedStyle(td).textAlign, document.documentElement.scrollWidth <= document.documentElement.clientWidth];
+    })()`);
+    eq(r, ["absolute", "block", true, "start", true], "hidden header, block rows, labelled cells, start aligned, no sideways scroll");
+  });
+  await page.goto(sc("/layout"));
+  eq(await page.eval(`getComputedStyle(document.querySelector(".ui-datatable-stack")).display`), "table", "a table on a wide screen");
+});
+// Contraste lu par un canevas : les fonds translucides (`color-mix`, rendus
+// en `color(srgb ...)`) se composent sur ceux de leurs parents.
+const ratioPainted = (el) => `(() => {
+  const e0 = ${el}; const cv = document.createElement("canvas"); cv.width = cv.height = 1; const g = cv.getContext("2d", { willReadFrequently: true });
+  const layers = []; for (let e = e0; e; e = e.parentElement) layers.push(getComputedStyle(e).backgroundColor);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 1, 1); for (const c of layers.reverse()) { g.fillStyle = c; g.fillRect(0, 0, 1, 1); }
+  const bg = [...g.getImageData(0, 0, 1, 1).data];
+  g.fillStyle = getComputedStyle(e0).color; g.fillRect(0, 0, 1, 1); const fg = [...g.getImageData(0, 0, 1, 1).data];
+  const L = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const a = L(fg), b = L(bg); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10; })()`;
+await test("L5 in the four themes, light and dark, the new components stay readable", async () => {
+  ok(shown, "showcase served");
+  const low = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/layout`));
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        await page.goto(sc("/layout"));
+        const t = `${theme}${dark ? " dark" : ""}`;
+        const pairs = [
+          ["checked choice", `document.querySelector(".ui-selectbutton label:has(input:checked)")`],
+          ["other choice", `document.querySelector(".ui-selectbutton label:has(input:not(:checked))")`],
+          ["toggle", `document.querySelector(".ui-togglebutton")`],
+          ["chip", `document.querySelector(".ui-chip")`],
+          ["addon", `document.querySelector(".ui-inputgroup > span")`],
+          ["float label", `document.querySelector(".ui-floatlabel > span")`],
+          ["ifta label", `document.querySelector(".ui-iftalabel > span")`],
+          ["timeline date", `document.querySelector(".ui-timeline time")`],
+          ["tree leaf", `document.querySelector(".ui-tree [aria-current=page]")`],
+          ["divider text", `document.querySelector("div.ui-divider")`],
+        ];
+        for (const [what, el] of pairs) {
+          const r = await page.eval(ratioPainted(el));
+          if (r < 4.5) low.push(`${t} ${what} ${r}`);
+        }
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "contrasts under 4.5");
 });
 
 if (shown) {
