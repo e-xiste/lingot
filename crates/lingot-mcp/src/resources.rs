@@ -53,6 +53,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/markdown.md"),
     ),
     (
+        "selecteurs",
+        "Choix multiple ui=\"multiselect\" vers un paramètre json, référence par recherche ui=\"reference <vue>\" vers un id, sans charger toute la table",
+        include_str!("../resources/recettes/selecteurs.md"),
+    ),
+    (
         "ecran-crud",
         "Écran CRUD soigné, de bout en bout : formulaire et son erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation",
         include_str!("../resources/recettes/ecran-crud.md"),

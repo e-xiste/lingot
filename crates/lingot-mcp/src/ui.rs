@@ -50,6 +50,23 @@ begin
   delete from notes where id = :id and owner = session.user_id;
 end;
 policy delete_note: authenticated;
+table links (id id primary key, owner id not null references auth_user(id) on delete cascade, note_id id not null references notes(id) on delete cascade);
+view find_notes(q text = null) as
+  select n.id, n.title as label from notes n where n.owner = session.user_id and matches(n.title, :q)
+  order by rank desc, n.id desc limit 10;
+policy find_notes: authenticated;
+action link_notes(notes json = null) as
+begin
+  delete from links where owner = session.user_id;
+  insert into links (owner, note_id) select session.user_id, x.id from json_each(:notes, '') e
+    join notes x on x.id = json_id(e.value, '') where x.owner = session.user_id;
+end;
+policy link_notes: authenticated;
+action pin_note(id id) as
+begin
+  update notes set pinned = true where id = :id and owner = session.user_id;
+end;
+policy pin_note: authenticated;
 page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/\" (q text = null, sort text = null, cursor text = null)
   load notes = notes_list(q => :q, sort => :sort, cursor => :cursor)
@@ -61,7 +78,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null)
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, et `delete_note(id)` ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)`, `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.
