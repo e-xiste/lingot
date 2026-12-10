@@ -116,7 +116,7 @@ function zones(list) {
   const now = document.querySelectorAll("[lingot-live]");
   if (list.length !== now.length) return;
   list.forEach((z, i) => {
-    if (!now[i].isEqualNode(z) && !now[i].contains(document.activeElement)) now[i].replaceChildren(...z.childNodes);
+    if (!now[i].isEqualNode(z) && !now[i].contains(document.activeElement) && now[i].dispatchEvent(new CustomEvent("lingot:live", { detail: z, cancelable: !0 }))) now[i].replaceChildren(...z.childNodes);
   });
 }
 

@@ -8,7 +8,7 @@
 //! a un titre, un `<h1>`, une langue et des images décrites (E0520). Sans
 //! `[ui]`, rien ne change, sauf qu'un attribut `ui` est refusé (E0517).
 
-use crate::ir::{Script, Stylesheet, ThemeSheet, UiConfig};
+use crate::ir::{ClientAssets, Config, PageJs, Script, Stylesheet, ThemeSheet, UiConfig};
 use lingot_syntax::ast::PageDecl;
 use lingot_syntax::template::{TNode, Template};
 use lingot_syntax::{Diagnostic, Span};
@@ -128,6 +128,20 @@ pub fn stylesheet(
             // garde le style ; l'infobulle et la notification n'en créent pas.
             if m.classes.contains(&"ui-inputtext") || m.name == "datepicker" {
                 usage.components.insert("input".into());
+            }
+            // Une bibliothèque embarquée précède le module qui s'appuie
+            // sur elle (carte : Leaflet), appelée par la même classe.
+            if let Some(lib) = lingot_ui::scripts::library_of(m.name) {
+                let js = lib.js.as_bytes().to_vec();
+                let hash = format!("{:016x}", sheet::fnv1a(&js));
+                scripts.push(Script {
+                    name: lib.name.to_string(),
+                    class: m.class.to_string(),
+                    path: format!("{SHEET_PREFIX}{}.{hash}.js", lib.name),
+                    gzip: lingot_ui::gzip::gzip(&js),
+                    js,
+                    etag: format!("\"{hash}\""),
+                });
             }
             let js = m.js.as_bytes().to_vec();
             let hash = format!("{:016x}", sheet::fnv1a(&js));
@@ -427,18 +441,108 @@ fn includes(nodes: &[TNode], out: &mut Vec<String>) {
     }
 }
 
-/// JavaScript de chaque page d'une application `[ui]` (tranche 2) : les
-/// modules des composants que ses gabarits emploient, et `lingot-live` si
-/// l'un d'eux porte une zone. Au-delà de `max_js_bytes` ou de
-/// `max_js_gzip_bytes` : E0521. Retient la page la plus lourde.
+/// Cartes (10 décembre 2026) : un `ui="map"` exige la section `[map]` de
+/// `lingot.toml`, sa source de tuiles et son attribution (E0545). Rien
+/// n'est appelé par défaut.
+pub fn maps(cfg: &Config, templates: &HashMap<String, (Template, u32)>, files: &[String], errs: &mut Vec<Diagnostic>) {
+    if cfg.map.is_some() || cfg.ui.is_none() {
+        return;
+    }
+    let mut names: Vec<&String> = templates.keys().collect();
+    names.sort();
+    for name in names {
+        let (t, f) = &templates[name];
+        if let Some(u) = t.ui.iter().find(|u| u.component == "map") {
+            errs.push(Diagnostic::new(
+                "E0545",
+                files.get(*f as usize).map_or("", |s| s.as_str()),
+                u.span,
+                "a `ui=\"map\"` needs the `[map]` section of `lingot.toml`",
+                "declare the tile source and its credit: `[map]`, `tiles = \"https://tiles.example.org/{z}/{x}/{y}.png\"`, `attribution = \"© OpenStreetMap contributors\"`; Lingot calls no tile server by default (`tile.openstreetmap.org` does not serve production applications): choose a provider whose terms allow yours; its host is added to `img-src` of the pages that hold a map",
+            ));
+        }
+    }
+}
+
+/// Carte `search` (10 décembre 2026) : la page qui la rend déclare les
+/// quatre paramètres du rectangle, que le module envoie quand la carte
+/// bouge (E0546).
+pub fn map_search_params(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    errs: &mut Vec<Diagnostic>,
+) {
+    for page in pages {
+        let ts = page_templates(page, templates);
+        let search = ts
+            .iter()
+            .any(|(t, _)| t.ui.iter().any(|u| u.classes.contains(&"ui-map-search")));
+        if !search {
+            continue;
+        }
+        let missing: Vec<&str> = ["south", "west", "north", "east"]
+            .into_iter()
+            .filter(|n| {
+                !page
+                    .params
+                    .iter()
+                    .any(|p| p.name.name == *n && p.ty.name.starts_with("decimal") && p.default.is_some())
+            })
+            .collect();
+        if !missing.is_empty() {
+            errs.push(Diagnostic::new(
+                "E0546",
+                &files.get(page.span.file as usize).cloned().unwrap_or_default(),
+                page.span,
+                format!(
+                    "page \"{}\" shows a `ui=\"map search\"` but does not declare {}",
+                    page.path,
+                    missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")
+                ),
+                "declare the rectangle the map sends when it moves, with defaults: `page \"/places\" (south decimal(6) = null, west decimal(6) = null, north decimal(6) = null, east decimal(6) = null) load places = places_on_map(south => :south, west => :west, north => :north, east => :east) ...`, read by a view `where inside(p.lat, p.lon, :south, :west, :north, :east)`; or remove `search` to show a fixed list",
+            ));
+        }
+    }
+}
+
+/// JavaScript de chaque page (tranche 2 ; 10 décembre 2026 : bibliothèques
+/// embarquées et modules client) : `lingot-live` si un gabarit porte une
+/// zone, les modules des composants employés, le chargeur et les modules de
+/// l'application. Au-delà de `max_js_bytes` ou de `max_js_gzip_bytes`
+/// (`[ui]`, ou `[client]` sans `[ui]`) : E0521. Retient la page la plus
+/// lourde, et rend le poids de chaque page qui charge du JavaScript.
 pub fn page_scripts(
     pages: &[&PageDecl],
     templates: &HashMap<String, (Template, u32)>,
     files: &[String],
-    cfg: &UiConfig,
-    sheet: &mut Stylesheet,
+    config: &Config,
+    mut sheet: Option<&mut Stylesheet>,
+    client: Option<&ClientAssets>,
     errs: &mut Vec<Diagnostic>,
-) {
+) -> Vec<PageJs> {
+    // Un seul budget par page : celui de `[ui]`, ou de `[client]` sans `[ui]`.
+    let (section, max_js_bytes, max_js_gzip_bytes) = match (&config.ui, &config.client) {
+        (Some(ui), _) => ("ui", ui.max_js_bytes, ui.max_js_gzip_bytes),
+        (None, Some(c)) => (
+            "client",
+            c.max_js_bytes.unwrap_or(crate::ir::UI_MAX_JS_BYTES),
+            c.max_js_gzip_bytes.unwrap_or(crate::ir::UI_MAX_JS_GZIP_BYTES),
+        ),
+        (None, None) => ("client", crate::ir::UI_MAX_JS_BYTES, crate::ir::UI_MAX_JS_GZIP_BYTES),
+    };
+    struct Budget {
+        max_js_bytes: usize,
+        max_js_gzip_bytes: usize,
+    }
+    let cfg = Budget {
+        max_js_bytes,
+        max_js_gzip_bytes,
+    };
+    let no_scripts: Vec<Script> = Vec::new();
+    let ui_scripts: &[Script] = sheet.as_ref().map_or(&no_scripts, |s| &s.scripts);
+    let ui_scripts: Vec<Script> = ui_scripts.to_vec();
+    let mut out: Vec<PageJs> = Vec::new();
     let live = lingot_ui::scripts::LIVE.as_bytes();
     let live_gz = lingot_ui::gzip::gzip(live).len();
     let mut heaviest: Option<(String, usize, usize)> = None;
@@ -452,7 +556,8 @@ pub fn page_scripts(
             gz += live_gz;
             names.push("lingot-live");
         }
-        for s in &sheet.scripts {
+        let mut libraries: Vec<String> = Vec::new();
+        for s in &ui_scripts {
             let used = ts
                 .iter()
                 .any(|(t, _)| t.ui.iter().any(|u| u.classes.contains(&s.class.as_str())));
@@ -460,6 +565,27 @@ pub fn page_scripts(
                 raw += s.js.len();
                 gz += s.gzip.len();
                 names.push(&s.name);
+                if lingot_ui::scripts::LIBRARIES.iter().any(|l| l.name == s.name) {
+                    libraries.push(s.name.clone());
+                }
+            }
+        }
+        // Modules client : le chargeur, puis chaque module dont la page
+        // porte l'hôte.
+        let mut modules: Vec<String> = Vec::new();
+        if let Some(client) = client {
+            for m in &client.modules {
+                if ts.iter().any(|(t, _)| t.modules.iter().any(|u| u.name == m.name)) {
+                    if modules.is_empty() {
+                        raw += client.loader.js.len();
+                        gz += client.loader.gzip.len();
+                        names.push("client");
+                    }
+                    raw += m.js.len();
+                    gz += m.gzip.len();
+                    names.push(&m.name);
+                    modules.push(m.name.clone());
+                }
             }
         }
         if raw > cfg.max_js_bytes || gz > cfg.max_js_gzip_bytes {
@@ -478,15 +604,28 @@ pub fn page_scripts(
                     names.join(", ")
                 ),
                 format!(
-                    "use fewer components that need a module on this page, or raise `[ui] {key}` if the page needs them"
+                    "use fewer components that need a module on this page, or raise `[{section}] {key}` if the page needs them"
                 ),
             ));
         }
         if raw > 0 && heaviest.as_ref().is_none_or(|h| raw > h.1) {
             heaviest = Some((page.path.clone(), raw, gz));
         }
+        if raw > 0 {
+            out.push(PageJs {
+                page: page.path.clone(),
+                bytes: raw,
+                gzip_bytes: gz,
+                names: names.iter().map(|n| n.to_string()).collect(),
+                modules,
+                libraries,
+            });
+        }
     }
-    sheet.heaviest_page_js = heaviest;
+    if let Some(sheet) = sheet.as_mut() {
+        sheet.heaviest_page_js = heaviest;
+    }
+    out
 }
 
 /// Règles de référencement d'une application `[ui]` (E0520) : par page,

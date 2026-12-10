@@ -28,6 +28,9 @@
           if (now[i].innerHTML === next[i].innerHTML) continue;
           // Une zone en cours de saisie attend que le visiteur en sorte.
           if (typing(now[i])) { waiting = true; continue; }
+          // Un module monté sur la zone (module client, carte) la met à
+          // jour lui-même : il reçoit la zone relue.
+          if (!now[i].dispatchEvent(new CustomEvent("lingot:live", { detail: next[i], cancelable: true }))) continue;
           now[i].innerHTML = next[i].innerHTML;
         }
       })

@@ -27,4 +27,4 @@ dark = "auto"       # auto, light, dark
 - `class` : utilitaires Tailwind 4, préfixes `sm:` `md:` `lg:` `hover:` `focus-visible:` `dark:` (`dark = "auto"`) `print:`. Autre classe, interpolation, `ui-*` écrit : E0519. Atténué : `text-surface-500 dark:text-surface-400`.
 - Chaque page : `<html lang>`, `<title>` dans `<head>`, un `<h1>` hors `{{#if}}`/`{{#each}}` ; chaque `<img>` : `alt`, `width`, `height` entiers (E0520).
 - Choix du visiteur : `<a href="/_lingot/theme/lara?then={{request.target}}">` (E0517), `{{request.theme}}`.
-- Budgets (E0521), par thème : CSS 140000 (19000 gzip) ; JS d'une page 24000 (8000).
+- Budgets (E0521), par thème : CSS 140000 (20000 gzip) ; JS d'une page 24000 (8000).

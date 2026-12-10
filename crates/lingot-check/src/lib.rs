@@ -9,6 +9,7 @@
 mod authority;
 pub mod batches;
 pub mod catalog;
+pub mod client;
 pub mod compile;
 pub mod config;
 mod derived;
@@ -58,6 +59,10 @@ pub struct SourceSet {
     /// `.well-known/<nom>`. Un autre dossier y figure sous `nom/`, un lien
     /// ou un fichier spécial sous `nom@` (refusés, E0108).
     pub publics: Vec<(String, Vec<u8>)>,
+    /// Modules client, `client/<nom>.js` (10 décembre 2026) : (nom du
+    /// fichier, contenu), triés par nom. Un dossier y figure sous `nom/`,
+    /// un lien ou un fichier spécial sous `nom@` (refusés, E0541).
+    pub client: Vec<(String, Vec<u8>)>,
     /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
     pub unreadable: Vec<(String, String)>,
     /// `static` ou `public` qui n'est pas un vrai dossier (rapport n° 51,
@@ -141,6 +146,36 @@ impl SourceSet {
             }
         }
         set.statics.sort();
+        // `client/` : comme `static/`, ni lien suivi ni fichier spécial lu.
+        let client_dir = dir.join("client");
+        if std::fs::symlink_metadata(&client_dir).is_ok_and(|m| m.is_dir())
+            && let Ok(rd) = std::fs::read_dir(&client_dir)
+        {
+            for entry in rd {
+                let path = entry?.path();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                match std::fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_dir() => set.client.push((format!("{name}/"), Vec::new())),
+                    Ok(meta) if !meta.is_file() => set.client.push((format!("{name}@"), Vec::new())),
+                    Ok(_) => {
+                        let mut body = Vec::new();
+                        let read = std::fs::File::open(&path).and_then(|f| {
+                            use std::io::Read;
+                            f.take(client::MODULE_MAX_BYTES as u64 + 1).read_to_end(&mut body)
+                        });
+                        match read {
+                            Ok(_) => set.client.push((name, body)),
+                            Err(e) => set.unreadable.push((format!("client/{name}"), e.to_string())),
+                        }
+                    }
+                    Err(e) => set.unreadable.push((format!("client/{name}"), e.to_string())),
+                }
+            }
+        }
+        set.client.sort();
         if let Ok(rd) = std::fs::read_dir(dir.join("messages")) {
             for entry in rd {
                 let path = entry?.path();
@@ -816,6 +851,11 @@ pub fn check(src: &SourceSet) -> Checked {
         Some(cfg) => ui::stylesheet(cfg.ui.as_ref(), &mut templates, &files, toml_file as u32, &mut errs),
         None => None,
     };
+    // Modules client et cartes (10 décembre 2026).
+    let client_assets = client::assets(&src.client, &templates, &files, &mut errs);
+    if let Some(cfg) = &config {
+        ui::maps(cfg, &templates, &files, &mut errs);
+    }
     // Un lien de connexion nomme un fournisseur déclaré (E0514). Sans
     // configuration lisible, son erreur suffit.
     if let Some(cfg) = &config {
@@ -1011,9 +1051,19 @@ pub fn check(src: &SourceSet) -> Checked {
     }
     // Rapport n° 57, M2 : `{{markdown}}` apporté par une inclusion.
     ui::markdown_in_text_includes(&d.pages, &templates, &files, &mut c.errs);
-    if let (Some(ui_cfg), Some(sheet)) = (config.as_ref().and_then(|cfg| cfg.ui.as_ref()), stylesheet.as_mut()) {
-        ui::page_scripts(&d.pages, &templates, &files, ui_cfg, sheet, &mut c.errs);
-    }
+    ui::map_search_params(&d.pages, &templates, &files, &mut c.errs);
+    let page_js = match &config {
+        Some(cfg) => ui::page_scripts(
+            &d.pages,
+            &templates,
+            &files,
+            cfg,
+            stylesheet.as_mut(),
+            client_assets.as_ref(),
+            &mut c.errs,
+        ),
+        None => Vec::new(),
+    };
 
     // Un historique ne garde jamais un jeton tiré par `random_token()`.
     for (table, action, col) in history::tokens(&c.schema, &actions) {
@@ -1095,6 +1145,8 @@ pub fn check(src: &SourceSet) -> Checked {
             statics,
             publics,
             stylesheet,
+            client: client_assets,
+            page_js,
             schedules,
             migrations,
             effects,

@@ -3405,6 +3405,9 @@ fn ops_vary(ops: &[Op]) -> Option<&'static str> {
         Op::Each { src: s, body, els, .. } => src(s).or_else(|| ops_vary(body)).or_else(|| ops_vary(els)),
         Op::Msg { args, .. } => args.iter().find_map(|(s, _)| src(s)),
         Op::Form { .. } => Some("hold a `lingot-action` form"),
+        Op::Module { actions, .. } if !actions.is_empty() => {
+            Some("hold a module that calls actions (`lingot-actions`)")
+        }
         _ => None,
     })
 }
@@ -3750,6 +3753,87 @@ fn compile_nodes(
                     }
                 }
                 out.push(Op::Query { drop, set });
+            }
+            TNode::Module { data, actions, span } => {
+                let name = tpl
+                    .modules
+                    .iter()
+                    .find(|m| m.span == *span)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default();
+                let mut module_data = None;
+                if let Some(load) = data {
+                    match env.loads.iter().position(|l| l.0 == *load) {
+                        Some(i) => {
+                            let (fields, one) = match &env.loads[i].1 {
+                                LoadTy::One(f) => (f.clone(), true),
+                                LoadTy::Rows(f, _) => (f.clone(), false),
+                            };
+                            module_data = Some(ModuleData { load: i, fields, one });
+                        }
+                        None => {
+                            let known: Vec<String> = env.loads.iter().map(|l| format!("`{}`", l.0)).collect();
+                            c.err(
+                                "E0542",
+                                *span,
+                                format!("`lingot-data=\"{load}\"` names no load of the page"),
+                                if known.is_empty() {
+                                    format!("load the view the module reads in each page that renders this template, `page \"/stats\" () load {load} = <view>(...) render ...`: Lingot hands its rows to the module as JSON, under the access rule of the view")
+                                } else {
+                                    format!("name a load of the page ({}), or add `load {load} = <view>(...)` to each page that renders this template", known.join(", "))
+                                },
+                            );
+                            ok = false;
+                        }
+                    }
+                }
+                let mut called = Vec::new();
+                for a in actions {
+                    let declared = env.actions;
+                    let found = declared.iter().position(|x| x.as_ref().is_some_and(|x| x.name == *a));
+                    let fault = match found.and_then(|i| declared[i].as_ref()) {
+                        None if declared.iter().any(|x| x.is_none()) => continue,
+                        None => {
+                            let mut names: Vec<&str> = declared
+                                .iter()
+                                .flatten()
+                                .filter(|x| x.builtin.is_none())
+                                .map(|x| x.name.as_str())
+                                .collect();
+                            names.sort();
+                            Some((
+                                format!("`lingot-actions` names `{a}`, which is not an action"),
+                                format!("declared actions: {}", names.join(", ")),
+                            ))
+                        }
+                        Some(x) if x.builtin.is_some() => Some((
+                            format!("`lingot-actions` names `{a}`, a built-in action"),
+                            "a module calls the actions the application declares; signing in, signing up and signing out stay forms (`<form lingot-action=\"auth_login\">`), which set the session cookie".to_string(),
+                        )),
+                        Some(x) if x.policy == Policy::Operator => Some((
+                            format!("`lingot-actions` names `{a}`, whose policy is `operator`"),
+                            "an `operator` action is reached by `expose` or `schedule` only: give the action another policy, or remove it from `lingot-actions`".to_string(),
+                        )),
+                        Some(x) if x.file_params() > 0 => Some((
+                            format!("`lingot-actions` names `{a}`, which takes a file"),
+                            "a module sends text values; send a file with a form: `<form lingot-action=\"...\"><input type=\"file\" ...>`".to_string(),
+                        )),
+                        Some(_) => None,
+                    };
+                    match (fault, found) {
+                        (Some((msg, fix)), _) => {
+                            c.err("E0543", *span, msg, fix);
+                            ok = false;
+                        }
+                        (None, Some(i)) => called.push(i),
+                        (None, None) => {}
+                    }
+                }
+                out.push(Op::Module {
+                    name,
+                    data: module_data,
+                    actions: called,
+                });
             }
             TNode::Form { form, attrs, then } => {
                 let info = &tpl.forms[*form];

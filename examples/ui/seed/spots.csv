@@ -1,0 +1,45 @@
+id,name,country,lat,lon
+1,Paris,France,48.856600,2.352200
+2,Lyon,France,45.764000,4.835700
+3,Marseille,France,43.296500,5.369800
+4,Bordeaux,France,44.837800,-0.579200
+5,Lille,France,50.629200,3.057300
+6,Nantes,France,47.218400,-1.553600
+7,Strasbourg,France,48.573400,7.752100
+8,Toulouse,France,43.604700,1.444200
+9,London,United Kingdom,51.507400,-0.127800
+10,Edinburgh,United Kingdom,55.953300,-3.188300
+11,Dublin,Ireland,53.349800,-6.260300
+12,Brussels,Belgium,50.850300,4.351700
+13,Amsterdam,Netherlands,52.367600,4.904100
+14,Berlin,Germany,52.520000,13.405000
+15,Munich,Germany,48.135100,11.582000
+16,Hamburg,Germany,53.551100,9.993700
+17,Vienna,Austria,48.208200,16.373800
+18,Zurich,Switzerland,47.376900,8.541700
+19,Geneva,Switzerland,46.204400,6.143200
+20,Madrid,Spain,40.416800,-3.703800
+21,Barcelona,Spain,41.385100,2.173400
+22,Lisbon,Portugal,38.722300,-9.139300
+23,Porto,Portugal,41.157900,-8.629100
+24,Rome,Italy,41.902800,12.496400
+25,Milan,Italy,45.464200,9.190000
+26,Naples,Italy,40.851800,14.268100
+27,Athens,Greece,37.983800,23.727500
+28,Prague,Czechia,50.075500,14.437800
+29,Warsaw,Poland,52.229700,21.012200
+30,Budapest,Hungary,47.497900,19.040200
+31,Copenhagen,Denmark,55.676100,12.568300
+32,Stockholm,Sweden,59.329300,18.068600
+33,Oslo,Norway,59.913900,10.752200
+34,Helsinki,Finland,60.169900,24.938400
+35,Reykjavik,Iceland,64.146600,-21.942600
+36,Istanbul,Türkiye,41.008200,28.978400
+37,New York,United States,40.712800,-74.006000
+38,Montreal,Canada,45.501700,-73.567300
+39,Tokyo,Japan,35.676200,139.650300
+40,Sydney,Australia,-33.868800,151.209300
+41,Dakar,Senegal,14.716700,-17.467700
+42,Nairobi,Kenya,-1.292100,36.821900
+43,São Paulo,Brazil,-23.550500,-46.633300
+44,Mexico City,Mexico,19.432600,-99.133200

@@ -531,7 +531,7 @@ Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs in
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (19000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0522 Tableau ou pagination sans chargement
@@ -544,6 +544,42 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 --- good none
 # E0524 Champ `reference` mal relié
 `<select ui="reference find_notes" name="id">` cherche avec `find_notes` : un seul paramètre `text` lu par `matches`, `id` puis un `text` jamais `null` nommé `label`, `limit n` (50 au plus), pas `operator`. Le paramètre de l'action est un `id`, forgeable : l'action relit la vue pour lui, mêmes tables et conditions hors recherche (règle de la vue comprise), par exemple `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`. La correction donne ce `check`. `lingot://recettes/selecteurs`.
+--- bad none
+--- good none
+# E0540 Module client sans fichier
+`lingot-module="chart"` nomme le fichier `client/chart.js` de l'application, un module ES : `export default function (host, data, lingot) { ... }`. Crée le fichier, ou nomme un module qui existe (la correction les liste). `lingot://recettes/modules-client`.
+--- bad home
+<div lingot-module="chart">Chart</div>
+--- good none
+# E0541 Fichier de `client/` refusé
+`client/` ne contient que des modules : un fichier `<nom>.js` par module (minuscules, chiffres, `_`, 40 au plus), en UTF-8, 1 Mio au plus, avec un `export default`, et nommé par un hôte `lingot-module="<nom>"` d'un gabarit. Ni dossier, ni lien, ni autre fichier ; un module que rien ne nomme se supprime. `lingot://recettes/modules-client`.
+--- bad none
+--- good none
+# E0542 `lingot-data` sans chargement
+`lingot-data="sales"` nomme un `load` de chaque page qui rend ce gabarit : `page "/" () load sales = my_sales() render ...`. Le module reçoit ses lignes en JSON (`{"rows": [...], "next_cursor"}`, ou un objet pour `returns one`), sous la règle d'accès de la vue.
+--- bad home
+<div lingot-module="chart" lingot-data="sales">Chart</div>
+--- good none
+# E0543 `lingot-actions` nomme une action qu'un module n'appelle pas
+`lingot-actions="add_note pin_note"` liste des actions déclarées, séparées par un espace, que le module appelle par `lingot.act("add_note", {title})`. Refusées : une action inconnue, une action intégrée (`auth_login` reste un formulaire), une action `operator`, une action qui reçoit un fichier.
+--- bad home
+<div lingot-module="chart" lingot-actions="auth_login">Chart</div>
+--- good none
+# E0544 Hôte de module mal écrit
+L'hôte est un `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>` ou `<span>` avec son contenu de repli, hors de `{{#if}}` et `{{#each}}`, pas un composant `ui`. `lingot-module`, `lingot-data` et `lingot-actions` sont des noms écrits tels quels, sans `{{...}}` ; les deux derniers ne vont pas sans le premier. `data-lingot-json` et `data-lingot-csrf` sont posés par Lingot.
+--- bad home
+<p lingot-module="chart">Chart</p>
+--- good none
+# E0545 Carte sans source de tuiles
+Un `ui="map"` exige `[map]` dans `lingot.toml` : `tiles = "https://tiles.example.org/{z}/{x}/{y}.png"` (`https://`, un hôte, `{z}`, `{x}`, `{y}`) et `attribution = "© OpenStreetMap contributors"`. Aucun serveur par défaut : `tile.openstreetmap.org` ne sert pas les applications en production ; choisis un fournisseur dont les conditions admettent la tienne. Son hôte entre dans `img-src` des pages à carte. `lingot://recettes/carte`.
+--- bad none
+--- good none
+# E0546 Carte mal formée
+Une carte contient au moins un lieu, `<a href="..." data-lat="..." data-lon="...">Nom</a>` (les deux coordonnées, sur un lien, dans la carte). `data-map-view="48.85,2.35,12"` est littéral (zoom de 0 à 19). Pas de carte dans une carte ni dans une zone `lingot-live` (pose `lingot-live` sur la carte). Avec `search`, la page déclare `south`, `west`, `north`, `east` en `decimal` avec un défaut. `lingot://recettes/carte`.
+--- bad none
+--- good none
+# E0547 Module client hors de la politique des pages
+Un module est un seul fichier autonome : ni `import` (son adresse porte une empreinte qu'un chemin relatif ne suit pas), ni `import()`, ni `eval`, ni `new Function` (la politique `script-src 'self'` les bloque). Colle dans le fichier le code dont il a besoin, bibliothèque minifiée comprise.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

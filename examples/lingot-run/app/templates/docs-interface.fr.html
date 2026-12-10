@@ -19,7 +19,7 @@ dark = "auto"
 <tr><th><code>themes</code></th><td>des thèmes connus, sans doublon ni <code>theme</code></td><td>Les thèmes que le visiteur peut choisir, une feuille par thème (<a href="#themes">plus bas</a>).</td></tr>
 <tr><th><code>primary</code></th><td>une des 22 palettes de Tailwind ; <code>emerald</code> par défaut</td><td>La couleur primaire des boutons, liens, focus et éléments choisis.</td></tr>
 <tr><th><code>dark</code></th><td><code>auto</code>, <code>light</code>, <code>dark</code></td><td><code>auto</code> suit le système du visiteur (<code>prefers-color-scheme</code>) ; les variantes <code>dark:</code> ne sont admises qu'avec <code>auto</code>.</td></tr>
-<tr><th><code>max_css_bytes</code>, <code>max_css_gzip_bytes</code></th><td>140 000 et 19 000 par défaut</td><td>Budget de la feuille, par thème (E0521).</td></tr>
+<tr><th><code>max_css_bytes</code>, <code>max_css_gzip_bytes</code></th><td>140 000 et 20 000 par défaut</td><td>Budget de la feuille, par thème (E0521).</td></tr>
 <tr><th><code>max_js_bytes</code>, <code>max_js_gzip_bytes</code></th><td>24 000 et 8 000 par défaut</td><td>Budget du JavaScript d'une page : modules des composants et <code>lingot-live</code> (E0521).</td></tr>
 </tbody>
 </table>
@@ -365,7 +365,7 @@ end;
 </ul>
 
 <h2 id="modules">Modules JavaScript</h2>
-<p>Une application n'écrit jamais de script (<code>&lt;script&gt;</code> reste refusé). Lingot sert lui-même un module par composant qui en a besoin, sous <code>/_lingot/ui/&lt;nom&gt;.&lt;empreinte&gt;.js</code>, gardé un an et compressé, chargé par <code>&lt;script type="module"&gt;</code> sur les seules pages dont le HTML porte le composant. Sans module, chaque composant marche avec l'élément natif.</p>
+<p>Un gabarit ne porte jamais de script (<code>&lt;script&gt;</code> reste refusé ; pour le JavaScript de l'application, voir <a href="#client-modules">Modules client</a>). Lingot sert lui-même un module par composant qui en a besoin, sous <code>/_lingot/ui/&lt;nom&gt;.&lt;empreinte&gt;.js</code>, gardé un an et compressé, chargé par <code>&lt;script type="module"&gt;</code> sur les seules pages dont le HTML porte le composant. Sans module, chaque composant marche avec l'élément natif.</p>
 <div class="table-scroll">
 <table>
 <thead><tr><th>Module</th><th>Composant</th><th class="n">Octets</th><th class="n">Compressés</th><th>Sans lui</th></tr></thead>
@@ -382,7 +382,71 @@ end;
 </tbody>
 </table>
 </div>
-<p>Aucun module n'emploie de script en ligne, <code>eval</code>, <code>innerHTML</code> ni de style en ligne ; la politique de contenu reste <code>default-src 'self'</code>. Une page qui emploie la liste filtrée, le calendrier et le direct dépasse le budget par défaut de 24 000 octets : elle relève <code>max_js_bytes</code>.</p>
+<p>Aucun module de Lingot n'emploie de script en ligne, <code>eval</code>, <code>innerHTML</code> ni de style en ligne ; la politique de contenu reste <code>default-src 'self'</code>. Une page qui emploie la liste filtrée, le calendrier et le direct dépasse le budget par défaut de 24 000 octets : elle relève <code>max_js_bytes</code>.</p>
+
+<h2 id="client-modules">Modules client : le JavaScript de l'application</h2>
+<p>Depuis le 10 décembre 2026, une application peut livrer son propre JavaScript, quand aucun composant ne suffit : un graphique, un éditeur, un glisser-déposer. Une seule forme : un fichier <code>client/&lt;nom&gt;.js</code> et, dans un gabarit, un élément hôte <code>lingot-module="&lt;nom&gt;"</code>. Le script en ligne reste refusé : <code>&lt;script&gt;</code> et les attributs <code>on*</code> ne compilent toujours pas.</p>
+{{#code text}}
+export default function (host, data, lingot) {
+  const draw = (d) => { host.textContent = d.rows.map((r) => r.total).join(" "); };
+  draw(data);
+  host.addEventListener("click", async () => {
+    await lingot.act("add_sale", { total: 1 });
+    draw(await lingot.read());
+  });
+  return draw;
+}
+{{/code}}
+{{#code html}}
+<div lingot-module="chart" lingot-data="sales" lingot-actions="add_sale" lingot-live>
+  <ul>{{#each sales.rows as s}}<li>{{s.total}}</li>{{/each}}</ul>
+</div>
+{{/code}}
+<ul>
+<li><strong>L'interface tient en quatre choses.</strong> <code>host</code> : l'élément, dont le contenu rendu par le serveur reste lisible sans JavaScript. <code>data</code> : le chargement nommé par <code>lingot-data</code>, en JSON, écrit dans la page sous la règle d'accès de sa vue. <code>lingot.read(params)</code> relit ce chargement par la page elle-même, avec d'autres paramètres. <code>lingot.act(action, params)</code> appelle une action de <code>lingot-actions</code>, avec le jeton CSRF que Lingot gère, et rend ses valeurs ; un refus lève <code>&#123;status, code, field&#125;</code>. La fonction rendue est rappelée avec les données relues quand l'hôte porte <code>lingot-live</code>.</li>
+<li><strong>Servi par Lingot.</strong> Sous <code>/_lingot/client/&lt;nom&gt;.&lt;empreinte&gt;.js</code>, gardé un an, compressé, en <code>type="module"</code>, sur les seules pages qui portent l'hôte. Le chargeur pèse 2 247 octets (1 079 compressés).</li>
+<li><strong>Vérifié.</strong> Fichier absent (E0540), fichier mal nommé, sans <code>export default</code> ou que rien ne nomme (E0541), chargement inconnu (E0542), action inconnue, intégrée, <code>operator</code> ou à fichier (E0543), hôte mal écrit (E0544), <code>import</code>, <code>eval</code> ou <code>new Function</code> dans le module (E0547). Le poids compte dans le budget de la page (E0521).</li>
+<li><strong>Politique de contenu.</strong> Elle reste <code>default-src 'self'</code>, sans <code>unsafe-inline</code> ni <code>eval</code>. Un hôte tiers que le module doit joindre se déclare : <code>[client] hosts = "https://api.example.org"</code> l'ajoute à <code>connect-src</code> et <code>img-src</code> des seules pages à module. Rien n'est ouvert par défaut.</li>
+<li><strong>Pour le relecteur.</strong> <code>lingot access</code> liste chaque module, ses pages, les vues qu'il lit avec leur règle, les actions qu'il appelle, les hôtes tiers et le poids. Le compilateur ne lit pas le code d'un module : ce qu'il affiche sort du périmètre vérifié, et le relecteur lit chaque fichier de <code>client/</code>.</li>
+</ul>
+<p>Recette MCP <code>lingot://recettes/modules-client</code>. La vitrine en montre un sur sa page <code>/map</code> : un sondage dessiné par <code>client/poll.js</code>.</p>
+
+<h2 id="map">Carte</h2>
+<p><code>ui="map"</code> pose une carte Leaflet au-dessus d'une liste de lieux. Leaflet 1.9.4 (licence BSD à deux clauses) est embarqué dans le binaire et servi aux seules pages à carte : 147 552 octets, 42 456 compressés, plus 7 865 pour le module de Lingot.</p>
+{{#code toml}}
+[ui]
+max_js_bytes = 170000
+max_js_gzip_bytes = 52000
+[map]
+tiles = "https://tiles.example.org/{z}/{x}/{y}.png"
+attribution = "© OpenStreetMap contributors"
+{{/code}}
+{{#code lingot}}
+view spots_in(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select s.id, s.name, s.lat, s.lon from spots s
+  where inside(s.lat, s.lon, :south, :west, :north, :east)
+  order by s.id desc page 100;
+policy spots_in: public;
+page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) = 51.0, east decimal(6) = 9.0)
+  load spots = spots_in(south => :south, west => :west, north => :north, east => :east)
+  render "map.html";
+{{/code}}
+{{#code html}}
+<div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots">
+  <ul>{{#each spots.rows as s}}
+    <li><a href="/spots/{{s.id}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}</a></li>
+  {{/each}}</ul>
+</div>
+{{/code}}
+<ul>
+<li><strong>Lieux.</strong> Chaque lien <code>&lt;a href data-lat data-lon&gt;</code> de la carte est un marqueur, dont la bulle porte le lien. La liste reste sous la carte ; sans JavaScript, elle est toute la réponse.</li>
+<li><strong>Tuiles déclarées.</strong> <code>[map]</code> donne l'adresse des tuiles et leur attribution, toutes deux obligatoires (E0545). Lingot n'appelle aucun serveur par défaut : la politique d'usage de <code>tile.openstreetmap.org</code> l'interdit aux applications en production. L'hôte déclaré entre dans <code>img-src</code> des pages à carte.</li>
+<li><strong>Recherche.</strong> Avec <code>search</code>, déplacer la carte relit la page pour le rectangle montré (<code>south</code>, <code>west</code>, <code>north</code>, <code>east</code>, que la page déclare, E0546) : la liste, les marqueurs et l'adresse suivent. La vue emploie <code>inside(...)</code>, la recherche géographique indexée.</li>
+<li><strong>Clavier et lecteurs d'écran.</strong> La carte est une région nommée (<code>aria-label</code>, E0518) ; les marqueurs sont des boutons nommés, atteints par Tab et ouverts par Entrée ; Échap ferme la bulle et rend le focus ; le nombre de lieux est annoncé. <code>data-map-labels</code> donne les quatre textes dans la langue de la page.</li>
+<li><strong>Poids.</strong> Une page à carte dépasse le budget par défaut : l'application relève <code>max_js_bytes</code> et <code>max_js_gzip_bytes</code>, comme ci-dessus.</li>
+<li><strong>Limites.</strong> Tuiles matricielles d'un seul hôte ; ni tracés, ni regroupement de marqueurs.</li>
+</ul>
+<p>Recette MCP <code>lingot://recettes/carte</code>.</p>
 
 <h2 id="icons">Icônes</h2>
 {{#code html}}
@@ -455,4 +519,4 @@ end;
 <li>Le thème choisi par le visiteur passe par un cookie, pas par l'adresse : une page partagée s'ouvre dans le thème du destinataire.</li>
 <li>Pas de logos de marque parmi les icônes ; pas de classe calculée ; gzip seul, sans Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Page suivante : Accès et comptes</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#ui">La section [ui]</a></li><li><a href="#components">Les composants</a></li><li><a href="#forms">Champs et messages</a></li><li><a href="#live-forms">Formulaires sans rechargement</a></li><li><a href="#editable-table">Tableau éditable</a></li><li><a href="#markdown">Texte mis en forme : Markdown restreint</a></li><li><a href="#classes">Classes : Tailwind 4</a></li><li><a href="#overlays">Dialogues, menus, onglets, infobulles</a></li><li><a href="#navigation">Navigation et progression</a></li><li><a href="#datatable">Tableau, tri et pagination</a></li><li><a href="#pickers">Sélecteurs : choix multiple et référence</a></li><li><a href="#calendar">Liste filtrée et calendrier</a></li><li><a href="#modules">Modules JavaScript</a></li><li><a href="#icons">Icônes</a></li><li><a href="#themes">Thèmes</a></li><li><a href="#checks">Ce que Lingot vérifie</a></li><li><a href="#stylesheet">La feuille de style</a></li><li><a href="#limits">Limites connues</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Page suivante : Accès et comptes</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#ui">La section [ui]</a></li><li><a href="#components">Les composants</a></li><li><a href="#forms">Champs et messages</a></li><li><a href="#live-forms">Formulaires sans rechargement</a></li><li><a href="#editable-table">Tableau éditable</a></li><li><a href="#markdown">Texte mis en forme : Markdown restreint</a></li><li><a href="#classes">Classes : Tailwind 4</a></li><li><a href="#overlays">Dialogues, menus, onglets, infobulles</a></li><li><a href="#navigation">Navigation et progression</a></li><li><a href="#datatable">Tableau, tri et pagination</a></li><li><a href="#pickers">Sélecteurs : choix multiple et référence</a></li><li><a href="#calendar">Liste filtrée et calendrier</a></li><li><a href="#modules">Modules JavaScript</a></li><li><a href="#client-modules">Modules client : le JavaScript de l'application</a></li><li><a href="#map">Carte</a></li><li><a href="#icons">Icônes</a></li><li><a href="#themes">Thèmes</a></li><li><a href="#checks">Ce que Lingot vérifie</a></li><li><a href="#stylesheet">La feuille de style</a></li><li><a href="#limits">Limites connues</a></li></ul></nav></div>

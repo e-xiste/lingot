@@ -1018,6 +1018,20 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <li><b>Element</b> <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>, <code>&lt;li&gt;</code>. Tailwind 4 utilities win over the component (<code>class="p-3"</code>).</li>
 </ul>
 
+<h3 id="map">Map <code>map</code> <span class="js">JS module</span></h3>
+{{#code html}}
+<div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots">
+  <ul>{{#each spots.rows as s}}
+    <li><a href="/spots/{{s.id}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}</a></li>
+  {{/each}}</ul>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> a named <code>&lt;div&gt;</code> (E0518) that holds the list of places: each <code>&lt;a href data-lat data-lon&gt;</code> is a marker. Options <code>small</code>, <code>large</code>, <code>search</code>.</li>
+<li><b>Module</b> Leaflet 1.9.4, embedded, served only to the pages that hold a map (147,552 bytes, 42,456 compressed). Without it: the list of places and their links.</li>
+<li><b>Checked</b> the tile source declared in <code>[map]</code> (E0545), at least one place and the shape of the map (E0546), the budget of the page (E0521). Details: <a href="/docs/interface/#map">documentation</a>; live on the <code>/map</code> page of the showcase.</li>
+</ul>
+
 <h2 id="icons">Icons</h2>
 <p>ExhaustiveUI's 278 icons are written <code>&lt;svg ui="icon name"&gt;&lt;/svg&gt;</code>. The drawing is inserted into the page at check time: only the icons in use leave, with no font and no request. An unknown name does not compile, and the nearest one is suggested (E0517). A sample:</p>
 <div class="lui demo" id="c-icons"><ul class="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -1349,6 +1363,6 @@ dark = "auto"        # auto (follows the system), light or dark
 {{#code text}}
 ok: 4 tables, 2 views, 5 actions, 4 pages, 0 API routes, stylesheet 71263 B (11587 B gzip), JavaScript at most 68806 B (25091 B gzip) on "/fr"
 {{/code}}
-<p>The default budget is 140,000 bytes of CSS (19,000 compressed) and 24,000 bytes of JavaScript per page (8,000 compressed); beyond it, the check fails (E0521). This application, which puts the four modules on one page, raises <code>max_js_bytes</code>. Next: the <a href="/docs/interface/">components documentation</a>.</p>
+<p>The default budget is 140,000 bytes of CSS (20,000 compressed) and 24,000 bytes of JavaScript per page (8,000 compressed); beyond it, the check fails (E0521). This application, which puts the four modules on one page, raises <code>max_js_bytes</code>. Next: the <a href="/docs/interface/">components documentation</a>.</p>
 </div>
 </div>

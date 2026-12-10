@@ -43,10 +43,19 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         languages: Vec::new(),
         lang_path: false,
         ui: None,
+        client: None,
+        map: None,
         seo: None,
         tls: None,
         storage: crate::ir::StorageConfig::default(),
     };
+    // `[client]` et `[map]` (10 décembre 2026) : lignes des sections et
+    // clés lues, contrôlées à la fin.
+    let mut client_line: Option<usize> = None;
+    let mut client = crate::ir::ClientConfig::default();
+    let mut map_line: Option<usize> = None;
+    let mut map_tiles: Option<(String, String)> = None;
+    let mut map_attribution: Option<String> = None;
     // `[storage]` (10 décembre 2026) : les clés et leur ligne, contrôlées
     // ensemble à la fin.
     let mut storage = StorageKeys::default();
@@ -115,6 +124,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "seo" {
                 seo_line.get_or_insert(ln);
             }
+            if section == "client" {
+                client_line.get_or_insert(ln);
+            }
+            if section == "map" {
+                map_line.get_or_insert(ln);
+            }
             if section == "i18n" {
                 i18n_line.get_or_insert(ln);
             }
@@ -181,6 +196,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     | "ui"
                     | "seo"
                     | "storage"
+                    | "client"
+                    | "map"
             ) {
                 fail(
                     ln,
@@ -190,7 +207,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[storage]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]`, `[seo]` and `[oidc.<name>]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[storage]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]`, `[client]`, `[map]`, `[seo]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -744,6 +761,69 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             }
+            "client.hosts" => {
+                let hosts: Option<Vec<String>> = as_str(val).and_then(|v| {
+                    let list: Vec<&str> = v.split_whitespace().collect();
+                    (!list.is_empty() && list.len() <= 16)
+                        .then_some(list)?
+                        .into_iter()
+                        .map(third_party_origin)
+                        .collect()
+                });
+                match hosts {
+                    Some(mut h) => {
+                        h.dedup();
+                        client.hosts = h;
+                    }
+                    None => {
+                        fail(
+                            ln,
+                            "`[client] hosts` must be a quoted list of `https://` origins".into(),
+                            "write `hosts = \"https://api.example.org https://cdn.example.org\"`: `https://` and a host each (no path, no wildcard), separated by spaces, sixteen at most; the modules of `client/` may then reach them (`connect-src` and `img-src` of the page policy)",
+                        );
+                        ok = false;
+                    }
+                }
+            }
+            "client.max_js_bytes" | "client.max_js_gzip_bytes" => match val.replace('_', "").parse::<usize>() {
+                Ok(n) if (1_000..=1_000_000).contains(&n) => {
+                    if key == "max_js_bytes" {
+                        client.max_js_bytes = Some(n);
+                    } else {
+                        client.max_js_gzip_bytes = Some(n);
+                    }
+                }
+                _ => {
+                    fail(
+                        ln,
+                        format!("`{key}` must be a number of bytes between 1000 and 1000000"),
+                        &format!("write `{key} = 60000`, or remove the line to keep the default"),
+                    );
+                    ok = false;
+                }
+            },
+            "map.tiles" => match as_str(val).as_deref().and_then(tile_source) {
+                Some(t) => map_tiles = Some(t),
+                None => {
+                    fail(
+                        ln,
+                        "`[map] tiles` must be the quoted address of a tile source".into(),
+                        "write `tiles = \"https://tiles.example.org/{z}/{x}/{y}.png\"`: `https://`, one host (no `{s}`), and `{z}`, `{x}`, `{y}` in the path (`{r}` allowed); use a tile provider whose terms allow your application: `tile.openstreetmap.org` does not serve production applications",
+                    );
+                    ok = false;
+                }
+            },
+            "map.attribution" => match as_str(val).filter(|a| !a.trim().is_empty() && a.len() <= 200) {
+                Some(a) => map_attribution = Some(a),
+                None => {
+                    fail(
+                        ln,
+                        "`[map] attribution` must be a quoted text".into(),
+                        "write the credit the tile provider asks for, shown on the map as plain text: `attribution = \"© OpenStreetMap contributors\"` (200 bytes at most)",
+                    );
+                    ok = false;
+                }
+            },
             "storage.backend"
             | "storage.max_bytes"
             | "storage.max_account_bytes"
@@ -782,7 +862,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -884,6 +964,47 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 ok = false;
             }
         }
+    }
+    // `[map]` (10 décembre 2026) : la source de tuiles et son attribution,
+    // toutes deux obligatoires. Rien n'est appelé par défaut.
+    if let Some(ln) = map_line {
+        match (map_tiles.take(), map_attribution.take()) {
+            (Some((tiles, origin)), Some(attribution)) => {
+                cfg.map = Some(crate::ir::MapConfig {
+                    tiles,
+                    origin,
+                    attribution,
+                    line: ln as u32 + 1,
+                })
+            }
+            _ if !ok => {}
+            _ => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    FILE,
+                    Span::new(file, ln as u32 + 1, 1),
+                    "section `[map]` needs `tiles` and `attribution`",
+                    "write both: `tiles = \"https://tiles.example.org/{z}/{x}/{y}.png\"` (the tile source of a provider whose terms allow your application) and `attribution = \"© OpenStreetMap contributors\"` (the credit it asks for)",
+                ));
+                ok = false;
+            }
+        }
+    }
+    // `[client]` : le budget de JavaScript d'une page s'écrit une fois, dans
+    // `[ui]` quand l'application a cette section.
+    if let Some(ln) = client_line {
+        if cfg.ui.is_some() && (client.max_js_bytes.is_some() || client.max_js_gzip_bytes.is_some()) && ok {
+            errs.push(Diagnostic::new(
+                "E0130",
+                FILE,
+                Span::new(file, ln as u32 + 1, 1),
+                "`[client]` sets the JavaScript budget of an application that has `[ui]`",
+                "write `max_js_bytes` and `max_js_gzip_bytes` in `[ui]`: a page has one JavaScript budget, for the modules of Lingot and those of the application; `[client]` carries it only without `[ui]`",
+            ));
+            ok = false;
+        }
+        client.line = ln as u32 + 1;
+        cfg.client = Some(client);
     }
     // `[seo]` a son `origin` ; la langue dans le chemin a deux langues et
     // une origine, pour écrire des liens `hreflang` absolus.
@@ -1065,6 +1186,43 @@ fn site_origin(v: &str) -> Option<String> {
     (host_ok && port_ok).then(|| v.to_string())
 }
 
+/// Une origine tierce d'une politique de contenu : `https://hôte[:port]`,
+/// sans chemin ni joker. `http://` seulement pour `localhost` et
+/// `127.0.0.1` (essais).
+fn third_party_origin(v: &str) -> Option<String> {
+    let o = site_origin(v).filter(|o| o == v)?;
+    let local = ["http://localhost", "http://127.0.0.1"]
+        .iter()
+        .any(|l| o == *l || o.starts_with(&format!("{l}:")));
+    (o.starts_with("https://") || local).then_some(o)
+}
+
+/// `[map] tiles` : (adresse, origine). L'adresse porte `{z}`, `{x}` et
+/// `{y}` dans son chemin, et aucune autre accolade que `{r}`.
+fn tile_source(v: &str) -> Option<(String, String)> {
+    let scheme_end = v.find("://")? + 3;
+    let path_at = v[scheme_end..].find('/')? + scheme_end;
+    let origin = third_party_origin(&v[..path_at])?;
+    let path = &v[path_at..];
+    let mut rest = path;
+    let mut seen = [false; 3];
+    while let Some(i) = rest.find('{') {
+        let end = rest[i..].find('}')? + i;
+        match &rest[i + 1..end] {
+            "z" => seen[0] = true,
+            "x" => seen[1] = true,
+            "y" => seen[2] = true,
+            "r" => {}
+            _ => return None,
+        }
+        rest = &rest[end + 1..];
+    }
+    let clean = path
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b';' | b','));
+    (seen == [true; 3] && clean && v.len() <= 300).then(|| (v.to_string(), origin))
+}
+
 /// Clés connues, préfixées par leur section (hors `[api.errors]` et
 /// `[oidc.<nom>]`) : le voisin d'une clé inconnue s'y cherche.
 const KEYS: &[&str] = &[
@@ -1118,6 +1276,11 @@ const KEYS: &[&str] = &[
     "ui.max_css_gzip_bytes",
     "ui.max_js_bytes",
     "ui.max_js_gzip_bytes",
+    "client.hosts",
+    "client.max_js_bytes",
+    "client.max_js_gzip_bytes",
+    "map.tiles",
+    "map.attribution",
 ];
 
 /// Clés lues de `[storage]`, contrôlées ensemble à la fin.

@@ -395,7 +395,7 @@ Il n'existe aucune sortie non échappée.
 
 Règles de sécurité, vérifiées à la compilation :
 
-- `<script>` et les attributs `on*` sont refusés. Aucune interpolation dans `<style>`, dans un attribut `style` ou `srcdoc`, dans un commentaire HTML, ni dans `<meta>` (sauf le `content` de `<meta name="description">`, rapport n° 51), `<base>` ou un élément d'animation SVG (`<set>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<animateColor>`, `<discard>`), qui peut réécrire le lien de son parent. Un `attributeName` d'animation est littéral et ne vise ni un attribut d'URL (`href`, `xlink:href`...), ni `on*`, `style`, `srcdoc` ou `target` (E0501, après le rapport n° 43). Aucune interpolation non plus dans les attributs de présentation qui acceptent `url(...)` : `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-start`, `marker-mid`, `marker-end` (E0501, après le rapport n° 44) : une donnée y choisirait la ressource chargée. Valeur littérale (`fill="url(#ombre)"`), ou `{{#if}}` entre deux littéraux.
+- `<script>` et les attributs `on*` sont refusés (le JavaScript d'une application passe par un module client déclaré, section « Modules client et carte »). Aucune interpolation dans `<style>`, dans un attribut `style` ou `srcdoc`, dans un commentaire HTML, ni dans `<meta>` (sauf le `content` de `<meta name="description">`, rapport n° 51), `<base>` ou un élément d'animation SVG (`<set>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<animateColor>`, `<discard>`), qui peut réécrire le lien de son parent. Un `attributeName` d'animation est littéral et ne vise ni un attribut d'URL (`href`, `xlink:href`...), ni `on*`, `style`, `srcdoc` ou `target` (E0501, après le rapport n° 43). Aucune interpolation non plus dans les attributs de présentation qui acceptent `url(...)` : `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-start`, `marker-mid`, `marker-end` (E0501, après le rapport n° 44) : une donnée y choisirait la ressource chargée. Valeur littérale (`fill="url(#ombre)"`), ou `{{#if}}` entre deux littéraux.
 - La valeur d'un attribut d'URL (`href`, `src`, `action` et les autres attributs qui portent une URL, sur tout élément, SVG et MathML compris : `<svg><a href>`, `<use href>`, `<image href>`, `<feImage href>`, `xlink:href`) commence par un littéral `/`, `?` ou `#`. Chaque valeur interpolée y est encodée en pourcent. Une URL sans interpolation peut aussi commencer par `https://`, `http://`, `mailto:` ou `tel:`. Un lien `mailto:` ou `tel:` interpolé est refusé à dessein (**E0502**, `` `mailto:` link in attribute `href` contains an interpolation ``) : une valeur de la base (`a@b.c?bcc=...`) y ajouterait des destinataires ou un message ; l'adresse s'affiche en texte (rapport n° 50, A5).
 - Les blocs `{{#if}}` et `{{#each}}` s'écrivent autour des balises, pas à l'intérieur d'une balise.
 
@@ -1358,6 +1358,14 @@ Liste complète des codes :
 | E0522 | Tableau triable ou pagination sans lien avec un chargement de la page : chargement inconnu, colonne que la vue ne trie pas, `sort` ou `cursor` non passés, vue sans `page n` |
 | E0523 | `cache` d'une page refusé : page qui dépend du visiteur (session, message d'action, formulaire, zone en direct, langue ou thème tirés d'un cookie), ou durée hors d'une seconde à un jour |
 | E0524 | Champ `ui="reference <vue>"` mal relié : vue inconnue, qui ne prend pas un seul `text` lu par `matches`, ne sélectionne pas `id` puis `label` (jamais `null`, rapport n° 58), n'a pas `limit` (50 au plus) ou est `operator` ; paramètre de l'action qui n'est pas un `id` ; action qui ne relit pas la vue pour l'`id` reçu (rapport n° 58) |
+| E0540 | `lingot-module="<nom>"` sans fichier `client/<nom>.js` |
+| E0541 | Fichier de `client/` refusé : nom qui n'est pas celui d'un module, autre chose qu'un fichier `.js`, pas d'`export default`, plus de 1 Mio, module qu'aucun gabarit ne nomme |
+| E0542 | `lingot-data` ne nomme pas un chargement de la page |
+| E0543 | `lingot-actions` nomme une action inconnue, intégrée, `operator` ou qui reçoit un fichier |
+| E0544 | Hôte de module mal écrit : élément refusé, dans un bloc, nom interpolé, `lingot-data` ou `lingot-actions` sans `lingot-module`, attribut que Lingot pose |
+| E0545 | `ui="map"` sans section `[map]` |
+| E0546 | Carte mal formée : aucun lieu, coordonnée seule ou hors d'un lien, lieu hors d'une carte, `data-map-view` illisible, carte dans une carte ou dans une zone `lingot-live`, `search` sur une page sans `south`, `west`, `north`, `east` |
+| E0547 | Module client qui emploie `import`, `import()`, `eval` ou `new Function` |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -2535,7 +2543,7 @@ tr, .line { break-inside: avoid; }
 .invoice + .invoice { break-before: page; }
 ```
 
-Pas de bouton « Imprimer » : `window.print()` est du JavaScript, qu'une application n'envoie pas ; la page peut dire « Ctrl+P ». Ni `<style>` ni `style=` (neutralisés par la politique de contenu) : la feuille vient de `static/`. Lingot ne produit pas de PDF côté serveur (décision du 8 décembre 2026 : une bibliothèque PDF demanderait un moteur de mise en page, des polices embarquées et la gestion des écritures ; le navigateur fait déjà tout cela).
+Pas de bouton « Imprimer » : `window.print()` est du JavaScript, qu'un gabarit ne porte pas (depuis le 10 décembre 2026, un module client peut l'offrir) ; la page peut dire « Ctrl+P ». Ni `<style>` ni `style=` (neutralisés par la politique de contenu) : la feuille vient de `static/`. Lingot ne produit pas de PDF côté serveur (décision du 8 décembre 2026 : une bibliothèque PDF demanderait un moteur de mise en page, des polices embarquées et la gestion des écritures ; le navigateur fait déjà tout cela).
 
 **Limites.** Pas de XLSX ni d'ODS (le CSV suffit aux deux tableurs) ; pas de choix du séparateur hors de la langue ; un export n'est pas un instantané ; un en-tête n'est traduit que dans une application à `[i18n]` ; pas de PDF généré par le serveur, pas d'en-tête ni de pied de page par feuille (`@page` avec marges seulement : les navigateurs ignorent la plupart des boîtes de marge).
 
@@ -2553,7 +2561,7 @@ themes = "lara nora" # autres thèmes au choix du visiteur (tranche 4)
 primary = "indigo"   # palette de la couleur primaire ; défaut emerald
 dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
 max_css_bytes = 140000       # plafond de la feuille, défaut 140000
-max_css_gzip_bytes = 19000   # plafond compressée, défaut 19000
+max_css_gzip_bytes = 20000   # plafond compressée, défaut 20000
 max_js_bytes = 24000         # JavaScript d'une page, défaut 24000
 max_js_gzip_bytes = 8000     # compressé, défaut 8000
 ```
@@ -2901,7 +2909,7 @@ Refusés : une classe hors de la liste (classe voisine proposée), une valeur ar
 
 ### Budget (E0521)
 
-La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compressée (19000) : tous les composants et toutes leurs options en emploient, selon le thème, de 87 400 à 91 100 et de 11 900 à 12 400 (Aura 91 061 / 12 355, Lara 89 888 / 12 264, Material 90 254 / 12 435, Nora 87 424 / 11 949), il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, 12 800 octets et 4 300 compressés ; celui du calendrier, 9 700 et 3 700 ; le script de mise à jour en direct, 3 000 et 1 400 ; le formulaire sans rechargement, 13 491 et 4 808 depuis le rapport n° 54, le 9 décembre 2026) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) : une page qui emploie les trois dépasse ce budget, qui se relève dans `[ui]` ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
+La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compressée (20000, relevé de 19000 le 10 décembre 2026 avec la carte) : tous les composants et toutes leurs options en emploient, selon le thème, de 87 400 à 91 100 et de 11 900 à 12 400 (Aura 91 061 / 12 355, Lara 89 888 / 12 264, Material 90 254 / 12 435, Nora 87 424 / 11 949), il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, 12 800 octets et 4 300 compressés ; celui du calendrier, 9 700 et 3 700 ; le script de mise à jour en direct, 3 000 et 1 400 ; le formulaire sans rechargement, 13 491 et 4 808 depuis le rapport n° 54, le 9 décembre 2026) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) : une page qui emploie les trois dépasse ce budget, qui se relève dans `[ui]` ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`. Depuis le 10 décembre 2026, le même budget compte aussi les bibliothèques embarquées (Leaflet : 147 552 octets, 42 456 compressés) et les modules de l'application ; une application sans `[ui]` l'écrit dans `[client]`.
 
 ### Référencement (E0520)
 
@@ -3051,3 +3059,86 @@ pages.lingot:  page "/docs/" () render "docs.html" layout "base.html";
 - Pourquoi pas une variable déclarée par page : la section est déjà dans l'adresse, qui est la structure du site ; une déclaration de plus serait à tenir à jour sur chaque page.
 
 **Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; ~~pas de page d'erreur propre à l'application~~ (révisé le 9 décembre 2026 : `templates/404.html`) ; les autres erreurs (400, 403) gardent la phrase de Lingot, en anglais, dans la mise en page.
+
+## Modules client et carte (10 décembre 2026)
+
+La règle « une application n'envoie aucun JavaScript » est levée (décision du porteur du projet, `docs/08-decisions.md`). Le script en ligne reste refusé : `<script>` et `on*` dans un gabarit sont toujours E0501, et la politique de contenu des pages n'admet ni `unsafe-inline` ni `eval`.
+
+### Module client : `client/<nom>.js` et `lingot-module`
+
+Une seule forme. Le fichier `client/chart.js` est un module ES autonome :
+
+```js
+export default function (host, data, lingot) {
+  const draw = (d) => { host.textContent = d.rows.map((r) => r.total).join(" "); };
+  draw(data);
+  host.addEventListener("click", async () => {
+    await lingot.act("add_sale", { total: 1 });
+    draw(await lingot.read());
+  });
+  return draw;
+}
+```
+
+Son hôte, dans un gabarit :
+
+```html
+<div lingot-module="chart" lingot-data="sales" lingot-actions="add_sale" lingot-live>
+  <ul>{{#each sales.rows as s}}<li>{{s.total}}</li>{{/each}}</ul>
+</div>
+```
+
+- **L'interface, entière.** La fonction par défaut est appelée une fois par hôte, avec :
+  - `host` : l'élément. Son contenu, rendu par le serveur, est le repli sans JavaScript ; le module en fait ce qu'il veut.
+  - `data` : le chargement nommé par `lingot-data`, en JSON, sous la forme de l'API : `{"rows": [...], "next_cursor": ...}`, ou un objet pour une vue `returns one` ; `null` sans `lingot-data`. Lingot l'écrit dans l'attribut `data-lingot-json` de l'hôte, échappé : aucune requête de plus au chargement.
+  - `lingot.read(params)` : relit ce chargement. La requête est celle de la page (`GET` du même chemin, paramètres de l'adresse, ceux de `params` par-dessus, `null` en retire un) avec l'en-tête `X-Lingot-Data: <chargement>` ; la réponse est le JSON du chargement, `no-store`. Même chemin d'exécution que la page : paramètres typés, session, règle d'accès de la vue, budget de lecture. Seul un chargement qu'un hôte de la page nomme se lit ainsi (404 `not_found` sinon).
+  - `lingot.act(action, params)` : appelle une action de `lingot-actions` par `POST /_action/<action>`, avec le jeton CSRF que Lingot a posé sur l'hôte (`data-lingot-csrf`) et l'en-tête `X-Lingot-Module: 1`. La réponse est le JSON des valeurs de `return` (`{}` sans `return`). Un refus lève `{status, code, field}` : le code du `check` et son statut, `invalid_param`, `csrf` (403), `unauthenticated` (401, jamais une redirection).
+  - La valeur rendue, si c'est une fonction, est rappelée avec les données relues quand l'hôte porte `lingot-live` et qu'une action a écrit : l'hôte n'est alors pas réécrit par `lingot-live`.
+- **L'hôte (E0544).** Un `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>` ou `<span>`, avec sa balise fermante, hors de `{{#if}}` et `{{#each}}`, pas un composant `ui`, pas dans une zone `lingot-live` (l'attribut `lingot-live` se pose sur l'hôte lui-même). Les trois attributs sont littéraux. `lingot-data` nomme un chargement de chaque page qui rend le gabarit (E0542) ; `lingot-actions` des actions déclarées, séparées par un espace, ni intégrées, ni `operator`, ni à paramètre `file` (E0543). Une action ainsi nommée reçoit sa route `POST /_action/<nom>`, comme si un formulaire la postait. Une page `cache` ne porte pas d'hôte à `lingot-actions` (E0523, comme un formulaire).
+- **Le fichier (E0540, E0541, E0547).** `client/<nom>.js` : nom en minuscules, chiffres et `_`, commençant par une lettre, 40 caractères au plus ; UTF-8, 1 Mio au plus, 32 fichiers au plus ; un `export default` ; ni `import` ni réexport (l'adresse servie porte une empreinte qu'un chemin relatif ne suit pas), ni `import()`, ni `eval`, ni `new Function` (recherche textuelle, stricte : ces mots sont refusés même dans un commentaire). Un fichier que nul hôte ne nomme est une erreur. Lingot ne lit pas le reste du code : c'est le périmètre que le compilateur ne vérifie plus, et `lingot access` le signale au relecteur.
+- **Service.** `/_lingot/client/<nom>.<empreinte>.js`, `text/javascript`, `immutable`, gzip fait à la vérification, `ETag`, `Content-Security-Policy: default-src 'none'; sandbox`. Une page qui porte l'hôte reçoit avant `</body>` un `<link rel="modulepreload" href="..." data-lingot-module="<nom>">` par module, puis le chargeur de Lingot, `<script type="module" src="/_lingot/client.<empreinte>.js">` (2 247 octets, 1 079 compressés), qui importe chaque module. Aucune autre page ne reçoit ni l'un ni l'autre.
+- **Style.** La feuille ne contient que les classes lues dans les gabarits : un module emploie des classes qu'un gabarit emploie déjà, ou écrit `element.style.x = ...` (admis par la politique ; l'attribut `style` ne l'est pas).
+- **Sans `[ui]`.** Un module client n'exige pas les composants d'interface.
+
+### `[client]` dans `lingot.toml`
+
+```toml
+[client]
+hosts = "https://api.example.org https://cdn.example.org"
+max_js_bytes = 60000
+max_js_gzip_bytes = 20000
+```
+
+- `hosts` : origines `https://hôte[:port]` (ni chemin ni joker, 16 au plus ; `http://localhost` pour les essais) que les modules peuvent joindre. Elles entrent dans `connect-src` et `img-src` de la politique des seules pages qui chargent un module client. Jamais dans `script-src` : aucun code tiers ne s'exécute. Sans la clé, rien ne sort.
+- `max_js_bytes`, `max_js_gzip_bytes` : le budget de JavaScript d'une page (E0521) d'une application sans `[ui]` ; avec `[ui]`, il s'écrit là (les deux à la fois : E0130).
+
+### Carte : `ui="map"`
+
+Première bibliothèque éprouvée embarquée : Leaflet 1.9.4 (BSD-2-Clause, notice dans `crates/lingot-ui/data/LICENSE-THIRD-PARTY`), fichier publié `dist/leaflet.js` inchangé, dans le binaire.
+
+```html
+<div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots" data-map-view="48.85,2.35,5">
+  <ul>{{#each spots.rows as s}}
+    <li><a href="/spots/{{s.id}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}</a></li>
+  {{/each}}</ul>
+</div>
+```
+
+- **Lieux.** Chaque `<a href data-lat data-lon>` dans la carte est un marqueur ; son texte est son nom, sa bulle porte le lien. La liste vient d'une vue par un `{{#each}}` ordinaire : elle reste sous la carte, et c'est toute la réponse sans JavaScript. Au moins un lieu écrit dans le gabarit, les deux coordonnées, sur un lien, dans une carte (E0546).
+- **`[map]` (E0545, E0130).** `tiles = "https://hôte/{z}/{x}/{y}.png"` (`https://`, un seul hôte sans `{s}`, `{z}`, `{x}`, `{y}`, `{r}` admis) et `attribution = "..."` (texte, montré sur la carte), tous deux obligatoires. Aucun serveur de tuiles par défaut : la politique d'usage de `tile.openstreetmap.org` l'interdit aux applications en production. L'hôte entre dans `img-src` des seules pages à carte.
+- **Options.** `small`, `large` : hauteur. `search` : quand le visiteur déplace la carte, le module relit la page (300 ms après le dernier mouvement) avec `south`, `west`, `north`, `east`, remplace la liste, redessine les marqueurs qui changent et met l'adresse à jour ; la page déclare ces quatre paramètres `decimal` avec un défaut (E0546) et les passe à une vue `inside(...)` (section « Recherche géographique »).
+- **Attributs.** `aria-label` (E0518) nomme la zone de la carte. `data-map-labels` (E0518) : quatre textes séparés par `|`, zoom avant, zoom arrière, fermer la bulle, nombre de lieux (`#`). `data-map-view="lat,lon,zoom"`, littéral (E0546) : vue de départ ; sans lui, tous les lieux. `lingot-live` sur la carte : marqueurs redessinés quand une action écrit ; une carte dans une zone `lingot-live` est refusée (E0546).
+- **Clavier et accessibilité.** La zone est une `region` nommée ; les marqueurs sont des boutons nommés, atteints par Tab, ouverts par Entrée, avec `aria-expanded` ; Échap ferme la bulle et rend le focus au marqueur ; flèches, `+` et `-` déplacent la carte ; la molette ne zoome que si la carte a le focus ; le nombre de lieux est annoncé (`role="status"`). Quatre thèmes ; en mode sombre les tuiles sont assombries (jeton `map.tile.filter`).
+- **Service et poids.** `/_lingot/ui/leaflet.<empreinte>.js` (147 552 octets, 42 456 compressés) puis `/_lingot/ui/map.<empreinte>.js` (7 865 et 3 221), sur les seules pages à carte. Le budget par défaut ne les porte pas : l'application écrit `max_js_bytes = 170000` et `max_js_gzip_bytes = 52000` dans `[ui]` (E0521 le dit).
+- **Limites.** Tuiles matricielles d'un seul hôte ; ni tracés, ni regroupement de marqueurs, ni tuiles vectorielles.
+
+### Ce que voit le relecteur
+
+- `lingot check` ajoute une ligne par page qui charge un module client ou une bibliothèque : `page "/map": 163510 B (49503 B gzip) of JavaScript (lingot-live, tooltip, leaflet, map, client, poll)` ; `--json` : `client` (`page`, `js_bytes`, `js_gzip_bytes`, `modules`, `libraries`).
+- `lingot access` : sous `review first`, la ligne `JavaScript the application ships` ; une section `client` (chaque module : fichier, poids, pages, chargements lus avec la vue et sa règle, actions appelées avec leur règle ; chaque bibliothèque embarquée : version, licence, poids, pages ; hôtes tiers ; poids par page) ; les routes `POST /_action/<nom>` atteintes par un module seul sont marquées `module` ; `[map] tiles` et `[client] hosts` figurent dans `settings`. En JSON : entrées de `kind` `module` et `library`.
+
+### Garanties tenues, garanties cédées
+
+- Tenues : aucun script en ligne, aucun code tiers exécuté, aucun `eval` (politique `default-src 'self'`) ; les données d'un module passent par une vue et sa règle ; ses écritures par une action, son `check` et le jeton CSRF ; rien ne sort vers un hôte non déclaré ; le poids de chaque page est borné et affiché.
+- Cédées : le compilateur ne lit pas le code d'un module. Un module peut afficher ce qu'il veut dans la page, y compris du HTML qu'il construit lui-même (`innerHTML`) : l'échappement automatique des gabarits ne le couvre pas. Il peut appeler les actions de son hôte quand il veut. Le relecteur lit donc chaque fichier de `client/`.
+

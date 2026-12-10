@@ -25,5 +25,15 @@ dark = "auto"
 # Interface riche, tranche 2 (10 décembre 2026) : la page d'un brouillon
 # emploie le formulaire, le champ Markdown, la mise à jour en direct, la
 # notification et l'infobulle, au-delà du budget par défaut (24 000 / 8 000).
-max_js_bytes = 30000
-max_js_gzip_bytes = 11000
+# Carte (10 décembre 2026) : Leaflet 1.9.4, embarqué, n'est servi qu'à la
+# page `/map`, qui porte aussi le module client du sondage.
+max_js_bytes = 170000
+max_js_gzip_bytes = 54000
+
+# Source de tuiles des cartes : obligatoire, aucune par défaut. Un hôte
+# d'exemple ici : avant de publier, nommer un fournisseur dont les conditions
+# admettent l'application (`tile.openstreetmap.org` ne sert pas les
+# applications en production).
+[map]
+tiles = "https://tiles.example.org/{z}/{x}/{y}.png"
+attribution = "© OpenStreetMap contributors"

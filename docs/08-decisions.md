@@ -3719,3 +3719,41 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 - **Coût de développement** : pas de JavaScript à écrire ni à déboguer ; la fiche MCP de chaque composant tient sous 1 000 octets. Défavorable : des règles strictes (un champ par `inputgroup`, `<span>` après le champ) refusent des formes qu'un humain aurait tolérées, ce qui peut coûter une correction de plus.
 - **Performance** : 2,7 Ko compressés pour les vingt, et seulement sur les pages qui les emploient ; aucun octet de script.
 - **Capacité** : ferme des manques relevés par les démos (tableau sur téléphone, heure, panneaux, arbres). Défavorable : pas de carrousel animé, de navigation aux flèches dans une barre d'outils ni d'arbre chargé à la demande ; ils demanderont un module Lingot.
+## Modules client déclarés et carte Leaflet (10 décembre 2026)
+
+**Constat.** Le recadrage lève la règle « une application n'envoie aucun JavaScript » et demande deux choses : un point d'extension côté navigateur, déclaré et servi par Lingot, et une première bibliothèque éprouvée embarquée, la carte. Spécification : `docs/02-langage-v0.md`, « Modules client et carte ».
+
+**Forme retenue pour un module.** Un fichier `client/<nom>.js` (module ES, une fonction par défaut `(host, data, lingot)`) et un élément hôte `lingot-module="<nom>"`, avec deux attributs facultatifs : `lingot-data` (un chargement de la page, rendu en JSON dans l'hôte) et `lingot-actions` (les actions que le module appelle). L'interface tient en quatre choses : l'hôte, les données, `lingot.read(params)`, `lingot.act(action, params)`, plus la fonction rendue, rappelée par `lingot-live`. Rien à déclarer ailleurs : ni mot du langage, ni section de `lingot.toml`.
+
+**Formes écartées.**
+- *Un point d'accès par vue, à paramètres libres* (`GET /_lingot/view/<vue>`). Il ouvrait une seconde façon de lier une vue à ses arguments, hors de la page. Retenu : la relecture passe par la page (`X-Lingot-Data`), donc par ses paramètres typés, sa session et sa règle.
+- *Une API importée* (`import { read } from "lingot"`). Il faut une `importmap`, donc un script en ligne, ou une adresse que l'auteur ne connaît pas (elle porte une empreinte). Retenu : l'interface arrive en argument.
+- *Un mot du langage* (`module chart reads sales calls add_sale;`). Deux endroits à tenir d'accord pour chaque module. Retenu : l'hôte dit tout, là où il sert.
+- *`<script src>` dans un gabarit.* Il rouvre la balise que tout le reste refuse, et ne dit ni les données ni les actions.
+- *Exiger `[ui]`.* Une application sans composants aurait perdu la capacité. Le budget de JavaScript s'écrit alors dans `[client]`.
+- *Données lues par une seconde requête au chargement.* Un aller-retour de plus par module ; elles sont dans la page.
+- *Marqueurs de la carte en JSON.* Un lien ne se construit pas dans une vue, et la liste HTML donne le repli sans JavaScript par construction.
+
+**Carte.** `ui="map"` sur Leaflet 1.9.4 : version courante relevée le 10 décembre 2026 (`npm view leaflet`), licence BSD-2-Clause, archive `npm pack leaflet@1.9.4 --ignore-scripts` (aucun script d'installation lancé) dont le sha512 et le sha1 correspondent au registre ; `dist/leaflet.js` (147 552 octets) est repris inchangé dans `crates/lingot-ui/data/vendor/`, identique à la copie d'ExhaustiveUI, et un test en tient l'empreinte. Notice dans `crates/lingot-ui/data/LICENSE-THIRD-PARTY`. Le design vient du composant `map` d'ExhaustiveUI. Ce n'est pas une crate : rien ne change dans `Cargo.lock`. Source de tuiles déclarée dans `[map]`, obligatoire, sans défaut : la politique d'usage de `tile.openstreetmap.org` l'interdit aux applications en production. Le module de la carte remplace deux méthodes de Leaflet qui donnaient une image `data:` aux tuiles abandonnées : la politique des pages reste sans `data:`.
+
+**Politique de contenu.** Inchangée pour toute page sans module client ni carte (`default-src 'self'; frame-ancestors 'none'`). Une page qui charge un module client reçoit en plus `connect-src` et `img-src` pour les hôtes de `[client] hosts` ; une page à carte, `img-src` pour l'hôte des tuiles. Jamais `script-src`, `unsafe-inline` ni `unsafe-eval`. Un module ne peut ni importer ni évaluer du code (E0547, et la politique le bloquerait).
+
+**Codes.** E0540 à E0547 ; E0548 et E0549 restent libres. Les erreurs de `[client]` et de `[map]` sont des E0130 ; le nom et les textes d'une carte, des E0518 comme les autres composants.
+
+**Budget de la feuille relevé.** `max_css_gzip_bytes` passe de 19 000 à 20 000 par défaut. Deux essais exigent que la feuille de tous les composants tienne dans les deux tiers du plafond ; avant la carte, le thème Material en était à 24 octets (12 642 pour 12 666). Les règles propres de la carte en ajoutent 86 : plutôt que de toucher aux essais ou d'appauvrir le composant, le défaut monte, et la marge redevient de 600 octets environ. Aucune application existante n'est refusée par un plafond plus haut.
+
+**Garanties cédées.** Le compilateur ne lit pas le code d'un module : ce qu'il affiche (y compris du HTML qu'il construit lui-même) et le moment où il appelle ses actions sortent du périmètre vérifié. En échange, tout est déclaré et listé : `lingot access` montre chaque module, ses pages, les vues qu'il lit avec leur règle, les actions qu'il appelle, les hôtes tiers et le poids ; la ligne « JavaScript the application ships » figure sous `review first`.
+
+**Tests changés, délibérément.**
+- `crates/lingot-syntax/tests/ui_tranche2.rs` : le message d'une commande personnalisée (`command="--x"`) ne dit plus « an application sends no JavaScript » mais « only the commands of the browser are allowed ».
+- `crates/lingot-mcp/tests/mcp.rs` : 50 → 52 ressources (recettes `modules-client` et `carte`).
+- `crates/lingot-check/tests/errors.rs` : E0541 et E0547, qui viennent d'un fichier de `client/`, ont leur déclencheur dans `tests/client_modules.rs`, comme E0108 a le sien.
+- Aucun test n'affirmait l'absence de JavaScript d'application autrement que par ces messages ; les refus de `<script>` et de `on*` sont inchangés, seuls leurs messages nomment désormais la voie à suivre.
+
+**Restes.**
+- `CLAUDE.md` dit encore « Une application n'envoie aucun JavaScript au navigateur » : la phrase est à réécrire par le porteur du projet.
+- La vitrine nomme un hôte de tuiles d'exemple (`tiles.example.org`) : un fournisseur réel est à choisir avant de la publier.
+- L'envoi direct de fichiers vers un seau (refonte du stockage) pourra s'appuyer sur la même interface : un hôte, des données, `lingot.act`.
+
+**Face à l'objectif.** Rapidité de développement : un agent écrit un fichier JavaScript, qu'il connaît déjà, et un attribut sur un élément ; l'interface tient en une recette de moins de 2 000 octets, et une carte reliée à la recherche géographique s'écrit en un élément et trois lignes de `lingot.toml`. Coût de développement : rien à lire pour qui n'en a pas besoin (une ligne de plus dans la spécification MCP) ; huit codes d'erreur nomment chaque faute avec sa correction. Performance : nulle pour les pages sans module ni carte ; un module ne coûte que sur ses pages, ses données arrivent avec la page, sans requête de plus. Défavorable : une page à carte charge 155 Ko de JavaScript (46 Ko compressés), six fois le budget par défaut, que l'application doit relever à la main. Capacité : un agent n'est plus bloqué par un composant qui manque (graphique, éditeur, glisser-déposer, carte). Défavorable : le code d'un module échappe au compilateur, et l'échappement automatique ne le couvre pas ; un module ne s'importe pas d'un autre fichier, une bibliothèque tierce se colle dans le fichier du module.
+

@@ -29,3 +29,8 @@ c tabs.tab.focus.ring.width 2px
 c tabs.tab.focus.ring.offset -2px
 c accordion.header.focus.ring.width 2px
 c accordion.header.focus.ring.offset -2px
+# Carte (`ui="map"`, 10 décembre 2026) : les tuiles, faites pour un fond
+# clair, sont assombries en mode sombre (jeton `map.tile.filter`
+# d'ExhaustiveUI, que l'import ne reprend pas).
+l map.tile.filter none
+d map.tile.filter brightness(0.72) contrast(1.15) saturate(0.8)

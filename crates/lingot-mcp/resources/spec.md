@@ -159,14 +159,14 @@ Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[oper
 
 ## Gabarits
 
-`{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
+`{{chemin}}` (échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (`templates/_nom.html`).
 
 - Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target`, `request.lang`, `request.theme`, `request.error`, `request.section`, `request.url`, `request.result.<nom>` (dernière action, lu 1 fois).
-- Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
+- Vue `returns one` : `{{note.title}}`. Sinon : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Sans `<`, `>`, `{{else if}}`.
-- Direct : `<ul lingot-live>` se relit seul quand une action écrit (recette `direct`).
+- Direct : `<ul lingot-live>` se relit quand une action écrit (recette `direct`).
 - Langues : `{{t 'clé'}}`, recette `traductions`.
-- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` (sauf `content` d'une description), `<base>`, une animation SVG ou un attribut `url()`.
+- Interdits : `<script>`, `on*` (recettes `modules-client`, `carte`) ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` (sauf `content` d'une description), `<base>`, une animation SVG ou un attribut `url()`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}`, `{{#each}}` entourent des balises entières.
 
 ```html

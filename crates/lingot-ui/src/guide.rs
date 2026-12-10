@@ -480,6 +480,35 @@ pub const GUIDES: &[Guide] = &[
         example: "<div class=\"flex items-center gap-3\">\n  <div ui=\"skeleton circle\" class=\"h-10 w-10\"></div>\n  <div ui=\"skeleton text\" class=\"h-4 w-48\"></div>\n</div>",
     },
     Guide {
+        name: "map",
+        required: &[
+            req("un nom : `aria-label`", "E0518", " aria-label=\"Places\""),
+            req(
+                "`data-map-labels` : quatre textes",
+                "E0518",
+                " data-map-labels=\"Zoom in|Zoom out|Close|# places\"",
+            ),
+            req(
+                "un lieu : `<a href data-lat data-lon>`",
+                "E0546",
+                " data-lat=\"48.85\" data-lon=\"2.35\"",
+            ),
+        ],
+        rules: &[
+            ("E0545", "`[map]` de `lingot.toml` : `tiles` et `attribution`"),
+            (
+                "E0521",
+                "Leaflet embarqué : `[ui] max_js_bytes = 170000`, `max_js_gzip_bytes = 52000`",
+            ),
+            (
+                "E0546",
+                "`search` : paramètres de page `south`, `west`, `north`, `east`",
+            ),
+            ("", "plus : `lingot://recettes/carte`"),
+        ],
+        example: "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\">\n  <a href=\"/\" data-lat=\"48.85\" data-lon=\"2.35\">Paris</a>\n</div>",
+    },
+    Guide {
         name: "sidenav",
         required: &[req("un nom : `aria-label`", "E0518", " aria-label=\"Sections\"")],
         rules: &[(

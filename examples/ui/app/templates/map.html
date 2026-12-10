@@ -1,0 +1,16 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/">Components</a></li><li><span aria-current="page">Map and client module</span></li></ol></nav>
+<h1 class="text-3xl font-bold">Map and client module</h1>
+<p class="text-surface-500 dark:text-surface-400">The map shows the cities of the rectangle on screen: move or zoom, and the page reads the list again by a geographic search. Without JavaScript, the list below is the whole answer.</p>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="map-title">
+  <h2 id="map-title" class="text-xl font-semibold">Cities</h2>
+  <div ui="map search large" aria-label="Cities on the map" data-map-labels="Zoom in|Zoom out|Close|# cities shown" data-map-view="48.5,9.5,4">
+    <ul>{{#each spots.rows as s}}<li><a href="/countries?q={{s.country}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}, {{s.country}}</a></li>{{else}}<li>No city in this part of the map.</li>{{/each}}</ul>
+  </div>
+</section>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="poll-title">
+  <h2 id="poll-title" class="text-xl font-semibold">A module of the application</h2>
+  <p class="text-surface-500 dark:text-surface-400">This poll is drawn by <code>client/poll.js</code>, forty lines the application ships. Lingot hands it the rows of a view as JSON, lets it call one action, and calls it back when another visitor votes.</p>
+  <div lingot-module="poll" lingot-data="poll" lingot-actions="vote" lingot-live class="flex flex-col gap-2">
+    <ul>{{#each poll.rows as p}}<li>{{p.label}}: {{p.votes}}</li>{{/each}}</ul>
+  </div>
+</section>

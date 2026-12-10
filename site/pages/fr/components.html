@@ -430,6 +430,18 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <ul class="facts">
 <li><b>Élément</b> <code>&lt;table ui="datatable stack"&gt;</code> ; chaque <code>&lt;td&gt;</code> porte <code>data-label</code>, texte ou message (<code>{{t 'cle'}}</code>).</li>
 <li><b>Vérifié</b> cellule sans <code>data-label</code> : E0518 ; <code>stack</code> avec <code>editable</code> : E0517.</li>
+<h3 id="map">Carte géographique <code>map</code> <span class="js">Module JS</span></h3>
+```html
+<div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots">
+  <ul>{{#each spots.rows as s}}
+    <li><a href="/spots/{{s.id}}" data-lat="{{s.lat}}" data-lon="{{s.lon}}">{{s.name}}</a></li>
+  {{/each}}</ul>
+</div>
+```
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;div&gt;</code> nommé (E0518) qui contient la liste des lieux : chaque <code>&lt;a href data-lat data-lon&gt;</code> est un marqueur. Options <code>small</code>, <code>large</code>, <code>search</code>.</li>
+<li><b>Module</b> Leaflet 1.9.4, embarqué, servi aux seules pages à carte (147 552 octets, 42 456 compressés). Sans lui : la liste des lieux et leurs liens.</li>
+<li><b>Vérifié</b> la source de tuiles déclarée dans <code>[map]</code> (E0545), un lieu au moins et la forme de la carte (E0546), le budget de la page (E0521). Détails : <a href="/docs/interface/#map">documentation</a> ; en action sur la page <code>/map</code> de la vitrine.</li>
 </ul>
 
 <h2 id="icons">Icônes</h2>
@@ -461,6 +473,6 @@ dark = "auto"        # auto (selon le système), light ou dark
 ```text
 {{check}}
 ```
-<p>Le budget par défaut est de 140 000 octets de CSS (19 000 compressés) et de 24 000 octets de JavaScript par page (8 000 compressés) ; au-delà, la vérification échoue (E0521). Cette application, qui met les quatre modules sur une page, relève <code>max_js_bytes</code>. La suite : la <a href="/docs/interface/">documentation des composants</a>.</p>
+<p>Le budget par défaut est de 140 000 octets de CSS (20 000 compressés) et de 24 000 octets de JavaScript par page (8 000 compressés) ; au-delà, la vérification échoue (E0521). Cette application, qui met les quatre modules sur une page, relève <code>max_js_bytes</code>. La suite : la <a href="/docs/interface/">documentation des composants</a>.</p>
 </div>
 </div>

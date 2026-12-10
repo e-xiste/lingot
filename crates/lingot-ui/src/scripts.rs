@@ -11,6 +11,39 @@
 /// Script de la mise à jour en direct.
 pub const LIVE: &str = include_str!("../data/js/live.js");
 
+/// Chargeur des modules client d'une application (10 décembre 2026) : servi
+/// aux pages qui portent un hôte `lingot-module`. Il importe le module de
+/// l'application et lui passe l'hôte, les données et l'interface `lingot`.
+pub const CLIENT: &str = include_str!("../data/js/client.js");
+
+/// Une bibliothèque éprouvée embarquée telle que publiée (10 décembre
+/// 2026), servie avant le module qui l'emploie, aux seules pages qui ont ce
+/// composant.
+pub struct Library {
+    /// Nom du fichier servi, sans empreinte : `leaflet`.
+    pub name: &'static str,
+    pub version: &'static str,
+    pub license: &'static str,
+    /// Le module (`Module::name`) qui s'appuie sur elle.
+    pub module: &'static str,
+    pub js: &'static str,
+}
+
+/// Leaflet 1.9.4 (BSD-2-Clause), `dist/leaflet.js` du paquet npm, octet pour
+/// octet (intégrité du paquet vérifiée à l'import, `docs/08-decisions.md`).
+pub const LIBRARIES: &[Library] = &[Library {
+    name: "leaflet",
+    version: "1.9.4",
+    license: "BSD-2-Clause",
+    module: "map",
+    js: include_str!("../data/vendor/leaflet-1.9.4.js"),
+}];
+
+/// La bibliothèque sur laquelle s'appuie un module.
+pub fn library_of(module: &str) -> Option<&'static Library> {
+    LIBRARIES.iter().find(|l| l.module == module)
+}
+
 /// Un module de composant.
 pub struct Module {
     /// Nom du fichier servi, sans empreinte : `combobox`.
@@ -156,6 +189,67 @@ pub const MODULES: &[Module] = &[
         ],
         js: include_str!("../data/js/picker.js"),
     },
+    Module {
+        // Carte (10 décembre 2026) : `ui="map"`, appuyé sur Leaflet
+        // (`LIBRARIES`), servi avant lui. Sans le module, la liste des lieux.
+        name: "map",
+        class: "ui-map",
+        classes: &[
+            "ui-map-viewport",
+            "ui-map-status",
+            "ui-map-marker",
+            "ui-map-marker-active",
+            "ui-map-pin",
+            "ui-map-popup",
+            "ui-map-current",
+            "leaflet-attribution-flag",
+            "leaflet-bar",
+            "leaflet-bottom",
+            "leaflet-container",
+            "leaflet-control",
+            "leaflet-control-attribution",
+            "leaflet-crosshair",
+            "leaflet-disabled",
+            "leaflet-dragging",
+            "leaflet-fade-anim",
+            "leaflet-grab",
+            "leaflet-image-layer",
+            "leaflet-interactive",
+            "leaflet-layer",
+            "leaflet-left",
+            "leaflet-map-pane",
+            "leaflet-marker-draggable",
+            "leaflet-marker-icon",
+            "leaflet-marker-pane",
+            "leaflet-marker-shadow",
+            "leaflet-overlay-pane",
+            "leaflet-pan-anim",
+            "leaflet-pane",
+            "leaflet-popup",
+            "leaflet-popup-close-button",
+            "leaflet-popup-content",
+            "leaflet-popup-content-wrapper",
+            "leaflet-popup-pane",
+            "leaflet-popup-scrolled",
+            "leaflet-popup-tip",
+            "leaflet-popup-tip-container",
+            "leaflet-right",
+            "leaflet-safari",
+            "leaflet-shadow-pane",
+            "leaflet-tile",
+            "leaflet-tile-container",
+            "leaflet-tile-loaded",
+            "leaflet-tile-pane",
+            "leaflet-top",
+            "leaflet-touch-drag",
+            "leaflet-touch-zoom",
+            "leaflet-zoom-anim",
+            "leaflet-zoom-animated",
+            "leaflet-zoom-box",
+            "leaflet-zoom-hide",
+        ],
+        js: include_str!("../data/js/map.js"),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
@@ -166,6 +260,9 @@ pub fn for_class(class: &str) -> Option<&'static Module> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Empreinte FNV-1a de `dist/leaflet.js` de Leaflet 1.9.4.
+    const LEAFLET_FNV1A: u64 = 0x8643_5ea0_6182_b76d;
 
     #[test]
     fn modules_stay_small_and_safe() {
@@ -202,6 +299,7 @@ mod tests {
         assert_eq!(for_class("ui-datatable-editable").map(|m| m.name), Some("datatable"));
         assert_eq!(for_class("ui-textarea-markdown").map(|m| m.name), Some("markdown"));
         assert_eq!(for_class("ui-picker").map(|m| m.name), Some("picker"));
+        assert_eq!(for_class("ui-map").map(|m| m.name), Some("map"));
         // Interface riche, tranche 3 : un seul module pour les deux
         // sélecteurs, du poids de la liste filtrée (14 000 octets, 4 700
         // compressés au plus).
@@ -222,6 +320,42 @@ mod tests {
         for name in ["tooltip", "toast"] {
             let m = MODULES.iter().find(|m| m.name == name).unwrap();
             assert!(m.js.len() < 2_000, "{name}: {} bytes", m.js.len());
+        }
+    }
+
+    /// Carte (10 décembre 2026) : Leaflet est embarqué tel que publié ; le
+    /// chargeur des modules client et le module de la carte restent petits
+    /// et sans `eval`.
+    #[test]
+    fn the_embedded_library_is_the_published_file() {
+        let l = library_of("map").unwrap();
+        assert_eq!((l.name, l.version, l.license), ("leaflet", "1.9.4", "BSD-2-Clause"));
+        // `dist/leaflet.js` de leaflet-1.9.4.tgz (sha512 du paquet :
+        // nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==).
+        assert_eq!(l.js.len(), 147_552);
+        assert_eq!(crate::sheet::fnv1a(l.js.as_bytes()), LEAFLET_FNV1A);
+        assert!(l.js.contains("version=\"1.9.4\""));
+        assert!(!l.js.contains("eval(") && !l.js.contains("new Function"));
+        assert!(library_of("form").is_none());
+    }
+
+    #[test]
+    fn the_client_loader_is_small_and_safe() {
+        for bad in [
+            "eval(",
+            "new Function",
+            "innerHTML",
+            ".style.",
+            "setAttribute(\"style\"",
+        ] {
+            assert!(!CLIENT.contains(bad), "{bad}");
+        }
+        assert!(CLIENT.len() < 2_500, "{} bytes", CLIENT.len());
+        assert!(crate::gzip::gzip(CLIENT.as_bytes()).len() < 1_100);
+        // L'interface : l'hôte, les données, `read`, `act`, et le rappel du
+        // direct.
+        for part in ["m.default(host, data(host), lingot)", "read:", "act:", "lingot:live"] {
+            assert!(CLIENT.contains(part), "{part}");
         }
     }
 }

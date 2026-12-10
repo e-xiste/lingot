@@ -67,6 +67,12 @@ pub struct Config {
     /// `[ui]` : composants d'interface et feuille de style produite par
     /// Lingot. `None` sans la section.
     pub ui: Option<UiConfig>,
+    /// `[client]` (10 décembre 2026) : hôtes tiers que les modules client
+    /// peuvent joindre, et budget de JavaScript d'une application sans
+    /// `[ui]`. `None` sans la section.
+    pub client: Option<ClientConfig>,
+    /// `[map]` (10 décembre 2026) : source de tuiles des cartes `ui="map"`.
+    pub map: Option<MapConfig>,
     /// `[seo]` (9 décembre 2026) : origine publique du site et sitemap.
     /// `None` sans la section.
     pub seo: Option<SeoConfig>,
@@ -141,6 +147,30 @@ pub struct SeoConfig {
     pub sitemap: bool,
 }
 
+/// `[client]` de `lingot.toml` (10 décembre 2026).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientConfig {
+    /// Origines tierces (`https://hôte[:port]`) ajoutées à `connect-src` et
+    /// `img-src` de la politique des pages qui chargent un module client.
+    pub hosts: Vec<String>,
+    /// Budget du JavaScript d'une page, sans `[ui]` (qui le porte sinon).
+    pub max_js_bytes: Option<usize>,
+    pub max_js_gzip_bytes: Option<usize>,
+    pub line: u32,
+}
+
+/// `[map]` de `lingot.toml` (10 décembre 2026) : rien par défaut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapConfig {
+    /// `https://hôte/{z}/{x}/{y}.png`.
+    pub tiles: String,
+    /// L'origine de `tiles`, ajoutée à `img-src` des pages qui ont une carte.
+    pub origin: String,
+    /// Crédit montré sur la carte, en texte.
+    pub attribution: String,
+    pub line: u32,
+}
+
 /// `[ui]` de `lingot.toml` (8 décembre 2026).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiConfig {
@@ -169,7 +199,7 @@ pub struct UiConfig {
 /// pèse environ 66 000 octets (8 500 compressés) ; le défaut lui laisse la
 /// moitié en plus pour les utilitaires (ceux de Fil en ajoutent 2 600).
 pub const UI_MAX_CSS_BYTES: usize = 140_000;
-pub const UI_MAX_CSS_GZIP_BYTES: usize = 19_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 20_000;
 /// Plafonds par défaut du JavaScript d'une page (9 décembre 2026) : la
 /// liste filtrée et `lingot-live` ensemble pèsent moins de la moitié.
 pub const UI_MAX_JS_BYTES: usize = 24_000;
@@ -232,7 +262,33 @@ impl Stylesheet {
     }
 }
 
-/// Module d'un composant, servi par Lingot (jamais écrit par l'application).
+/// Ce que le serveur sert pour les modules client d'une application
+/// (10 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientAssets {
+    /// Le chargeur de Lingot : `/_lingot/client.<empreinte>.js`.
+    pub loader: Script,
+    /// Les fichiers de `client/` : `/_lingot/client/<nom>.<empreinte>.js`.
+    pub modules: Vec<Script>,
+}
+
+/// Le JavaScript qu'une page charge : son poids et ce qui le compose
+/// (`lingot-live`, modules des composants, bibliothèques embarquées,
+/// chargeur et modules de l'application).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageJs {
+    pub page: String,
+    pub bytes: usize,
+    pub gzip_bytes: usize,
+    pub names: Vec<String>,
+    /// Modules de l'application parmi `names`.
+    pub modules: Vec<String>,
+    /// Bibliothèques embarquées parmi `names` (`leaflet`).
+    pub libraries: Vec<String>,
+}
+
+/// Module d'un composant ou bibliothèque embarquée, servis par Lingot, ou
+/// module client de l'application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Script {
     /// `combobox`.
@@ -1831,6 +1887,28 @@ pub enum Op {
     /// `<link rel="alternate" hreflang>` par langue, `x-default` compris,
     /// écrits avant `</head>`.
     HeadLinks,
+    /// Hôte d'un module client (10 décembre 2026) : écrit, à la fin de sa
+    /// balise, `data-lingot-json` (le chargement, en JSON, comme le rend
+    /// l'API) et `data-lingot-csrf` (si le module appelle des actions).
+    Module {
+        /// Nom du module (`client/<nom>.js`).
+        name: String,
+        data: Option<ModuleData>,
+        /// Actions que le module peut appeler (rangs dans
+        /// `Program::actions`) : leur route `POST /_action/<nom>` existe.
+        actions: Vec<usize>,
+    },
+}
+
+/// Le chargement que lit un module client.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleData {
+    /// Rang du chargement dans ceux de la page.
+    pub load: usize,
+    /// Colonnes de sa vue.
+    pub fields: Vec<Field>,
+    /// Vue `returns one` : un objet ; sinon `{"rows": [...], "next_cursor"}`.
+    pub one: bool,
 }
 
 /// Valeur d'un paramètre écrit par [`Op::Query`].
@@ -1863,6 +1941,12 @@ pub struct Program {
     pub publics: Vec<StaticFile>,
     /// Feuille de style d'une application `[ui]`.
     pub stylesheet: Option<Stylesheet>,
+    /// Modules client de l'application (10 décembre 2026) : le chargeur de
+    /// Lingot et les fichiers de `client/`. `None` sans hôte `lingot-module`.
+    pub client: Option<ClientAssets>,
+    /// JavaScript de chaque page qui en charge (10 décembre 2026), pour
+    /// `lingot check` et `lingot access`.
+    pub page_js: Vec<PageJs>,
     /// Travaux planifiés par `schedule`.
     pub schedules: Vec<Schedule>,
     /// Mises en page des pages d'erreur, une par `layout` utilisable.
@@ -2063,6 +2147,17 @@ pub const PUBLIC_MAX_DEPTH: usize = 3;
 pub const CACHE_MAX_SECONDS: i64 = 86_400;
 
 impl Program {
+    /// Les scripts que le serveur sert sous un nom à empreinte, dans
+    /// l'ordre de leur rang de route : modules des composants et
+    /// bibliothèques embarquées, puis le chargeur et les modules client.
+    pub fn scripts(&self) -> impl Iterator<Item = &Script> {
+        self.stylesheet.iter().flat_map(|s| s.scripts.iter()).chain(
+            self.client
+                .iter()
+                .flat_map(|c| std::iter::once(&c.loader).chain(c.modules.iter())),
+        )
+    }
+
     pub fn view(&self, name: &str) -> Option<usize> {
         self.views.iter().position(|v| v.name == name)
     }
@@ -2082,6 +2177,11 @@ impl Program {
             for op in ops {
                 match op {
                     Op::Form { action, .. } => posted[*action] = true,
+                    Op::Module { actions, .. } => {
+                        for a in actions {
+                            posted[*a] = true;
+                        }
+                    }
                     Op::If { then, els, .. } => {
                         mark(then, posted);
                         mark(els, posted);
@@ -2102,6 +2202,20 @@ impl Program {
             posted[i] &= a.policy != Policy::Operator;
         }
         posted
+    }
+
+    /// Un formulaire d'une page poste l'action (sinon, si elle a une route
+    /// de formulaire, c'est qu'un module client l'appelle).
+    pub fn posted_by_form(&self, action: usize) -> bool {
+        fn posts(ops: &[Op], action: usize) -> bool {
+            ops.iter().any(|op| match op {
+                Op::Form { action: a, .. } => *a == action,
+                Op::If { then, els, .. } => posts(then, action) || posts(els, action),
+                Op::Each { body, els, .. } => posts(body, action) || posts(els, action),
+                _ => false,
+            })
+        }
+        self.pages.iter().any(|p| posts(&p.template, action))
     }
 
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
