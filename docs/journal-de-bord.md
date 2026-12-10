@@ -830,3 +830,20 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **Vérifications** : `lingot check` des trois démos ; navigateur 125 sur 125 ; captures bureau (1 440 px), mobile (390 px) et sombre dans `essais/demos-design/`.
 - **Écarts** : vue de page `slots_page` de la copie Réservations, qui écrit l'heure des créneaux.
 - **Questions ouvertes** : étapes, place d'`aria-current` (voir les décisions) ; pas de sélecteur d'heure ni de vue d'agenda pour le planning.
+
+## Inventaire d'ExhaustiveUI et composants, tranche 5 (10 décembre 2026)
+
+- **Fait** :
+  - Inventaire des 136 dossiers d'ExhaustiveUI (`docs/08-decisions.md`) : A 46, B 47, C 22, D 21 ; trois niveaux (HTML natif, module Lingot, bibliothèque embarquée) ; la carte confiée aux modules client déclarés.
+  - Vingt composants en HTML natif : `divider`, `fieldset`, `panel`, `chip`, `inputgroup`, `iconfield`, `floatlabel`, `iftalabel`, `slider`, `selectbutton`, `togglebutton`, `listbox`, `timeline`, `buttongroup`, `overlaybadge`, `scrolltop`, `scrollpanel`, `toolbar`, `carousel`, `tree` ; `datatable stack` ; valeurs d'un champ d'heure vérifiées. Codes E0517 et E0518 seulement.
+  - Fiches MCP (vingt, sous 1 000 octets chacune), page `/layout` de la vitrine, spécification, catalogue et documentation du site (fr, en), avancement.
+  - Tests : `lingot-syntax/tests/ui_tranche5.rs` (18), `lingot-check/tests/ui_tranche5.rs` (2), navigateur L1 à L5 ; W1 couvre `/layout` à 320 px.
+- **Mesures** :
+  - Les vingt composants : +14 956 octets de feuille en Aura (+2 734 compressés), de +14 493 à +15 339 selon le thème.
+  - Vitrine : 94 352 octets (15 068 compressés). Démos : Fil 42 905 (7 696), Notes 49 484 (8 846), Atelier 59 305 (10 007), +168 octets chacune (règle du champ d'heure).
+  - Feuille de tous les composants : 111 035 octets (15 402 compressés) en Aura.
+- **Vérifications** : captures bureau et mobile, clair et sombre, dans `essais/composants-t5/`, reprises une fois (débordement de 100 px à 390 px corrigé par `contain: inline-size`, cellules empilées alignées au début, pastille superposée lisible).
+- **Écarts** : deux tests de budget changés délibérément (deux tiers → cinq sixièmes du plafond), voir les décisions ; `generate.py` lit `LINGOT_SITE_PORT`.
+- **Questions ouvertes** :
+  - Marge du budget de tous les composants presque épuisée : mesurer une page réelle, ou l'avertissement déclaré.
+  - Carrousel à boutons, barre d'outils aux flèches, arbre chargé à la demande : modules Lingot.
