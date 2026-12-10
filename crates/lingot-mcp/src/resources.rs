@@ -242,6 +242,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Recherche géographique : within(x.lat, x.lon, :lat, :lon, :km) par distance, inside(...) pour un rectangle de carte",
         include_str!("../resources/recettes/geo.md"),
     ),
+    (
+        "modules-client",
+        "JavaScript de l'application : client/<nom>.js et l'hôte lingot-module, données d'un load en JSON, lingot.read, lingot.act, [client] hosts",
+        include_str!("../resources/recettes/modules-client.md"),
+    ),
+    (
+        "carte",
+        "Carte ui=\"map\" (Leaflet embarqué) : [map] tiles et attribution, lieux <a data-lat data-lon>, search relié à inside(...)",
+        include_str!("../resources/recettes/carte.md"),
+    ),
 ];
 
 macro_rules! example_files {

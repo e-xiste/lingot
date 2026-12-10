@@ -484,35 +484,29 @@ pub const GUIDES: &[Guide] = &[
         required: &[
             req("un nom : `aria-label`", "E0518", " aria-label=\"Places\""),
             req(
-                "ses textes : `data-map-labels` (zoom avant, zoom arrière, fermer, nombre de lieux)",
+                "`data-map-labels` : quatre textes",
                 "E0518",
                 " data-map-labels=\"Zoom in|Zoom out|Close|# places\"",
             ),
             req(
-                "un lieu au moins : `<a href data-lat data-lon>`",
+                "un lieu : `<a href data-lat data-lon>`",
                 "E0546",
                 " data-lat=\"48.85\" data-lon=\"2.35\"",
             ),
         ],
         rules: &[
-            (
-                "E0545",
-                "`[map]` dans `lingot.toml` : `tiles` (`https://.../{z}/{x}/{y}.png`) et `attribution` ; aucun serveur de tuiles par défaut",
-            ),
+            ("E0545", "`[map]` de `lingot.toml` : `tiles` et `attribution`"),
             (
                 "E0521",
-                "Leaflet 1.9.4 embarqué : monter `[ui] max_js_bytes = 170000` et `max_js_gzip_bytes = 52000`",
+                "Leaflet embarqué : `[ui] max_js_bytes = 170000`, `max_js_gzip_bytes = 52000`",
             ),
             (
                 "E0546",
-                "`search` : la page déclare `south`, `west`, `north`, `east` (`decimal`, défaut `null`), relus quand la carte bouge",
+                "`search` : paramètres de page `south`, `west`, `north`, `east`",
             ),
-            (
-                "",
-                "la liste reste lisible sans JavaScript ; `data-map-view=\"lat,lon,zoom\"` fixe la vue de départ",
-            ),
+            ("", "plus : `lingot://recettes/carte`"),
         ],
-        example: "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\">\n  <ul>{{#each notes.rows as n}}<li><a href=\"/?q={{n.title}}\" data-lat=\"48.85\" data-lon=\"2.35\">{{n.title}}</a></li>{{/each}}</ul>\n</div>",
+        example: "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\">\n  <a href=\"/\" data-lat=\"48.85\" data-lon=\"2.35\">Paris</a>\n</div>",
     },
     Guide {
         name: "sidenav",

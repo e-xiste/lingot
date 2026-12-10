@@ -600,7 +600,7 @@ pub const COMPONENTS: &[Component] = &[
             ("search", &[("search", "ui-map-search")]),
         ],
         control: false,
-        about: "map (Leaflet, served by Lingot) above a list of places: each `<a href data-lat data-lon>` inside is a marker, and the list alone shows without JavaScript; tiles declared in `[map]` of `lingot.toml`; `search` reloads the list for the rectangle shown (page parameters `south`, `west`, `north`, `east`); `small`, `large`",
+        about: "map (Leaflet, embedded) above its list of places: each `<a href data-lat data-lon>` inside is a marker, and without JavaScript the list alone shows; `search` reads the list again for the rectangle shown; `small`, `large`",
     },
     Component {
         name: "sidenav",

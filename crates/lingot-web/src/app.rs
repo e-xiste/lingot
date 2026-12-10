@@ -1164,13 +1164,19 @@ fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
         && program
             .client
             .as_ref()
-            .is_some_and(|a| body.contains(a.loader.path.as_str()))
+            .is_some_and(|a| body.contains(&format!("<script type=\"module\" src=\"{}\"", a.loader.path)))
     {
         hosts.extend(c.hosts.iter().map(String::as_str));
     }
     let connect = hosts.join(" ");
     if let Some(m) = &program.config.map
-        && body.contains(" data-map-tiles=\"")
+        // La balise que Lingot a écrite, jamais un texte de la page (un
+        // `<` de texte est échappé).
+        && program
+            .stylesheet
+            .iter()
+            .flat_map(|s| s.scripts.iter())
+            .any(|s| s.name == "map" && body.contains(&format!("<script type=\"module\" src=\"{}\" data-map-tiles=", s.path)))
         && !hosts.contains(&m.origin.as_str())
     {
         hosts.push(&m.origin);
