@@ -3913,3 +3913,18 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 
 - **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
 - **m1** : fait pour les objets d'au plus 4 Mio (voir M1).
+
+## Poids de la feuille de style : mesuré par composant et sur les vraies applications (10 décembre 2026)
+
+Deux tests jugeaient la feuille de « tous les composants avec toutes leurs options » contre une fraction du plafond par défaut : deux tiers, puis cinq sixièmes à la tranche 5, avec un plafond compressé relevé de 19 000 à 20 000 octets. Cette page n'existe dans aucune application, et le test cassait à chaque tranche : deux agents ont buté dessus le même jour. Changement délibéré de règle, donc de tests (`rapport_46.rs` M7 et `ui_tranche4.rs` ne jugent plus un poids absolu).
+
+`crates/lingot-check/tests/ui_weights.rs` les remplace par deux mesures :
+
+- **Chaque composant seul**, toutes options comprises, ajoute au plus 1 200 octets compressés à la feuille vide. Les exceptions sont nommées une à une : `button`, 3 400 (mesuré 3 119, pour 31 898 octets bruts : sept sévérités croisées avec trois variantes). Mesures du jour : 55 composants sur 58 sous 700 octets, `datatable` 812, `message` 1 010, `toast` 1 033.
+- **Les vraies applications du dépôt** passent `lingot check` sans relever le budget : Fil 7 696 octets compressés, Notes 8 846, Réservations 10 007, la vitrine (tous les composants, sur de vraies pages) 16 367, pour un plafond de 20 000.
+
+Les quatre thèmes restent comparés entre eux : aucun ne pèse plus d'un quart de plus qu'Aura (15 014 à 15 659 octets compressés pour tout le catalogue).
+
+Le jour où la vitrine dépasse le plafond, elle le relève dans son `lingot.toml`, comme toute application, et le test le dira : c'est la voie prévue, pas un échec. Le poids du bouton est à revoir (ne générer que les croisements employés) avant d'ajouter des variantes.
+
+**Face à l'objectif.** Rapidité et coût : un agent qui ajoute un composant n'est plus arrêté par une somme artificielle, il voit le coût de son composant seul, en une ligne. Performance : la garde porte sur ce que l'utilisateur télécharge vraiment (la feuille d'une application ne contient que ce qu'elle emploie), et un composant qui enfle est nommé. Capacité : rien n'est retiré, le budget reste une valeur par défaut relevable. Défavorable : le plafond par composant est un chiffre choisi, pas démontré, et le bouton, à 3 Ko, pèse sur presque toutes les pages.

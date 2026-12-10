@@ -19,31 +19,32 @@ fn everything() -> Usage {
     u
 }
 
-/// Chaque thème, avec tous les composants et toutes leurs options, tient
-/// dans les cinq sixièmes du budget par défaut, comme Aura (rapport n° 46,
-/// M7). Deux tiers jusqu'à la tranche 5 (10 décembre 2026, changement
-/// délibéré consigné dans `docs/08-decisions.md`).
+/// Chaque thème se construit avec tous les composants et toutes leurs
+/// options, sans jeton non résolu, et pèse à peu près comme Aura (un quart
+/// de plus au maximum) : un thème n'est pas un surcoût caché. Le poids
+/// absolu se juge dans `tests/ui_weights.rs` depuis le 10 décembre 2026
+/// (changement délibéré consigné dans `docs/08-decisions.md`).
 #[test]
-fn every_theme_fits_the_default_budget() {
+fn every_theme_builds_and_weighs_like_aura() {
     let u = everything();
+    let weight = |theme: &str, mode: Mode| {
+        let cfg = Config {
+            theme: theme.to_string(),
+            primary: "indigo".into(),
+            mode,
+        };
+        let sheet = build(&cfg, &u).unwrap_or_else(|e| panic!("{theme}: {e}"));
+        let zipped = lingot_ui::gzip::gzip(sheet.css.as_bytes()).len();
+        (sheet, zipped)
+    };
     for theme in THEMES {
         for mode in [Mode::Auto, Mode::Light, Mode::Dark] {
-            let cfg = Config {
-                theme: theme.to_string(),
-                primary: "indigo".into(),
-                mode,
-            };
-            let sheet = build(&cfg, &u).unwrap_or_else(|e| panic!("{theme}: {e}"));
-            let zipped = lingot_ui::gzip::gzip(sheet.css.as_bytes()).len();
-            let raw = sheet.css.len();
+            let (sheet, zipped) = weight(theme, mode);
+            let aura = weight("aura", mode).1;
             if mode == Mode::Auto {
-                eprintln!("{theme}: {raw} B, {zipped} B gzip");
+                eprintln!("{theme}: {} B, {zipped} B gzip", sheet.css.len());
             }
-            assert!(raw * 6 <= lingot_check::ir::UI_MAX_CSS_BYTES * 5, "{theme} {raw} B");
-            assert!(
-                zipped * 6 <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES * 5,
-                "{theme} {zipped} B gzip"
-            );
+            assert!(zipped * 4 <= aura * 5, "{theme} {zipped} B gzip, aura {aura}");
             assert!(!sheet.css.contains("dt("), "{theme}");
         }
     }
