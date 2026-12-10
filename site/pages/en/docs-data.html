@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Data and JSON APIs with Lingot
 h1: Data and API
-description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search and budgets.
+description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search, file storage and budgets.
 ---
 <p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
 
@@ -351,6 +351,33 @@ policy my_ads_near: authenticated;
 <li><strong>E0226.</strong> As with <code>matches</code>, a search over the whole table is only accepted under <code>public</code> or <code>operator</code>; otherwise an equality bounds the readable rows (<code>a.seller = session.user_id</code>). Also refused: <code>within</code> or <code>inside</code> under <code>or</code>, <code>not</code>, in a projection, a rule or an action; a column that is not <code>decimal</code>; another order; an aggregate.</li>
 <li>Adding the view on a table that already holds rows goes through <a href="/docs/commands/"><code>lingot migrate</code></a>, which builds the index (a million places in 1.5 s); <code>lingot import</code> rebuilds it, <code>lingot-live</code> follows.</li>
 <li>Cost: by distance, the page only reads the point's neighbourhood (under 0.1 ms at p50 over a million places, in a city as in the countryside). Newest first, and for a rectangle, the whole area is read: a large area in a dense city counts against the <a href="#budgets">budget</a> and may answer <code>too_costly</code>.</li>
+</ul>
+
+<h2 id="storage">File storage</h2>
+<p>Since 10 December 2026, the content of a <code>file</code> goes to an object store, under its SHA-256 fingerprint; the data file keeps only the reference, the name, the size and the type. Nothing changes in the source.</p>
+```toml
+[uploads]
+max_file_bytes = 524288000      # up to 4 GiB, streamed to disk
+max_request_bytes = 525336576
+
+[storage]
+max_bytes = 10737418240         # distinct bytes of the application
+max_account_bytes = 104857600   # bytes of the files of one account
+backend = "s3"                  # "local" by default
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "my-app-files"
+access_key = "S3_ACCESS"        # secret names: LINGOT_SECRET_S3_ACCESS
+secret_key = "S3_SECRET"
+```
+<ul>
+<li><strong>Local</strong> by default: the <code>.&lt;data file&gt;.objects/</code> folder beside the data file. An object's path derives from its fingerprint only; two uploads of the same content store one object.</li>
+<li><strong>S3</strong> (Scaleway Object Storage, Cloudflare R2, MinIO): a private bucket. The keys are secret names, read from the environment. The server relays every read: no bucket address ever reaches the browser.</li>
+<li><strong>Streamed upload.</strong> The content of a file field is written to disk as the bytes arrive, fingerprint computed on the way, bound enforced; only the text part of the form stays in memory. Measured: 200 MiB uploaded at 166 MiB/s and served at 199 MiB/s, the server's memory staying at 31 MiB.</li>
+<li><strong>Serving.</strong> <code>ETag</code> = the fingerprint, 304 when the browser already has it; <code>Range</code> gives 206, a range outside the file 416. The fingerprint is checked on read: a damaged object cuts the response. The view's rule is judged on every request, ranges included.</li>
+<li><strong>Quotas.</strong> Exceeded, the action is undone with <code>quota_exceeded</code>: <code>request.error</code> says so in the form.</li>
+<li><strong>Garbage collection.</strong> Every hour, objects no row has referenced for an hour are removed, never the one of an upload in progress. <code>lingot storage &lt;app&gt;</code> shows the usage, <code>gc</code> collects, <code>verify --deep</code> recomputes every fingerprint.</li>
+<li><strong>Backup.</strong> <code>lingot backup</code> embeds the local objects, checked, and <code>restore</code> puts them back. An S3 bucket is backed up by its own versioning. A data file from before the store: <a href="/docs/commands/"><code>lingot migrate</code></a> moves its files and compacts it (30 files of 20 MiB: a 1,040 MB data file down to 53 KB, in 6.9 s).</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>
