@@ -94,9 +94,6 @@ notes.lingot.run {
 ui.lingot.run {
 	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow"
-	# Rapport n° 57, G1 : l'aperçu Markdown est quadratique sur certaines
-	# entrées. Fermé ici jusqu'au correctif ; la page reste utilisable.
-	respond /_lingot/ui/markdown 404
 	request_body {
 		max_size 1MB
 	}
