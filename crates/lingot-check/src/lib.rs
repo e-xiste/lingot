@@ -10,6 +10,7 @@ mod authority;
 pub mod batches;
 pub mod catalog;
 pub mod client;
+mod columns;
 pub mod compile;
 pub mod config;
 mod derived;
@@ -824,6 +825,9 @@ pub fn check(src: &SourceSet) -> Checked {
         errs.extend(e);
         broken.extend(b);
     }
+    // Listes de colonnes nommées : recopiées dans les vues avant tout
+    // jugement (banc n° 1).
+    let column_names = columns::expand(&mut decls, &files, &mut errs);
     let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
     let statics = static_files(src, &mut errs);
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
@@ -976,6 +980,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Migrate(x) => d.migrations.push(x),
             Decl::Effect(x) => d.effects.push(x),
             Decl::Extern(x) => d.externs.push(x),
+            Decl::Columns(_) => {}
         }
     }
 
@@ -987,6 +992,7 @@ pub fn check(src: &SourceSet) -> Checked {
             _ => Vec::new(),
         },
         errs,
+        columns: column_names,
         schema: Schema::default(),
         enum_vals: Vec::new(),
         predicates: HashMap::new(),
@@ -1127,6 +1133,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let authority = std::mem::take(&mut c.authority);
+    let unguarded = columns::unguarded(&decls);
     let i18n = match std::mem::take(&mut c.messages) {
         i18n::Keys::Ready(i) => Some(i),
         _ => None,
@@ -1193,6 +1200,7 @@ pub fn check(src: &SourceSet) -> Checked {
             effects,
             externs,
             authority,
+            unguarded,
             downloads,
             i18n,
             multi_params: pickers.multi,

@@ -25,6 +25,18 @@ pub enum Decl {
     Migrate(MigrateDecl),
     Effect(EffectDecl),
     Extern(ExternDecl),
+    Columns(ColumnsDecl),
+}
+
+/// `columns nom(a, b) as <colonnes>;` (banc n° 1, 10 décembre 2026) : une
+/// liste de colonnes nommée, écrite sur des alias de table, que la
+/// projection d'une vue reprend par `nom(p, a)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnsDecl {
+    pub name: Ident,
+    /// Alias de table sur lesquels les colonnes sont écrites.
+    pub aliases: Vec<Ident>,
+    pub items: Vec<SelectItem>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

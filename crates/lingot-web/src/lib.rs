@@ -82,9 +82,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             lingot_exec::set_row_budget(p.config.max_rows_read);
             Ok(p)
         }
-        None => {
-            Err(lingot_syntax::diag::errors_text(&res.errors))
-        }
+        None => Err(lingot_syntax::diag::errors_text(&res.errors)),
     }
 }
 

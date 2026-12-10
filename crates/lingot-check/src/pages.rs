@@ -546,7 +546,7 @@ pub fn compile_pages(
             lists_done: Vec::new(),
             params: &params,
             vars: Vec::new(),
-ones: Vec::new(),
+            ones: Vec::new(),
             nvars: 0,
             templates,
             actions,
@@ -2417,7 +2417,7 @@ fn error_layout(
         lists_done: Vec::new(),
         params: &[],
         vars: Vec::new(),
-ones: Vec::new(),
+        ones: Vec::new(),
         nvars: 0,
         templates,
         actions,
@@ -3224,16 +3224,15 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
 /// chemin `int`, `decimal` ou `date` contre un littéral, ou deux chemins de
 /// même type (`timestamp` compris). Une valeur nulle rend la condition
 /// fausse.
-fn ord_cond(
-    c: &mut Compiler,
-    env: &TEnv,
-    op: lingot_syntax::template::OrdOp,
-    a: &TExpr,
-    b: &TExpr,
-) -> Option<Cond> {
+fn ord_cond(c: &mut Compiler, env: &TEnv, op: lingot_syntax::template::OrdOp, a: &TExpr, b: &TExpr) -> Option<Cond> {
     use lingot_syntax::template::OrdOp;
     const FIX: &str = "an ordering compares a number or a date with a literal or with a value of the same type: `{{#if cart.count > 0}}`, `{{#if item.price <= '9.99'}}` (a decimal in quotes), `{{#if task.due < '2027-01-01'}}`, `{{#if a.stock < a.threshold}}`; anything else is computed in the view (`x.a < x.b as late`)";
-    let ordered = |t: ColType| matches!(t, ColType::Int | ColType::Decimal(_) | ColType::Date | ColType::Timestamp);
+    let ordered = |t: ColType| {
+        matches!(
+            t,
+            ColType::Int | ColType::Decimal(_) | ColType::Date | ColType::Timestamp
+        )
+    };
     let flip = |op: OrdOp| match op {
         OrdOp::Lt => OrdOp::Gt,
         OrdOp::Le => OrdOp::Ge,

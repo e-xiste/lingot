@@ -1589,7 +1589,9 @@ impl<'a> P<'a> {
                             Fmt::Links { .. } => in_field.or_else(|| {
                                 self.open_elems
                                     .iter()
-                                    .find(|e| matches!(e.as_str(), "a" | "button" | "title" | "option" | "summary" | "label"))
+                                    .find(|e| {
+                                        matches!(e.as_str(), "a" | "button" | "title" | "option" | "summary" | "label")
+                                    })
                                     .map(|e| format!("`<{e}>`"))
                             }),
                             Fmt::Date(_) => in_field,
@@ -7094,21 +7096,25 @@ impl<'a> P<'a> {
                 Some(w) => w
                     .strip_prefix('\'')
                     .and_then(|w| w.strip_suffix('\''))
-                    .filter(|w| !w.is_empty() && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'))
+                    .filter(|w| {
+                        !w.is_empty() && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+                    })
                     .map(|w| Some(w.to_string())),
             };
             match (words.first(), lang) {
-                (Some(p), Some(lang)) if words.len() <= 2 && is_path(p) => Ok(Tag::Fmt(
-                    p.split('.').map(String::from).collect(),
-                    Fmt::Date(lang),
-                )),
+                (Some(p), Some(lang)) if words.len() <= 2 && is_path(p) => {
+                    Ok(Tag::Fmt(p.split('.').map(String::from).collect(), Fmt::Date(lang)))
+                }
                 _ => fail(
                     self,
                     format!("malformed `{{{{date {}}}}}`", crate::diag::clip(rest.trim())),
                     "write `{{date post.created_at}}` (a `date` or a `timestamp`, in the language of the request), or name the language: `{{date post.created_at 'fr'}}`",
                 ),
             }
-        } else if let Some(rest) = trimmed.strip_prefix("links ").or_else(|| trimmed.strip_prefix("links\t")) {
+        } else if let Some(rest) = trimmed
+            .strip_prefix("links ")
+            .or_else(|| trimmed.strip_prefix("links\t"))
+        {
             let usage = "write `{{links post.body tag='/tag/' mention='/u/'}}`: the text is escaped, `#word` links to `/tag/word` and `@name` to `/u/name`; each prefix is a literal local path in single quotes, and one of the two is enough";
             let mut words = rest.split_whitespace();
             let p = words.next().unwrap_or("");

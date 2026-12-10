@@ -29,6 +29,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "migrate",
     "effect",
     "extern",
+    "columns",
     "create",
 ];
 
@@ -401,6 +402,7 @@ impl<'a> Parser<'a> {
             "migrate" => self.migrate_decl().map(Decl::Migrate),
             "effect" => self.effect_decl().map(Decl::Effect),
             "extern" => self.extern_decl().map(Decl::Extern),
+            "columns" => self.columns_decl().map(Decl::Columns),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -768,6 +770,34 @@ impl<'a> Parser<'a> {
             body,
             value,
         })
+    }
+
+    /// `columns nom(a, b) as <colonnes>;`
+    fn columns_decl(&mut self) -> PResult<ColumnsDecl> {
+        let form = "write `columns name(p, a) as p.id, p.title, a.name as author;`: the names in parentheses are the table aliases the columns read, and a view takes them with `select name(p, a), ... from posts p join authors a ...`";
+        self.bump();
+        let name = self.ident("a name for the columns")?;
+        self.expect(Tok::LParen, form)?;
+        let mut aliases: Vec<Ident> = Vec::new();
+        loop {
+            let a = self.ident("a table alias")?;
+            if matches!(self.peek(), Tok::Word { .. }) {
+                // `columns c(p posts)` ou `(p id)` : ni table ni type.
+                return self.unexpected("`,` or `)`", form);
+            }
+            aliases.push(a);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, form)?;
+        self.expect_kw("as", form)?;
+        if self.is_kw("select") {
+            return self.unexpected("a column", form);
+        }
+        let items = self.select_items(false)?;
+        self.end_decl("columns")?;
+        Ok(ColumnsDecl { name, aliases, items })
     }
 
     fn view_decl(&mut self) -> PResult<ViewDecl> {
@@ -1848,6 +1878,12 @@ impl<'a> Parser<'a> {
                 "use `group by` on the selected columns, or `exists (...)` instead of a join that duplicates rows",
             );
         }
+        let items = self.select_items(true)?;
+        self.select_rest(view_body, span, items)
+    }
+
+    /// Les colonnes d'un `select` (`from` les suit) ou d'un `columns`.
+    fn select_items(&mut self, before_from: bool) -> PResult<Vec<SelectItem>> {
         let mut items = Vec::new();
         loop {
             if matches!(self.peek(), Tok::Star)
@@ -1881,8 +1917,15 @@ impl<'a> Parser<'a> {
                 } else {
                     Some(first)
                 }
-            } else if matches!(self.peek(), Tok::Word { text, .. } if text != "from") {
-                return self.unexpected("`,` or `from`", "write the alias with `as`: `expr as name`");
+            } else if matches!(self.peek(), Tok::Word { text, .. } if text != "from" || !before_from) {
+                return self.unexpected(
+                    if before_from { "`,` or `from`" } else { "`,` or `;`" },
+                    if before_from {
+                        "write the alias with `as`: `expr as name`"
+                    } else {
+                        "write the alias with `as`: `expr as name`; `columns` holds columns only, the `from`, `where` and `order by` stay in each view"
+                    },
+                );
             } else {
                 None
             };
@@ -1891,6 +1934,11 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        Ok(items)
+    }
+
+    /// La suite d'un `select`, à partir de `from`.
+    fn select_rest(&mut self, view_body: bool, span: Span, items: Vec<SelectItem>) -> PResult<Select> {
         self.expect_kw("from", "a select reads from a table: `select ... from table alias`")?;
         let mut series = None;
         let each = self.is_kw("json_each");

@@ -1906,6 +1906,16 @@ pub enum Cond {
     FailedForm,
 }
 
+/// Une vue qui lit `table` sans appeler `predicate`, que `by` autres vues
+/// (la majorité de celles qui lisent la table) appliquent à ses lignes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unguarded {
+    pub view: String,
+    pub table: String,
+    pub predicate: String,
+    pub by: usize,
+}
+
 /// Mise en forme d'une sortie de gabarit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FmtOp {
@@ -2086,6 +2096,9 @@ pub struct Program {
     /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
     /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
     pub authority: Vec<AuthorityCol>,
+    /// Vues qui lisent une table sans le prédicat que la plupart des autres
+    /// lui appliquent (banc n° 1), pour `lingot access`.
+    pub unguarded: Vec<Unguarded>,
     /// Traductions : langues et catalogues compilés ; `None` sans `[i18n]`.
     pub i18n: Option<crate::i18n::I18n>,
     /// Interface riche, tranche 3 (10 décembre 2026) : (action, paramètre)

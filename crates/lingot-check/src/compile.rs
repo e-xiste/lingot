@@ -145,6 +145,9 @@ pub struct Planned {
 
 pub struct Compiler<'a> {
     pub files: &'a [String],
+    /// Noms des listes `columns` déclarées : pour dire où elles se
+    /// reprennent quand l'une est appelée ailleurs.
+    pub columns: Vec<String>,
     /// Langue dans le chemin (`[i18n] path = true`) : routes des pages
     /// (vrai) et des téléchargements (faux), segment `None` pour un
     /// paramètre. Un lien n'est préfixé de la langue que s'il peut mener à
@@ -2410,6 +2413,15 @@ impl<'a> Compiler<'a> {
                 None
             }
             _ => {
+                if self.columns.iter().any(|c| c == name) {
+                    self.err(
+                        "E0204",
+                        e.span,
+                        format!("columns `{name}` used outside the column list of a view"),
+                        format!("`{name}(...)` is taken alone in the `select` of a view, between its other columns: `view v() as select {name}(p), p.extra from posts p ...`; not in `where`, `order by`, a subquery, an `array(...)` or an action"),
+                    );
+                    return None;
+                }
                 let Some(pred) = self.predicates.get(name).copied() else {
                     let preds = self.predicates.keys().map(|k| format!("`{k}`")).collect::<Vec<_>>();
                     let mut preds = preds;

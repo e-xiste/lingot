@@ -219,9 +219,7 @@ fn neighbours(bare: &str, other: &[(&str, &'static str)]) -> Vec<&'static str> {
     }
     // Les plus proches à la lettre, sans seuil.
     if out.len() < MAX && lower.chars().count() <= 64 {
-        let mut by: Vec<(usize, &'static str)> = names()
-            .map(|n| (crate::components::distance(&lower, n), n))
-            .collect();
+        let mut by: Vec<(usize, &'static str)> = names().map(|n| (crate::components::distance(&lower, n), n)).collect();
         by.sort();
         for (_, n) in by {
             push(n, &mut out);
