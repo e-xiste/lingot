@@ -670,6 +670,8 @@ a.ui-chip:hover {
 .ui-timeline-horizontal {
     flex-direction: row;
     overflow-x: auto;
+    /* Sa largeur ne pousse pas la grille qui le contient : il défile. */
+    contain: inline-size;
 }
 
 .ui-timeline-horizontal > li {
@@ -857,6 +859,7 @@ a.ui-chip:hover {
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
+    contain: inline-size;
     scroll-padding-inline: 0.25rem;
     scrollbar-width: thin;
     scrollbar-color: dt('carousel.indicator.background') transparent;
@@ -1010,9 +1013,11 @@ a.ui-chip:hover {
         overflow: hidden;
     }
 
+    /* `!important` : une cellule alignée à droite par un utilitaire
+       (`text-right`, couche plus forte) reste lisible en carte. */
     .ui-datatable-stack > tbody > tr > td {
         border-bottom: 1px solid dt('datatable.body.cell.border.color');
-        text-align: start;
+        text-align: start !important;
     }
 
     .ui-datatable-stack > tbody > tr > td:last-child {
@@ -1022,6 +1027,8 @@ a.ui-chip:hover {
     .ui-datatable-stack > tbody > tr > td[data-label] {
         display: grid;
         grid-template-columns: minmax(6rem, 40%) 1fr;
+        justify-items: start;
+        align-items: center;
         gap: 0.75rem;
     }
 
