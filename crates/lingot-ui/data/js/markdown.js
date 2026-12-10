@@ -1,8 +1,6 @@
-// Lingot, `ui="textarea markdown"` : une barre d'outils (APG Toolbar) écrit
-// la syntaxe du Markdown restreint dans le `<textarea>` ; l'aperçu est rendu
-// par le serveur, par la fonction de `{{markdown x}}`. Sans script, le champ.
+// Lingot, `ui="textarea markdown"` : barre d'outils (APG Toolbar) ; aperçu
+// rendu par le serveur (`{{markdown x}}`). Sans script, le champ.
 const P = "/_lingot/ui/markdown";
-const NS = "http://www.w3.org/2000/svg";
 // Outil, tracé (24 × 24, trait), raccourci.
 const TOOLS = [
   ["bold", "M7 5h6a3.5 3.5 0 0 1 0 7H7zm0 7h7a3.5 3.5 0 0 1 0 7H7z", "b"],
@@ -19,7 +17,7 @@ const MARK = /^(#{2,3} |[-*+] |\d{1,9}[.)] |> ?)/;
 const RE = { heading: /^#{2,3} /, list: /^[-*+] /, numbered: /^\d{1,9}[.)] /, quote: /^> ?/ };
 let n = 0;
 
-// Remplace `a..b` par `text` (annulable), puis sélectionne `s0..s1` du texte.
+// `a..b` devient `text` (annulable), puis `s0..s1` est sélectionné.
 function put(t, text, a, b, s0, s1) {
   t.focus();
   t.setSelectionRange(a, b);
@@ -89,8 +87,16 @@ async function show(t, on, view, btn, bar) {
       headers: { "X-Lingot-Markdown": "1", "Content-Type": "text/plain;charset=UTF-8" },
       credentials: "same-origin",
     });
-    if (r.ok) view.replaceChildren(...new DOMParser().parseFromString(await r.text(), "text/html").body.childNodes);
-  } catch {}
+    if (!r.ok) throw r;
+    view.replaceChildren(...new DOMParser().parseFromString(await r.text(), "text/html").body.childNodes);
+  } catch (r) {
+    // Refus (413 au-delà de 64 Kio) ou réseau : les textes du formulaire.
+    const d = t.form?.dataset || {};
+    const p = document.createElement("p");
+    p.setAttribute("role", "alert");
+    p.textContent = (r.status === 413 ? d.formTooLarge : r.status ? "" : d.formOffline) || d.formFailed || "";
+    view.append(p);
+  }
   view.removeAttribute("aria-busy");
 }
 
@@ -119,17 +125,12 @@ function init(t) {
     b.title = labels[i + 1] + (key ? " (Ctrl+" + key.toUpperCase() + ")" : "");
     if (key) b.setAttribute("aria-keyshortcuts", "Control+" + key.toUpperCase());
     if (k === "preview") b.setAttribute("aria-pressed", "false");
-    const s = document.createElementNS(NS, "svg");
-    const p = document.createElementNS(NS, "path");
-    for (const [a, v] of [["viewBox", "0 0 24 24"], ["aria-hidden", "true"], ["class", "ui-icon"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) s.setAttribute(a, v);
-    p.setAttribute("d", d);
-    s.append(p);
-    b.append(s);
+    // Tracé constant de `TOOLS`, jamais une valeur de la page.
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ui-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
     b.addEventListener("click", () => (k === "preview" ? show(t, b.getAttribute("aria-pressed") !== "true", view, b, bar) : act(t, k)));
     bar.append(b);
   });
-  // Le champ sort de son `<label>` (nommé par `for`), qui nommerait aussi
-  // les boutons ; barre, champ, aperçu : un bloc.
+  // Le champ sort de son `<label>` (nommé par `for`) : barre, champ, aperçu.
   const l = t.closest("label");
   const w = document.createElement("div");
   if (l) l.htmlFor = t.id;
