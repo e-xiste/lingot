@@ -1,0 +1,134 @@
+<div id="top" class="flex flex-col gap-2">
+  <h1 class="text-3xl font-bold">Layout and choices</h1>
+  <p class="text-surface-500 dark:text-surface-400">Tranche 5: panels, groups, labels, sliders, choice buttons, timelines, carousels, trees and a table that becomes cards on a phone. Native HTML, no script.</p>
+</div>
+
+<div ui="toolbar">
+  <div>
+    <a ui="button" href="/layout"><svg ui="icon plus"></svg> New</a>
+    <div ui="buttongroup" aria-label="Export">
+      <a ui="button outlined" href="/layout"><svg ui="icon download"></svg> Export</a>
+      <button ui="button outlined" popovertarget="export-more"><svg ui="icon chevron-down"></svg><span class="sr-only">More export formats</span></button>
+    </div>
+    <div ui="menu" id="export-more"><a href="/layout">CSV</a><a href="/layout">JSON</a></div>
+  </div>
+  <div>
+    <form method="get" action="/layout">
+      <span ui="iconfield"><svg ui="icon search"></svg><input ui="input small" type="search" name="q" value="{{params.q}}" aria-label="Search countries"></span>
+    </form>
+    <a href="/settings" class="inline-flex p-2"><span ui="overlaybadge"><svg ui="icon bell large"></svg><span ui="badge danger">3</span></span><span class="sr-only">3 notifications</span></a>
+  </div>
+</div>
+
+<div class="grid gap-6 md:grid-cols-2">
+  <section ui="panel">
+    <header><h2 class="text-xl font-semibold">Filters</h2><a ui="button text small" href="/layout">Reset</a></header>
+    <form method="get" action="/layout" class="flex flex-col gap-5">
+      <fieldset ui="selectbutton fluid">
+        <legend>View</legend>
+        {{#if params.view == 'grid'}}<label><input type="radio" name="view" value="list"><svg ui="icon list"></svg> List</label><label><input type="radio" name="view" value="grid" checked><svg ui="icon th-large"></svg> Grid</label>{{else}}<label><input type="radio" name="view" value="list" checked><svg ui="icon list"></svg> List</label><label><input type="radio" name="view" value="grid"><svg ui="icon th-large"></svg> Grid</label>{{/if}}
+      </fieldset>
+      <label ui="label">Population, millions
+        <input ui="slider fluid" type="range" name="size" min="0" max="100" step="5" value="{{params.size}}">
+      </label>
+      <label ui="label">Opens at
+        <input ui="input" type="time" name="start" min="06:00" max="22:00" step="900" value="{{params.start}}">
+      </label>
+      <div class="flex flex-wrap gap-2">
+        <label ui="togglebutton"><input type="checkbox" name="eu"><svg ui="icon star"></svg> EU only</label>
+        <label ui="togglebutton"><input type="checkbox" name="islands"> Islands</label>
+      </div>
+      <footer class="flex gap-2"><button ui="button"><svg ui="icon filter"></svg> Apply</button></footer>
+    </form>
+  </section>
+
+  <section ui="panel">
+    <header><h2 class="text-xl font-semibold">Contact</h2></header>
+    <form method="get" action="/layout" class="flex flex-col gap-5">
+      <fieldset ui="fieldset" class="flex flex-col gap-5">
+        <legend>Who</legend>
+        <label ui="floatlabel"><input ui="input fluid" name="name" autocomplete="name"><span>Full name</span></label>
+        <label ui="floatlabel in"><input ui="input fluid" type="email" name="email" autocomplete="email"><span>Email</span></label>
+        <label ui="iftalabel"><select ui="select fluid" name="region"><option>Europe</option><option>Asia</option><option>Africa</option></select><span>Region</span></label>
+      </fieldset>
+      <label ui="label" for="budget">Budget</label>
+      <div ui="inputgroup"><span>€</span><input ui="input" id="budget" type="number" name="budget" min="0"><span>.00</span></div>
+      <label ui="label">Languages
+        <select ui="listbox fluid" name="lang" multiple><option selected>English</option><option>French</option><option>German</option><option>Spanish</option><option>Italian</option></select>
+      </label>
+      <button ui="button">Send</button>
+    </form>
+  </section>
+</div>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="tags-title">
+  <h2 id="tags-title" class="text-xl font-semibold">Chips and dividers</h2>
+  <ul class="flex flex-wrap gap-2">
+    <li ui="chip"><svg ui="icon tag"></svg> Travel</li>
+    <li ui="chip"><span ui="avatar circle" aria-hidden="true">Ada</span> Ada Lovelace</li>
+    <li ui="chip">Europe <form method="get" action="/layout"><button><svg ui="icon times small"></svg><span class="sr-only">Remove Europe</span></button></form></li>
+  </ul>
+  <hr ui="divider">
+  <div ui="divider">or</div>
+  <div class="flex items-center"><a href="/layout">All</a><hr ui="divider vertical dashed"><a href="/countries">Countries</a><hr ui="divider vertical dotted"><a href="/navigation">Navigation</a></div>
+</section>
+
+<div class="grid gap-6 md:grid-cols-2">
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="timeline-title">
+    <h2 id="timeline-title" class="text-xl font-semibold">Timeline</h2>
+    <ol ui="timeline">
+      <li><time datetime="2026-12-01">1 December</time>Order placed</li>
+      <li><time datetime="2026-12-02">2 December</time>Shipped from Lyon</li>
+      <li><time datetime="2026-12-04">4 December</time>Delivered</li>
+    </ol>
+    <ol ui="timeline horizontal">
+      <li><time>9:00</time>Start</li>
+      <li><time>12:30</time>Lunch</li>
+      <li><time>18:00</time>End</li>
+    </ol>
+  </section>
+
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="tree-title">
+    <h2 id="tree-title" class="text-xl font-semibold">Tree and scroll panel</h2>
+    <nav aria-label="Folders">
+      <ul ui="tree">
+        <li><details open><summary>Documents</summary>
+          <ul>
+            <li><a href="/layout" aria-current="page">Invoices</a></li>
+            <li><details><summary>Projects</summary><ul><li><a href="/layout">Lingot</a></li><li><a href="/layout">Atlas</a></li></ul></details></li>
+          </ul>
+        </details></li>
+        <li><span>Archive</span></li>
+      </ul>
+    </nav>
+    <div ui="scrollpanel" class="max-h-32" aria-label="Activity">
+      <ul class="flex flex-col gap-2">
+        <li>Ada renamed the project.</li><li>Grace added three countries.</li><li>Alan exported the table.</li><li>Ada invited Linus.</li><li>Linus opened a draft.</li><li>Grace closed the draft.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="carousel-title">
+  <h2 id="carousel-title" class="text-xl font-semibold">Carousel</h2>
+  <ul ui="carousel" aria-labelledby="carousel-title">
+    {{#each countries.rows as c}}<li ui="card"><span class="text-3xl" aria-hidden="true">{{c.flag}}</span><a href="/countries/{{c.id}}" class="font-medium">{{c.name}}</a><span class="capitalize text-surface-500 dark:text-surface-400">{{c.region}}</span></li>{{/each}}
+  </ul>
+</section>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="stack-title">
+  <h2 id="stack-title" class="text-xl font-semibold">Table that stacks on a phone</h2>
+  <table ui="datatable stack striped">
+    <caption class="sr-only">Countries; on a narrow screen each row is a card</caption>
+    <thead><tr><th>Name</th><th>Alpha-2</th><th>Region</th><th class="text-right">Time zones</th></tr></thead>
+    <tbody>
+      {{#each countries.rows as c}}
+      <tr><td data-label="Name" class="font-medium">{{c.name}}</td><td data-label="Alpha-2"><span ui="tag secondary">{{c.alpha2}}</span></td><td data-label="Region" class="capitalize">{{c.region}}</td><td data-label="Time zones" class="text-right">{{c.zones}}</td></tr>
+      {{else}}
+      <tr><td colspan="4" ui="empty"><p>No country matches.</p></td></tr>
+      {{/each}}
+    </tbody>
+  </table>
+</section>
+
+<a ui="scrolltop"><svg ui="icon arrow-up"></svg><span class="sr-only">Back to top</span></a>
