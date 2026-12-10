@@ -11,12 +11,14 @@ thèmes en clair, puis en sombre), et écrit :
   le HTML rendu par Lingot et le gabarit source.
 
 Le site se construit ensuite sans le binaire (`site/build.py` lit ces deux
-fichiers). Bibliothèque standard seulement. Port 8115.
+fichiers). Bibliothèque standard seulement. Port 8115, ou `LINGOT_SITE_PORT`
+(10 décembre 2026 : un agent tenu à d'autres ports le choisit).
 """
 
 import hashlib
 import http.cookiejar
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 SITE = HERE.parent
 REPO = SITE.parent
 LINGOT = REPO / "target" / "release" / "lingot"
-PORT = 8115
+PORT = int(os.environ.get("LINGOT_SITE_PORT", "8115"))
 BASE = f"http://127.0.0.1:{PORT}"
 THEMES = ("aura", "lara", "material", "nora")
 LANGS = {"fr": ("/fr", "/fr/erreur", "fr.html", "erreur.html"), "en": ("/en", "/en/error", "en.html", "error.html")}
@@ -62,6 +64,7 @@ class Server:
         toml = toml.replace('dark = "light"', f'dark = "{dark}"')
         if source == "themes":
             toml = toml.replace('theme = "aura"', 'theme = "aura"\nthemes = "lara material nora"')
+        toml = re.sub(r"port = \d+", f"port = {PORT}", toml)
         toml = re.sub(r'path = "data/[a-z]+\.redb"', f'path = "{self.dir / "data.redb"}"', toml)
         (app / "lingot.toml").write_text(toml, encoding="utf-8")
         self.app = app
