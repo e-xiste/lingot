@@ -2558,7 +2558,7 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 |---|---|---|
 | `button` | `<button>`, `<a>` | gravité `secondary`, `success`, `info`, `warn`, `help`, `danger`, `contrast` ; `outlined`, `text`, `link` ; `small`, `large` ; `rounded` ; `raised` ; `fluid` |
 | `input` | `<input>` texte (`text`, `email`, `password`, `search`, `tel`, `url`, `number`, `date`, `time`...) | `small`, `large` ; `filled` ; `fluid` ; `calendar` (sur `type="date"` seul : le sélecteur de date) |
-| `textarea`, `select` | `<textarea>`, `<select>` natif | `small`, `large` ; `filled` ; `fluid` |
+| `textarea`, `select` | `<textarea>`, `<select>` natif | `small`, `large` ; `filled` ; `fluid` ; `markdown` (`textarea` seul, 10 décembre 2026 : barre d'outils et aperçu, voir « Texte mis en forme ») |
 | `checkbox`, `radio` | `<input type="checkbox">`, `<input type="radio">` | `small`, `large` ; `filled` |
 | `switch` | `<input type="checkbox">` (ajoute `role="switch"`) | |
 | `file` | `<input type="file">` | `fluid` |
@@ -2578,7 +2578,7 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 | `popover` | `<div>`, `<section>`, `<aside>` avec `id` littéral | `top` ; `end` |
 | `tooltip` | `<span>` enfant direct d'un `<button>` ou d'un `<a>` | `top` (défaut), `bottom`, `left`, `right` |
 | `toast` | `<div>`, `<p>`, `<section>` ; `sticky` : `<dialog>` avec `id` | gravités de `message` ; `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` (défaut) ; `sticky` |
-| `datatable` | `<table>` | `striped` ; `gridlines` ; `hover` ; `small`, `large` ; `sticky` (en-tête collé) |
+| `datatable` | `<table>` | `striped` ; `gridlines` ; `hover` ; `small`, `large` ; `sticky` (en-tête collé) ; `editable` (10 décembre 2026 : voir « Tableau éditable ») |
 | `sort` | `<th>` d'un `datatable`, avec une colonne : `ui="sort name"` | |
 | `paginator` | `<nav>` nommé, avec un chargement : `ui="paginator tasks"` | |
 | `empty` | `<div>`, `<section>`, `<p>`, `<td>`, `<li>` | |
@@ -2591,7 +2591,7 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 
 `select` admet aussi `filter` : la liste filtrée (section suivante), sans `multiple` ni `size`.
 
-Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` et `calendar` → `input calendar`, `table` → `datatable`, `pagination` → `paginator`, `stepper` → `steps`, `progressbar` → `progress`, `knob` → `meter`, `panelmenu` → `sidenav`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast`).
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` et `calendar` → `input calendar`, `table` → `datatable`, `pagination` → `paginator`, `stepper` → `steps`, `progressbar` → `progress`, `knob` → `meter`, `panelmenu` → `sidenav`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast` ; depuis le 10 décembre 2026, `markdown`, `editor`, `richtext`, `wysiwyg` → `textarea markdown`, `datagrid`, `grid`, `spreadsheet` → `datatable editable`).
 
 Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
 
@@ -2750,6 +2750,45 @@ Le tableau, le tri et les pages passent par l'adresse : chaque état a un lien, 
 - **Événement.** Un formulaire remplacé reçoit `lingot:swap` : la liste filtrée et le calendrier qu'il contient sont repris.
 - **Fins de ligne.** Un paramètre `text` reçu (formulaire, envoi du module, API) a ses `\r\n` et `\r` lus `\n` avant les règles : la longueur et la base sont les mêmes par tous les chemins (rapport n° 54, m11).
 - **Limites.** ~~La notification d'un succès suivie d'un rechargement (nombre de formulaires changé) est perdue~~ (plus de rechargement, 9 décembre 2026) ; un formulaire `autosave` ne mène pas ailleurs ; la validation ne connaît que les règles d'un seul paramètre ; deux formulaires de même action aux champs cachés identiques se distinguent par leur rang seul.
+
+### Tableau éditable : `ui="datatable editable"` (interface riche, tranche 2, 10 décembre 2026)
+
+```html
+<table ui="datatable editable" aria-labelledby="t">
+  <thead><tr><th id="h">Title</th><th>Words</th></tr></thead>
+  <tbody>{{#each notes.rows as n}}<tr>
+    <td><form ui="form" lingot-action="rename_note" data-form-offline="..." data-form-failed="..."
+          data-form-expired="..." data-form-conflict="..." data-form-kept="...">
+      <input type="hidden" name="id" value="{{n.id}}"><input type="hidden" name="version" value="{{n.version}}">
+      <input ui="input small" name="title" value="{{n.title}}" aria-labelledby="h">
+      <small ui="error">2 to 40 characters.</small>
+      <button ui="button small">Save</button>
+    </form></td>
+    <td>{{n.words}}</td>
+  </tr>{{/each}}</tbody>
+</table>
+```
+
+- **Forme.** Une option de `datatable`. Une cellule éditable est un `<td>` (ou `<th>`) dont l'enfant direct est un `<form ui="form">` : les clés de la ligne en champs cachés, **un** champ visible avec `ui`, un bouton d'envoi. Une colonne, une action ; une cellule sans formulaire est en lecture. Choix (10 décembre 2026) : HTML n'admet pas de `<form>` autour d'un `<tr>`, et l'attribut `form=` sépare le champ de son formulaire, ce que ni le jeton CSRF, ni le marquage des erreurs, ni la coupe de la réponse (`data-part="form"`) ne suivent. Le formulaire par cellule réemploie tel quel le protocole de `ui="form"` : erreurs par champ, version et `409`, CSRF, règle d'accès de l'action à chaque envoi, envoi ordinaire sans script.
+- **Clavier** (APG *Data Grid*, module `datatable`). La table reçoit `role="grid"`, un seul arrêt de tabulation (la cellule active), les cellules sans formulaire `aria-readonly="true"`, et les boutons des cellules `hidden`. Flèches (inversées en écriture de droite à gauche), Début et Fin dans la ligne, Ctrl+Début et Ctrl+Fin, Page↑ et Page↓ (cinq lignes). Entrée ou F2 éditent, une lettre tapée édite en remplaçant ; Entrée enregistre (par `requestSubmit`, seulement si la valeur a changé), Échap rend la valeur rendue par le serveur et efface le refus, Tab enregistre et passe à la cellule suivante, Espace coche une case et l'enregistre ; quitter la cellule enregistre.
+- **Après l'envoi.** `lingot:swap` porte le statut (`detail`). Succès : les champs cachés que la réponse a changés (la version) sont recopiés dans les autres cellules de la ligne qui portaient l'ancienne valeur. Refus avec un champ marqué : la cellule reste en édition, saisie gardée. Autre refus : `data-form-conflict` (`409`), `data-form-gone` (`404`) ou `data-form-failed` dans la zone `role="alert"` du formulaire.
+- **Refusés (E0517).** Un tableau `editable` sans cellule éditable, ou dans un autre ; dans un tableau éditable, un `<form>` qui n'est pas l'enfant direct d'une cellule ou n'est pas un `ui="form"`, un champ visible hors d'un formulaire de cellule ; un formulaire de cellule sans champ visible, avec des champs de plusieurs noms (deux `<input>` de même nom dans `{{#if}}`/`{{else}}`, une case cochée ou non, sont une colonne), avec un champ sans `ui`, ou sans bouton. L'action, ses paramètres et ses textes sont vérifiés comme pour tout `ui="form"` (E0507, E0503, E0504, E0518).
+- **Limites.** Une cellule s'enregistre seule (pas de validation d'une ligne entière) ; ni ajout ni suppression de ligne dans la grille ; pas de copier-coller de plusieurs cellules.
+
+### Texte mis en forme : `{{markdown x}}` et `ui="textarea markdown"` (interface riche, tranche 2, 10 décembre 2026)
+
+```html
+<textarea ui="textarea markdown" name="body" aria-label="Text"
+  data-markdown-labels="Formatting|Bold|Italic|Link|Heading|Bulleted list|Numbered list|Quote|Code|Preview">{{note.body}}</textarea>
+<article>{{markdown note.body}}</article>
+```
+
+- **Stockage et rendu.** Une colonne `text`, en Markdown restreint ; `{{markdown x}}` le rend côté serveur (`lingot_ui::markdown`, analyseur écrit à la main, sans dépendance). Choix (10 décembre 2026) : une construction de gabarit plutôt qu'un type de colonne. Le texte reste un `text` pour les vues, les `check`, la recherche et l'API ; seul l'affichage change, au point où le gabarit le demande, et le contrôle du placement se fait à la lecture du gabarit, comme pour `{{#code}}`.
+- **Syntaxe.** Paragraphes ; titres `##` et `###` (`#` reste du texte : le `<h1>` est celui de la page) ; listes `-`, `*`, `+` et `1.` ; citation `>` ; bloc de code entre trois accents graves ; dans une ligne, `**gras**`, `__gras__`, `*italique*`, `_italique_`, `` `code` `` et `[texte](adresse)`. Un lien n'est pris que si l'adresse commence par `https://` suivi d'un hôte, ou est relative (pas de `:` avant le premier `/`, `?` ou `#`, pas de `//` en tête) et sans espace, contrôle, `<`, `>`, guillemet ni accent grave ; sinon tout le lien reste du texte. Le texte d'un lien ne contient pas de crochets.
+- **Garanties.** Balises produites : `div` (l'enveloppe `class="markdown"`), `p`, `h2`, `h3`, `ul`, `ol`, `li`, `blockquote`, `pre`, `code`, `strong`, `em`, `a` ; seuls attributs : `class="markdown"` et `href="..." rel="nofollow ugc"`. Tout autre caractère est échappé : ni balise écrite, ni `javascript:`, ni `on*`, ni `style`, ni image. Temps linéaire en la taille du texte (imbrication bornée, recherches mémorisées), vérifié sur des entrées pathologiques.
+- **Placement.** `{{markdown x}}` rend des blocs : refusé (**E0120**) dans `<head>`, `<title>`, `<textarea>`, `<option>` et un élément de texte (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, un titre...) ; dans un attribut, **E0501** ; une valeur qui n'est pas un `text`, **E0505** ; `{{markdown}}` sans chemin valide, **E0120**.
+- **Champ** (module `markdown`). Une barre d'outils (APG *Toolbar* : `role="toolbar"`, un arrêt de tabulation, flèches, Début, Fin) avant le champ : gras, italique, lien, titre (`##` → `###` → rien), liste, liste numérotée, citation, code, et un bouton d'aperçu `aria-pressed`. Ctrl+B, Ctrl+I, Ctrl+K dans le champ (`aria-keyshortcuts`). Les outils écrivent la syntaxe autour de la sélection, annulable (`execCommand("insertText")`). Un champ dans un `<label>` en sort, nommé par `for`, pour que les boutons ne prennent pas son nom. L'aperçu (`role="region"`) vient du serveur : `POST /_lingot/ui/markdown`, corps `text/plain` de 64 Kio au plus (sinon `413`), en-tête `X-Lingot-Markdown: 1` exigé (sinon `400`), réponse `text/html` sans cache, `Content-Security-Policy: default-src 'none'; sandbox`, servie seulement si une page a un champ Markdown. Pas de `contenteditable` : un `<textarea>` reste un champ que le navigateur, les lecteurs d'écran et l'envoi ordinaire connaissent ; sans script, il ne reste que lui.
+- **Refusés.** **E0518** : `data-markdown-labels` absent, vide, ou qui ne nomme pas les dix parties (barre, huit outils, aperçu), séparées par `|` (un `{{t '...'}}` est accepté, compté au rendu). **E0517** : un champ Markdown dans une zone `lingot-live` (la zone réécrite perdrait la saisie) ; `data-markdown-labels` ailleurs que sur un `textarea markdown`.
 
 ### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
 
