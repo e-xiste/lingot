@@ -48,9 +48,10 @@ fn codes(page: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+// Rapport n° 57, m9 (10 décembre 2026) : une grille éditable a un nom.
 fn grid(fields: &str) -> String {
     format!(
-        "<table ui=\"datatable editable\"><thead><tr><th id=\"h\">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>\
+        "<table ui=\"datatable editable\" aria-label=\"Notes\"><thead><tr><th id=\"h\">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>\
 <td><form ui=\"form\" lingot-action=\"rename_note\" {TEXTS}><input type=\"hidden\" name=\"id\" value=\"{{{{n.id}}}}\">{fields}\
 <button ui=\"button\">Save</button></form></td></tr>{{{{/each}}}}</tbody></table>"
     )

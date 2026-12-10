@@ -92,9 +92,10 @@ fn home(markdown_field: bool) -> String {
     format!("<h1>Notes</h1>{field}{{{{#each notes.rows as n}}}}<article>{{{{markdown n.body}}}}</article>{{{{/each}}}}")
 }
 
+// Rapport n° 57, m9 (10 décembre 2026) : une grille éditable a un nom.
 fn grid() -> String {
     format!(
-        "<h1>Grid</h1><table ui=\"datatable editable\"><thead><tr><th id=\"h\">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>\
+        "<h1>Grid</h1><table ui=\"datatable editable\" aria-label=\"Notes\"><thead><tr><th id=\"h\">Title</th></tr></thead><tbody>{{{{#each notes.rows as n}}}}<tr>\
 <td><form ui=\"form\" lingot-action=\"rename_note\" {TEXTS} data-form-kept=\"Yours:\" data-form-conflict=\"Changed elsewhere.\"><input type=\"hidden\" name=\"id\" value=\"{{{{n.id}}}}\"><input type=\"hidden\" name=\"version\" value=\"{{{{n.version}}}}\">\
 <input ui=\"input\" name=\"title\" value=\"{{{{n.title}}}}\" aria-labelledby=\"h\"><small ui=\"error\">2 to 40.</small><button ui=\"button\">Save</button></form></td>\
 </tr>{{{{/each}}}}</tbody></table>"
