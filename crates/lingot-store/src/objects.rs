@@ -218,9 +218,16 @@ pub trait Direct: Send + Sync {
     fn adopt(&self, id: &PendingId, sha: &Sha) -> io::Result<Option<Adopted>>;
     /// Retire l'objet d'attente `id` ; sans erreur s'il manque.
     fn drop_pending(&self, id: &PendingId) -> io::Result<()>;
-    /// Retire les objets d'attente écrits avant `before` (microsecondes
-    /// Unix) ; rend leur nombre.
-    fn sweep_pending(&self, before: i64) -> io::Result<u64>;
+    /// Durée de validité d'une adresse d'envoi, en secondes : courte et
+    /// indépendante de `ttl` (rapport n° 61, G1). Elle ne borne que le
+    /// début de l'envoi, pas sa durée.
+    fn put_ttl(&self) -> u64;
+    /// Retire les objets d'attente que `keep` ne retient pas ; rend leur
+    /// nombre. Le serveur retient les envois de sa table ; hors service,
+    /// rien n'est retenu.
+    fn sweep_pending(&self, keep: &dyn Fn(&PendingId) -> bool) -> io::Result<u64>;
+    /// Objets et octets présents sous le préfixe d'attente.
+    fn pending_usage(&self) -> io::Result<(u64, u64)>;
 }
 
 /// L'identifiant d'un objet envoyé directement au seau : le serveur n'en a
@@ -1227,10 +1234,6 @@ pub fn collect(
     }
     // Fichiers d'attente laissés par un arrêt brutal.
     let spool_limit = micros(now) - SPOOL_GRACE.as_micros() as i64;
-    // Objets envoyés directement au seau et jamais confirmés.
-    if let Some(direct) = objects.direct() {
-        done.spools += direct.sweep_pending(spool_limit)?;
-    }
     if let Ok(dir) = std::fs::read_dir(objects.spool_dir()) {
         for e in dir.flatten() {
             let stale = e

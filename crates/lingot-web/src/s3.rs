@@ -432,7 +432,7 @@ impl Inner {
     }
 
     /// Chaque clé sous `prefix` et l'instant de sa dernière écriture.
-    async fn list(&self, prefix: &str) -> io::Result<Vec<(String, i64)>> {
+    async fn list(&self, prefix: &str) -> io::Result<Vec<(String, i64, u64)>> {
         let mut out = Vec::new();
         let mut token: Option<String> = None;
         loop {
@@ -457,7 +457,7 @@ impl Inner {
                     .as_deref()
                     .and_then(lingot_store::value::parse_timestamp)
                     .unwrap_or(0);
-                out.push((c.key, at));
+                out.push((c.key, at, c.size.unwrap_or(0)));
             }
             match page.next_continuation_token {
                 Some(t) if !t.is_empty() => token = Some(t),
@@ -736,7 +736,7 @@ impl ObjectStore for S3Objects {
     fn list(&self, f: &mut dyn FnMut(Sha, i64) -> bool) -> io::Result<()> {
         let prefix = self.inner.cfg.prefix.clone();
         let all = self.run(|s| async move { s.list(&prefix).await })?;
-        for (key, at) in all {
+        for (key, at, _) in all {
             let Some(rest) = key.strip_prefix(self.inner.cfg.prefix.as_str()) else {
                 continue;
             };
@@ -793,7 +793,11 @@ impl Direct for S3Objects {
         let h = action.headers_mut();
         h.insert("content-length", size.to_string());
         h.insert("content-type", "application/octet-stream");
-        action.sign(Duration::from_secs(self.ttl)).to_string()
+        action.sign(Duration::from_secs(self.put_ttl())).to_string()
+    }
+
+    fn put_ttl(&self) -> u64 {
+        self.ttl.min(UPLOAD_URL_SECONDS)
     }
 
     fn adopt(&self, id: &PendingId, sha: &Sha) -> io::Result<Option<Adopted>> {
@@ -829,21 +833,59 @@ impl Direct for S3Objects {
         self.run(|s| async move { s.delete(&key).await })
     }
 
-    fn sweep_pending(&self, before: i64) -> io::Result<u64> {
+    fn sweep_pending(&self, keep: &dyn Fn(&PendingId) -> bool) -> io::Result<u64> {
+        let prefix = self.inner.pending_prefix();
+        let listed = {
+            let prefix = prefix.clone();
+            self.run(|s| async move { s.list(&prefix).await })?
+        };
+        let gone: Vec<String> = listed
+            .into_iter()
+            .filter(|(key, _, _)| pending_id(&prefix, key).is_some_and(|id| !keep(&id)))
+            .map(|(key, _, _)| key)
+            .collect();
+        let n = gone.len() as u64;
         self.run(|s| async move {
-            let prefix = s.pending_prefix();
-            let mut n = 0;
-            for (key, at) in s.list(&prefix).await? {
-                let name = key.strip_prefix(prefix.as_str()).unwrap_or("");
-                let ours = name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit());
-                if ours && at <= before {
-                    s.delete(&key).await?;
-                    n += 1;
-                }
+            for key in gone {
+                s.delete(&key).await?;
             }
-            Ok(n)
-        })
+            Ok(())
+        })?;
+        Ok(n)
     }
+
+    fn pending_usage(&self) -> io::Result<(u64, u64)> {
+        let prefix = self.inner.pending_prefix();
+        let listed = {
+            let prefix = prefix.clone();
+            self.run(|s| async move { s.list(&prefix).await })?
+        };
+        Ok(listed
+            .iter()
+            .filter(|(key, _, _)| pending_id(&prefix, key).is_some())
+            .fold((0, 0), |(n, b), (_, _, size)| (n + 1, b + size)))
+    }
+}
+
+/// Durée d'une adresse d'envoi, au plus (rapport n° 61, G1) : le module
+/// `upload` commence son envoi dès l'admission, et le seau ne juge la
+/// signature qu'au début de la requête. Une adresse de lecture garde
+/// `signed_url_seconds`.
+pub const UPLOAD_URL_SECONDS: u64 = 60;
+
+/// Le nom d'attente d'une clé du préfixe d'attente : trente-deux chiffres
+/// hexadécimaux, rien d'autre (le balayage ne touche que ce que Lingot a
+/// nommé).
+fn pending_id(prefix: &str, key: &str) -> Option<PendingId> {
+    let name = key.strip_prefix(prefix)?;
+    if name.len() != 32 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (i, out) in id.iter_mut().enumerate() {
+        *out = u8::from_str_radix(&name[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(id)
 }
 
 #[cfg(test)]

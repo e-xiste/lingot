@@ -33,12 +33,27 @@ pub const PURGE_EVERY: Duration = Duration::from_secs(600);
 pub const COLLECT_EVERY: Duration = Duration::from_secs(3600);
 
 /// Arrête la purge quand `serve_on` se termine ou est abandonné.
-pub(crate) struct Guard(tokio::task::AbortHandle, tokio::task::AbortHandle);
+pub(crate) struct Guard(
+    tokio::task::AbortHandle,
+    tokio::task::AbortHandle,
+    tokio::task::AbortHandle,
+);
+
+/// Intervalle entre deux retraits des objets d'attente dont l'adresse
+/// d'envoi vient d'expirer (rapport n° 61, G1) : une lecture de la table en
+/// mémoire, un appel au seau seulement s'il y a quelque chose à retirer.
+pub const REAP_EVERY: Duration = Duration::from_secs(5);
+
+/// Intervalle entre deux balayages du préfixe d'attente du seau : retire
+/// tout objet que la table ne suit plus (envoi lent fini après la fin de
+/// son adresse, reste d'un redémarrage). Une requête de liste par passage.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(300);
 
 impl Drop for Guard {
     fn drop(&mut self) {
         self.0.abort();
         self.1.abort();
+        self.2.abort();
     }
 }
 
@@ -63,8 +78,64 @@ pub(crate) fn start(app: Arc<App>) -> Guard {
     app.store.inflight().on_orphans(Box::new(reap));
     Guard(
         tokio::spawn(run(app.clone())).abort_handle(),
-        tokio::spawn(collect_loop(app)).abort_handle(),
+        tokio::spawn(collect_loop(app.clone())).abort_handle(),
+        tokio::spawn(pending_loop(app)).abort_handle(),
     )
+}
+
+/// Rapport n° 61, G1. Sans seau à adresses signées, la tâche s'arrête.
+async fn pending_loop(app: Arc<App>) {
+    if app.store.objects().direct().is_none() {
+        return;
+    }
+    let mut last_sweep = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(REAP_EVERY).await;
+        reap_pending(&app).await;
+        if last_sweep.elapsed() >= SWEEP_EVERY {
+            last_sweep = tokio::time::Instant::now();
+            sweep_pending(&app).await;
+        }
+    }
+}
+
+/// Retire de nouveau les objets d'attente des envois clos dont l'adresse a
+/// expiré ; rend leur nombre.
+pub async fn reap_pending(app: &App) -> usize {
+    let ids = app.pending.reap();
+    let n = ids.len();
+    if n > 0 {
+        let store = app.store.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let objects = store.objects();
+            if let Some(direct) = objects.direct() {
+                for id in ids {
+                    let _ = direct.drop_pending(&id);
+                }
+            }
+        })
+        .await;
+    }
+    n
+}
+
+/// Balaye le préfixe d'attente : tout objet que la table ne suit pas est
+/// retiré. `None` : pas de seau, ou il n'a pas répondu.
+pub async fn sweep_pending(app: &Arc<App>) -> Option<u64> {
+    let app = app.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let objects = app.store.objects();
+        objects.direct().map(|d| d.sweep_pending(&|id| app.pending.holds(id)))
+    })
+    .await;
+    match done {
+        Ok(Some(Ok(n))) => Some(n),
+        Ok(Some(Err(e))) => {
+            eprintln!("lingot: cannot sweep the pending uploads of the bucket: {e}");
+            None
+        }
+        _ => None,
+    }
 }
 
 async fn collect_loop(app: Arc<App>) {

@@ -40,6 +40,13 @@ pub const TOKEN_PREFIX: &str = "lingot-upload:";
 pub const PENDING_LIFE: Duration = Duration::from_secs(24 * 3600);
 /// Envois admis et pas encore confirmés, au plus, tous envoyeurs confondus.
 pub const PENDING_MAX: usize = 4096;
+/// Marge ajoutée à la durée d'une adresse d'envoi avant de retirer de
+/// nouveau son objet d'attente : l'écart d'horloge toléré avec le seau.
+pub const URL_MARGIN: Duration = Duration::from_secs(5);
+/// Octets qu'un envoyeur peut avoir sous des adresses d'envoi encore
+/// valables (envois en attente, confirmés ou remplacés), en multiple de ce
+/// qu'admet un formulaire (rapport n° 61, G1).
+pub const SIGNED_FACTOR: u64 = 2;
 
 /// Qui envoie : un compte, ou un client sans session (son adresse, ramenée
 /// à son bloc comme pour les autres bornes).
@@ -75,6 +82,13 @@ pub struct Admitted {
     /// champ, comme pour un fichier reçu.
     pub refused: Option<&'static str>,
     at: Instant,
+    /// Fin de validité de l'adresse d'envoi signée, marge comprise.
+    url_until: Instant,
+    /// Confirmé, remplacé ou abandonné : le jeton ne sert plus, mais
+    /// l'adresse signée ne se révoque pas. L'envoi reste compté jusqu'à
+    /// `url_until`, puis son objet d'attente est retiré de nouveau
+    /// (rapport n° 61, G1 : un second `PUT` le recréait pour 24 h).
+    closed: bool,
 }
 
 /// Les envois directs admis et pas encore confirmés.
@@ -100,7 +114,10 @@ impl Pending {
     /// champ du même envoyeur est remplacé (l'utilisateur a choisi un autre
     /// fichier) : son nom est rendu, pour retirer son objet d'attente.
     /// `bound` : octets que cet envoyeur peut avoir en attente, tous envois
-    /// confondus (ce qu'admet un formulaire) ; au-delà, `Busy`.
+    /// confondus (ce qu'admet un formulaire) ; au-delà, `Busy`. Les envois
+    /// clos dont l'adresse est encore valable comptent aussi, jusqu'à
+    /// `SIGNED_FACTOR` fois `bound`. `url_life` : durée de l'adresse
+    /// d'envoi, marge comprise.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &self,
@@ -112,33 +129,38 @@ impl Pending {
         name: &str,
         refused: Option<&'static str>,
         bound: u64,
+        url_life: Duration,
     ) -> Result<Vec<PendingId>, Busy> {
         let now = Instant::now();
         let mut map = self.lock();
-        // Ce qui a expiré, et l'envoi que celui-ci remplace.
-        let mut gone: Vec<PendingId> = map
+        let mut dropped = Self::reap_locked(&mut map, now);
+        // L'envoi que celui-ci remplace : clos, son objet retiré maintenant
+        // et de nouveau à la fin de son adresse.
+        let replaced: Vec<PendingId> = map
             .iter()
-            .filter(|(_, a)| {
-                now.duration_since(a.at) >= PENDING_LIFE
-                    || (a.sender == sender && a.action == action && a.field == field)
-            })
+            .filter(|(_, a)| !a.closed && a.sender == sender && a.action == action && a.field == field)
             .map(|(k, _)| *k)
             .collect();
-        let mut dropped = Vec::new();
-        for k in gone.drain(..) {
-            if let Some(a) = map.remove(&k)
-                && a.refused.is_none()
-            {
+        for k in replaced {
+            if map.get(&k).is_some_and(|a| a.refused.is_some()) {
+                map.remove(&k);
+            } else if let Some(a) = map.get_mut(&k) {
+                a.closed = true;
                 dropped.push(k);
             }
         }
-        let held: u64 = map
-            .values()
-            .filter(|a| a.sender == sender && a.refused.is_none())
-            .map(|a| a.size)
-            .sum();
+        let (mut live, mut signed) = (0u64, 0u64);
+        for a in map.values().filter(|a| a.sender == sender && a.refused.is_none()) {
+            signed = signed.saturating_add(a.size);
+            if !a.closed {
+                live = live.saturating_add(a.size);
+            }
+        }
         let counted = if refused.is_some() { 0 } else { size };
-        if map.len() >= PENDING_MAX || held.saturating_add(counted) > bound {
+        if map.len() >= PENDING_MAX
+            || live.saturating_add(counted) > bound
+            || (counted > 0 && signed.saturating_add(counted) > bound.saturating_mul(SIGNED_FACTOR))
+        {
             return Err(Busy);
         }
         map.insert(
@@ -151,26 +173,68 @@ impl Pending {
                 name: name.to_string(),
                 refused,
                 at: now,
+                url_until: now + url_life,
+                closed: false,
             },
         );
         Ok(dropped)
     }
 
-    /// Retire l'envoi `id` s'il est bien celui de cet envoyeur, pour ce
-    /// champ de cette action. Il ne sert qu'une fois : deux confirmations
-    /// du même jeton, même simultanées, n'en obtiennent qu'une.
-    pub fn take(&self, id: &PendingId, sender: Sender, action: usize, field: &str) -> Option<Admitted> {
-        let mut map = self.lock();
-        let a = map.get(id)?;
-        if a.sender != sender || a.action != action || a.field != field || a.at.elapsed() >= PENDING_LIFE {
-            return None;
+    /// Retire de la table les envois clos dont l'adresse a expiré et les
+    /// envois jamais confirmés de plus de `PENDING_LIFE` ; rend les noms
+    /// des objets d'attente à retirer du seau.
+    fn reap_locked(map: &mut HashMap<PendingId, Admitted>, now: Instant) -> Vec<PendingId> {
+        let gone: Vec<PendingId> = map
+            .iter()
+            .filter(|(_, a)| {
+                (a.closed && now >= a.url_until) || (!a.closed && now.duration_since(a.at) >= PENDING_LIFE)
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        let mut out = Vec::new();
+        for k in gone {
+            if let Some(a) = map.remove(&k)
+                && a.refused.is_none()
+            {
+                out.push(k);
+            }
         }
-        map.remove(id)
+        out
     }
 
-    /// Envois en attente.
+    /// Voir `reap_locked` : appelé toutes les quelques secondes par le
+    /// serveur (`retention`).
+    pub fn reap(&self) -> Vec<PendingId> {
+        Self::reap_locked(&mut self.lock(), Instant::now())
+    }
+
+    /// L'objet d'attente `id` est-il encore attendu (envoi en cours) ou
+    /// suivi (clos, adresse encore valable) ? Tout autre objet du préfixe
+    /// d'attente est un reste, que le balayage retire.
+    pub fn holds(&self, id: &PendingId) -> bool {
+        self.lock().contains_key(id)
+    }
+
+    /// Prend l'envoi `id` s'il est bien celui de cet envoyeur, pour ce
+    /// champ de cette action. Il ne sert qu'une fois : deux confirmations
+    /// du même jeton, même simultanées, n'en obtiennent qu'une. L'envoi
+    /// reste dans la table, clos, tant que son adresse est valable.
+    pub fn take(&self, id: &PendingId, sender: Sender, action: usize, field: &str) -> Option<Admitted> {
+        let mut map = self.lock();
+        let a = map.get_mut(id)?;
+        if a.closed || a.sender != sender || a.action != action || a.field != field || a.at.elapsed() >= PENDING_LIFE {
+            return None;
+        }
+        if a.refused.is_some() {
+            return map.remove(id);
+        }
+        a.closed = true;
+        Some(a.clone())
+    }
+
+    /// Envois en attente de confirmation.
     pub fn len(&self) -> usize {
-        self.lock().len()
+        self.lock().values().filter(|a| !a.closed).count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -231,6 +295,7 @@ mod tests {
 
     const A: Sender = Sender::Account(1);
     const B: Sender = Sender::Account(2);
+    const LIFE: Duration = Duration::from_secs(60);
 
     #[test]
     fn a_token_is_read_strictly() {
@@ -256,7 +321,7 @@ mod tests {
     fn an_admitted_upload_is_confirmed_once_by_its_sender_only() {
         let p = Pending::new();
         let id = [1u8; 16];
-        assert_eq!(p.admit(id, A, 3, "doc", 100, "a.pdf", None, 1000), Ok(vec![]));
+        assert_eq!(p.admit(id, A, 3, "doc", 100, "a.pdf", None, 1000, LIFE), Ok(vec![]));
         // Un autre compte, une autre action, un autre champ : rien.
         assert_eq!(p.take(&id, B, 3, "doc"), None);
         assert_eq!(p.take(&id, A, 4, "doc"), None);
@@ -273,22 +338,65 @@ mod tests {
     #[test]
     fn pending_bytes_are_bounded_per_sender() {
         let p = Pending::new();
-        assert!(p.admit([1; 16], A, 0, "a", 600, "x", None, 1000).is_ok());
+        assert!(p.admit([1; 16], A, 0, "a", 600, "x", None, 1000, LIFE).is_ok());
         // Le même envoyeur, un autre champ : la somme dépasse.
-        assert_eq!(p.admit([2; 16], A, 0, "b", 500, "x", None, 1000), Err(Busy));
+        assert_eq!(p.admit([2; 16], A, 0, "b", 500, "x", None, 1000, LIFE), Err(Busy));
         // Un autre envoyeur a sa propre borne.
-        assert!(p.admit([3; 16], B, 0, "b", 500, "x", None, 1000).is_ok());
+        assert!(p.admit([3; 16], B, 0, "b", 500, "x", None, 1000, LIFE).is_ok());
         // Le même champ : le nouvel envoi remplace l'ancien, dont le nom est
         // rendu pour retirer son objet d'attente.
-        assert_eq!(p.admit([4; 16], A, 0, "a", 900, "x", None, 1000), Ok(vec![[1; 16]]));
+        assert_eq!(
+            p.admit([4; 16], A, 0, "a", 900, "x", None, 1000, LIFE),
+            Ok(vec![[1; 16]])
+        );
         assert_eq!(p.take(&[1; 16], A, 0, "a"), None);
         // Un refus ne compte pas d'octets et n'a pas d'objet à retirer.
         assert!(
-            p.admit([5; 16], A, 0, "c", 9999, "x", Some("file_too_large"), 1000)
+            p.admit([5; 16], A, 0, "c", 9999, "x", Some("file_too_large"), 1000, LIFE)
                 .is_ok()
         );
-        assert_eq!(p.admit([6; 16], A, 0, "c", 50, "x", None, 1000), Ok(vec![]));
+        assert_eq!(p.admit([6; 16], A, 0, "c", 50, "x", None, 1000, LIFE), Ok(vec![]));
         let refused = p.take(&[5; 16], A, 0, "c");
         assert_eq!(refused, None, "replaced by the later admission of the same field");
+    }
+
+    /// Rapport n° 61, G1 : une adresse signée ne se révoque pas. Un envoi
+    /// confirmé ou remplacé reste compté tant que son adresse vaut, puis
+    /// son objet d'attente est retiré une seconde fois.
+    #[test]
+    fn r61_a_closed_upload_is_counted_until_its_address_expires_then_removed_again() {
+        let p = Pending::new();
+        let short = Duration::from_millis(40);
+        assert!(p.admit([1; 16], A, 0, "a", 900, "x", None, 1000, short).is_ok());
+        assert!(p.take(&[1; 16], A, 0, "a").is_some());
+        assert_eq!(p.take(&[1; 16], A, 0, "a"), None, "a token is used once");
+        assert!(p.holds(&[1; 16]), "still followed: its address is valid");
+        assert!(p.is_empty(), "nothing waits for a confirmation");
+        // Second cycle : 900 clos + 900 tiennent sous deux formulaires.
+        assert!(p.admit([2; 16], A, 0, "a", 900, "x", None, 1000, short).is_ok());
+        assert!(p.take(&[2; 16], A, 0, "a").is_some());
+        // Troisième : 1 800 octets sous adresse valable, plus rien n'est signé.
+        assert_eq!(p.admit([3; 16], A, 0, "a", 900, "x", None, 1000, short), Err(Busy));
+        // Un autre compte n'en souffre pas.
+        assert!(p.admit([4; 16], B, 0, "a", 900, "x", None, 1000, short).is_ok());
+        assert_eq!(p.reap(), Vec::<PendingId>::new(), "nothing has expired yet");
+        std::thread::sleep(Duration::from_millis(60));
+        let mut gone = p.reap();
+        gone.sort();
+        assert_eq!(
+            gone,
+            vec![[1; 16], [2; 16]],
+            "removed again at the end of their address"
+        );
+        assert!(!p.holds(&[1; 16]));
+        assert!(p.holds(&[4; 16]), "an upload not yet confirmed keeps its place");
+        assert!(p.admit([5; 16], A, 0, "a", 900, "x", None, 1000, short).is_ok());
+        // Un envoi remplacé est clos lui aussi : rendu tout de suite, puis à l'expiration.
+        assert_eq!(
+            p.admit([6; 16], A, 0, "a", 900, "x", None, 1000, short),
+            Ok(vec![[5; 16]])
+        );
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(p.reap(), vec![[5; 16]]);
     }
 }

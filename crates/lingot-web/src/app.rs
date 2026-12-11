@@ -419,7 +419,7 @@ pub struct App {
     /// Téléchargements de fichiers en cours (rapport n° 59, G3).
     downloads: Arc<crate::serve::Downloads>,
     /// Envois directs au seau admis et pas encore confirmés.
-    pending: crate::direct::Pending,
+    pub(crate) pending: crate::direct::Pending,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -5110,7 +5110,17 @@ impl App {
         let bound = limit.saturating_mul(fields.max(1));
         let id: lingot_store::objects::PendingId = auth::random_bytes::<16>();
         let sender = crate::direct::Sender::of(client.user, peer);
-        let dropped = match self.pending.admit(id, sender, idx, field, size, name, refused, bound) {
+        let dropped = match self.pending.admit(
+            id,
+            sender,
+            idx,
+            field,
+            size,
+            name,
+            refused,
+            bound,
+            Duration::from_secs(direct.put_ttl()) + crate::direct::URL_MARGIN,
+        ) {
             Ok(dropped) => dropped,
             Err(crate::direct::Busy) => return uploads_busy(),
         };
