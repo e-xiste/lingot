@@ -613,7 +613,7 @@ async fn a_file_goes_straight_to_the_bucket_and_is_confirmed_once() {
     assert!(obj.body == content);
     // L'objet d'attente ainsi recréé est pris par le ramasse-miettes.
     let sweeper = s3.clone();
-    let swept = tokio::task::spawn_blocking(move || sweeper.sweep_pending(i64::MAX))
+    let swept = tokio::task::spawn_blocking(move || sweeper.sweep_pending(&|_| false))
         .await
         .unwrap()
         .unwrap();
@@ -666,7 +666,7 @@ async fn a_file_goes_straight_to_the_bucket_and_is_confirmed_once() {
     assert_eq!(rows(&served.store), 2);
     assert_eq!(stored(&s3), before);
     let sweeper = s3.clone();
-    let left = tokio::task::spawn_blocking(move || sweeper.sweep_pending(i64::MAX))
+    let left = tokio::task::spawn_blocking(move || sweeper.sweep_pending(&|_| false))
         .await
         .unwrap()
         .unwrap();
@@ -858,4 +858,116 @@ async fn an_object_leaves_the_bucket_with_its_last_reference() {
         left = stored(&s3);
     }
     assert_eq!(left, 0, "nothing stays in the bucket once the rows are gone");
+}
+
+/// Rapport n° 61, G1 : l'adresse d'envoi reste valable après la
+/// confirmation, et un second `PUT` recréait l'objet d'attente pour 24 h
+/// (26,6 Mo en 2,7 s pour un quota de 1,5 Mo). Une adresse signée ne se
+/// révoque pas : l'envoi clos reste compté tant qu'elle vaut, son objet est
+/// retiré de nouveau à son expiration, et le balayage retire ce que la
+/// table ne suit pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r61_a_pending_object_does_not_outlive_its_upload_address() {
+    let more = "max_account_bytes = 1500000\nsigned_url_seconds = 10\n";
+    let Some(served) = start_on_minio("r61", more).await else {
+        eprintln!("LINGOT_TEST_S3 is not set: bucket test skipped");
+        return;
+    };
+    let port = served.port;
+    let s3 = served.s3.clone().unwrap();
+    let pending = |s3: &Arc<S3Objects>| {
+        let s3 = s3.clone();
+        async move {
+            tokio::task::spawn_blocking(move || s3.pending_usage())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let a = signup(port, "a@example.org").await;
+    let content = pdf(1_400_000, 7);
+    let size = content.len() as u64;
+    assert_eq!(
+        s3.put_ttl(),
+        10,
+        "an upload address never lives longer than a read address"
+    );
+
+    // Admission, envoi, confirmation, retrait de la ligne, second envoi
+    // sur la même adresse : l'attaque du testeur.
+    let admitted = admit(port, &a, "add", size, "a.pdf").await;
+    let url = admitted.json("url").unwrap();
+    assert_eq!(bucket("PUT", &url, &[OCTETS], &content).await.status, 200);
+    let done = confirm(port, &a, &admitted.json("token").unwrap()).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let token = csrf(port, &a).await;
+    let body = format!("_csrf={token}&_back=%2F&id=1");
+    let gone = send(
+        port,
+        "POST",
+        "/_action/remove",
+        &[FORM, ("cookie", &a)],
+        body.as_bytes(),
+    )
+    .await;
+    assert_eq!((gone.status, gone.error()), (303, None), "{}", gone.head);
+    assert_eq!(bucket("PUT", &url, &[OCTETS], &content).await.status, 200);
+    assert_eq!(
+        pending(&s3).await,
+        (1, size),
+        "the address cannot be revoked: the object is back"
+    );
+
+    // Second cycle : admis (deux formulaires au plus sous adresse valable).
+    // Le troisième n'obtient plus d'adresse : 503, le formulaire part par
+    // le relais.
+    let second = admit(port, &a, "add", size, "b.pdf").await;
+    assert_eq!(second.status, 200, "{}", second.head);
+    let third = admit(port, &a, "add", size, "c.pdf").await;
+    assert_eq!((third.status, third.error()), (503, Some("busy")), "{}", third.head);
+    assert_eq!(third.json("url"), None);
+    // Un autre compte n'en souffre pas.
+    let b = signup(port, "b@example.org").await;
+    let small = pdf(991, 1);
+    let other = admit(port, &b, "add", small.len() as u64, "o.pdf").await;
+    assert_eq!(other.status, 200, "{}", other.head);
+    let put = bucket("PUT", &other.json("url").unwrap(), &[OCTETS], &small).await;
+    assert_eq!(put.status, 200);
+
+    // L'adresse expirée (10 s, 5 s de marge), le serveur retire de nouveau
+    // l'objet recréé, sans qu'on le lui demande. L'envoi de `b`, admis et
+    // pas encore confirmé, garde le sien.
+    let waiting = (1, small.len() as u64);
+    let mut left = pending(&s3).await;
+    for _ in 0..300 {
+        if left == waiting {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        left = pending(&s3).await;
+    }
+    assert_eq!(
+        left, waiting,
+        "only the upload still waiting for its confirmation stays"
+    );
+    // Le compte retrouve sa place.
+    let again = admit(port, &a, "add", size, "d.pdf").await;
+    assert_eq!(again.status, 200, "{}", again.head);
+
+    // Balayage : ce que la table ne suit pas est retiré, le reste gardé.
+    let kept = lingot_web::direct::parse_token(&other.json("token").unwrap()).unwrap();
+    let sweeper = s3.clone();
+    let swept = tokio::task::spawn_blocking(move || sweeper.sweep_pending(&|id| *id == kept))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(swept, 0);
+    assert_eq!(pending(&s3).await, waiting);
+    let sweeper = s3.clone();
+    let swept = tokio::task::spawn_blocking(move || sweeper.sweep_pending(&|_| false))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(swept, 1, "out of service nothing is kept: `lingot storage gc`");
+    assert_eq!(pending(&s3).await, (0, 0));
 }

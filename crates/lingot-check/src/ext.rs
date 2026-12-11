@@ -204,8 +204,26 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
         }
         if !modules.contains_key(file) {
             let loaded = match files.iter().find(|f| f.0 == *file) {
+                // Rapport n° 61, m1 : un lien symbolique n'est pas suivi
+                // (noté `nom@` par la lecture du dossier). Le fichier
+                // existe : le dire, et ne pas envoyer reconstruire.
+                None if files.iter().any(|f| f.0.strip_suffix('@') == Some(file.as_str())) => {
+                    c.err(
+                        "E0550",
+                        fspan,
+                        format!("extension module `ext/{file}` is a symbolic link or a special file, which is not read"),
+                        format!(
+                            "copy the built file itself: `cp --remove-destination <target>/wasm32-unknown-unknown/release/<crate>.wasm ext/{file}`; the module is part of the application, its fingerprint goes to `ext/modules.lock`"
+                        ),
+                    );
+                    None
+                }
                 None => {
-                    let known: Vec<String> = files.iter().map(|f| format!("`{}`", f.0)).collect();
+                    let known: Vec<String> = files
+                        .iter()
+                        .filter(|f| !f.0.ends_with('@'))
+                        .map(|f| format!("`{}`", f.0))
+                        .collect();
                     c.err(
                         "E0550",
                         fspan,
@@ -304,6 +322,18 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
                 fspan.col,
             ),
         }));
+    }
+    // Rapport n° 61, m2 : une fonction déclarée dont le module ou la
+    // signature est refusé reste connue par son nom ; ses appels ne
+    // reçoivent pas en plus « unknown function ».
+    for d in decls {
+        let name = &d.name.name;
+        let taken =
+            crate::BUILTIN_FUNCS.contains(&name.as_str()) || name == "decimal" || c.predicates.contains_key(name);
+        if !taken && !out.iter().any(|f| f.name == *name) {
+            let ret = c.resolve_type(&d.returns);
+            c.broken_externs.insert(name.clone(), ret);
+        }
     }
     out
 }
@@ -420,6 +450,15 @@ fn load_refusal(file: &str, e: &LoadError) -> (String, String) {
         LoadError::Start => (
             format!("extension module `ext/{file}` has a start function, which would run outside any call"),
             "remove the start function (`#[wasm_bindgen(start)]`, a `main`): build a library, `crate-type = [\"cdylib\"]`".into(),
+        ),
+        LoadError::Bounds(why) => (
+            format!("no call can run extension module `ext/{file}`: {why}"),
+            format!(
+                "a call gets {} MiB of memory and {} tables of {} elements, whatever the module declares: lower the initial memory (`-C link-arg=--initial-memory=...`, 17 pages by default in Rust) and the table sizes, or split the work",
+                Limits::default().memory_bytes >> 20,
+                lingot_ext::TABLES_MAX,
+                lingot_ext::TABLE_ELEMENTS_MAX
+            ),
         ),
         LoadError::NoMemory => (
             format!("extension module `ext/{file}` does not export its memory as `memory`"),

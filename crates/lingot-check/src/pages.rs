@@ -2547,7 +2547,23 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
     if let Some(load) = one_alias(env, &path[0]) {
         let mut real = path.to_vec();
         real[0] = env.loads[load].0.clone();
-        return resolve_from(c, env, &real, span, true);
+        let before = c.errs.len();
+        let out = resolve_from(c, env, &real, span, true);
+        // Rapport n° 61, m5 : l'erreur nomme ce que le fichier écrit
+        // (`p.nope`), pas le chargement que l'inclusion lui a donné
+        // (`post`) : une cause par faute, quelle que soit la page.
+        if real[0] != path[0] {
+            let (from, to) = (&real[0], &path[0]);
+            for e in &mut c.errs[before..] {
+                for text in [&mut e.message, &mut e.fix] {
+                    *text = text
+                        .replace(&format!("`{from}`"), &format!("`{to}`"))
+                        .replace(&format!("`{from}."), &format!("`{to}."))
+                        .replace(&format!("{{{{{from}."), &format!("{{{{{to}."));
+                }
+            }
+        }
+        return out;
     }
     resolve_from(c, env, path, span, false)
 }

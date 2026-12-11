@@ -201,6 +201,10 @@ pub struct Compiler<'a> {
     pub effects: Vec<crate::effects::Sig>,
     /// Fonctions d'extension déclarées (`extern function`), par nom.
     pub externs: HashMap<String, std::sync::Arc<crate::ir::ExtFn>>,
+    /// Fonctions d'extension déclarées et refusées (module ou signature),
+    /// avec leur type de résultat s'il se lit : leurs appels ne sont pas
+    /// signalés une seconde fois (rapport n° 61, m2).
+    pub broken_externs: HashMap<String, Option<ColType>>,
     /// Positions des appels `json_id` admis : chacun est le membre d'une
     /// égalité `x.id = json_id(e.value, '/p')` de la condition `on` d'une
     /// table jointe sous `json_each` (voir `json_id_joins`). Tout autre appel
@@ -2401,7 +2405,7 @@ impl<'a> Compiler<'a> {
                 self.err("E0217", e.span, format!("`{name}` is not a function"), AUTH_FORMS);
                 None
             }
-            _ if self.externs.contains_key(name) => {
+            _ if self.externs.contains_key(name) || self.broken_externs.contains_key(name) => {
                 self.err(
                     "E0553",
                     e.span,
@@ -4989,6 +4993,13 @@ impl<'a> Compiler<'a> {
             if let Some(func) = self.externs.get(f).cloned() {
                 return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), codes);
             }
+            // Déclarée, refusée à sa déclaration : l'erreur est déjà dite.
+            // La variable reste déclarée, pour que `:nom` ne soit pas
+            // signalé à son tour.
+            if let Some(ret) = self.broken_externs.get(f).copied() {
+                self.declare_let(unit, name, ret.unwrap_or(ColType::Text), false);
+                return None;
+            }
             if f == "auth_signup" || f == "auth_login" {
                 if args.len() != 2 {
                     self.err(
@@ -5161,7 +5172,7 @@ impl<'a> Compiler<'a> {
         // booléen ne l'est que si un argument l'est (pas d'appel alors).
         let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json);
         let param = self.declare_let(unit, name, func.ret, nullable)?;
-        Self::add_codes(codes, &["too_costly", "extension_failed"]);
+        Self::add_codes(codes, &["too_costly", "extension_failed", "extension_rate_limited"]);
         Some(CStmt::LetExtern {
             param,
             func: func.clone(),

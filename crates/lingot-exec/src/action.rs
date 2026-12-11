@@ -35,6 +35,10 @@ pub struct AuthInput {
     /// Appels d'extension faits avant la transaction (`ext::prepare`) : un
     /// module lent ne retient pas le fil d'écriture.
     pub ext: crate::ext::Prepared,
+    /// Reçoit le carburant des appels d'extension faits dans la
+    /// transaction (le budget restant si l'un échoue) : le serveur le
+    /// compte à l'appelant (rapport n° 61, M1).
+    pub ext_spent: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 /// Résultat d'une action réussie.
@@ -617,7 +621,14 @@ fn run_body(
                 let out = match auth.ext.get(si, &vals) {
                     // Fait avant la transaction, pour ces arguments-là.
                     Some(out) => out,
-                    None => crate::ext::call(func, &vals, *fuel),
+                    None => {
+                        let out = crate::ext::call(func, &vals, *fuel);
+                        if let Some(spent) = &auth.ext_spent {
+                            let used = out.as_ref().map_or(*fuel, |(_, used)| *used);
+                            spent.fetch_add(used, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        out
+                    }
                 };
                 let (v, used) = out.map_err(|f| f.into_error(&action.name, func))?;
                 *fuel = fuel.saturating_sub(used);

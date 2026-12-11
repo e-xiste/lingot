@@ -455,3 +455,103 @@ fn e0554_a_module_changed_since_the_check_is_not_served() {
     assert_eq!(lingot_check::ext::lock_text(&plain), "");
     assert!(lingot_check::ext::lock_errors(&plain, None).is_empty());
 }
+
+/// Rapport n° 61, m2 : un module refusé donnait en plus, à chaque appel,
+/// « unknown function or predicate » avec la liste des fonctions intégrées.
+/// Une cause, une erreur ; la variable du `let` reste connue.
+#[test]
+fn r61_a_refused_module_is_reported_once_not_at_each_call() {
+    let src = format!("{QUOTE}\n{CALL}");
+    let e = one(&app(&src, Vec::new()), "E0550");
+    assert_eq!(e.message, "extension module `ext/tarifs.wasm` does not exist");
+    let e = one(&app(&src, vec![("tarifs.wasm".into(), b"not wasm".to_vec())]), "E0550");
+    assert!(e.message.contains("is not a valid WebAssembly module"), "{}", e.message);
+    // Un appel mal placé reste signalé pour ce qu'il est.
+    let misplaced = format!(
+        "{QUOTE}\naction p(base int) as begin insert into quotes (total) values (quote(:base, 1, 1, 'low')); end;\npolicy p: authenticated;"
+    );
+    let errs = errors(&app(&misplaced, Vec::new()));
+    let codes: Vec<&str> = errs.iter().map(|e| &*e.code).collect();
+    assert_eq!(codes, ["E0550", "E0553"], "{errs:#?}");
+}
+
+/// Rapport n° 61, m1 : un lien symbolique dans `ext/` était dit « absent »,
+/// avec pour correction de reconstruire un module qui existe.
+#[test]
+fn r61_a_symbolic_link_in_ext_is_named_as_such() {
+    let dir = std::env::temp_dir().join(format!("lingot-check-r61-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ext")).unwrap();
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("app.lingot"), format!("{BASE}\n{QUOTE}\n{CALL}")).unwrap();
+    std::fs::write(dir.join("templates/login.html"), LOGIN).unwrap();
+    std::fs::write(dir.join("built.wasm"), tarifs()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("built.wasm"), dir.join("ext/tarifs.wasm")).unwrap();
+    let src = SourceSet::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    if cfg!(unix) {
+        let e = one(&src, "E0550");
+        assert_eq!(
+            e.message,
+            "extension module `ext/tarifs.wasm` is a symbolic link or a special file, which is not read"
+        );
+        assert!(
+            e.fix
+                .starts_with("copy the built file itself: `cp --remove-destination"),
+            "{}",
+            e.fix
+        );
+    }
+}
+
+/// Rapport n° 61, m3 et M2 : un module qu'aucun appel ne peut exécuter
+/// (mémoire ou tables déclarées au-delà des bornes) passait `lingot check`.
+#[test]
+fn r61_a_module_no_call_can_run_is_refused_by_check() {
+    let exports = [
+        2, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0, 5, b'q', b'u', b'o', b't', b'e', 0, 0,
+    ];
+    let build = |tables: Option<&[u8]>, mem: &[u8]| {
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        // (i64, i64, i64, i32, i32) -> i64, comme `quote`.
+        wasm.extend(section(1, &[1, 0x60, 5, 0x7e, 0x7e, 0x7e, 0x7f, 0x7f, 1, 0x7e]));
+        wasm.extend(section(3, &[1, 0]));
+        if let Some(t) = tables {
+            wasm.extend(section(4, t));
+        }
+        wasm.extend(section(5, mem));
+        wasm.extend(section(7, &exports));
+        wasm.extend(section(10, &[1, 4, 0, 0x42, 0, 0x0b]));
+        wasm
+    };
+    let src = format!("{QUOTE}\n{CALL}");
+    // 513 pages de mémoire.
+    let e = one(
+        &app(&src, vec![("tarifs.wasm".into(), build(None, &[1, 0, 0x81, 0x04]))]),
+        "E0550",
+    );
+    assert!(
+        e.message
+            .starts_with("no call can run extension module `ext/tarifs.wasm`: its memory starts at 33619968 bytes"),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.fix.contains("32 MiB of memory and 4 tables of 65536 elements"),
+        "{}",
+        e.fix
+    );
+    // Une table de dix millions d'éléments.
+    let table = [1, 0x70, 0, 0x80, 0xad, 0xe2, 0x04];
+    let e = one(
+        &app(&src, vec![("tarifs.wasm".into(), build(Some(&table), &[1, 0, 1]))]),
+        "E0550",
+    );
+    assert!(
+        e.message.contains("it declares more than a call may hold"),
+        "{}",
+        e.message
+    );
+}

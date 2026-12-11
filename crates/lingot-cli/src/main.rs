@@ -395,10 +395,13 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
         let _lock = lingot_web::data_lock(&program)?;
         // L'usage se lit dans la base : les clés d'un seau ne sont exigées
         // que pour ce qui lui parle (`gc`, `verify`).
-        let store = if what.is_empty() {
-            lingot_web::open_store_unkeyed(&program)?
+        let (store, keyed) = if what.is_empty() {
+            match lingot_web::open_store(&program) {
+                Ok(s) => (s, true),
+                Err(_) => (lingot_web::open_store_unkeyed(&program)?, false),
+            }
         } else {
-            lingot_web::open_store(&program)?
+            (lingot_web::open_store(&program)?, true)
         };
         let objects = store.objects();
         match what {
@@ -417,6 +420,20 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
                         u.legacy
                     );
                 }
+                // Rapport n° 61, G1 : les lignes ci-dessus viennent de la
+                // base ; le préfixe d'attente du seau se lit dans le seau.
+                if let Some(d) = objects.direct() {
+                    match d.pending_usage() {
+                        Ok((n, bytes)) if keyed => println!(
+                            "pending uploads in the bucket (not attached to any row): {n} object(s), {bytes} bytes; `lingot storage {app} gc` removes them"
+                        ),
+                        Ok(_) | Err(_) if !keyed => println!(
+                            "pending uploads in the bucket: not counted (the bucket keys are not in the environment)"
+                        ),
+                        Ok(_) => {}
+                        Err(e) => println!("pending uploads in the bucket: not counted ({e})"),
+                    }
+                }
                 let limit = |v: Option<u64>| v.map_or("none".to_string(), |n| format!("{n} bytes"));
                 println!(
                     "quota: {} for the application, {} per account",
@@ -434,9 +451,18 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
                     std::time::SystemTime::now(),
                 )
                 .map_err(|e| e.to_string())?;
+                // Rapport n° 61, G1 : serveur arrêté, aucun envoi direct
+                // n'est en cours ; tout le préfixe d'attente est un reste.
+                let swept = match objects.direct() {
+                    Some(d) => d.sweep_pending(&|_| false).map_err(|e| e.to_string())?,
+                    None => 0,
+                };
                 println!(
                     "{} object(s) seen, {} unreferenced removed, {} kept (younger than one hour), {} abandoned upload(s) removed",
-                    c.seen, c.deleted, c.kept, c.spools
+                    c.seen,
+                    c.deleted,
+                    c.kept,
+                    c.spools + swept
                 );
                 Ok(true)
             }

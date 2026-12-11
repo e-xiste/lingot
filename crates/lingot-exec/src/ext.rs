@@ -104,6 +104,16 @@ impl Prepared {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Carburant dépensé par ces appels : le compte de chacun, et le budget
+    /// entier dès que l'un a échoué (rapport n° 61, M1 : le débit des appels
+    /// d'un appelant se compte en carburant).
+    pub fn spent(&self) -> u64 {
+        if self.0.iter().any(|e| e.out.is_err()) {
+            return ACTION_FUEL;
+        }
+        self.0.iter().map(|e| e.out.as_ref().map_or(0, |(_, used)| *used)).sum()
+    }
 }
 
 /// Un lecteur sans base : les arguments d'un appel `early` ne lisent aucune
@@ -135,6 +145,14 @@ pub fn has_early(action: &Action) -> bool {
         .stmts
         .iter()
         .any(|s| matches!(s, CStmt::LetExtern { early: true, .. }))
+}
+
+/// Vrai si l'action a un appel qui se fera dans la transaction.
+pub fn has_late(action: &Action) -> bool {
+    action
+        .stmts
+        .iter()
+        .any(|s| matches!(s, CStmt::LetExtern { early: false, .. }))
 }
 
 /// Fait, hors de toute transaction, les appels `early` de l'action pour ces
@@ -252,9 +270,11 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
                 Some(doc) if doc == "null" => Value::Null,
                 Some(doc) => Value::Text(doc.into()),
                 None => {
-                    return Err(failed(
-                        "the `json` result is not a valid document (RFC 8259, no duplicate key, 65536 bytes at most)",
-                    ));
+                    // Rapport n° 61, m8 : la profondeur est une des causes.
+                    return Err(failed(&format!(
+                        "the `json` result is not a valid document (RFC 8259, no duplicate key, 65536 bytes at most, {} levels of nesting at most)",
+                        lingot_syntax::json::MAX_DEPTH
+                    )));
                 }
             }
         }
