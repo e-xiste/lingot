@@ -32,6 +32,13 @@ struct Event<'a> {
     from: i64,
     to: i64,
     whole: bool,
+    /// L'instant du début (microsecondes) : deux événements à la même heure
+    /// murale, de part et d'autre d'un recul d'heure, gardent leur ordre.
+    at: i64,
+    /// L'heure murale de sa fin, quand elle précède celle du début (recul
+    /// d'heure : 02:40 UTC+2 à 02:20 UTC+1). `to` reste le début, pour le
+    /// dessin ; l'heure écrite est celle-ci (rapport n° 65, n1).
+    back: Option<i64>,
     /// Un instant : pas de fin, une fin égale au début, ou avant lui.
     instant: bool,
     /// Décalage du fuseau à écrire après l'heure de début et de fin, quand
@@ -151,6 +158,7 @@ impl<'a> Render<'a> {
                 _ => continue,
             };
             let mut marks = (None, None);
+            let mut back = None;
             let (to_s, instant) = match (end.as_deref(), &*start) {
                 // Un jour entier : jusqu'à la fin de son dernier jour.
                 (Some(Value::Date(d)), _) if whole => (((i64::from(*d) + 1) * DAY).max(from_s + DAY), false),
@@ -163,7 +171,9 @@ impl<'a> Render<'a> {
                         (from_s, true)
                     } else {
                         marks = (twice(*b), twice(*e));
-                        (lingot_store::tz::local_secs(tz, *e).max(from_s), false)
+                        let wall = lingot_store::tz::local_secs(tz, *e);
+                        back = (wall < from_s).then_some(wall);
+                        (wall.max(from_s), false)
                     }
                 }
                 // Une date de fin est comprise : jusqu'à la fin de ce jour.
@@ -171,8 +181,9 @@ impl<'a> Render<'a> {
                     let e = (i64::from(*d) + 1) * DAY;
                     (e.max(from_s), e <= from_s)
                 }
-                // Sans fin : une heure.
-                _ => (from_s + 3_600, false),
+                // Sans fin : une heure, sans sortir de son jour (rapport
+                // n° 65, n5 : rien n'est fabriqué le lendemain).
+                _ => ((from_s + 3_600).min((from_s.div_euclid(DAY) + 1) * DAY), false),
             };
             if instant && let Value::Ts(b) = &*start {
                 marks.0 = twice(*b);
@@ -196,12 +207,17 @@ impl<'a> Render<'a> {
                 from: from_s,
                 to: to_s,
                 whole,
+                at: match &*start {
+                    Value::Ts(t) => *t,
+                    _ => from_s.saturating_mul(1_000_000),
+                },
+                back,
                 instant,
                 marks,
                 color,
             });
         }
-        events.sort_by_key(|e| (e.from, std::cmp::Reverse(e.to)));
+        events.sort_by_key(|e| (e.from, e.at, std::cmp::Reverse(e.to)));
 
         // Par jour : les journées entières, et les morceaux à heures.
         let days: Vec<i64> = (from..to).collect();
@@ -281,19 +297,38 @@ impl<'a> Render<'a> {
                     continue;
                 }
                 cols[k] = LANES;
-                let mut lanes = [0i64; LANES - 1];
+                // Quatre couloirs ; ceux qui n'y tiennent pas sont masqués,
+                // et « +N » prend le quatrième là où ils sont, avec ce
+                // qu'il y recouvre. Ailleurs dans le jour, le quatrième
+                // couloir garde son événement (rapport n° 65, n4).
+                let mut lanes = [0i64; LANES];
                 for p in day_pieces.iter_mut() {
                     p.lane = lanes.iter().position(|end| *end <= p.row);
-                    match p.lane {
-                        Some(l) => lanes[l] = p.row + p.span,
-                        // Ceux qui se touchent partagent un « +N ».
-                        None => match more[k].last_mut() {
+                    if let Some(l) = p.lane {
+                        lanes[l] = p.row + p.span;
+                    }
+                }
+                loop {
+                    more[k].clear();
+                    for p in day_pieces.iter().filter(|p| p.lane.is_none()) {
+                        match more[k].last_mut() {
+                            // Ceux qui se touchent partagent un « +N ».
                             Some((at, span, n)) if *at + *span >= p.row => {
                                 *span = (*span).max(p.row + p.span - *at);
                                 *n += 1;
                             }
                             _ => more[k].push((p.row, p.span, 1)),
-                        },
+                        }
+                    }
+                    let under = day_pieces.iter_mut().find(|p| {
+                        p.lane == Some(LANES - 1)
+                            && more[k]
+                                .iter()
+                                .any(|(at, span, _)| p.row < at + span && *at < p.row + p.span)
+                    });
+                    match under {
+                        Some(p) => p.lane = None,
+                        None => break,
                     }
                 }
             }
@@ -479,21 +514,42 @@ impl<'a> Render<'a> {
                 }
                 let _ = write!(
                     out,
-                    "\"><time datetime=\"{}T{:02}:{:02}\">",
+                    "\"><time datetime=\"{}T{:02}:{:02}",
                     iso(*d),
                     p.from / 3_600,
                     p.from % 3_600 / 60
                 );
                 // Les heures écrites sont celles de la ligne.
                 let (a, b) = (d * DAY + p.from, d * DAY + p.to);
+                let starts = (a == e.from).then_some(e.marks.0).flatten();
+                let ends = (b == e.to).then_some(e.marks.1).flatten();
+                // Une heure qui existe deux fois dit laquelle, pour une
+                // machine aussi (rapport n° 65, n1).
+                if let Some(o) = starts {
+                    let _ = write!(
+                        out,
+                        "{}{:02}:{:02}",
+                        if o < 0 { '-' } else { '+' },
+                        o.abs() / 3_600,
+                        o.abs() % 3_600 / 60
+                    );
+                }
+                out.push_str("\">");
                 loc.time(p.from, out);
-                if let (true, Some(o)) = (a == e.from, e.marks.0) {
+                if let Some(o) = starts {
                     offset(o, out);
                 }
-                if view < 2 && !e.instant {
+                // La fin écrite : l'heure murale de la donnée, même quand
+                // elle recule (n1). À la même minute que le début, elle
+                // n'est pas répétée (n6).
+                let end = match e.back {
+                    Some(w) if b == e.to => w.rem_euclid(DAY),
+                    _ => p.to,
+                };
+                if view < 2 && !e.instant && (end / 60 != p.from / 60 || ends != starts) {
                     out.push_str(" – ");
-                    loc.time(p.to, out);
-                    if let (true, Some(o)) = (b == e.to, e.marks.1) {
+                    loc.time(end, out);
+                    if let Some(o) = ends {
                         offset(o, out);
                     }
                 }
@@ -508,7 +564,15 @@ impl<'a> Render<'a> {
                         "<li class=\"ui-scheduler-event ui-scheduler-more\" data-s=\"{at:02}\" data-n=\"{span:02}\"><a"
                     );
                     link(&[], set, out);
-                    let _ = write!(out, ">+{n}</a></li>");
+                    // Son nom dit le nombre et le jour (rapport n° 65, n3) ;
+                    // le neuvième texte, facultatif, dit « de plus ».
+                    let _ = write!(out, " aria-label=\"+{n}");
+                    if !label(8).is_empty() {
+                        let _ = write!(out, " {}", label(8));
+                    }
+                    out.push_str(", ");
+                    loc.date(*d as i32, out);
+                    let _ = write!(out, "\">+{n}</a></li>");
                 }
             }
             out.push_str("</ol></div>");

@@ -60,13 +60,16 @@ fn text_of<'a>(def: &ParamDef, s: &'a str) -> std::borrow::Cow<'a, str> {
     }
 }
 
-fn bad(def: &ParamDef, enums: &[Vec<String>]) -> BadParam {
-    // Par un formulaire ou l'adresse, un `timestamp` se lit aussi sous la
-    // forme locale d'un champ `datetime-local`.
-    let expected = expected(def, enums).replace(
-        "timestamp (RFC 3339)",
-        "timestamp (RFC 3339, or `2026-12-11T10:00` as an `<input type=\"datetime-local\">` sends it, read in the time zone of the application)",
-    );
+fn bad(def: &ParamDef, enums: &[Vec<String>], local: bool) -> BadParam {
+    // Par un formulaire ou l'adresse d'une page, un `timestamp` se lit
+    // aussi sous la forme locale d'un champ `datetime-local`.
+    let mut expected = expected(def, enums);
+    if local {
+        expected = expected.replace(
+            "timestamp (RFC 3339)",
+            "timestamp (RFC 3339, or `2026-12-11T10:00` as an `<input type=\"datetime-local\">` sends it, read in the time zone of the application)",
+        );
+    }
     BadParam {
         param: def.name.clone(),
         expected,
@@ -94,6 +97,25 @@ pub fn param_from_text(
     enums: &[Vec<String>],
     form: bool,
 ) -> Result<Value, BadParam> {
+    from_text(def, raw, enums, form, true)
+}
+
+/// Le même, pour le chemin et la requête d'une route d'API : un `timestamp`
+/// y est strict (RFC 3339, avec son décalage), comme dans un corps JSON. La
+/// forme sans fuseau d'un champ `datetime-local` ne se lit que là où un
+/// formulaire HTML l'envoie (rapport n° 65, N3).
+pub fn param_from_api_text(def: &ParamDef, raw: Option<&str>, enums: &[Vec<String>]) -> Result<Value, BadParam> {
+    from_text(def, raw, enums, false, false)
+}
+
+fn from_text(
+    def: &ParamDef,
+    raw: Option<&str>,
+    enums: &[Vec<String>],
+    form: bool,
+    local: bool,
+) -> Result<Value, BadParam> {
+    let bad = |def: &ParamDef, enums: &[Vec<String>]| bad(def, enums, local);
     match raw {
         None => {
             if !def.required {
@@ -116,7 +138,7 @@ pub fn param_from_text(
         }
         Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
         Some(s) => match parse_text(def.ty, &text_of(def, s), enums)
-            .or_else(|| local_timestamp(def, s))
+            .or_else(|| local.then(|| local_timestamp(def, s)).flatten())
             .and_then(in_bounds)
         {
             // Le document `null` d'un `json` est la valeur nulle, comme

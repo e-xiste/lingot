@@ -249,7 +249,8 @@ async fn more_than_four_abreast_are_bounded_and_reachable() {
         "every event is written, for the narrow list"
     );
     assert!(
-        thu.contains("<li class=\"ui-scheduler-event ui-scheduler-more\" data-s=\"40\" data-n=\"04\"><a href=\"/?day=2027-01-14&amp;view=day\">+4</a></li>"),
+        // Rapport n° 65, n3 (changement délibéré) : le lien dit son jour.
+        thu.contains("<li class=\"ui-scheduler-event ui-scheduler-more\" data-s=\"40\" data-n=\"04\"><a href=\"/?day=2027-01-14&amp;view=day\" aria-label=\"+4, 14 janvier 2027\">+4</a></li>"),
         "{thu}"
     );
     // Un autre jour de la même semaine garde ses couloirs.

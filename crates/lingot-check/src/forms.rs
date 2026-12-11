@@ -64,6 +64,22 @@ pub fn fields_through_includes(
             continue;
         };
         let file_name = files.get(*file as usize).map_or("", |s| s.as_str());
+        // Rapport n° 65, n11 : un mot de passe ou un code écrit dans une
+        // page hors de tout formulaire d'action ne part nulle part, ou part
+        // dans une adresse. Dans un gabarit inclus (`_nom.html`), il est
+        // jugé avec le formulaire qui l'inclut.
+        if !name.rsplit('/').next().unwrap_or("").starts_with('_') {
+            for f in t.loose_fields.iter() {
+                let Some(comp) = f.secret else { continue };
+                errs.push(Diagnostic::new(
+                    "E0517",
+                    file_name,
+                    f.span,
+                    format!("a `ui=\"{comp}\"` outside a `lingot-action` form"),
+                    format!("put the field in a `<form lingot-action=\"...\">`, whose action receives it in a `text` parameter: the form posts it in the body of the request; outside a form it is sent nowhere, and a `method=\"get\"` form writes it in the address, kept by the history of the browser and the logs of a proxy; or link it to such a form, `<input ui=\"{comp}\" form=\"<id of the form>\" ...>`"),
+                ));
+            }
+        }
         let mut added: Vec<(usize, Vec<LooseField>)> = Vec::new();
         for (inc, fi, span) in &t.form_includes {
             if inc == "content" {

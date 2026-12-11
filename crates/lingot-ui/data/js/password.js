@@ -12,14 +12,19 @@ const el = (tag, cls) => {
 // La longueur d'abord (rapport n° 64, m7), dans toute écriture : une lettre
 // sans casse (idéogramme, lettre arabe) compte double. Faible : moins de
 // 8 caractères, moins de 5 différents, ou une seule famille sous 12. Fort :
-// 12 caractères de deux familles, ou 20, dont 8 différents. Une indication :
-// la barre ne connaît pas les mots courants, l'action juge.
+// 12 caractères de deux familles, ou 20, dont 8 différents, sans compter
+// ceux qui suivent leur voisin, au-delà de deux (rapport n° 65, n7 : `1234`,
+// `abcd`, `aaaa`, une rangée de clavier). Une indication : la barre ne connaît pas les mots
+// courants, l'action juge.
+const ROWS = "qwertyuiop\nasdfghjkl\nzxcvbnm";
 const score = (v) => {
   if (!v) return 0;
   const n = [...v].length + (v.match(/\p{Lo}/gu) || []).length;
+  const c = [...v.toLowerCase()];
+  const m = n - Math.max(0, c.filter((x, i) => i && (Math.abs(x.codePointAt() - c[i - 1].codePointAt()) < 2 || ROWS.includes(c[i - 1] + x))).length - 2);
   const uniq = new Set(v).size;
   const two = [/\p{Ll}/u, /\p{Lu}/u, /\p{Lo}/u, /\p{N}/u, /[^\p{L}\p{N}]/u].filter((r) => r.test(v)).length > 1;
-  return n < 8 || uniq < 5 || (n < 12 && !two) ? 1 : uniq > 7 && (n > 19 || (n > 11 && two)) ? 3 : 2;
+  return n < 8 || uniq < 5 || (n < 12 && !two) ? 1 : uniq > 7 && (m > 19 || (m > 11 && two)) ? 3 : 2;
 };
 const LEVELS = ["", " ui-password-weak", " ui-password-medium", " ui-password-strong"];
 function enhance(input) {
@@ -86,6 +91,7 @@ function enhance(input) {
       level();
     },
   });
+  // Un formulaire remis à zéro vide ses champs après son événement.
   input.form?.addEventListener("reset", () => setTimeout(level));
   wrap.after(bar);
   (input.closest("label") || bar).after(say);

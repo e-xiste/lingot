@@ -1188,6 +1188,67 @@ if (!only || "W1 W2 K1 K2 F E R S L X MAP MOD".split(" ").some((n) => n.includes
     }
   }
 }
+// Rapport n° 65, N4 : une application d'événements à l'heure de Paris, pour
+// l'aller-retour d'un champ `datetime-local` (X20). Port suivant.
+const events = { dir: mkdtempSync(join(tmpdir(), "lingot-events-")), port: port + 2, proc: null };
+if (!only || "X20".includes(only) || only.includes("X")) {
+  mkdirSync(join(events.dir, "templates"), { recursive: true });
+  writeFileSync(join(events.dir, "lingot.toml"), `name = "events"\n[server]\nport = ${events.port}\ntimezone = "Europe/Paris"\n[auth]\nlogin_page = "/events"\n[data]\npath = ${JSON.stringify(join(events.dir, "events.redb"))}\n[ui]\ntheme = "aura"\n`);
+  writeFileSync(
+    join(events.dir, "app.lingot"),
+    `table events (id id primary key, title text not null, at timestamp not null);
+view events() as select e.id, e.title, e.at from events e order by e.id limit 100 scan (events);
+policy events: public;
+view event(id id) returns one as select e.id, e.title, e.at from events e where e.id = :id;
+policy event: public;
+view after(t timestamp) as select e.id, e.at from events e where e.at >= :t order by e.id limit 100 scan (events);
+policy after: public;
+action add_event(title text, at timestamp) as
+begin
+  insert into events (title, at) values (:title, :at);
+end;
+policy add_event: public;
+action move_event(id id, at timestamp) as
+begin
+  update events set at = :at where id = :id;
+end;
+policy move_event: public unscoped (events);
+expose view events as get "/api/events";
+expose view after as get "/api/after";
+expose action add_event as post "/api/events";
+page "/events" () load events = events() render "events.html" layout "base.html";
+page "/events/{id}" (id id) load event = event(id => :id) render "event.html" layout "base.html";
+`,
+  );
+  writeFileSync(join(events.dir, "templates/base.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Events</title></head><body><main>{{> content}}</main></body></html>`);
+  writeFileSync(
+    join(events.dir, "templates/events.html"),
+    `<h1>Events</h1>
+<form id="new" lingot-action="add_event"><input type="hidden" name="title" value="e"><label ui="label">At <input ui="input" type="datetime-local" name="at"></label><button ui="button">Add</button></form>
+<ul>{{#each events.rows as e}}<li><a href="/events/{{e.id}}">{{e.title}} {{e.at}}</a></li>{{/each}}</ul>`,
+  );
+  writeFileSync(
+    join(events.dir, "templates/event.html"),
+    `<h1>Event {{event.id}}</h1>
+<form id="edit" lingot-action="move_event"><input type="hidden" name="id" value="{{event.id}}"><label ui="label">At <input ui="input" type="datetime-local" name="at" value="{{event.at}}"></label><button ui="button">Save</button></form>
+<p><label ui="label">Day <input ui="input" id="day" type="date" value="{{event.at}}" readonly></label> <label ui="label">Hour <input ui="input" id="hour" type="time" value="{{event.at}}" readonly></label></p>`,
+  );
+  const checked = spawnSync(bin, ["check", events.dir], { encoding: "utf8" });
+  if (checked.status === 0) {
+    events.proc = spawn(bin, ["serve", events.dir], { stdio: ["ignore", "ignore", "ignore"] });
+    children.push(events.proc);
+    for (let i = 0; i < 100; i++) {
+      try {
+        await fetch(`http://127.0.0.1:${events.port}/events`);
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  } else {
+    console.error("events application refused:\n" + checked.stdout + checked.stderr);
+  }
+}
 const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/layout", "/booking", "/settings"];
 await test("W1 at 320 px no page of the showcase scrolls sideways", async () => {
   ok(shown, "showcase served");
@@ -2501,14 +2562,19 @@ await test("X1 a password shows and hides with the keyboard, and its meter says 
   eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Weak", "7 characters");
   await page.type("Z");
   eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Medium", "8 characters of two kinds");
+  // Rapport n° 65, n7 (changement délibéré du 12 décembre 2026) : une suite
+  // (« abcdef ») ne compte plus pour la force. Avant, « abcdef1Z-long »
+  // était Strong.
   await page.type("-long");
-  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-strength").classList.contains("ui-password-strong")]`), ["Strong", true], "13 characters of two kinds");
+  eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Medium", "13 characters, six of them in a row of the alphabet");
+  await page.type("-way");
+  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-strength").classList.contains("ui-password-strong")]`), ["Strong", true], "17 characters of two kinds");
   await page.key("Tab");
   eq(await page.eval(`document.activeElement.className`), "ui-password-toggle", "Tab reaches the button");
   eq(await page.eval(`getComputedStyle(document.activeElement).outlineStyle`), "solid", "its focus shows");
   await page.key("Enter");
   eq(await page.eval(st), ["text", "true", "button", "new-password"], "Enter shows the password");
-  eq(await page.eval(`document.querySelector("input.ui-password").value`), "abcdef1Z-long", "the value is kept");
+  eq(await page.eval(`document.querySelector("input.ui-password").value`), "abcdef1Z-long-way", "the value is kept");
   await page.key(" ", spaceKey);
   eq((await page.eval(st))[0], "password", "Space hides it again");
 });
@@ -2552,7 +2618,7 @@ await test("X3 a one-time code is one field drawn as boxes: typing, Backspace, p
 await test("X4 a rating is chosen with the arrows and read as an image, to the half star", async () => {
   ok(shown, "showcase served");
   await page.goto(sc("/settings"));
-  const on = `(() => { const act = getComputedStyle(document.querySelector(".ui-rating-read")).backgroundImage.match(/rgba?\\([^)]+\\)|oklch\\([^)]+\\)|color\\([^)]+\\)/)[0]; return [...document.querySelectorAll("fieldset.ui-rating > label")].filter((l) => getComputedStyle(l, "::before").backgroundColor === act).length; })()`;
+  const on = `(() => { const act = getComputedStyle(document.querySelector(".ui-rating-read"), "::after").backgroundImage.match(/rgba?\\([^)]+\\)|oklch\\([^)]+\\)|color\\([^)]+\\)/)[0]; return [...document.querySelectorAll("fieldset.ui-rating > label")].filter((l) => getComputedStyle(l, "::before").backgroundColor === act).length; })()`;
   eq(await page.eval(on), 0, "no star at first");
   await page.focus("fieldset.ui-rating input[value='1']");
   await page.key("ArrowRight");
@@ -2732,7 +2798,9 @@ await test("X12 six events abreast: three lanes and a +3 link to the day, which 
       eq(await page.eval(inside), [3, "+3", true, true, true], `at ${width} px: three events, the link, each inside its day`);
     });
   }
-  eq(await page.name(".ui-scheduler-more a"), { role: "link", name: "+3" }, "a link, no script");
+  // Rapport n° 65, n3 (changement délibéré) : le lien dit aussi son jour.
+  const named = await page.name(".ui-scheduler-more a");
+  eq([named.role, /^\+3, \w+ \d+, \d{4}$/.test(named.name)], ["link", true], "a link named by its number and its day, no script: " + named.name);
   await page.eval(`document.querySelector(".ui-scheduler-more a").scrollIntoView({ block: "center" })`);
   const nav = page.once("Page.loadEventFired");
   await page.clickOn(".ui-scheduler-more a");
@@ -2816,7 +2884,7 @@ const ratioOf = (color, el) => `(() => { const cv = document.createElement("canv
   const bg = [...g.getImageData(0, 0, 1, 1).data]; g.fillStyle = ${color}; g.fillRect(0, 0, 1, 1); const fg = [...g.getImageData(0, 0, 1, 1).data];
   const L = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
   const a = L(fg), b = L(bg); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100; })()`;
-await test("X16 the empty stars of a rating are seen (3:1) in the four themes, light and dark; a missing rating is dimmed", async () => {
+await test("X16 the empty stars of a rating are seen (3:1) in the four themes, light and dark; a missing rating is struck through, not dimmed", async () => {
   ok(shown, "showcase served");
   const low = [];
   try {
@@ -2830,7 +2898,11 @@ await test("X16 the empty stars of a rating are seen (3:1) in the four themes, l
         if (r < 3) low.push(`${theme}${dark ? " dark" : ""} ${r}`);
       }
     }
-    eq(await page.eval(`(() => { const e = document.querySelector(".ui-rating-read").cloneNode(); e.dataset.stars = ""; document.querySelector(".ui-rating-read").after(e); const o = getComputedStyle(e).opacity; e.remove(); return [o, getComputedStyle(document.querySelector(".ui-rating-read")).opacity]; })()`), ["0.4", "1"], "no rating is not a zero");
+    // Rapport n° 65, n9 (changement délibéré) : l'opacité de 0,4 rendait
+    // la note absente illisible (1,67:1). Elle garde sa couleur, et un
+    // trait la barre : la forme la distingue d'un zéro.
+    eq(await page.eval(`(() => { const e = document.querySelector(".ui-rating-read").cloneNode(); e.dataset.stars = ""; document.querySelector(".ui-rating-read").after(e); const a = getComputedStyle(e, "::after"); const z = getComputedStyle(document.querySelector(".ui-rating-read"), "::after");
+      const r = [getComputedStyle(e).opacity, a.clipPath, /gradient/.test(a.backgroundImage), a.backgroundSize, z.clipPath.startsWith("polygon(")]; e.remove(); return r; })()`), ["1", "none", true, "100% 2px", true], "no rating is not a zero: a line through the outlines");
   } finally {
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
     await page.goto(sc(`/_lingot/theme/aura?then=/`));
@@ -2969,8 +3041,168 @@ await test("MOD2 a module host with `lingot-live` is called back with fresh rows
     const r = await fetch("/_action/vote", { method: "POST", headers: { "X-Lingot-Module": "1" }, body: new URLSearchParams({ _csrf: h.dataset.lingotCsrf, id: "999" }) }); return [r.status, await r.json()]; })()`);
   eq(refused, [404, { error: { code: "not_found", field: "id" } }], "a refusal is JSON with its status");
 });
+// ---- X19 à X24 : rapport du testeur n° 65 (12 décembre 2026) ----
+await test("X19 an empty star is an outline and a full star a solid shape, in the four themes, light and dark", async () => {
+  ok(shown, "showcase served");
+  const low = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/settings`));
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        await page.goto(sc("/settings"));
+        const t = `${theme}${dark ? " dark" : ""}`;
+        await page.eval(`document.querySelector("fieldset.ui-rating input[value='3']").click()`);
+        // La forme : un contour (deux tracés, règle pair-impair) contre un aplat.
+        const shapes = await page.eval(`(() => { const l = [...document.querySelectorAll("fieldset.ui-rating > label")]; const c = (e, p) => getComputedStyle(e, p).clipPath; const read = document.querySelector("p > .ui-rating-read");
+          return [l.slice(0, 3).every((x) => !c(x, "::before").includes("evenodd")), l.slice(3).every((x) => c(x, "::before").includes("evenodd")), c(read, "::before").includes("evenodd"), c(read, "::after").startsWith("polygon(") && !c(read, "::after").includes("evenodd"), getComputedStyle(read).backgroundImage]; })()`);
+        eq(shapes, [true, true, true, true, "none"], `${t}: chosen stars are solid, the others outlined; a read rating draws outlines under solid stars`);
+        // Le contour se voit sur le fond : 3:1 au moins, mesuré sur ce qui est peint.
+        const star = `[...document.querySelectorAll("fieldset.ui-rating > label")].at(-1)`;
+        const read = `document.querySelector("p > .ui-rating-read")`;
+        for (const [what, r] of [
+          ["empty star to choose", await page.eval(ratioOf(`getComputedStyle(${star}, "::before").backgroundColor`, star))],
+          ["empty star read", await page.eval(ratioOf(`getComputedStyle(${read}, "::before").backgroundColor`, read))],
+          ["full star", await page.eval(ratioOf(`getComputedStyle(${star.replace("at(-1)", "at(0)")}, "::before").backgroundColor`, star))],
+        ]) {
+          if (r < 3) low.push(`${t} ${what} ${r}`);
+        }
+      }
+    }
+    // Sans la couleur (niveaux de gris), trois étoiles sur cinq ne sont pas cinq sur cinq : les pixels peints diffèrent.
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    await page.goto(sc(`/_lingot/theme/material?then=/settings`));
+    const painted = async (n) => {
+      await page.eval(`(() => { const e = document.querySelector("p > .ui-rating-read"); e.dataset.stars = "${n}"; e.scrollIntoView({ block: "center" }); })()`);
+      const b = await page.eval(`(() => { const r = document.querySelector("p > .ui-rating-read").getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY, r.width, r.height]; })()`);
+      const shot = await page.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: b[0], y: b[1], width: b[2], height: b[3], scale: 1 } });
+      return shot.data;
+    };
+    const [six, ten, none] = [await painted(6), await painted(10), await painted("")];
+    ok(six !== ten && six !== none && ten !== none, "3 of 5, 5 of 5 and no rating are three drawings");
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "stars under 3:1");
+});
+await test("X20 a datetime-local field: created, reopened prefilled, changed, and the instant stored is right (Europe/Paris)", async () => {
+  ok(events.proc, "events application served");
+  const ev = (p) => `http://127.0.0.1:${events.port}${p}`;
+  const stored = async () => (await (await fetch(ev("/api/events"))).json()).rows.map((r) => r.at);
+  const send = async (form, value) => {
+    const nav = page.once("Page.loadEventFired");
+    await page.eval(`(() => { const f = document.querySelector("${form}"); const i = f.querySelector("[name=at]"); i.value = "${value}"; f.requestSubmit(); return i.value; })()`);
+    await nav;
+  };
+  // (saisie, instant enregistré) : hiver, été, la veille et le jour de l'avance d'heure, la première des deux 02:30 d'octobre.
+  const cases = [
+    ["2027-01-12T10:00", "2027-01-12T09:00:00Z"],
+    ["2027-07-14T21:30", "2027-07-14T19:30:00Z"],
+    ["2027-03-28T01:59", "2027-03-28T00:59:00Z"],
+    ["2027-03-28T03:00", "2027-03-28T01:00:00Z"],
+    ["2027-10-31T02:30", "2027-10-31T00:30:00Z"],
+    ["2027-10-31T03:15", "2027-10-31T02:15:00Z"],
+  ];
+  for (const [k, [typed, instant]] of cases.entries()) {
+    await page.goto(ev("/events"));
+    await send("#new", typed);
+    eq((await stored()).at(-1), instant, `${typed} is stored as ${instant}`);
+    await page.goto(ev(`/events/${k + 1}`));
+    // Chrome vide un champ dont la valeur n'est pas de sa forme : une valeur lue est une valeur acceptée.
+    eq(await page.eval(`["#edit [name=at]", "#day", "#hour"].map((q) => document.querySelector(q).value)`), [typed, typed.slice(0, 10), typed.slice(11)], `${typed}: the three fields are prefilled`);
+    eq(await page.eval(`document.querySelector("#edit [name=at]").validity.valid`), true, "the prefilled value is valid");
+    // Envoyé sans y toucher : le même instant.
+    await send("#edit", typed);
+    eq((await stored()).at(-1), instant, `${typed}: sent back untouched, the same instant`);
+  }
+  // Modifié : une heure et quart plus tard, lu dans le fuseau de l'application.
+  await page.goto(ev("/events/2"));
+  await page.focus("#edit [name=at]");
+  await send("#edit", "2027-07-14T22:45");
+  eq((await stored())[1], "2027-07-14T20:45:00Z", "the changed value is stored");
+  await page.goto(ev("/events/2"));
+  eq(await page.eval(`document.querySelector("#edit [name=at]").value`), "2027-07-14T22:45", "and shown again");
+  // Des secondes enregistrées restent dans le champ.
+  const made = await fetch(ev("/api/events"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "s", at: "2027-01-12T09:00:30Z" }) });
+  eq(made.status, 200, "an event with seconds, by the API");
+  await page.goto(ev(`/events/${cases.length + 1}`));
+  eq(await page.eval(`document.querySelector("#edit [name=at]").value`), "2027-01-12T10:00:30", "seconds are kept");
+  // L'API reste stricte : la forme sans fuseau y est refusée, requête comme corps.
+  eq([(await fetch(ev("/api/after?t=2027-01-12T10:00"))).status, (await fetch(ev("/api/after?t=2027-01-12T09:00:00Z"))).status], [400, 200], "the query of an API route reads RFC 3339 only");
+  const body = await fetch(ev("/api/events"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "s", at: "2027-01-12T10:00" }) });
+  eq(body.status, 400, "and so does its JSON body");
+});
+await test("X21 from 641 to 900 px a +N link reads on one line, whole, and is named", async () => {
+  ok(shown, "showcase served");
+  const busy = await page.eval(dayAt(4));
+  for (const width of [700, 768, 900, 1024]) {
+    await edge(width, 900, async () => {
+      await page.goto(sc(`/booking?day=${busy}&view=week`));
+      const r = await page.eval(`(() => { const a = document.querySelector(".ui-scheduler-more > a"); a.scrollIntoView({ block: "center" }); const b = a.getBoundingClientRect(); const s = document.querySelector(".ui-scheduler").getBoundingClientRect();
+        const range = document.createRange(); range.selectNodeContents(a); const lines = range.getClientRects().length; const text = range.getBoundingClientRect();
+        return [getComputedStyle(document.querySelector(".ui-scheduler-grid")).display, a.textContent, lines, a.scrollWidth <= a.clientWidth + 1, text.left >= b.left - 1 && text.right <= b.right + 1, b.left >= s.left && b.right <= s.right, document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === a, /^\\+3, /.test(a.getAttribute("aria-label")), document.documentElement.scrollWidth <= document.documentElement.clientWidth]; })()`);
+      eq(r, ["grid", "+3", 1, true, true, true, true, true, true], `at ${width} px: one line, not cut, inside the agenda, on top, named`);
+    });
+  }
+});
+await test("X22 a password meter follows a form reset; rows of the keyboard and runs are not strong", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`!!document.querySelector(".ui-password-strength")`, "the module drew the meter");
+  const meter = `document.querySelector(".ui-password-strength").textContent`;
+  const set = (v) => page.eval(`(() => { document.querySelector("input.ui-password").value = ${JSON.stringify(v)}; return ${meter}; })()`);
+  eq(await set("correct horse battery staple"), "Strong", "a long sentence");
+  for (const weak of ["12345678901234567890", "qwertyuiopasdfghjklz", "abcdefghijk1", "Password1234", "aaaaaaaaaaaaaaaaaaaaaaaa", "azertyuiop123456"]) {
+    ok((await set(weak)) !== "Strong", `${weak} is not strong`);
+  }
+  eq(await set("kX9#mPq2vL7w"), "Strong", "twelve mixed characters, one pair in a row, stay strong");
+  await page.eval(`document.querySelector("input.ui-password").form.reset()`);
+  await until(`${meter} === ""`, "the meter is emptied by a form reset");
+});
+await test("X23 a one-time code reads the digits of any script, and no fraction", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`document.querySelectorAll(".ui-inputotp-slot").length === 6`, "six boxes");
+  const i = `document.querySelector("input.ui-inputotp")`;
+  const paste = (t) => page.eval(`(() => { const d = new DataTransfer(); d.setData("text", ${JSON.stringify(t)}); ${i}.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); return ${i}.value; })()`);
+  for (const [text, code] of [["१२३४५६", "123456"], ["๑๒๓๔๕๖", "123456"], ["１２３４５６", "123456"], ["١٢٣٤٥٦", "123456"], ["۱۲۳۴۵۶", "123456"], ["½¾", ""], ["Code १२३४५६ valid 10 min", "123456"]]) {
+    eq(await paste(text), code, `${text} gives ${code || "nothing"}`);
+  }
+});
+await test("X24 the header of the showcase: its title is whole at 320 px, and the link of the page is marked, in the four themes", async () => {
+  ok(shown, "showcase served");
+  const cut = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/settings`));
+      for (const width of [320, 360, 480]) {
+        await edge(width, 740, async () => {
+          await page.goto(sc("/settings"));
+          const r = await page.eval(`(() => { const s = document.querySelector("header a .truncate"); return [s.scrollWidth <= s.clientWidth, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; })()`);
+          if (!r[0] || !r[1]) cut.push(`${theme} ${width} ${r}`);
+        });
+      }
+    }
+  } finally {
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(cut, [], "titles cut or pages wider than the window");
+  await edge(1280, 800, async () => {
+    for (const [path, name] of [["/", "Overview"], ["/settings", "Settings"], ["/booking", "Dates"]]) {
+      await page.goto(sc(path));
+      eq(await page.eval(`["header nav", "dialog nav"].map((n) => [...document.querySelectorAll(n + " a[aria-current]")].map((a) => a.getAttribute("aria-current") + " " + a.textContent.trim()).join("|"))`), [`page ${name}`, `page ${name}`], `${path}: one current link in the header and one in the drawer`);
+    }
+    eq(await page.eval(`(() => { const [cur, other] = [document.querySelector("header nav a[aria-current]"), document.querySelector("header nav a:not([aria-current])")]; return Number(getComputedStyle(cur).fontWeight) > Number(getComputedStyle(other).fontWeight); })()`), true, "the current link is seen, by its weight");
+  });
+});
 await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: cspWatch.identifier });
 
+if (events.proc) {
+  events.proc.kill();
+  await new Promise((r) => (events.proc.exitCode !== null ? r() : events.proc.on("exit", r)));
+}
+rmSync(events.dir, { recursive: true, force: true });
 if (shown) {
   shown.kill();
   await new Promise((r) => (shown.exitCode !== null ? r() : shown.on("exit", r)));

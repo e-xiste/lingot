@@ -3894,11 +3894,59 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            // Rapport n° 65, n8 : des étapes dont aucun lien ne mène à une
+            // page de l'application n'auraient jamais d'étape courante.
+            TNode::StepsAt { span } => {
+                let (dead, live) = std::mem::take(&mut c.step_links);
+                if dead > 0 && !live {
+                    c.err(
+                        "E0517",
+                        *span,
+                        "no step links to a page of the application",
+                        "link each step to the path of a declared page, `<li><a href=\"/cart\">Cart</a></li>` for `page \"/cart\"`: Lingot marks the step of the page served; or mark the current step yourself, `<li aria-current=\"step\">`",
+                    );
+                    ok = false;
+                }
+            }
             TNode::StepsEnd => out.push(Op::StepsEnd),
-            TNode::Current { href, step } => match compile_nodes(c, env, tpl, href, content) {
-                Some(href) => out.push(Op::Current { href, step: *step }),
-                None => ok = false,
-            },
+            TNode::Current { href, step } => {
+                if *step && !href.is_empty() {
+                    // Une adresse interpolée se juge au rendu ; une adresse
+                    // externe ne se marque jamais.
+                    let literal = match href.as_slice() {
+                        [TNode::Text(t)] => Some(lingot_syntax::template::decode_attr(t).unwrap_or_default()),
+                        _ => None,
+                    };
+                    match literal {
+                        None => c.step_links.1 = true,
+                        Some(p) if p.starts_with('/') && !p.starts_with("//") => {
+                            let p = p.split(['?', '#']).next().unwrap_or("");
+                            let segs: Vec<&str> = if p == "/" {
+                                Vec::new()
+                            } else {
+                                p[1..].split('/').collect()
+                            };
+                            let fits = c.page_routes.iter().any(|r| {
+                                r.len() == segs.len()
+                                    && r.iter().zip(&segs).all(|(r, s)| match r {
+                                        Some(r) => r == s,
+                                        None => !s.is_empty(),
+                                    })
+                            });
+                            if fits {
+                                c.step_links.1 = true;
+                            } else {
+                                c.step_links.0 += 1;
+                            }
+                        }
+                        Some(_) => {}
+                    }
+                }
+                match compile_nodes(c, env, tpl, href, content) {
+                    Some(href) => out.push(Op::Current { href, step: *step }),
+                    None => ok = false,
+                }
+            }
             // Tranche 6 (12 décembre 2026) : la note lue et l'agenda.
             TNode::Stars { path, span } => match resolve(c, env, path, *span) {
                 Some(Resolved::Scalar(src, ColType::Int)) => out.push(Op::Stars { src, scale: 0 }),
@@ -4068,6 +4116,22 @@ fn compile_nodes(
                             kind: FmtOp::Date(locale),
                         });
                     }
+                    // Rapport n° 65, N4 : seul un `timestamp` change de
+                    // forme ; toute autre valeur s'écrit telle quelle (une
+                    // `date` est déjà `AAAA-MM-JJ`, une saisie rendue est
+                    // déjà ce que le champ a envoyé).
+                    Fmt::Input(kind) => out.push(if ty == ColType::Timestamp {
+                        Op::Fmt {
+                            src,
+                            kind: FmtOp::Input(*kind),
+                        }
+                    } else {
+                        Op::Out {
+                            src,
+                            ty,
+                            ctx: lingot_syntax::template::EscCtx::Attr,
+                        }
+                    }),
                     Fmt::Links { tag, mention } => {
                         if ty != ColType::Text {
                             c.err(

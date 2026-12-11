@@ -458,6 +458,10 @@ impl<'a> Render<'a> {
                                 _ => {}
                             }
                         }
+                        (FmtOp::Input(kind), Value::Ts(t)) => {
+                            let tz = lingot_store::tz::current();
+                            input_value(*kind, lingot_store::tz::local_secs(tz.as_deref(), *t), *t, out);
+                        }
                         (FmtOp::Links { tag, mention }, Value::Text(t)) => {
                             crate::text::links(t, tag.as_deref(), mention.as_deref(), out)
                         }
@@ -620,5 +624,32 @@ impl<'a> Render<'a> {
                 }
             }
         }
+    }
+}
+
+/// La valeur d'un champ `datetime-local`, `date` ou `time` pour un instant
+/// (rapport n° 65, N4). `local` : sa seconde locale ; `micros` : l'instant.
+/// Les secondes ne s'écrivent que si elles ne sont pas nulles, les
+/// millièmes de même : un champ rempli à la minute revient à la minute.
+pub(crate) fn input_value(kind: lingot_check::ir::InputKind, local: i64, micros: i64, out: &mut String) {
+    use lingot_check::ir::InputKind;
+    use std::fmt::Write;
+    let (day, secs) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+    if kind != InputKind::Time {
+        lingot_store::value::write_text(&Value::Date(day as i32), ColType::Date, &[], out);
+    }
+    if kind == InputKind::Date {
+        return;
+    }
+    if kind == InputKind::DateTime {
+        out.push('T');
+    }
+    let _ = write!(out, "{:02}:{:02}", secs / 3_600, secs / 60 % 60);
+    let ms = micros.rem_euclid(1_000_000) / 1_000;
+    if secs % 60 != 0 || ms != 0 {
+        let _ = write!(out, ":{:02}", secs % 60);
+    }
+    if ms != 0 {
+        let _ = write!(out, ".{ms:03}");
     }
 }

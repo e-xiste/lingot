@@ -157,6 +157,11 @@ pub struct Compiler<'a> {
     /// une page et à aucun téléchargement. Vide sans la langue dans le
     /// chemin.
     pub link_routes: Vec<(Vec<Option<String>>, bool)>,
+    /// Routes des pages, toujours remplies, et les liens du `ui="steps"`
+    /// en cours : (liens littéraux qui ne mènent à aucune page, un lien
+    /// au moins peut être marqué). Rapport n° 65, n8.
+    pub page_routes: Vec<Vec<Option<String>>>,
+    pub step_links: (usize, bool),
     /// Langue dans le chemin : les codes de `[i18n] languages`, dans
     /// l'ordre. Vide sans elle.
     pub lang_codes: Vec<String>,
