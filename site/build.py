@@ -208,6 +208,8 @@ FOLD = {"en": "Show the template", "fr": "Voir le gabarit"}
 def demo(lang: str, name: str, fold: bool) -> str:
     """Un composant rendu par Lingot (`components-app/generate.py`), puis son gabarit."""
     d = json.loads(COMPONENTS.read_text(encoding="utf-8"))["demos"][lang][name]
+    # Les liens d'exemple (`#demo-nom`) visent le cadre de la démonstration, dont l'id est `c-nom`.
+    d = {k: v.replace('"#demo-', '"#c-') for k, v in d.items()}
     code = f'```html\n{d["src"]}\n```'
     if fold:
         code = f"<details><summary>{FOLD[lang]}</summary>\n{code}\n</details>"
