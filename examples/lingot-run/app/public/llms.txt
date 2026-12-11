@@ -12,7 +12,7 @@ The binary serves the application (HTTP, redb storage, no JavaScript written by 
 - [Access and accounts](https://lingot.run/docs/access/): Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens, login limits and identity providers (OIDC).
 - [Data and API](https://lingot.run/docs/data/): Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search, file storage and budgets.
 - [Live, operator, jobs](https://lingot.run/docs/runtime/): Pages updated live with no JavaScript to write, routes reserved for whoever runs the application, an adjustable clock, scheduled actions, outgoing HTTP calls, batched writes and production monitoring.
-- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools.
+- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent a short core of the language with its index, eight references by topic, a complete example, fifty-four recipes, the catalog of interface components, one sheet per error and the checking tools.
 - [Commands and production](https://lingot.run/docs/commands/): The commands of the lingot binary, the lingot.toml configuration, schema migrations, CSV data import and export, backups and what to know before serving an application.
 
 ## Components
@@ -23,9 +23,9 @@ The binary serves the application (HTTP, redb storage, no JavaScript written by 
 
 ## MCP server
 
-The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the specification (`lingot://spec`, read first), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
+The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the core of the language (`lingot://spec`, read first: its index names the resource to read for each topic), references by topic (`lingot://ref/<topic>`), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
 
-- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools.
+- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent a short core of the language with its index, eight references by topic, a complete example, fifty-four recipes, the catalog of interface components, one sheet per error and the checking tools.
 
 ## Optional
 

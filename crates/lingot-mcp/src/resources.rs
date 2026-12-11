@@ -1,5 +1,11 @@
-//! Ressources du serveur MCP : spécification, application d'exemple,
-//! recettes et fiches d'erreur. Tout est compilé dans le binaire.
+//! Ressources du serveur MCP : le cœur (`lingot://spec`), les références par
+//! sujet (`lingot://ref/<sujet>`), l'application d'exemple, les recettes et
+//! les fiches d'erreur. Tout est compilé dans le binaire.
+//!
+//! Chaque ressource a son plafond ([`cap`]) : une valeur par défaut selon sa
+//! famille, relevable ici, ressource par ressource ([`CAPS`]). Le seul budget
+//! commun est celui du chemin de démarrage ([`startup_bytes`]) : ce qu'un
+//! agent lit forcément avant d'écrire sa première ligne.
 
 pub struct Resource {
     pub uri: String,
@@ -10,6 +16,126 @@ pub struct Resource {
 
 const SPEC: &str = include_str!("../resources/spec.md");
 const ERRORS: &str = include_str!("../resources/erreurs.txt");
+
+/// Références par sujet : ce que le cœur ne dit pas, lu à la demande.
+/// (nom, description, texte)
+const REFS: &[(&str, &str, &str)] = &[
+    (
+        "donnees",
+        "Référence, données : type file, historique, function, columns, défauts de paramètre",
+        include_str!("../resources/ref/donnees.md"),
+    ),
+    (
+        "vues",
+        "Référence, vues : jointures, agrégats, tri, array, objet imbriqué, total par ligne, check, generate_series, scan, refusés, performance",
+        include_str!("../resources/ref/vues.md"),
+    ),
+    (
+        "expressions",
+        "Référence, expressions : fonctions, contains, case, calculs, interval, extract, texte",
+        include_str!("../resources/ref/expressions.md"),
+    ),
+    (
+        "actions",
+        "Référence, actions : let, on conflict, lignes comptées, redirect, codes d'erreur, actions intégrées auth_*",
+        include_str!("../resources/ref/actions.md"),
+    ),
+    (
+        "acces",
+        "Référence, règles d'accès : écritures admises (E0305), unscoped, rôles, 403",
+        include_str!("../resources/ref/acces.md"),
+    ),
+    (
+        "pages",
+        "Référence, pages : paramètres de requête, load ... or, layout ... load, chemins réservés, download",
+        include_str!("../resources/ref/pages.md"),
+    ),
+    (
+        "gabarits",
+        "Référence, gabarits et formulaires : chemins request.*, interdits, erreur et saisie d'un formulaire",
+        include_str!("../resources/ref/gabarits.md"),
+    ),
+    (
+        "api",
+        "Référence, API JSON : paramètres, réponses, erreurs, returns, rows only, plusieurs vues sur une route",
+        include_str!("../resources/ref/api.md"),
+    ),
+];
+
+/// Plafond par défaut, en octets, selon la famille de la ressource.
+const CAP_REF: usize = 6_000;
+const CAP_RECIPE: usize = 2_000;
+const CAP_SHEET: usize = 1_000;
+
+/// Plafonds déclarés, ressource par ressource : (URI, octets, raison). Une
+/// ressource qui a besoin de place la prend ici ; on ne retire pas une
+/// précision pour tenir un plafond, et un sujet ne paie pas pour un autre.
+pub const CAPS: &[(&str, usize, &str)] = &[
+    (
+        "lingot://spec",
+        12_000,
+        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence",
+    ),
+    (
+        "lingot://exemples/notes",
+        15_000,
+        "une application entière, tous fichiers",
+    ),
+    ("lingot://ui", 6_000, "une ligne par composant"),
+    ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
+    ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
+    (
+        "lingot://erreurs/E0130",
+        1_400,
+        "nomme chaque clé de lingot.toml et ses bornes",
+    ),
+];
+
+/// Plafond d'une ressource, en octets : le sien s'il est déclaré dans
+/// [`CAPS`], sinon celui de sa famille.
+pub fn cap(uri: &str) -> usize {
+    if let Some(c) = CAPS.iter().find(|c| c.0 == uri) {
+        return c.1;
+    }
+    if uri.starts_with("lingot://ref/") {
+        CAP_REF
+    } else if uri.starts_with("lingot://recettes/") {
+        CAP_RECIPE
+    } else {
+        CAP_SHEET
+    }
+}
+
+/// Ce qu'un agent lit forcément avant d'écrire : après la liste des
+/// ressources, le cœur. Le reste se lit à la demande, depuis l'index.
+pub const STARTUP: &[&str] = &["lingot://spec"];
+
+/// Budget du chemin de démarrage, en octets : la liste des ressources (URI
+/// et description de chacune, gabarits d'URI compris) et les ressources de
+/// [`STARTUP`].
+pub const STARTUP_BUDGET: usize = 22_000;
+
+/// Gabarits d'URI : (gabarit, nom, description).
+pub const TEMPLATES: &[(&str, &str, &str)] = &[
+    (
+        "lingot://erreurs/{code}",
+        "Fiche d'erreur",
+        "Cause, exemple fautif et exemple corrigé d'un code d'erreur du compilateur (E0101 à E0803)",
+    ),
+    (
+        "lingot://ui/composants/{nom}",
+        "Fiche de composant",
+        "Élément, options, obligatoire, règles et exemple d'un composant ui=\"...\" (noms : lingot://ui)",
+    ),
+];
+
+/// Octets du chemin de démarrage (voir [`STARTUP_BUDGET`]).
+pub fn startup_bytes() -> usize {
+    let listed: usize = fixed().iter().map(|r| r.uri.len() + r.description.len()).sum();
+    let templates: usize = TEMPLATES.iter().map(|t| t.0.len() + t.2.len()).sum();
+    let read: usize = STARTUP.iter().filter_map(|u| read(u)).map(|t| t.len()).sum();
+    listed + templates + read
+}
 
 const RECIPES: &[(&str, &str, &str)] = &[
     (
@@ -397,14 +523,14 @@ pub fn fixed() -> Vec<Resource> {
     let mut out = vec![
         Resource {
             uri: "lingot://spec".into(),
-            name: "Spécification Lingot v0",
-            description: "Le langage complet : projet, types, huit déclarations, gabarits, formulaires, outils. À lire en premier.",
+            name: "Lingot v0 : le cœur",
+            description: "Le cœur, à lire en premier : projet, types, une déclaration de chaque sorte, gabarits, formulaires, outils, et l'index qui dit quelle ressource lire pour chaque sujet.",
             text: SPEC.to_string(),
         },
         Resource {
             uri: "lingot://exemples/notes".into(),
             name: "Application d'exemple",
-            description: "Une application complète (carnets de notes partagés), tous fichiers avec leur chemin. À lire en second.",
+            description: "Une application complète (carnets de notes partagés), tous fichiers avec leur chemin. À lire avant ta première application.",
             text: example(),
         },
     ];
@@ -420,6 +546,14 @@ pub fn fixed() -> Vec<Resource> {
         description: "Le sous-ensemble des utilitaires Tailwind 4 en familles et plages ; une classe précise : outil ui_class.",
         text: crate::ui::classes(),
     });
+    for (slug, description, text) in REFS {
+        out.push(Resource {
+            uri: format!("lingot://ref/{slug}"),
+            name: "Référence",
+            description,
+            text: text.to_string(),
+        });
+    }
     for (slug, description, text) in RECIPES {
         out.push(Resource {
             uri: format!("lingot://recettes/{slug}"),
@@ -445,6 +579,10 @@ pub fn read(uri: &str) -> Option<String> {
     if let Some(slug) = uri.strip_prefix("lingot://recettes/") {
         let slug = slug.to_ascii_lowercase();
         return RECIPES.iter().find(|r| r.0 == slug).map(|r| r.2.to_string());
+    }
+    if let Some(slug) = uri.strip_prefix("lingot://ref/") {
+        let slug = slug.to_ascii_lowercase();
+        return REFS.iter().find(|r| r.0 == slug).map(|r| r.2.to_string());
     }
     fixed().into_iter().find(|r| r.uri == uri).map(|r| r.text)
 }

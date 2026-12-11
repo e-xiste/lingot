@@ -58,7 +58,9 @@ fn every_component_has_a_sheet_under_its_budget() {
     for c in COMPONENTS {
         let uri = format!("{}{}", ui::SHEET_PREFIX, c.name);
         let sheet = resources::read(&uri).unwrap_or_else(|| panic!("{uri}: no sheet"));
-        assert!(sheet.len() < 1000, "{uri}: {} bytes", sheet.len());
+        // Cœur et références (11 décembre 2026), changement délibéré : le plafond
+        // est celui de la ressource (`resources::cap`), 1 000 par défaut comme avant.
+        assert!(sheet.len() < resources::cap(&uri), "{uri}: {} bytes", sheet.len());
         assert!(sheet.contains("```html"), "{uri}: no example");
         clean(&uri, &sheet);
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
@@ -78,7 +80,9 @@ fn every_component_has_a_sheet_under_its_budget() {
     }
     for uri in ["lingot://ui", "lingot://ui/classes"] {
         let text = resources::read(uri).unwrap();
-        assert!(text.len() < 6000, "{uri}: {} bytes", text.len());
+        // Cœur et références (11 décembre 2026), changement délibéré : le plafond
+        // est celui de la ressource (`resources::cap`), 6 000 par défaut comme avant.
+        assert!(text.len() < resources::cap(uri), "{uri}: {} bytes", text.len());
         clean(uri, &text);
     }
     clean("ecran-crud", &resources::read("lingot://recettes/ecran-crud").unwrap());
@@ -184,7 +188,13 @@ fn ui_class_judges_as_check_does() {
 #[test]
 fn the_crud_recipe_compiles() {
     let text = resources::read("lingot://recettes/ecran-crud").unwrap();
-    assert!(text.len() < 2000, "{} bytes", text.len());
+    // Cœur et références (11 décembre 2026), changement délibéré : le plafond
+    // est celui de la ressource (`resources::cap`), 2 000 par défaut comme avant.
+    assert!(
+        text.len() < resources::cap("lingot://recettes/ecran-crud"),
+        "{} bytes",
+        text.len()
+    );
     let mut sql = String::new();
     let mut templates = vec![
         ("base.html".to_string(), context::BASE.to_string()),

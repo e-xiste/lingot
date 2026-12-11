@@ -4326,3 +4326,71 @@ Une requête qui porte `_data` sans l'en-tête `X-Lingot-Data`, sur une page à 
 - m4 et m6 : dites plus haut.
 
 **Face à l'objectif.** Rapidité : un agent lit une cause par faute au lieu de quatre, reçoit `[ui]` et le `<h1>` dans le même passage, apprend d'une erreur qu'un module est un lien ou hors bornes au lieu de le découvrir en service ; rien de plus à écrire dans une application, sauf une clé si elle veut un autre débit. Coût : un aller-retour de `lingot check` en moins sur un premier jet à composants, des sorties d'erreur plus courtes ; le prix est un code de plus à connaître (`extension_rate_limited`) et un envoi direct de moins par minute pour un appelant à sa borne (repli par relais, sans erreur). Performance : sous attaque, les appels d'extension des autres passent de 3 à 187 par seconde et les écritures de 1 à 149 ; une copie de mémoire est arrêtée en 53 ms au lieu de 388 ; une page ne grossit plus de 480 Ko par message à mots-dièse ; le juge de règle ajoute une lecture avant un appel d'extension. Capacité : aucune retirée. `unscoped` garde sa forme, le débit et la durée des adresses de lecture se déclarent ; un module qui déclarait plus de 32 Mio ou de grandes tables ne servait déjà aucun appel utile. Ce qui n'est que borné (la minute de l'adresse signée) est écrit avec ses chiffres.
+
+## Documentation MCP : un cœur court, des références par sujet, un plafond par ressource (11 décembre 2026)
+
+**Le défaut.** La documentation servie par `lingot mcp` est la seule source d'un agent. Elle était à ses plafonds, et les plafonds faisaient perdre du contenu : `spec.md` à 19 497 octets pour 19 500 (un conseil retiré au banc n° 1), la recette `formulaires` à 1 987 pour 2 000, la fiche E0130 amputée de trois précisions au rapport n° 61 pour tenir 1 000. Un plafond unique par famille fait payer un sujet pour un autre, et tout ce qui s'ajoutait au langage s'ajoutait à ce que chaque agent lit avant d'écrire.
+
+**Décision.** Trois étages, et le plafond change de nature.
+
+1. **Le cœur**, `lingot://spec` : projet, lexique et types, un exemple de chaque déclaration avec les règles sans lesquelles un premier jet ne compile pas, gabarits, formulaire, outils, puis un **index** qui nomme chaque ressource et dit quand la lire. 10 963 octets, plafond 12 000.
+2. **Huit références**, `lingot://ref/<sujet>` : `donnees`, `vues`, `expressions`, `actions`, `acces`, `pages`, `gabarits`, `api`. Elles portent ce que le cœur ne dit pas et ne le répètent pas (en tête : « Complète `lingot://spec` »). 15 918 octets en tout, lues à la demande.
+3. **Les recettes et les fiches**, inchangées (sauf E0130).
+
+Le contenu a été déplacé, pas réécrit : un script a vérifié que chacun des 393 fragments entre accents graves et chacun des dix blocs de code de l'ancienne spécification se retrouve dans le cœur ou une référence (0 absent). Les dix blocs de code restent tous dans le cœur ; aucun test ne les compilait et aucune recette n'a bougé.
+
+**Plafonds.** Chaque ressource a le sien, rendu par `resources::cap(uri)` : la valeur de sa famille (référence 6 000, recette 2 000, fiche 1 000) ou la valeur déclarée pour elle dans `resources::CAPS`, avec sa raison. Relever un plafond est une ligne dans cette table, pas une modification de test. La règle écrite dans le message du test : on ne retire pas une précision pour tenir, on déplace le détail vers une référence ou on relève le plafond de la ressource. Le seul budget commun est celui du **chemin de démarrage** (`resources::startup_bytes()` : URI et description de chaque ressource et gabarit listé, plus le cœur), sous `STARTUP_BUDGET` = 22 000 octets.
+
+**Ce qui revient.** Fiche E0130 (983 → 1 033 octets, plafond 1 000 → 1 400) : `max_rows_read` (1000 à 100000000), `backup_dir` (pas `/`, `path` ni son dossier), `[operator] token_env` et `header` (les deux ou aucune). Le conseil retiré de la spécification au banc n° 1, « ne propose le formulaire qu'à qui a le droit », revient à la lettre dans `ref/acces` et, avec la façon de faire (un `{{#if}}` sur un prédicat projeté, vérifié par `lingot check`), dans `ref/gabarits`.
+
+**Écarté.**
+- *Relever seulement les plafonds* (spécification à 25 000) : rien ne perd plus de contenu, mais tout ajout au langage continue d'allonger ce que chaque agent lit d'abord.
+- *Engendrer l'index depuis les descriptions de la liste* : il ne pourrait pas diverger, mais il recopierait 7 000 octets que l'agent a déjà lus dans la liste. L'index est écrit à la main, par besoin, et un test le tient.
+- *Retirer l'exemple du serveur ou le raccourcir* : `examples/notes/` ne se touche pas. Il sort seulement de la consigne « à lire en second » : l'index le recommande avant une première application.
+- *Fusionner les références dans les recettes* : une recette répond à un besoin avec du code ; une référence dit tout ce que le langage admet sur un sujet. Les mêler rendrait les deux plus longues.
+
+**Mesures** (octets ; binaire optimisé avant `39b1b09` et après ; client `essais/banc-1/mcp.py`).
+
+| | Avant | Après | Écart |
+|---|---|---|---|
+| Ressources fixes | 58 | 66 | +8 |
+| `lingot://spec` | 19 497 | 10 963 | −8 534 |
+| Chemin de démarrage, mesure du test (catalogue + cœur) | 26 760 | 19 281 | −7 479 |
+| Chemin de démarrage, vu du client (`mcp.py list`, outils compris, + cœur) | 29 919 | 22 472 | −7 447 |
+| Le même avec l'exemple (consigne d'avant) | 44 371 | 36 924 | −7 447 |
+| Tout le langage (cœur + références) | 19 497 | 26 881 | +7 384 |
+| Total des ressources fixes | 147 421 | 154 805 | +7 384 |
+| Recettes (54) | 103 905 | 103 905 | 0 |
+
+**Rejeu du banc n° 1.** Les 30 lectures distinctes de `essais/banc-1/journal.md` (liste, spécification, exemple, 22 recettes, catalogue, classes, fiche E0409, huit fiches de composant), rejouées sur les deux binaires : 103 085 octets avant (le banc en avait relevé 102 000, avec quatre recettes de moins dans la liste). Après, selon ce que l'agent lit des références :
+
+| Hypothèse | Octets | Écart |
+|---|---|---|
+| H0 : les mêmes lectures, aucune référence | 95 638 | −7 447 |
+| H1 : les mêmes, plus les huit références | 111 556 | +8 471 |
+| H2 : H1 sans `ref/donnees` ni `ref/expressions` | 108 228 | +5 143 |
+
+H1 est la plus probable pour cette application : cet agent lisait tout d'avance (vingt recettes avant sa première ligne) et un réseau social touche les huit sujets. **Pour une grande application, le total lu augmente donc d'environ 8 %** : c'est le prix de l'index (2 800 octets), des descriptions des références dans la liste (1 050), et des en-têtes, renvois et reprises des références (4 600). Le gain est ailleurs : 7 500 octets de moins avant la première ligne, et plus aucune perte de contenu. Ces chiffres sont un rejeu à la main, pas une mesure : aucun agent neuf n'a encore travaillé sur la nouvelle structure, et le nombre de `lingot check` (16 au banc) ne se rejoue pas.
+
+**Tests modifiés délibérément** (changement de règle : le plafond est une donnée de la ressource, plus une constante du test).
+
+- `crates/lingot-mcp/tests/mcp.rs`, `every_resource_answers_and_fits_its_budget` :
+  - nombre de ressources listées, 58 → 66 (huit références) ;
+  - plafond de `lingot://spec`, 19 500 → 12 000 ;
+  - plafond de la fiche E0130, 1 000 → 1 400 ;
+  - les autres valeurs ne changent pas mais sont lues dans `resources::cap` au lieu d'être écrites dans le test : exemple 15 000, `lingot://ui` et `lingot://ui/classes` 6 000, recette 2 000, fiche d'erreur 1 000 ;
+  - plafonds nouveaux : référence 6 000, `ref/vues` 8 000 ;
+  - assertion nouvelle : chemin de démarrage sous 22 000.
+- `crates/lingot-mcp/tests/ui.rs` : les trois plafonds écrits (fiche de composant 1 000, catalogue et classes 6 000, recette `ecran-crud` 2 000) sont lus dans `resources::cap` ; mêmes valeurs.
+- `the_spec_covers_the_constructions_of_the_reference` n'est **pas** modifié : le cœur nomme encore chacune des 68 constructions.
+
+**Tests nouveaux**, `crates/lingot-mcp/tests/renvois.rs` (5) : les trois formes de renvoi sont reconnues ; aucun renvoi d'aucune ressource (fixes, fiches d'erreur, fiches de composant, descriptions de la liste) ne pointe sur une ressource absente ; l'index du cœur cite chaque ressource fixe et rien d'autre que des ressources servies ; les références complètent le cœur et se lisent sans tenir compte de la casse ; les quatre précisions revenues sont gardées. Épreuve du test : un renvoi vers une recette inventée, ajouté à `ref/api`, le fait échouer en nommant la ressource et la cible.
+
+**Limites.**
+- La répartition entre cœur et références est un jugement : un agent peut manquer une règle du détail parce qu'il n'a pas ouvert la référence. `lingot check` le rattrape avec un `fix`, au prix d'un aller-retour. Seul un banc le mesurera.
+- Les recettes restent presque toutes à leur plafond par défaut (43 sur 54 à moins de 100 octets de 2 000). Rien n'y a été rendu, faute de savoir ce qui en avait été retiré : la table `CAPS` est la voie pour la prochaine précision, pas une réparation du passé.
+- Une phrase du cœur et sa suite dans une référence se lisent à deux endroits (règle des écritures E0305, instructions d'une action) : avec les en-têtes et les renvois, 4 600 octets, comptés dans le prix ci-dessus.
+- Le chemin de démarrage ne compte ni les descriptions et schémas des outils (3 200 octets dans la liste du client, inchangés) ni la consigne d'initialisation.
+- Le renvoi en forme « recette `x` » est reconnu par un analyseur écrit pour le test ; une forme nouvelle (« voir la fiche x ») lui échapperait.
+
+**Face à l'objectif.** Rapidité : un agent écrit sa première ligne après 19 300 octets au lieu de 26 800 (44 400 → 36 900 avec l'exemple, que la consigne ne rend plus obligatoire), et l'index lui dit où est chaque sujet au lieu de le laisser parcourir une liste de 66 lignes ; un agent qui documente Lingot n'a plus à rogner une phrase pour en ajouter une. Coût : défavorable pour une grande application, environ 8 500 octets lus de plus (8 %) si l'agent ouvre les huit références ; favorable pour une petite, qui n'en ouvre que deux ou trois. Performance de l'application : sans effet. Capacité : rien n'est retiré, quatre précisions reviennent, et un plafond ne peut plus bloquer une documentation nécessaire : il se relève par une ligne déclarée, comme un budget de poids.

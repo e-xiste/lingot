@@ -1022,3 +1022,24 @@ Un grave, quatre moyens, huit mineurs (`essais/rapport-testeur-61.md`). Chaque c
 **Écarts et limites.** Une adresse signée ne se révoque pas : pendant sa minute, le seau peut porter deux fois ce que les formulaires de l'appelant admettent ; un `PUT` fini après l'expiration reste jusqu'au balayage (5 minutes). Les bornes de partage des extensions sont fixes. Une garde écrite en clair n'est pas comparée par l'heuristique de `lingot access`. Cinq tests modifiés délibérément, listés dans la décision.
 
 **Question ouverte.** Faut-il que `lingot serve` pose lui-même la règle de cycle de vie sur `tmp/` du seau, ou la laisse-t-on à l'exploitant ? Aujourd'hui : recommandée dans la documentation.
+
+## Documentation MCP : cœur, références, plafond par ressource (11 décembre 2026)
+
+La documentation servie par `lingot mcp` était à ses plafonds et perdait du contenu à chaque lot. Elle est restructurée en trois étages : un cœur court avec un index, huit références par sujet, les recettes et les fiches. Décision : `docs/08-decisions.md`, « Documentation MCP : un cœur court… ».
+
+**Fait.**
+- `lingot://spec` devient le cœur (modèle, un exemple de chaque déclaration, index « quoi lire, quand ») ; huit références `lingot://ref/<sujet>` portent le détail : `donnees`, `vues`, `expressions`, `actions`, `acces`, `pages`, `gabarits`, `api`. Contenu déplacé, pas réécrit : les 393 fragments de code et les dix blocs de l'ancienne spécification se retrouvent tous.
+- Plafond par ressource (`resources::cap`, table `CAPS`), budget du chemin de démarrage (`STARTUP_BUDGET`, 22 000 octets). Le message du test dit quoi faire quand un plafond serre : déplacer ou relever, jamais retirer.
+- Revenus : trois précisions de la fiche E0130, le conseil « ne propose le formulaire qu'à qui a le droit ».
+- Test nouveau `renvois.rs` : index complet, aucun renvoi vers une ressource absente.
+- `docs/06-mcp.md`, pages `docs-agents` et Avancement du site (fr, en) ; la table des recettes du site, qui en annonçait 39 et en listait 44, en liste 54.
+
+**Mesures** (octets, binaire optimisé). Cœur : 19 497 → 10 963. Chemin de démarrage : 26 760 → 19 281 (catalogue et cœur), 29 919 → 22 472 vu du client du banc. Cœur et références : 26 881 (19 497 avant). Total des ressources fixes : 147 421 → 154 805, 58 → 66 ressources. Rejeu des lectures du banc n° 1 : 103 085 avant ; 95 638 sans aucune référence, 111 556 avec les huit. Vérification sur le binaire par `essais/banc-1/mcp.py` : 66 ressources fixes et 163 fiches lues, 65 ressources citées par l'index toutes lisibles, 201 renvois relevés, aucun vers une ressource absente.
+
+**Écarts.**
+- Deux fichiers d'essais changés délibérément (`mcp.rs`, `ui.rs`) : le plafond est lu dans `resources::cap` ; valeurs changées : spécification 19 500 → 12 000, fiche E0130 1 000 → 1 400, nombre de ressources 58 → 66. Détail dans la décision.
+- La consigne d'initialisation ne dit plus « puis `lingot://exemples/notes` » : l'exemple est recommandé par l'index avant une première application, plus imposé.
+
+**Limites.** Pour une application qui touche les huit sujets, un agent lit environ 8 500 octets de plus qu'avant (8 %) : l'index, les descriptions et les en-têtes des références. Le rejeu est fait à la main sur la liste de lectures du banc ; aucun agent neuf n'a encore travaillé sur la nouvelle structure.
+
+**Question ouverte.** Refaire le banc n° 1 sur cette structure pour mesurer ce qu'un agent lit vraiment, et si une règle laissée dans une référence lui coûte des `lingot check` ?

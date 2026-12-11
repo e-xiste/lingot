@@ -18,7 +18,7 @@ const MODERN: &[&str] = &["2026-07-28"];
 const LEGACY: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO: &str = "\"io.modelcontextprotocol/serverInfo\":{\"name\":\"lingot\",\"version\":\"0.0.1\"}";
-const INSTRUCTIONS: &str = "Lingot compiles a declarative source into a full web application. Read lingot://spec first, then lingot://exemples/notes. Run lingot_check after every change and follow each error's `fix`; lingot://erreurs/<code> explains an error code. For the interface, read lingot://ui, then ui_component for each component you use and ui_class for your classes.";
+const INSTRUCTIONS: &str = "Lingot compiles a declarative source into a full web application. Read lingot://spec first: it is the short core, and its index names the resource to read for each topic (lingot://ref/<topic>, lingot://recettes/<topic>) when you reach it. lingot://exemples/notes is a complete application. Run lingot_check after every change and follow each error's `fix`; lingot://erreurs/<code> explains an error code. For the interface, read lingot://ui, then ui_component for each component you use and ui_class for your classes.";
 /// `lingot_check` rend au plus ce nombre d'erreurs, et le total.
 const MAX_ERRORS: usize = 20;
 /// Une URI plus longue n'est pas cherchée (la plus longue fait 40 octets).
@@ -458,9 +458,23 @@ impl Server {
                     items.join(",")
                 )
             }
-            "resources/templates/list" => format!(
-                "{{\"resultType\":\"complete\",\"resourceTemplates\":[{{\"uriTemplate\":\"lingot://erreurs/{{code}}\",\"name\":\"Fiche d'erreur\",\"description\":\"Cause, exemple fautif et exemple corrigé d'un code d'erreur du compilateur (E0101 à E0803)\",\"mimeType\":\"text/markdown\"}},{{\"uriTemplate\":\"lingot://ui/composants/{{nom}}\",\"name\":\"Fiche de composant\",\"description\":\"Élément, options, obligatoire, règles et exemple d'un composant ui=\\\"...\\\" (noms : lingot://ui)\",\"mimeType\":\"text/markdown\"}}],{cache}}}"
-            ),
+            "resources/templates/list" => {
+                let items: Vec<String> = resources::TEMPLATES
+                    .iter()
+                    .map(|(uri, name, description)| {
+                        format!(
+                            "{{\"uriTemplate\":{},\"name\":{},\"description\":{},\"mimeType\":\"text/markdown\"}}",
+                            json_str(uri),
+                            json_str(name),
+                            json_str(description)
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{{\"resultType\":\"complete\",\"resourceTemplates\":[{}],{cache}}}",
+                    items.join(",")
+                )
+            }
             "resources/read" => {
                 let uri = match params.and_then(|p| p.get("uri")) {
                     Some(Json::Str(s)) => s.as_str(),

@@ -2,7 +2,7 @@ path: /docs/agents/
 section: docs
 title: Connect an AI agent to Lingot
 h1: Connect an agent
-description: Lingot's MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools.
+description: Lingot's MCP server gives an AI agent a short core of the language with its index, eight references by topic, a complete example, fifty-four recipes, the catalog of interface components, one sheet per error and the checking tools.
 ---
 <p class="lede">Lingot is not meant to be written by hand. The binary ships an MCP server that gives an agent everything it needs: the language, an example, recipes and the tools to correct itself.</p>
 
@@ -28,9 +28,10 @@ claude mcp add lingot -- /path/to/lingot mcp
 <table>
 <thead><tr><th>Resource</th><th>Content</th></tr></thead>
 <tbody>
-<tr><th><code>lingot://spec</code></th><td>The language specification, in under 20,000 bytes. To be read first.</td></tr>
-<tr><th><code>lingot://exemples/notes</code></th><td>A whole application, every file with its path: shared notebooks, roles, keywords, reminders, API. To be read second.</td></tr>
-<tr><th><code>lingot://recettes/&lt;topic&gt;</code></th><td>Thirty-nine recipes, one per need (table below).</td></tr>
+<tr><th><code>lingot://spec</code></th><td>The core, in under 12,000 bytes, to be read first: the project, the types, one declaration of each kind with its basic rules, templates, a form, the tools, then an index that says which resource to read for each topic, and when.</td></tr>
+<tr><th><code>lingot://ref/&lt;topic&gt;</code></th><td>Eight references that complete the core without repeating it, read when the agent reaches the topic: <code>donnees</code> (data), <code>vues</code> (views), <code>expressions</code>, <code>actions</code>, <code>acces</code> (access rules), <code>pages</code>, <code>gabarits</code> (templates and forms), <code>api</code>.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>A whole application, every file with its path: shared notebooks, roles, keywords, reminders, API. To be read before a first application.</td></tr>
+<tr><th><code>lingot://recettes/&lt;topic&gt;</code></th><td>Fifty-four recipes, one per need (table below).</td></tr>
 <tr><th><code>lingot://ui</code></th><td>The catalog of interface components: <code>[ui]</code> keys and their defaults, themes, palettes, one line per component (elements, options), shared rules. About 4,000 bytes.</td></tr>
 <tr><th><code>lingot://ui/composants/&lt;name&gt;</code></th><td>The sheet of one component, under 1,000 bytes: element, options, attributes Lingot sets, JavaScript module and its weight, what is required, rules with their error codes, an example that compiles.</td></tr>
 <tr><th><code>lingot://ui/classes</code></th><td>The 2,466 allowed Tailwind classes, written as families and ranges (<code>{p,px,py}-{S,px}</code>), under 4,000 bytes.</td></tr>
@@ -38,6 +39,8 @@ claude mcp add lingot -- /path/to/lingot mcp
 </tbody>
 </table>
 </div>
+
+<p>Each resource has its own size cap, declared in the code and raised one resource at a time: no detail is cut to make a text fit, and a topic that grows does not take room from another. The only shared budget covers what an agent must read before writing, the resource list and the core: under 22,000 bytes, against 26,760 before December 11, 2026. A test checks that the core's index cites every resource and that no cross-reference leads to a missing one.</p>
 
 <h3 id="recipes">The recipes</h3>
 <div class="table-scroll">
@@ -87,6 +90,15 @@ claude mcp add lingot -- /path/to/lingot mcp
 <tr><th><code>fonctions</code></th><td>Built-in functions, the type each returns, reserved names.</td></tr>
 <tr><th><code>mentions</code></th><td>Notify the accounts named in a JSON array.</td></tr>
 <tr><th><code>fil</code></th><td>Paged news feed, written at publication; columns shared with <code>columns</code>.</td></tr>
+<tr><th><code>formulaire-direct</code></th><td>Form without reload <code>ui="form"</code>, validation when leaving a field, autosave with a version.</td></tr>
+<tr><th><code>tableau-editable</code></th><td>Table edited like a spreadsheet: <code>ui="datatable editable"</code>, keyboard, one version per row.</td></tr>
+<tr><th><code>markdown</code></th><td>Formatted text: restricted Markdown, escaped rendering <code>{{markdown x}}</code>, field with toolbar and preview.</td></tr>
+<tr><th><code>selecteurs</code></th><td>Multiple choice <code>ui="multiselect"</code>, reference by search <code>ui="reference"</code>.</td></tr>
+<tr><th><code>site</code></th><td>Public site: language in the path, <code>hreflang</code>, cached pages, <code>public/</code> files, sitemap.</td></tr>
+<tr><th><code>modules-client</code></th><td>The application's JavaScript: <code>client/&lt;name&gt;.js</code>, <code>lingot-module</code> host, <code>lingot.read</code>, <code>lingot.act</code>.</td></tr>
+<tr><th><code>carte</code></th><td>Map <code>ui="map"</code> (embedded Leaflet), declared tiles, places, search by rectangle.</td></tr>
+<tr><th><code>extensions</code>, <code>extensions-module</code></th><td>Business code in Rust: <code>extern function</code>, call in an action, bounds; writing and building the WebAssembly module.</td></tr>
+<tr><th><code>production</code></th><td>Going to production: behind Caddy, native TLS, upgrade without downtime, systemd unit.</td></tr>
 </tbody>
 </table>
 </div>
@@ -115,8 +127,9 @@ claude mcp add lingot -- /path/to/lingot mcp
 <p>Give the agent your requirements and instructions along these lines:</p>
 ```text
 Write this application in Lingot in the app/ folder.
-First read lingot://spec, then lingot://exemples/notes,
-and the recipe that matches each need (lingot://recettes/...).
+First read lingot://spec: it is the core, and its index says what to read
+for each topic (lingot://ref/..., lingot://recettes/...) when you reach it.
+lingot://exemples/notes is a whole application.
 For the interface, read lingot://ui and ask ui_component for the sheet
 of each component you use.
 Run lingot_check after every change and fix what the fix field says;
@@ -135,7 +148,8 @@ Lingot application: source in app/, compiled by the lingot binary.
 
 - Connect the MCP server: claude mcp add lingot -- lingot mcp
   (elsewhere: a local server, command lingot, argument mcp).
-- Read lingot://spec, lingot://exemples/notes, then lingot://ui for the interface.
+- Read lingot://spec (the core and its index), then what the index names for
+  each topic; lingot://ui for the interface.
 - Loop: lingot check app after every change (follow each fix),
   then lingot dev app to try it over HTTP.
 
