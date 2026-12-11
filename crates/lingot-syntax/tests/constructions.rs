@@ -712,7 +712,13 @@ fn e0501_forbidden_interpolation() {
         "<p class={{c}}>x</p>",
         "<p {{attrs}}>x</p>",
         "{{{raw}}}",
-        "<input {{#if a}}checked{{/if}}>",
+        // Banc n° 2 (11 décembre 2026), changement délibéré :
+        // `<input {{#if a}}checked{{/if}}>` était attendu ici en E0501 ; un
+        // attribut booléen seul dans son `{{#if}}` est maintenant admis.
+        // Restent refusées les formes voisines.
+        "<p {{#if a}}checked{{/if}}>x</p>",
+        "<input {{#if a}}checked{{else}}disabled{{/if}}>",
+        "<input {{#if a}}value=\"1\"{{/if}}>",
         "<p class=\"{{#if a}}x{{/if}}\">x</p>",
         "<!-- {{x}} -->",
     ] {

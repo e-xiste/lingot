@@ -75,11 +75,20 @@ fn app(name: &str) -> (App, u64) {
 fn an_insert_that_skips_a_conflict_counts_zero() {
     let (app, user) = app("insert-count");
     let post = app.act("post", &[], Some(user)).unwrap().remove(0);
-    assert_eq!(app.act("like", &[post.clone()], Some(user)).unwrap(), [Value::Int(1)]);
+    assert_eq!(
+        app.act("like", std::slice::from_ref(&post), Some(user)).unwrap(),
+        [Value::Int(1)]
+    );
     // La ligne existe : rien n'est écrit, le compteur ne bouge pas.
-    assert_eq!(app.act("like", &[post.clone()], Some(user)).unwrap(), [Value::Int(0)]);
+    assert_eq!(
+        app.act("like", std::slice::from_ref(&post), Some(user)).unwrap(),
+        [Value::Int(0)]
+    );
     let other = app.user("b@x.io");
-    assert_eq!(app.act("like", &[post.clone()], Some(other)).unwrap(), [Value::Int(1)]);
+    assert_eq!(
+        app.act("like", std::slice::from_ref(&post), Some(other)).unwrap(),
+        [Value::Int(1)]
+    );
     // Le compteur a suivi les deux lignes écrites, pas les trois appels.
     assert_eq!(app.view("likes_of", &[post], user).unwrap(), [[Value::Int(2)]]);
 }

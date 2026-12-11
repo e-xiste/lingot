@@ -4469,6 +4469,7 @@ Le module `client/likes.js` (23 lignes) et ses cinq hôtes disparaissent ; l'act
 
 **Tests changés, délibérément (11 décembre 2026).**
 - `crates/lingot-syntax/tests/interface_riche.rs` : un `ui="form"` à champ de saisie dans une zone. Avant : message « a `ui="form"` inside a `lingot-live` zone ». Après : « a `ui="form"` inside a `lingot-live` zone has a field to fill ». Le cas reste refusé (E0517).
+- `crates/lingot-syntax/tests/constructions.rs`, `e0501_forbidden_interpolation`. Avant : `<input {{#if a}}checked{{/if}}>` attendu en E0501. Après : cette forme est admise (point 3) et sort de la liste ; trois formes voisines y entrent et restent refusées (`checked` sur un `<p>`, un `{{else}}`, un attribut à valeur).
 - `crates/lingot-check/tests/errors.rs`, déclencheur d'E0120. Avant : `{{else if notes.rows}}`. Après : `{{else unless notes.rows}}`, puisque `{{else if}}` existe.
 - `crates/lingot-ui`, `modules_stay_small_and_safe` : essai inchangé, mais il mesure maintenant les scripts servis, sans leurs lignes de commentaire.
 - Fiche MCP d'E0120 : même changement d'exemple fautif.

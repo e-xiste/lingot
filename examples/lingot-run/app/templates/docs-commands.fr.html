@@ -6,13 +6,14 @@
 <table>
 <thead><tr><th>Commande</th><th>Rôle</th></tr></thead>
 <tbody>
-<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction ; une faute répétée tient en une ligne, suivie de ses autres positions (<code>also at:</code>). Note l'empreinte des <a href="/docs/language/#extensions">modules d'extension</a> dans <code>ext/modules.lock</code>, que <code>lingot serve</code> contrôle.</td></tr>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction ; une faute répétée tient en une ligne, suivie de ses autres positions (<code>also at:</code>). Note l'empreinte des <a href="/docs/language/#extensions">modules d'extension</a> dans <code>ext/modules.lock</code>, que <code>lingot serve</code> contrôle. Une ligne <code>note:</code> nomme chaque vue qui lit une table sans le prédicat que les autres vues lui appliquent : ce n'est pas une erreur, c'est à relire avant de servir.</td></tr>
 <tr><th><code>lingot explain &lt;app&gt; &lt;vue|action&gt; [--json]</code></th><td>Montre le plan d'une vue ou d'une action : index utilisés, lignes lues au pire.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Rend le <a href="/docs/access/#relire">rapport de relecture</a> : règles, tables lues et écrites, routes, dérogations, réglages de sécurité, et les <a href="/docs/access/#devine">vues lues par un identifiant deviné</a> (<code>guessable</code>), chacune avec sa correction.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>
+<tr><th><code>lingot try &lt;app&gt; &lt;action&gt; [--as &lt;email&gt;] [nom=valeur ...]</code></th><td>Exécute une action sur le serveur <code>lingot dev</code> de l'application, au nom d'un compte (anonyme sans <code>--as</code>), sous sa règle d'accès, et rend en JSON ce qu'elle rend ou le code de son refus. Voir <a href="#dev">Développer</a>.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt; [--takeover]</code></th><td>Sert l'application en production ; avec <code>--takeover</code>, <a href="#mise-a-jour">prend la main</a> sur le serveur en marche, sans coupure.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
-<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base, et les fichiers téléversés qu'ils nomment.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base, et les fichiers téléversés qu'ils nomment. Lancé pendant que le serveur s'arrête, il attend sa fin (12 s au plus).</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;dossier&gt;</code></th><td>Écrit les lignes de la base en CSV, dans le format de <code>import</code>, sans aucun secret.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche. Un fichier abîmé arrête la sauvegarde ; <code>--skip-damaged</code> l'écrit sans lui, le nomme avec sa ligne et sort avec le code 2.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base. Un fichier abîmé du magasin est remplacé par celui de la sauvegarde.</td></tr>
@@ -84,7 +85,8 @@ path = "data/notes.redb"
 </ul>
 
 <h2 id="dev">Développer</h2>
-<p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre (en-tête <code>X-Lingot-Dev: stale</code>) et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend <code>&#123;"stale": false, "reloads": 3, "errors": ""&#125;</code>, pour un agent qui attend que sa modification soit servie : <code>reloads</code> augmente à chaque rechargement appliqué.</p>
+<p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre (en-tête <code>X-Lingot-Dev: stale</code>) et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend <code>&#123;"stale": false, "pending": false, "reloads": 3, "errors": null&#125;</code>, pour un agent qui attend que sa modification soit servie : <code>pending</code> est vrai tant que les fichiers du disque n'ont pas été relus (le serveur regarde toutes les 300 ms), <code>reloads</code> augmente à chaque rechargement appliqué.</p>
+<p><code>lingot try app like post_id=1 --as ana@example.org</code> essaie une action sans navigateur. Elle passe par le chemin d'un formulaire : paramètres, règle d'accès jugée pour ce compte, <code>check</code>, contraintes. La réponse est <code>&#123;"ok": true, "status": 200, "returns": &#123;...&#125;&#125;</code> ou <code>&#123;"ok": false, "status": 403, "code": "...", "why": "..."&#125;</code>. La route n'existe qu'en mode <code>dev</code>, pour la machine elle-même, et une page d'un autre site ne peut pas l'appeler ; elle écarte la session, jamais la règle.</p>
 <p><code>lingot dev</code> applique seul les migrations du schéma et affiche ce qu'il a fait.</p>
 
 <h2 id="serve">Servir</h2>

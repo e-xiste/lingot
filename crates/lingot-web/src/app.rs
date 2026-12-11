@@ -3139,7 +3139,7 @@ impl App {
             }
             Found::Hit(Target::DevTry, segs) => {
                 let name = segs.first().cloned().unwrap_or_default();
-                self.dev_try(&live, &name, req, peer).await
+                self.dev_try(&live, name, req, peer).await
             }
             Found::Hit(Target::Page(i), segs) => {
                 let query = req.uri().query().unwrap_or("");

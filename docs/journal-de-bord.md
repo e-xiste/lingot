@@ -1066,9 +1066,10 @@ Un second agent neuf a réécrit le réseau social du banc n° 1 avec la seule d
 - Scripts de Lingot servis sans lignes de commentaire : `/grid` de l'application d'essai, 7 948 → 6 979 octets compressés.
 - Cœur MCP : 10 963 → 11 946 octets (plafond 12 000) ; chemin de démarrage : 20 264 octets (budget 22 000).
 - Import après le signal d'arrêt : `data_file_in_use` avant ; après, l'import aboutit en moins de 100 ms sur l'application d'essai.
+- Vérifications : `cargo test --no-fail-fast`, 1 918 essais réussis, 0 échec, 9 ignorés ; suite navigateur, 143 sur 143 ; `lingot check` passe sur les applications de `examples/` et de `demo/`, sans note ; site, 0 défaut.
 
 **Écarts.**
-- Deux essais changés délibérément (message d'E0517 pour un formulaire à saisie dans une zone ; déclencheur d'E0120, puisque `{{else if}}` existe) : liste dans la décision.
+- Trois essais changés délibérément (message d'E0517 pour un formulaire à saisie dans une zone ; déclencheur d'E0120, puisque `{{else if}}` existe ; `<input {{#if a}}checked{{/if}}>` sorti des formes refusées en E0501) : liste dans la décision.
 - `ui="form"` dans une zone `lingot-live` n'est plus toujours refusé : la règle publiée change, pour le seul formulaire sans saisie.
 - Dix plafonds de ressources MCP relevés dans `resources::CAPS`, chacun avec sa raison.
 
