@@ -19,7 +19,7 @@ Dès qu'une action écrit (formulaire, API, travail planifié, d'un autre visite
 - Sécurité : la relecture est une requête ordinaire de la page, sous ses règles d'accès. Le signal ne porte aucune donnée ; il ne s'ouvre qu'à qui peut lire la page.
 - `lingot-live` est un attribut nu, sur l'élément qui entoure ce qui change (liste, tableau, compteur). Plusieurs zones par page ; jamais dans un `{{#if}}`, un `{{#each}}` ou une autre zone, même par `{{> inclus}}` (E0512) : entoure le bloc.
 - Hors de la zone : les formulaires à saisie (une saisie en cours retarde la mise à jour, puis est remplacée) et les messages d'une action (`request.error`, `request.result` sont vides à la relecture).
-- Dans la zone, un bouton d'action sans rechargement : un `ui="form"` sans champ à saisir (champs cachés, boutons). Le clic envoie l'action, la zone est relue, le focus revient au bouton ; refus : `ui="toast"` de la page ; sans script, POST et 303. Aucun module à écrire :
+- Dans la zone, un bouton d'action sans rechargement : un `ui="form"` sans champ à saisir (champs cachés, boutons). Le clic envoie l'action, la zone est relue, le focus revient au bouton ; refus : `ui="toast"` de la page ; sans script, POST et 303. Réponse perdue (réseau, 504) : jamais renvoyée, la zone est relue et `data-form-failed="..."` du formulaire, s'il est écrit, s'affiche sous le bouton. Aucun module à écrire :
 
 ```html
 <ul lingot-live>

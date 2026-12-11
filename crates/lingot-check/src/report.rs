@@ -1936,6 +1936,14 @@ pub fn access_json(p: &Program) -> String {
             json_list(&l.pages)
         ));
     }
+    // Rapport n° 62, m6 : les feuilles de l'application et leur poids.
+    for (name, bytes, gzip) in &p.app_css.sheets {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"stylesheet\",\"file\":{},\"bytes\":{bytes},\"gzip_bytes\":{gzip}}}",
+            json_str(name),
+            json_str(&format!("static/{name}"))
+        ));
+    }
     for s in settings(p) {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"setting\",\"value\":{},\"default\":{}}}",
@@ -2127,6 +2135,19 @@ fn review_first(
                     // où il paraît.
                     "; not compared: a guard written in clear (`t.owner = session.user_id`)"
                 },
+        ),
+        (
+            // Rapport n° 62, M4 : la vue le déclare dans sa règle ; la note
+            // de `lingot check` se tait, la revue le rappelle ici.
+            "views reading a table without that predicate on purpose (`unguarded`)",
+            entries
+                .iter()
+                .filter_map(|e| {
+                    let (_, tables) = e.policy.split_once(" unguarded (")?;
+                    Some(format!("{} (`{}`)", e.name, tables.trim_end_matches(')')))
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
         ),
         (
             "actions reading rows of other accounts through `unscoped`",
@@ -2497,6 +2518,23 @@ pub fn access_text(p: &Program) -> String {
         }
     }
     out.push_str(&client_text(p));
+    // Rapport n° 62, m6 et m7 : les feuilles de l'application, leur poids
+    // (compté dans le budget de la page qui les lie), ce qu'elles
+    // redéfinissent.
+    if !p.app_css.sheets.is_empty() {
+        out.push_str("stylesheets (of the application: read each file of `static/`)\n");
+        for (name, bytes, gzip) in &p.app_css.sheets {
+            out.push_str(&format!("  static/{name}  {bytes} B ({gzip} B gzip)\n"));
+        }
+        if let Some((page, bytes, gzip)) = &p.app_css.heaviest_page {
+            out.push_str(&format!(
+                "  heaviest page: \"{page}\" links {bytes} B ({gzip} B gzip) of them\n"
+            ));
+        }
+        for n in &p.app_css.notes {
+            out.push_str(&format!("  note: {n}\n"));
+        }
+    }
     out
 }
 
@@ -3561,7 +3599,7 @@ pub fn explain_text(e: &Explain) -> String {
 /// peut être voulue.
 pub fn unguarded_note(u: &Unguarded) -> String {
     format!(
-        "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; `lingot access` lists what each rule lets read",
-        u.view, u.table, u.predicate, u.by
+        "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; if the view reads them all on purpose, say so in its rule, `policy {}: <rule> unguarded ({});`; `lingot access` lists what each rule lets read",
+        u.view, u.table, u.predicate, u.by, u.view, u.table
     )
 }

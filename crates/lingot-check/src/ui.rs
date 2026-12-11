@@ -8,7 +8,7 @@
 //! a un titre, un `<h1>`, une langue et des images décrites (E0520). Sans
 //! `[ui]`, rien ne change, sauf qu'un attribut `ui` est refusé (E0517).
 
-use crate::ir::{ClientAssets, Config, PageJs, Script, Stylesheet, ThemeSheet, UiConfig};
+use crate::ir::{AppCss, ClientAssets, Config, PageJs, Script, Stylesheet, ThemeSheet, UiConfig};
 use lingot_syntax::ast::PageDecl;
 use lingot_syntax::template::{TNode, Template};
 use lingot_syntax::{Diagnostic, Span};
@@ -59,58 +59,333 @@ pub fn class_verdict(class: &str, dark: bool) -> Result<(), (String, String)> {
 pub fn app_classes(statics: &[(String, Vec<u8>)]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (name, body) in statics {
-        if !name.ends_with(".css") {
-            continue;
-        }
-        let Ok(text) = std::str::from_utf8(body) else { continue };
-        let css = lingot_ui::css::strip_comments(text);
-        let mut prelude = String::new();
-        let mut quote: Option<char> = None;
-        let mut prev = ' ';
-        for c in css.chars() {
-            if let Some(q) = quote {
-                if c == q && prev != '\\' {
-                    quote = None;
-                }
-            } else {
-                match c {
-                    '"' | '\'' => quote = Some(c),
-                    '{' => {
-                        selector_classes(&prelude, &mut out);
-                        prelude.clear();
-                    }
-                    ';' | '}' => prelude.clear(),
-                    _ => prelude.push(c),
-                }
-            }
-            prev = if prev == '\\' && c == '\\' { ' ' } else { c };
+        if name.ends_with(".css") {
+            out.extend(sheet_classes(body));
         }
     }
     out
 }
 
+/// Les classes qu'une feuille déclare : celles des sélecteurs d'une règle
+/// qui porte au moins une déclaration (`propriété: valeur`), et des règles
+/// qui l'enferment. Rapport n° 62, m5 : une règle vide (`.ghost {}`), une
+/// déclaration mal formée et une classe seulement citée (`:not(.ghost)`,
+/// `:has(.ghost)`, `[href$=.ghost]`, `@supports selector(.ghost)`) ne
+/// déclarent rien.
+pub fn sheet_classes(body: &[u8]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Ok(text) = std::str::from_utf8(body) else {
+        return out;
+    };
+    let css = lingot_ui::css::strip_comments(text);
+    // Une règle ouverte : les classes de son sélecteur, et si l'une de ses
+    // déclarations (ou de celles d'une règle qu'elle enferme) est lue.
+    let mut open: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut prelude = String::new();
+    let mut quote: Option<char> = None;
+    let mut prev = ' ';
+    // `nom: valeur`, les deux non vides, le nom fait de lettres, de
+    // chiffres, de `-` et de `_`.
+    let declares = |text: &str| {
+        text.split_once(':').is_some_and(|(name, value)| {
+            let name = name.trim();
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                && !value.trim().is_empty()
+        })
+    };
+    for c in css.chars() {
+        if let Some(q) = quote {
+            if c == q && prev != '\\' {
+                quote = None;
+            }
+            prelude.push(c);
+        } else {
+            match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    prelude.push(c);
+                }
+                '{' => {
+                    let mut classes = Vec::new();
+                    selector_classes(&prelude, &mut classes);
+                    open.push((classes, false));
+                    prelude.clear();
+                }
+                ';' | '}' => {
+                    if declares(&prelude)
+                        && let Some(rule) = open.last_mut()
+                    {
+                        rule.1 = true;
+                    }
+                    prelude.clear();
+                    if c == '}'
+                        && let Some((classes, true)) = open.pop()
+                    {
+                        out.extend(classes);
+                        // La règle qui l'enferme pose sa condition :
+                        // `.card { .title { ... } }` vaut `.card .title`.
+                        if let Some(outer) = open.last_mut() {
+                            outer.1 = true;
+                        }
+                    }
+                }
+                _ => prelude.push(c),
+            }
+        }
+        prev = if prev == '\\' && c == '\\' { ' ' } else { c };
+    }
+    out
+}
+
 /// Les classes d'un sélecteur : `.nom`, où `nom` est `[A-Za-z_-][A-Za-z0-9_-]*`.
-fn selector_classes(selector: &str, out: &mut BTreeSet<String>) {
+/// Rien pour le prélude d'une règle `@` (`@media`, `@supports selector(.x)`),
+/// ni dans un sélecteur d'attribut `[...]`, une chaîne, `:not(...)` ou
+/// `:has(...)` : la classe y est citée, aucune règle ne s'y applique.
+fn selector_classes(selector: &str, out: &mut Vec<String>) {
+    if selector.trim_start().starts_with('@') {
+        return;
+    }
     let b = selector.as_bytes();
     let mut i = 0;
+    // Profondeur de parenthèses, et celle où s'ouvre un `:not(` ou `:has(`.
+    let mut depth = 0usize;
+    let mut cited: Option<usize> = None;
+    let mut bracket = 0usize;
+    let mut quote: Option<u8> = None;
     while i < b.len() {
-        if b[i] == b'.'
-            && b.get(i + 1)
-                .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'-'))
-        {
-            let start = i + 1;
-            i = start;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'-')) {
+        let c = b[i];
+        if let Some(q) = quote {
+            if c == b'\\' {
                 i += 1;
+            } else if c == q {
+                quote = None;
             }
-            // `.a\:b` : un nom échappé n'est pas un nom simple.
-            if b.get(i) != Some(&b'\\') {
-                out.insert(selector[start..i].to_string());
-            }
-        } else {
             i += 1;
+            continue;
+        }
+        match c {
+            b'"' | b'\'' => quote = Some(c),
+            b'[' => bracket += 1,
+            b']' => bracket = bracket.saturating_sub(1),
+            b'(' => {
+                depth += 1;
+                let before = selector[..i].to_ascii_lowercase();
+                if cited.is_none() && (before.ends_with(":not") || before.ends_with(":has")) {
+                    cited = Some(depth);
+                }
+            }
+            b')' => {
+                if cited == Some(depth) {
+                    cited = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            b'.' if b
+                .get(i + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'-')) =>
+            {
+                let start = i + 1;
+                i = start;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'-')) {
+                    i += 1;
+                }
+                // `.a\:b` : un nom échappé n'est pas un nom simple.
+                if b.get(i) != Some(&b'\\') && cited.is_none() && bracket == 0 {
+                    out.push(selector[start..i].to_string());
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// Rapport n° 62, m5 à m7 : les feuilles de l'application (`static/*.css`)
+/// face aux pages.
+///
+/// - Une classe de l'application écrite dans un gabarit d'une page doit être
+///   déclarée par une feuille que cette page lie (E0519) : la feuille qui
+///   n'est liée par aucun gabarit de la page ne s'y applique pas.
+/// - Le poids des feuilles liées s'ajoute à celui de la feuille de Lingot,
+///   face à `max_css_bytes` et `max_css_gzip_bytes` (E0521).
+/// - Une feuille qui redéfinit une classe de Lingot (utilitaire, `ui-*`) :
+///   une note, pas un refus (la surcharge peut être voulue).
+pub fn app_sheets(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    cfg: Option<&UiConfig>,
+    statics: &[(String, Vec<u8>)],
+    sheet: Option<&Stylesheet>,
+    errs: &mut Vec<Diagnostic>,
+) -> AppCss {
+    struct Sheet<'a> {
+        name: &'a str,
+        bytes: usize,
+        gzip: usize,
+        classes: BTreeSet<String>,
+    }
+    let sheets: Vec<Sheet> = statics
+        .iter()
+        .filter(|(name, _)| name.ends_with(".css"))
+        .map(|(name, body)| Sheet {
+            name,
+            bytes: body.len(),
+            gzip: lingot_ui::gzip::gzip(body).len(),
+            classes: sheet_classes(body),
+        })
+        .collect();
+    let mut out = AppCss::default();
+    if sheets.is_empty() {
+        return out;
+    }
+    let dark = cfg.is_none_or(|c| Mode::parse(&c.dark).unwrap_or(Mode::Auto) == Mode::Auto);
+    // m7 : classes de Lingot redéfinies. Sans `[ui]`, Lingot ne produit
+    // aucune feuille : rien n'est redéfini.
+    let few = |names: &[String]| match names.len() {
+        0..=4 => names.join(", "),
+        n => format!("{} and {} more", names[..4].join(", "), n - 4),
+    };
+    // Un sélecteur nomme une classe sans variante : elle est un utilitaire
+    // si le sous-ensemble porte ce nom.
+    let generated: std::collections::HashSet<&str> = lingot_ui::utilities::names().collect();
+    for s in sheets.iter().filter(|_| cfg.is_some()) {
+        let (mut utilities, mut components) = (Vec::new(), Vec::new());
+        for class in &s.classes {
+            if class.starts_with(lingot_ui::CLASS_PREFIX) {
+                components.push(format!("`.{class}`"));
+            } else if generated.contains(class.as_str()) {
+                utilities.push(format!("`.{class}`"));
+            }
+        }
+        let mut parts = Vec::new();
+        if !utilities.is_empty() {
+            parts.push(format!(
+                "{} ({} Lingot also generates)",
+                few(&utilities),
+                if utilities.len() == 1 { "a utility" } else { "utilities" }
+            ));
+        }
+        if !components.is_empty() {
+            parts.push(format!(
+                "{} ({} of the components)",
+                few(&components),
+                if components.len() == 1 { "a class" } else { "classes" }
+            ));
+        }
+        if !parts.is_empty() {
+            out.notes.push(format!(
+                "`static/{}` redefines {}: its rules and Lingot's both apply to the same elements; rename a class of your own, keep an override that is meant",
+                s.name,
+                parts.join(" and ")
+            ));
         }
     }
+    let lingot = sheet.map_or((0, 0), |s| (s.css.len(), s.gzip.len()));
+    let mut said: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
+    let mut weighed: BTreeSet<Vec<&str>> = BTreeSet::new();
+    for page in pages {
+        let of = page_templates(page, templates);
+        let linked: Vec<&Sheet> = sheets
+            .iter()
+            .filter(|s| of.iter().any(|(t, _)| t.statics.iter().any(|x| x.0 == s.name)))
+            .collect();
+        // m5 : une classe de l'application, déclarée par une feuille que la
+        // page ne lie pas.
+        if cfg.is_some() {
+            for (t, f) in &of {
+                for (class, sp) in &t.classes {
+                    if class.starts_with(lingot_ui::CLASS_PREFIX)
+                        || lingot_ui::utilities::check(class, dark).is_ok()
+                        || linked.iter().any(|s| s.classes.contains(class))
+                    {
+                        continue;
+                    }
+                    let Some(home) = sheets.iter().find(|s| s.classes.contains(class)) else {
+                        continue;
+                    };
+                    if !said.insert((*f, sp.line, sp.col)) {
+                        continue;
+                    }
+                    let layout = page.layout.as_ref().map_or(page.render.0.as_str(), |l| l.0.as_str());
+                    errs.push(Diagnostic::new(
+                        "E0519",
+                        files.get(*f as usize).map_or("", |s| s.as_str()),
+                        *sp,
+                        format!(
+                            "class `{class}` is declared by `static/{}`, which page \"{}\" does not link: no rule applies to it there",
+                            home.name, page.path
+                        ),
+                        format!(
+                            "link the stylesheet in the `<head>` of `templates/{layout}`: `<link rel=\"stylesheet\" href=\"/static/{}\">`{}",
+                            home.name,
+                            if linked.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    "; or declare `.{class}` in a stylesheet the page links ({})",
+                                    linked
+                                        .iter()
+                                        .map(|s| format!("`static/{}`", s.name))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )
+                            }
+                        ),
+                    ));
+                }
+            }
+        }
+        // m6 : le poids des feuilles liées.
+        let bytes: usize = linked.iter().map(|s| s.bytes).sum();
+        let gzip: usize = linked.iter().map(|s| s.gzip).sum();
+        if bytes > 0 && out.heaviest_page.as_ref().is_none_or(|h| bytes > h.1) {
+            out.heaviest_page = Some((page.path.clone(), bytes, gzip));
+        }
+        // Une fois par ensemble de feuilles liées, sur la première page qui
+        // le lie ; rien si la feuille de Lingot a déjà son erreur.
+        let names: Vec<&str> = linked.iter().map(|s| s.name).collect();
+        if let (Some(cfg), Some(_), true) = (cfg, sheet, bytes > 0 && weighed.insert(names)) {
+            let over = if lingot.0 + bytes > cfg.max_css_bytes {
+                Some(("", lingot.0, bytes, cfg.max_css_bytes, "max_css_bytes"))
+            } else if lingot.1 + gzip > cfg.max_css_gzip_bytes {
+                Some((
+                    " compressed",
+                    lingot.1,
+                    gzip,
+                    cfg.max_css_gzip_bytes,
+                    "max_css_gzip_bytes",
+                ))
+            } else {
+                None
+            };
+            if let Some((what, ours, theirs, max, key)) = over {
+                let names: Vec<String> = linked.iter().map(|s| format!("`static/{}`", s.name)).collect();
+                errs.push(Diagnostic::new(
+                    "E0521",
+                    files.get(page.span.file as usize).map_or("", |s| s.as_str()),
+                    page.span,
+                    format!(
+                        "page \"{}\" loads {} bytes{what} of stylesheets ({ours} of Lingot's, {theirs} of {}), over the budget of {max} bytes",
+                        page.path,
+                        ours + theirs,
+                        names.join(", ")
+                    ),
+                    format!(
+                        "trim {}, or raise the budget if the page needs it: `[ui] {key} = {}`",
+                        names.join(", "),
+                        budget_above(ours + theirs)
+                    ),
+                ));
+            }
+        }
+    }
+    out.sheets = sheets.iter().map(|s| (s.name.to_string(), s.bytes, s.gzip)).collect();
+    out
 }
 
 /// La correction d'une classe refusée, complétée par la voie des classes

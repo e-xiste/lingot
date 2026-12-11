@@ -280,6 +280,11 @@ pub struct PolicyDecl {
     /// `unscoped (t1, t2)` : tables dont les écritures de l'action échappent
     /// au contrôle E0305. Vide sans la dérogation.
     pub unscoped: Vec<Ident>,
+    /// `unguarded (t1, t2)` (rapport n° 62, 11 décembre 2026) : tables que
+    /// la vue lit à dessein sans le prédicat que les autres vues leur
+    /// appliquent. La note de `lingot check` se tait, `lingot access` le
+    /// rapporte. Vide sans la déclaration.
+    pub unguarded: Vec<Ident>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

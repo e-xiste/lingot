@@ -86,13 +86,13 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
     (
         "lingot://recettes/fil",
-        2_600,
-        "la règle des vues dérivées (même prédicat partout), avec son exemple : banc n° 2",
+        2_700,
+        "la règle des vues dérivées (même prédicat partout), avec son exemple : banc n° 2 ; la déclaration `unguarded` et ce que la note voit : rapport n° 62",
     ),
     (
         "lingot://recettes/exploitation",
-        3_200,
-        "le format CSV par type, `lingot try` et l'état `pending` : banc n° 2",
+        3_400,
+        "le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
     ),
     (
         "lingot://recettes/direct",
@@ -104,7 +104,21 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         2_300,
         "ce qu'une zone `lingot-live` admet d'un `ui=\"form\"`",
     ),
-    ("lingot://recettes/interface", 2_200, "les classes de l'application"),
+    (
+        "lingot://recettes/interface",
+        2_400,
+        "les classes de l'application ; feuille liée, règle non vide, poids compté : rapport n° 62",
+    ),
+    (
+        "lingot://recettes/formulaires",
+        2_200,
+        "les champs d'un gabarit inclus et `form=` : rapport n° 62",
+    ),
+    (
+        "lingot://recettes/upsert",
+        2_100,
+        "ce que compte `let n = insert ... do update` : rapport n° 62",
+    ),
     (
         "lingot://ui/composants/form",
         1_200,
@@ -129,6 +143,26 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "lingot://erreurs/E0518",
         1_200,
         "la case écrite deux fois dans un `<label>` et les textes d'un formulaire à saisie",
+    ),
+    (
+        "lingot://erreurs/E0305",
+        1_200,
+        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62",
+    ),
+    (
+        "lingot://erreurs/E0506",
+        1_200,
+        "`{{> content}}` dans un formulaire d'action : rapport n° 62",
+    ),
+    (
+        "lingot://erreurs/E0507",
+        1_200,
+        "l'attribut `form` d'un champ : rapport n° 62",
+    ),
+    (
+        "lingot://erreurs/E0519",
+        1_200,
+        "ce qui déclare une classe de l'application, et la feuille liée : rapport n° 62",
     ),
     (
         "lingot://erreurs/E0130",

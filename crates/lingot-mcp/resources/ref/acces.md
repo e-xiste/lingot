@@ -17,6 +17,6 @@ Hors `operator`, `public` compris, le `where` de chaque `update` et `delete` por
 
 Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`. Un rôle éprouvé (`m.role = 'owner'`) s'écrit sous un rôle au moins égal, en créant chaque ligne comparée (`references`), ou au défaut ; donné par un membre, avec sa ligne en `references members(id) on delete cascade` (rétrograder, déplacer : `delete`) ou `unscoped`. Une règle lit les membres, pas une table remplie grâce à eux (sauf lien `on delete cascade`).
 
-Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select`, un `id` sans `references`.
+Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Une vue qui lit une table sans le prédicat que les autres vues lui appliquent, à dessein : `policy stats: is_admin() unguarded (posts);` (la note de `lingot check` se tait, `lingot access` le rapporte). Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 Membres et rôles : recette `partage`. Règle `operator` : recette `operateur`. Écrire pour d'autres comptes (notifier) : recette `mentions`.

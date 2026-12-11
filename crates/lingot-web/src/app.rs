@@ -556,6 +556,98 @@ const CLIENT_HEADER: &str = "x-lingot-module";
 /// En-tête exigé par `/_lingot/dev/try/` : une page d'un autre site ne peut
 /// pas le poser sans une demande préalable (CORS), que rien n'accorde.
 pub const TRY_HEADER: &str = "x-lingot-try";
+/// Le dossier (chemin absolu, encodé pour-cent) de l'application que
+/// `lingot try` croit essayer : le serveur refuse s'il en sert une autre.
+pub const TRY_APP_HEADER: &str = "x-lingot-app";
+
+/// Encodage pour-cent d'un chemin de dossier, pour un en-tête : le même des
+/// deux côtés (`lingot try` et la route d'essai).
+pub fn pct_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `host` (valeur de `Host`, ou autorité de l'URI) nomme-t-il la boucle
+/// locale : `localhost`, `127.0.0.1` ou `[::1]`, avec ou sans port ?
+pub(crate) fn loopback_name(host: &str) -> bool {
+    host_name(host).is_some_and(|(name, ip)| match ip {
+        Some(ip) => ip.is_loopback(),
+        None => name.eq_ignore_ascii_case("localhost"),
+    })
+}
+
+/// `host` est-il une adresse écrite en chiffres, ou `localhost` ? Un nom de
+/// domaine peut être résolu vers la machine par qui le possède (DNS
+/// rebinding) ; une adresse littérale, non.
+pub(crate) fn literal_host(host: &str) -> bool {
+    host_name(host).is_some_and(|(name, ip)| ip.is_some() || name.eq_ignore_ascii_case("localhost"))
+}
+
+/// Le nom d'un `Host` sans son port, et son adresse s'il en est une. `None`
+/// pour une valeur mal formée (port non numérique, crochet non fermé).
+fn host_name(host: &str) -> Option<(&str, Option<IpAddr>)> {
+    let port_ok = |p: &str| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = host.strip_prefix('[') {
+        let (v6, after) = rest.split_once(']')?;
+        if !(after.is_empty() || after.strip_prefix(':').is_some_and(port_ok)) {
+            return None;
+        }
+        let ip = v6.parse::<std::net::Ipv6Addr>().ok()?;
+        return Some((v6, Some(IpAddr::V6(ip))));
+    }
+    let name = match host.rsplit_once(':') {
+        Some((n, p)) if port_ok(p) => n,
+        Some(_) => return None,
+        None => host,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, name.parse::<std::net::Ipv4Addr>().ok().map(IpAddr::V4)))
+}
+
+/// Les valeurs de `Host` d'une requête : l'en-tête (un seul), et l'autorité
+/// de l'URI quand elle en porte une. `None` sans aucune, ou avec deux
+/// en-têtes `Host`.
+fn request_hosts<B>(req: &Request<B>) -> Option<Vec<&str>> {
+    let mut hosts = Vec::new();
+    let mut all = req.headers().get_all(header::HOST).iter();
+    if let Some(h) = all.next() {
+        if all.next().is_some() {
+            return None;
+        }
+        hosts.push(h.to_str().ok()?);
+    }
+    if let Some(a) = req.uri().authority() {
+        hosts.push(a.as_str());
+    }
+    (!hosts.is_empty()).then_some(hosts)
+}
+
+/// La requête s'adresse-t-elle à la boucle locale par son nom ?
+pub(crate) fn loopback_host<B>(req: &Request<B>) -> bool {
+    request_hosts(req).is_some_and(|hs| hs.iter().all(|h| loopback_name(h)))
+}
+
+/// La requête s'adresse-t-elle à une adresse littérale ou à `localhost` ?
+pub(crate) fn literal_request_host<B>(req: &Request<B>) -> bool {
+    request_hosts(req).is_some_and(|hs| hs.iter().all(|h| literal_host(h)))
+}
+
+/// La requête porte-t-elle la marque d'un relais (mandataire, tunnel) ?
+pub(crate) fn relayed(headers: &HeaderMap) -> bool {
+    headers.keys().any(|k| {
+        let k = k.as_str();
+        k.starts_with("x-forwarded-") || matches!(k, "forwarded" | "via" | "x-real-ip")
+    })
+}
 
 /// Actions nommées par les hôtes `lingot-module` d'un gabarit compilé.
 fn module_calls(ops: &[Op], called: &mut [bool]) {
@@ -3112,7 +3204,10 @@ impl App {
                 choose_theme(&live, i, query, req.headers())
             }
             Found::Hit(Target::DevStatus, _) => {
-                if self.dev {
+                // Rapport n° 62, m2 : le texte des erreurs ne se lit que par
+                // une adresse littérale ou `localhost`, pas par un nom de
+                // domaine qu'une page d'un autre site ferait résoudre ici.
+                if self.dev && literal_request_host(&req) {
                     // Banc n° 2 : `pending` est vrai tant qu'une modification
                     // sur le disque n'a pas été relue (300 ms au plus, puis
                     // la vérification). Lu avant `errors` : une source
@@ -3139,7 +3234,8 @@ impl App {
             }
             Found::Hit(Target::DevTry, segs) => {
                 let name = segs.first().cloned().unwrap_or_default();
-                self.dev_try(&live, name, req, peer).await
+                // L'adresse de la connexion, pas celle de `X-Forwarded-For`.
+                self.dev_try(&live, name, req, conn).await
             }
             Found::Hit(Target::Page(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
@@ -4675,9 +4771,23 @@ impl App {
     /// qu'un formulaire ou une route `expose` : sa règle d'accès, ses
     /// `check` et ses contraintes sont jugés pour ce compte. Ce que l'essai
     /// écarte est le contrôle de session (mot de passe, CSRF), pas la règle.
-    async fn dev_try(&self, live: &Live, name: &str, req: Request<Incoming>, peer: IpAddr) -> Resp {
+    ///
+    /// Qui est admis (rapport n° 62, G1 et M2) : `conn` est l'adresse de la
+    /// **connexion**, jamais une adresse tirée d'un en-tête (`proxies`
+    /// n'entre pas dans ce jugement) ; `Host` nomme la boucle locale ; la
+    /// requête ne porte aucune marque de relais (`X-Forwarded-*`,
+    /// `Forwarded`, `Via`, `X-Real-IP`) : derrière un tunnel ou un
+    /// mandataire, toute requête distante arriverait de la boucle locale.
+    /// Qui n'est pas admis reçoit le 404 d'une route absente, sans liste
+    /// d'actions ni réponse sur un compte.
+    async fn dev_try(&self, live: &Live, name: &str, req: Request<Incoming>, conn: IpAddr) -> Resp {
         let headers = req.headers();
-        if !self.dev || !peer.is_loopback() || headers.contains_key(header::ORIGIN) || !headers.contains_key(TRY_HEADER)
+        if !self.dev
+            || !conn.is_loopback()
+            || !loopback_host(&req)
+            || relayed(headers)
+            || headers.contains_key(header::ORIGIN)
+            || !headers.contains_key(TRY_HEADER)
         {
             return error_why(StatusCode::NOT_FOUND, "no_route", "");
         }
@@ -4693,6 +4803,30 @@ impl App {
                 ),
             )
         };
+        // `lingot try` dit quelle application il croit essayer (rapport
+        // n° 62, m3) : un autre serveur `lingot dev` sur le même port refuse
+        // au lieu d'exécuter son action de même nom.
+        if let Some(asked) = headers.get(TRY_APP_HEADER) {
+            let served = self
+                .dev_seen
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .and_then(|(dir, _)| std::fs::canonicalize(dir).ok());
+            let same = served
+                .as_ref()
+                .is_some_and(|d| asked.as_bytes() == pct_path(&d.to_string_lossy()).as_bytes());
+            if !same {
+                return refuse(
+                    StatusCode::CONFLICT,
+                    "other_app",
+                    &format!(
+                        "this port is held by the `lingot dev` of another application ({}): stop it, or give each application its own `[server] port`",
+                        served.map_or("unknown folder".to_string(), |d| d.display().to_string())
+                    ),
+                );
+            }
+        }
         let declared = |a: &&Action| a.builtin.is_none();
         let Some(idx) = program
             .actions
@@ -4712,6 +4846,17 @@ impl App {
             );
         };
         let action = &program.actions[idx];
+        // Rapport n° 62, m1 : l'essai joue un compte, jamais l'opérateur.
+        // Il le dit au lieu du `404 not_found` que reçoit un visiteur.
+        if action.policy == Policy::Operator {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "operator_rule",
+                &format!(
+                    "the rule of `{name}` is `operator`: `lingot try` plays an account, never the operator; call its route (`expose`, `schedule`) with the header and the token that `[operator]` declares in lingot.toml"
+                ),
+            );
+        }
         // Un `file` facultatif vaut `null` ; exigé, l'action ne s'essaie
         // que par son formulaire.
         if let Some(d) = action.params.iter().find(|d| d.ty == ColType::File && !d.nullable) {
@@ -4810,7 +4955,7 @@ impl App {
                 }
             }
         }
-        match self.run_declared(live, idx, params, user, false, peer, false).await {
+        match self.run_declared(live, idx, params, user, false, conn, false).await {
             Ok(written) => {
                 let fields: Vec<Field> = action
                     .returns

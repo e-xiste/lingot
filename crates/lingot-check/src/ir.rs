@@ -336,6 +336,19 @@ pub struct ClientNote {
     pub message: String,
 }
 
+/// Les feuilles de l'application (`static/*.css`), rapport n° 62 : leur
+/// poids, la page qui en lie le plus, et les notes (classe de Lingot
+/// redéfinie).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct AppCss {
+    /// (nom du fichier, octets, octets compressés).
+    pub sheets: Vec<(String, usize, usize)>,
+    /// La page qui lie le plus d'octets de feuilles de l'application :
+    /// (chemin, octets, octets compressés).
+    pub heaviest_page: Option<(String, usize, usize)>,
+    pub notes: Vec<String>,
+}
+
 /// Le JavaScript qu'une page charge : son poids et ce qui le compose
 /// (`lingot-live`, modules des composants, bibliothèques embarquées,
 /// chargeur et modules de l'application).
@@ -2113,6 +2126,8 @@ pub struct Program {
     /// Vues qui lisent une table sans le prédicat que la plupart des autres
     /// lui appliquent (banc n° 1), pour `lingot access`.
     pub unguarded: Vec<Unguarded>,
+    /// Feuilles de l'application : poids et notes (rapport n° 62).
+    pub app_css: AppCss,
     /// Traductions : langues et catalogues compilés ; `None` sans `[i18n]`.
     pub i18n: Option<crate::i18n::I18n>,
     /// Interface riche, tranche 3 (10 décembre 2026) : (action, paramètre)

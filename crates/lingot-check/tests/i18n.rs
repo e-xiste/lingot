@@ -468,9 +468,11 @@ fn a_multilingual_template_writes_no_text() {
     only(&app, "E0516", "you@example.com");
     // Ni chiffres, ni ponctuation, ni références, ni commentaires, ni
     // attributs de données ne sont du texte.
+    // Rapport n° 62, M3 (changement délibéré) : `form="f"` doit nommer un
+    // formulaire du gabarit ; l'essai en écrit un, de recherche.
     let mut app = App::new();
     app.home = format!(
-        "{HOME}<p>42 · 3/4 — &nbsp;&#8594; @{{{{request.path}}}} →</p><!-- note --><input name=\"x\" value=\"public\" class=\"wide\" form=\"f\"><option value=\"public\">"
+        "{HOME}<p>42 · 3/4 — &nbsp;&#8594; @{{{{request.path}}}} →</p><!-- note --><form id=\"f\" method=\"get\" action=\"/\"></form><input name=\"x\" value=\"public\" class=\"wide\" form=\"f\"><option value=\"public\">"
     );
     let res = check(&app.source());
     assert!(res.errors.is_empty(), "{:#?}", res.errors);

@@ -32,7 +32,7 @@ Caractère inconnu, chaîne non fermée, ou commentaire `/* */`. Les commentaire
 -- brouillons
 enum mood ('calm');
 # E0106 Imbrication ou condition trop grande
-Plus de 32 niveaux de parenthèses ou de blocs `{{#if}}`, ou une condition de plus de 1000 termes. Découpe en prédicats nommés ou en gabarits inclus par `{{> nom}}`.
+Plus de 32 niveaux de parenthèses ou de blocs `{{#if}}`, ou une condition de plus de 1000 termes. Découpe en prédicats nommés ou en gabarits inclus par `{{> nom}}`. Une chaîne `{{else if}}` n'imbrique rien ; au-delà de 64 branches, choisis la valeur dans la vue (`case when ... end`).
 --- bad none
 --- good none
 # E0107 Fichier source illisible
@@ -311,7 +311,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Compte : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Sinon : `policy a: is_admin() unscoped (notes);`.
+Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Compte : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Sinon : `policy a: is_admin() unscoped (notes);`. Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;
@@ -446,13 +446,13 @@ Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.ro
 --- good home
 {{#each notes.rows as n}}{{n.title}}{{/each}}
 # E0506 Gabarit introuvable
-Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Une fois, au premier niveau, `<title>`, `<meta>`, `<link>` seuls ; celui d'une page remplace celui de la mise en page, sans texte. Aussi : version par langue (`docs.fr.html`) manquante, ou dont les adresses (requête comprise), formulaires, `ui`, valeurs ou conditions `{{#if}}` diffèrent de ceux d'une autre langue : seuls le texte et les ancres changent. Pas de sous-dossier dans `templates/`, ni de formulaire d'action dans `404.html`.
+Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Une fois, au premier niveau, `<title>`, `<meta>`, `<link>` seuls ; celui d'une page remplace celui de la mise en page, sans texte. Aussi : version par langue (`docs.fr.html`) manquante, ou dont les adresses (requête comprise), formulaires, `ui`, valeurs ou conditions `{{#if}}` diffèrent de ceux d'une autre langue : seuls le texte et les ancres changent. Pas de sous-dossier dans `templates/`, ni de formulaire d'action dans `404.html`, ni de `{{> content}}` dans un formulaire d'action.
 --- bad lingot
 page "/all" () load notes = my_notes() render "all.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0507 Formulaire invalide
-`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté. Un `<input>` porte au plus un `type`, littéral. `formmethod` : jamais dans un formulaire `lingot-action`, seulement `get` ailleurs (écrire passe par une action). Un `<select multiple name="p">` remplit `p json = null` (liste d'identifiants, `[3,8]`), sans `file` dans l'action ni champ simple `p` ailleurs.
+`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté. Un `<input>` porte au plus un `type`, littéral. `formmethod` : jamais dans un formulaire `lingot-action`, seulement `get` ailleurs (écrire passe par une action). Un `<select multiple name="p">` remplit `p json = null` (liste d'identifiants, `[3,8]`), sans `file` dans l'action ni champ simple `p` ailleurs. `form="id"` d'un champ : littéral, vers un `<form id>` du même gabarit ; le champ est alors jugé avec ce formulaire, comme ceux d'un `{{> inclus}}` écrit dedans.
 --- bad home
 <form lingot-action="remove_note"><button>x</button></form>
 --- good home
@@ -523,7 +523,7 @@ Chaque champ `ui` a un libellé non vide : dans son `<label>`, par `<label for="
 --- bad none
 --- good none
 # E0519 Classe hors du sous-ensemble Tailwind
-Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 de la liste de Lingot (mise en page, espacements, texte, couleurs du thème et des palettes, bordures, arrondis, ombres), avec les préfixes `sm:`, `md:`, `lg:`, `hover:`, `focus-visible:`, `print:` et `dark:` (seulement avec `dark = "auto"`). Le `fix` propose la classe voisine. Une classe à toi est admise dès qu'une feuille `static/*.css` la déclare (`.chart { ... }`), sans préfixe (`md:`) ; une faute de frappe reçoit la voisine. Refusés aussi : une interpolation dans `class` (deux éléments dans `{{#if}}`), une classe `ui-*` écrite à la main (utilise `ui="..."`). `lingot://recettes/interface`.
+Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 de la liste de Lingot (mise en page, espacements, texte, couleurs du thème et des palettes, bordures, arrondis, ombres), avec les préfixes `sm:`, `md:`, `lg:`, `hover:`, `focus-visible:`, `print:` et `dark:` (seulement avec `dark = "auto"`). Le `fix` propose la classe voisine. Une classe à toi est admise dès qu'une feuille `static/*.css` liée par la page la déclare par une règle non vide (`.chart { color: red }` ; `:not(.chart)` ne déclare rien), sans préfixe (`md:`) ; une faute de frappe reçoit la voisine. Refusés aussi : une interpolation dans `class` (deux éléments dans `{{#if}}`), une classe `ui-*` écrite à la main (utilise `ui="..."`). `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0520 Page sans titre, `<h1>`, langue ou image sans dimensions
@@ -531,7 +531,7 @@ Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs in
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids ; pour le JavaScript, l'erreur donne les valeurs à écrire, les deux d'un coup si les deux plafonds sont dépassés. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (20000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). Les feuilles `static/*.css` qu'une page lie comptent avec celle de Lingot. `lingot check` affiche les poids ; pour le JavaScript, l'erreur donne les valeurs à écrire, les deux d'un coup si les deux plafonds sont dépassés. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0522 Tableau ou pagination sans chargement

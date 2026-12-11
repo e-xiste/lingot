@@ -293,7 +293,14 @@ mod tests {
             // retour arrière, borne son rendu (5 000 options) et nomme ses
             // groupes ; avec `lingot-live`, une page reste sous le budget par
             // défaut (24 000 et 8 000).
-            assert!(m.js.len() < 14_000, "{}: {} bytes", m.name, m.js.len());
+            // Rapport n° 62 (11 décembre 2026), changement délibéré : 14 000
+            // → 15 000 octets (le plafond compressé reste à 5 000). Le
+            // module `form` ne renvoie plus un formulaire dont la requête est
+            // partie (M1) : il relit les zones, dit l'échec, et annonce le
+            // bouton réécrit après un succès (m4) ; 14 625 octets, environ 4 660
+            // compressés. La page la plus lourde des démonstrations reste à
+            // 21 043 octets, sous le budget par défaut (24 000).
+            assert!(m.js.len() < 15_000, "{}: {} bytes", m.name, m.js.len());
             let gz = crate::gzip::gzip(m.js.as_bytes());
             assert!(gz.len() < 5_000, "{}: {} bytes gzip", m.name, gz.len());
             assert!(m.class.starts_with("ui-"));
