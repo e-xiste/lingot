@@ -1,0 +1,23 @@
+id,title,kind,day_offset,start_min,minutes
+1,Team stand-up,meeting,0,540,30
+2,Design review,meeting,0,600,90
+3,Write the release notes,focus,0,630,120
+4,Lunch with Grace,personal,0,750,60
+5,Train to Lyon,travel,1,435,125
+6,Customer workshop,meeting,1,600,180
+7,Train back,travel,1,1050,125
+8,Focus: importer,focus,2,540,180
+9,One-to-one,meeting,2,840,45
+10,Sprint planning,meeting,3,570,120
+11,Dentist,personal,3,1020,45
+12,Conference,travel,5,0,2880
+13,Team stand-up,meeting,-1,540,30
+14,Budget review,meeting,-1,840,60
+15,Focus: search,focus,-2,570,150
+16,Retrospective,meeting,-3,900,60
+17,Team stand-up,meeting,7,540,30
+18,Quarterly review,meeting,8,600,120
+19,Day off,personal,10,0,1440
+20,Release,focus,14,840,120
+21,Demo to the board,meeting,-6,660,60
+22,Hiring panel,meeting,2,840,60

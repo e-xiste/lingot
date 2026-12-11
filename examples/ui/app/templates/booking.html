@@ -7,3 +7,12 @@
     <div class="sm:col-span-2"><button ui="button"><svg ui="icon check"></svg> Check availability</button></div>
   </form>
 </section>
+<section class="flex flex-col gap-4" aria-labelledby="agenda-title">
+  <h2 id="agenda-title" class="text-xl font-semibold">Agenda</h2>
+  <p class="text-surface-500 dark:text-surface-400">Drawn by the server from the rows of a view: no script. The day and the view are in the address; on a narrow screen, the week and the month become a list.</p>
+  <div ui="scheduler" lang="en" aria-labelledby="agenda-title" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Previous|Next|Today|Day|Week|Month|No event in this period">
+    {{#each agenda.rows as s}}
+    <a href="/booking?day={{params.day}}&amp;view={{params.view}}#slot-{{s.id}}" data-start="{{s.starts_at}}" data-end="{{s.ends_at}}" data-category="{{s.kind}}">{{s.title}}</a>
+    {{/each}}
+  </div>
+</section>

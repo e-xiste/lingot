@@ -1,15 +1,74 @@
-<h1 class="text-3xl font-bold">Settings</h1>
+<h1 class="sr-only">Settings</h1>
+<header ui="profile">
+  <img src="/static/cover.svg" alt="" width="1200" height="300">
+  <span ui="avatar circle" aria-hidden="true">Ada</span>
+  <div>
+    <h2>Ada Lovelace</h2>
+    <p>Mathematician, London · joined in 1833</p>
+  </div>
+  <div>
+    <a ui="button" href="/settings"><svg ui="icon user-plus"></svg> Follow</a>
+    <a ui="button outlined secondary" href="/settings"><svg ui="icon envelope"></svg> Message</a>
+  </div>
+  <dl>
+    <div><dt>Notes</dt><dd>128</dd></div>
+    <div><dt>Followers</dt><dd>2,048</dd></div>
+    <div><dt>Following</dt><dd>64</dd></div>
+  </dl>
+</header>
 <nav ui="tabs" aria-label="Settings sections">
-  <a href="/settings" aria-current="page"><svg ui="icon user"></svg> Profile</a>
+  <a href="/settings"><svg ui="icon user"></svg> Profile</a>
   <a href="/"><svg ui="icon bell"></svg> Notifications</a>
-  <a href="/"><svg ui="icon lock"></svg> Security</a>
+  <a href="/booking"><svg ui="icon calendar"></svg> Agenda</a>
 </nav>
-<section ui="card" class="flex flex-col gap-4" aria-labelledby="profile-title">
-  <h2 id="profile-title" class="text-xl font-semibold">Profile</h2>
-  <form method="get" action="/settings" class="flex flex-col gap-4">
-    <label ui="label">Name <input ui="input fluid" name="name" value="Ada Lovelace"></label>
-    <label ui="label">Email <input ui="input fluid" type="email" name="email" value="ada@example.org"></label>
-    <label ui="label"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
-    <div class="flex gap-2"><button ui="button"><svg ui="icon save"></svg> Save</button><a ui="button text secondary" href="/">Cancel</a></div>
+<div class="grid gap-6 md:grid-cols-2">
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="profile-title">
+    <h2 id="profile-title" class="text-xl font-semibold">Profile</h2>
+    <form method="get" action="/settings" class="flex flex-col gap-4">
+      <label ui="label">Name <input ui="input fluid" name="name" value="Ada Lovelace"></label>
+      <label ui="label">Email <input ui="input fluid" type="email" name="email" value="ada@example.org"></label>
+      <label ui="label"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
+      <div class="flex gap-2"><button ui="button"><svg ui="icon save"></svg> Save</button><a ui="button text secondary" href="/">Cancel</a></div>
+    </form>
+  </section>
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="security-title">
+    <h2 id="security-title" class="text-xl font-semibold">Security</h2>
+    <form ui="form" lingot-action="choose_password" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Try again." data-form-failed="Not changed: the server refused it. Reload the page." data-form-expired="Your session has expired. Reload the page." data-form-gone="This account no longer exists." data-form-too-large="Too long to be sent.">
+      <label ui="label">New password <input ui="password meter fluid" type="password" name="password" autocomplete="new-password" required data-password-labels="Show password|Weak|Medium|Strong"></label>
+      <small ui="error">8 characters at least.</small>
+      <div><button ui="button outlined"><svg ui="icon lock"></svg> Change the password</button></div>
+    </form>
+    <hr ui="divider">
+    <form ui="form" lingot-action="confirm_code" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Try again." data-form-failed="Not confirmed: the server refused it. Reload the page." data-form-expired="Your session has expired. Reload the page." data-form-gone="This account no longer exists." data-form-too-large="Too long to be sent.">
+      <label ui="label">Code sent to your phone <input ui="inputotp" name="code" maxlength="6" required></label>
+      <small ui="error">The code is 123456 in this showcase.</small>
+      <div><button ui="button outlined"><svg ui="icon check"></svg> Confirm</button></div>
+    </form>
+  </section>
+</div>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="reviews-title">
+  <h2 id="reviews-title" class="text-xl font-semibold">Reviews</h2>
+  <p class="flex flex-wrap items-center gap-3"><span ui="rating large" aria-label="4.5 out of 5" data-rating="4.5"></span> <strong>4.5</strong> <span class="text-surface-500 dark:text-surface-400">from 212 reviews</span></p>
+  <ul lingot-live class="flex flex-col gap-3">
+    {{#each reviews.rows as r}}
+    <li class="flex flex-col gap-1 rounded-md border border-surface-200 p-3 dark:border-surface-700"><span class="flex flex-wrap items-center gap-2"><strong>{{r.author}}</strong> <span ui="rating small" aria-label="{{r.score}} out of 5" data-rating="{{r.score}}"></span></span>{{r.body}}</li>
+    {{else}}
+    <li ui="empty">No review yet.</li>
+    {{/each}}
+  </ul>
+  <form ui="form" lingot-action="add_review" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your review is kept; try again." data-form-failed="Not added: the server refused it. Copy your review, then reload the page." data-form-expired="Your session has expired. Copy your review, then reload the page." data-form-gone="This page no longer exists." data-form-too-large="Too long to be added. Shorten the review.">
+    <fieldset ui="rating large">
+      <legend>Your rating</legend>
+      <label><input type="radio" name="score" value="1" required> 1 star</label>
+      <label><input type="radio" name="score" value="2"> 2 stars</label>
+      <label><input type="radio" name="score" value="3"> 3 stars</label>
+      <label><input type="radio" name="score" value="4"> 4 stars</label>
+      <label><input type="radio" name="score" value="5"> 5 stars</label>
+    </fieldset>
+    <label ui="label">Name <input ui="input" name="author" autocomplete="name" required></label>
+    <small ui="error">Between 1 and 40 characters.</small>
+    <label ui="label">Review <textarea ui="textarea fluid" name="body" rows="2"></textarea></label>
+    <small ui="error">200 characters at most.</small>
+    <div><button ui="button"><svg ui="icon send"></svg> Add the review</button></div>
   </form>
 </section>

@@ -1,0 +1,65 @@
+-- Tranche 6 (12 décembre 2026) : agenda, bannière de profil, mot de passe,
+-- code à usage unique et note en étoiles.
+--
+-- L'agenda de la page `/booking`. Les créneaux du jeu public
+-- (examples/ui/seed/slots.csv) sont placés par rapport à aujourd'hui, pour
+-- que la vitrine montre toujours une semaine remplie : un jour d'écart, une
+-- minute de début, une durée. Une application range plutôt deux `timestamp`
+-- et borne sa vue autour du jour demandé
+-- (`s.starts_at >= coalesce(:day, today()) - 31 + interval '0 seconds'`).
+enum slot_kind ('meeting', 'focus', 'travel', 'personal');
+
+table slots (
+  id         id primary key,
+  title      text not null,
+  kind       slot_kind not null,
+  day_offset int not null,
+  start_min  int not null,
+  minutes    int not null
+);
+
+view agenda() as
+  select s.id, s.title, s.kind,
+         today() + s.day_offset + s.start_min * interval '1 minute' as starts_at,
+         today() + s.day_offset + (s.start_min + s.minutes) * interval '1 minute' as ends_at
+  from slots s
+  order by s.day_offset, s.start_min, s.id limit 200 scan (slots);
+policy agenda: public;
+
+-- Les avis de la page `/settings` : une note à lire par avis, une note à
+-- choisir dans le formulaire.
+table reviews (
+  id     id primary key,
+  author text not null,
+  score  int not null,
+  body   text not null default ''
+);
+
+view reviews_list() as
+  select r.id, r.author, r.score, r.body from reviews r
+  order by r.id desc limit 5 scan (reviews);
+policy reviews_list: public;
+
+action add_review(author text, score int, body text = '') as
+begin
+  check length(:author) between 1 and 40 else 'author_length';
+  check :score between 1 and 5 else 'score_range';
+  check length(:body) <= 200 else 'body_length';
+  insert into reviews (author, score, body) values (:author, :score, :body);
+end;
+policy add_review: public;
+
+-- Le mot de passe et le code ne sont rangés nulle part : la vitrine montre
+-- les champs et leurs erreurs. Le code attendu est 123456.
+action choose_password(password text) as
+begin
+  check length(:password) >= 8 else 'password_length';
+end;
+policy choose_password: public;
+
+action confirm_code(code text) as
+begin
+  check length(:code) = 6 and only(:code, '0123456789') else 'code_format';
+  check :code = '123456' else 'code_wrong';
+end;
+policy confirm_code: public;
