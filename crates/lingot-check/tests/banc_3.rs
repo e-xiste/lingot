@@ -375,3 +375,168 @@ policy promote: authenticated unscoped (profiles);"
     assert!(f.starts_with("make the policy of action `promote` require the role"), "{f}");
     assert!(m.len() + f.len() < 1100, "{} + {}", m.len(), f.len());
 }
+
+// --- random_code, date_trunc, download ... or, corrections --------------------
+
+/// L'erreur de code `code` dont le message contient `needle`.
+fn error(extra: &str, code: &str, needle: &str) -> (String, String) {
+    let r = check(&app(extra));
+    let e = r
+        .errors
+        .iter()
+        .find(|e| e.code == code && e.message.contains(needle))
+        .unwrap_or_else(|| panic!("no {code} `{needle}`: {:#?}", r.errors));
+    assert!(!e.fix.is_empty());
+    (e.message.clone(), e.fix.clone())
+}
+
+#[test]
+fn random_code_is_a_let_of_an_action_with_a_literal_length() {
+    use lingot_check::ir::CStmt;
+    let p = ok("
+action ask(item_id id) as begin
+  let code = random_code(6);
+  update items set name = :code where id = :item_id;
+end;
+policy ask: owns(:item_id);");
+    let ask = p.actions.iter().find(|a| a.name == "ask").unwrap();
+    assert!(matches!(ask.stmts[0], CStmt::LetCode { digits: 6, .. }), "{:?}", ask.stmts[0]);
+    for bad in ["random_code()", "random_code(3)", "random_code(13)", "random_code(:n)"] {
+        let (_, fix) = error(
+            &format!("action ask(n int) as begin let code = {bad}; end; policy ask: authenticated;"),
+            "E0204",
+            "`random_code` takes one argument",
+        );
+        assert!(fix.contains("let code = random_code(6);"), "{fix}");
+    }
+    // Ni dans une vue, ni dans une autre expression.
+    error(
+        "action ask() as begin let code = 'c' || random_code(6); end; policy ask: authenticated;",
+        "E0217",
+        "`random_code(n)` is only allowed as the whole value of a `let`",
+    );
+}
+
+#[test]
+fn date_trunc_takes_a_literal_unit_and_a_date() {
+    ok("
+view month_of(d date) as
+  select i.id from items i
+  where i.owner = session.user_id and i.id > 0
+    and date_trunc('month', :d) <= today() and date_trunc('week', now()) <= today()
+  order by i.id limit 10;
+policy month_of: authenticated;");
+    let (_, fix) = error(
+        "view v(d date) returns one as select date_trunc('day', :d) as x from auth_user u where u.id = session.user_id; policy v: authenticated;",
+        "E0204",
+        "the first argument of `date_trunc`",
+    );
+    assert!(fix.contains("date_trunc('month', :day)"), "{fix}");
+    error(
+        "view v(n int) returns one as select date_trunc('month', :n) as x from auth_user u where u.id = session.user_id; policy v: authenticated;",
+        "E0205",
+        "second argument of `date_trunc`",
+    );
+}
+
+const EXPORTS: &str = "
+view all_items() as select i.id, i.name from items i order by i.id limit 100 scan (items);
+policy all_items: is_admin();
+view my_items() as select i.id, i.name from items i where i.owner = session.user_id order by i.id limit 100;
+policy my_items: authenticated;
+";
+
+#[test]
+fn a_download_joins_views_by_or() {
+    let p = ok(&format!(
+        "{EXPORTS}download \"/exports/items.csv\" () from all_items() or my_items() as csv;"
+    ));
+    // Deux téléchargements, une route : le second est la vue suivante du
+    // premier.
+    assert_eq!(p.downloads.len(), 2);
+    assert!(p.downloads[0].alts == [1] && !p.downloads[0].alt && p.downloads[1].alt);
+    let text = lingot_check::report::access_text(&p);
+    assert!(text.contains("view all_items [is_admin()]") && text.contains("view my_items [authenticated]"), "{text}");
+    // Chaque vue suivante est jugée comme la première.
+    let (_, fix) = error(
+        &format!("{EXPORTS}download \"/exports/items.csv\" () from all_items() or nope() as csv;"),
+        "E0211",
+        "unknown view `nope`",
+    );
+    assert!(!fix.is_empty());
+    // Un autre `download` du même chemin reste un conflit.
+    error(
+        &format!(
+            "{EXPORTS}download \"/exports/items.csv\" () from all_items() or my_items() as csv;
+download \"/exports/items.csv\" () from my_items() as csv;"
+        ),
+        "E0602",
+        "conflicts with",
+    );
+}
+
+#[test]
+fn a_total_per_value_of_a_series_is_told_to_join_and_group() {
+    let (msg, fix) = error(
+        "
+view weeks() as
+  select g.value as week,
+         (select count(*) from items i where i.owner = session.user_id and length(i.name) >= g.value) as n
+  from generate_series(0, 3) g
+  order by g.value limit 4;
+policy weeks: authenticated;",
+        "E0404",
+        "is not correlated with the outer row by an equality",
+    );
+    assert!(msg.contains("a value of `generate_series` (`g.value`)"), "{msg}");
+    assert!(
+        fix.contains("left join t x on x.owner = session.user_id and") && fix.contains("group by g.value"),
+        "{fix}"
+    );
+    // La forme nommée compile.
+    ok("
+view weeks() as
+  select g.value as week, count(i.id) as n
+  from generate_series(0, 3) g
+  left join items i on i.owner = session.user_id and length(i.name) >= g.value
+  group by g.value
+  order by g.value limit 4;
+policy weeks: authenticated;");
+}
+
+#[test]
+fn links_without_a_prefix_says_how_to_show_a_multiline_text() {
+    let src = SourceSet {
+        toml: Some(format!("{TOML}[auth]\nlogin_page = \"/login\"\n")),
+        files: vec![(
+            "app.lingot".into(),
+            format!("{SCHEMA}
+view first_item() returns one as select i.name from items i where i.owner = session.user_id and i.id = 1;
+policy first_item: authenticated;
+page \"/login\" () load it = first_item() render \"x.html\";"),
+        )],
+        templates: vec![(
+            "x.html".into(),
+            "<!doctype html><html lang=\"en\"><head><title>t</title></head><body><h1>t</h1><p>{{links it.name}}</p></body></html>".into(),
+        )],
+        ..Default::default()
+    };
+    let r = check(&src);
+    let e = r
+        .errors
+        .iter()
+        .find(|e| e.code == "E0120")
+        .unwrap_or_else(|| panic!("{:#?}", r.errors));
+    assert!(e.message.contains("neither `tag=` nor `mention=`"), "{e:?}");
+    assert!(
+        e.fix.starts_with("to show a text with its line breaks, write `<p class=\"whitespace-pre-line\">{{it.name}}</p>`"),
+        "{e:?}"
+    );
+    // La forme proposée compile.
+    let mut fixed = src.clone();
+    fixed.templates[0].1 = fixed.templates[0]
+        .1
+        .replace("<p>{{links it.name}}</p>", "<p class=\"whitespace-pre-line\">{{it.name}}</p>");
+    let r = check(&fixed);
+    assert!(r.errors.is_empty(), "{:#?}", r.errors);
+}
