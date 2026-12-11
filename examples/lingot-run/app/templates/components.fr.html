@@ -1037,7 +1037,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <hr class="ui-divider">
 <div class="ui-divider">ou</div>
 <div class="ui-divider ui-divider-start ui-divider-dashed">Archives</div>
-<div class="flex items-center"><a href="#demo-divider">Toutes</a><hr class="ui-divider ui-divider-vertical" aria-orientation="vertical"><a href="#demo-divider">Épinglées</a><hr class="ui-divider ui-divider-vertical ui-divider-dotted" aria-orientation="vertical"><a href="#demo-divider">Archives</a></div>
+<div class="flex items-center"><a href="#c-divider">Toutes</a><hr class="ui-divider ui-divider-vertical" aria-orientation="vertical"><a href="#c-divider">Épinglées</a><hr class="ui-divider ui-divider-vertical ui-divider-dotted" aria-orientation="vertical"><a href="#c-divider">Archives</a></div>
 </div></div>
 {{#code html}}
 <div class="flex flex-col gap-2">
@@ -1045,7 +1045,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <hr ui="divider">
 <div ui="divider">ou</div>
 <div ui="divider start dashed">Archives</div>
-<div class="flex items-center"><a href="#demo-divider">Toutes</a><hr ui="divider vertical"><a href="#demo-divider">Épinglées</a><hr ui="divider vertical dotted"><a href="#demo-divider">Archives</a></div>
+<div class="flex items-center"><a href="#c-divider">Toutes</a><hr ui="divider vertical"><a href="#c-divider">Épinglées</a><hr ui="divider vertical dotted"><a href="#c-divider">Archives</a></div>
 </div>
 {{/code}}
 <ul class="facts">
@@ -1078,15 +1078,15 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 
 <h3 id="panel">Panneau <code>panel</code></h3>
 <div class="lui demo" id="c-panel"><article class="ui-panel">
-  <header><h4 class="font-semibold">Épinglées</h4><a href="#demo-panel" class="ui-button ui-button-text ui-button-sm">Toutes</a></header>
+  <header><h4 class="font-semibold">Épinglées</h4><a href="#c-panel" class="ui-button ui-button-text ui-button-sm">Toutes</a></header>
   <p>Trois notes épinglées.</p>
-  <footer><a href="#demo-panel" class="ui-button ui-button-sm">Ouvrir</a></footer>
+  <footer><a href="#c-panel" class="ui-button ui-button-sm">Ouvrir</a></footer>
 </article></div>
 {{#code html}}
 <article ui="panel">
-  <header><h4 class="font-semibold">Épinglées</h4><a ui="button text small" href="#demo-panel">Toutes</a></header>
+  <header><h4 class="font-semibold">Épinglées</h4><a ui="button text small" href="#c-panel">Toutes</a></header>
   <p>Trois notes épinglées.</p>
-  <footer><a ui="button small" href="#demo-panel">Ouvrir</a></footer>
+  <footer><a ui="button small" href="#c-panel">Ouvrir</a></footer>
 </article>
 {{/code}}
 <ul class="facts">
@@ -1258,29 +1258,29 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <h3 id="toolbar">Barre d'outils <code>toolbar</code>, groupe de boutons <code>buttongroup</code>, pastille superposée <code>overlaybadge</code></h3>
 <div class="lui demo" id="c-toolbar"><div class="ui-toolbar">
   <div>
-    <a href="#demo-toolbar" class="ui-button"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg> Nouveau</a>
+    <a href="#c-toolbar" class="ui-button"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg> Nouveau</a>
     <div aria-label="Exporter" class="ui-buttongroup" role="group">
-      <a href="#demo-toolbar" class="ui-button ui-button-outlined"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 4v11m-4.5-4.5L12 15l4.5-4.5"/></svg> Exporter</a>
+      <a href="#c-toolbar" class="ui-button ui-button-outlined"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 4v11m-4.5-4.5L12 15l4.5-4.5"/></svg> Exporter</a>
       <button popovertarget="t5-more" class="ui-button ui-button-icon-only ui-button-outlined"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span class="sr-only">Autres formats</span></button>
     </div>
-    <div id="t5-more" class="ui-menu" popover="auto"><a href="#demo-toolbar">CSV</a><a href="#demo-toolbar">JSON</a></div>
+    <div id="t5-more" class="ui-menu" popover="auto"><a href="#c-toolbar">CSV</a><a href="#c-toolbar">JSON</a></div>
   </div>
   <div>
-    <a href="#demo-toolbar" class="inline-flex p-2"><span class="ui-overlaybadge"><svg class="ui-icon ui-icon-xl" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 17.5h14L18 16v-5a6 6 0 0 0-12 0v5zm5 3h4"/></svg><span class="ui-badge ui-badge-danger ui-badge-sm">3</span></span><span class="sr-only">3 notifications</span></a>
+    <a href="#c-toolbar" class="inline-flex p-2"><span class="ui-overlaybadge"><svg class="ui-icon ui-icon-xl" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 17.5h14L18 16v-5a6 6 0 0 0-12 0v5zm5 3h4"/></svg><span class="ui-badge ui-badge-danger ui-badge-sm">3</span></span><span class="sr-only">3 notifications</span></a>
   </div>
 </div></div>
 {{#code html}}
 <div ui="toolbar">
   <div>
-    <a ui="button" href="#demo-toolbar"><svg ui="icon plus"></svg> Nouveau</a>
+    <a ui="button" href="#c-toolbar"><svg ui="icon plus"></svg> Nouveau</a>
     <div ui="buttongroup" aria-label="Exporter">
-      <a ui="button outlined" href="#demo-toolbar"><svg ui="icon download"></svg> Exporter</a>
+      <a ui="button outlined" href="#c-toolbar"><svg ui="icon download"></svg> Exporter</a>
       <button ui="button outlined" popovertarget="t5-more"><svg ui="icon chevron-down"></svg><span class="sr-only">Autres formats</span></button>
     </div>
-    <div ui="menu" id="t5-more"><a href="#demo-toolbar">CSV</a><a href="#demo-toolbar">JSON</a></div>
+    <div ui="menu" id="t5-more"><a href="#c-toolbar">CSV</a><a href="#c-toolbar">JSON</a></div>
   </div>
   <div>
-    <a href="#demo-toolbar" class="inline-flex p-2"><span ui="overlaybadge"><svg ui="icon bell xlarge"></svg><span ui="badge danger small">3</span></span><span class="sr-only">3 notifications</span></a>
+    <a href="#c-toolbar" class="inline-flex p-2"><span ui="overlaybadge"><svg ui="icon bell xlarge"></svg><span ui="badge danger small">3</span></span><span class="sr-only">3 notifications</span></a>
   </div>
 </div>
 {{/code}}
@@ -1323,8 +1323,8 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
   <ul class="ui-tree">
     <li><details open><summary>Documents</summary>
       <ul>
-        <li><a href="#demo-tree" aria-current="page">Factures</a></li>
-        <li><details><summary>Projets</summary><ul><li><a href="#demo-tree">Lingot</a></li><li><a href="#demo-tree">Atlas</a></li></ul></details></li>
+        <li><a href="#c-tree" aria-current="page">Factures</a></li>
+        <li><details><summary>Projets</summary><ul><li><a href="#c-tree">Lingot</a></li><li><a href="#c-tree">Atlas</a></li></ul></details></li>
       </ul>
     </details></li>
     <li><span>Archives</span></li>
@@ -1335,8 +1335,8 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
   <ul ui="tree">
     <li><details open><summary>Documents</summary>
       <ul>
-        <li><a href="#demo-tree" aria-current="page">Factures</a></li>
-        <li><details><summary>Projets</summary><ul><li><a href="#demo-tree">Lingot</a></li><li><a href="#demo-tree">Atlas</a></li></ul></details></li>
+        <li><a href="#c-tree" aria-current="page">Factures</a></li>
+        <li><details><summary>Projets</summary><ul><li><a href="#c-tree">Lingot</a></li><li><a href="#c-tree">Atlas</a></li></ul></details></li>
       </ul>
     </details></li>
     <li><span>Archives</span></li>

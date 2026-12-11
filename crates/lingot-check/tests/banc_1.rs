@@ -624,7 +624,8 @@ fn r61_a_fault_in_a_partial_is_one_cause_whatever_the_pages_that_include_it() {
         ],
     );
     let causes = lingot_syntax::diag::causes(&errs);
-    let shown: Vec<(&str, u32, u32, Vec<(&str, u32, u32)>)> = causes
+    type Place<'a> = (&'a str, u32, u32);
+    let shown: Vec<(&str, u32, u32, Vec<Place>)> = causes
         .iter()
         .map(|c| (c.first.message.as_str(), c.first.line, c.first.column, c.also.clone()))
         .collect();

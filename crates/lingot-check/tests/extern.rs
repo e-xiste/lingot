@@ -471,7 +471,7 @@ fn r61_a_refused_module_is_reported_once_not_at_each_call() {
         "{QUOTE}\naction p(base int) as begin insert into quotes (total) values (quote(:base, 1, 1, 'low')); end;\npolicy p: authenticated;"
     );
     let errs = errors(&app(&misplaced, Vec::new()));
-    let codes: Vec<&str> = errs.iter().map(|e| &*e.code).collect();
+    let codes: Vec<&str> = errs.iter().map(|e| e.code).collect();
     assert_eq!(codes, ["E0550", "E0553"], "{errs:#?}");
 }
 

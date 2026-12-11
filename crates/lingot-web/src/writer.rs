@@ -233,7 +233,7 @@ struct Job {
 
 /// Ce que reçoit le fil d'écriture.
 enum Msg {
-    Job(Job),
+    Job(Box<Job>),
     /// Arrêt du serveur : le fil répond puis se termine, sans ouvrir d'autre
     /// transaction. Les écritures reçues avant ce message sont faites ; celles
     /// qui le suivent ne le sont pas, et leur requête reçoit une erreur.
@@ -524,7 +524,7 @@ impl Writer {
                 let first = match held.take() {
                     Some(j) => j,
                     None => match rx.recv() {
-                        Ok(Msg::Job(j)) => j,
+                        Ok(Msg::Job(j)) => *j,
                         Ok(Msg::Stop(done)) => {
                             let _ = done.send(());
                             break;
@@ -545,7 +545,7 @@ impl Writer {
                     && let Ok(msg) = rx.try_recv()
                 {
                     let j = match msg {
-                        Msg::Job(j) => j,
+                        Msg::Job(j) => *j,
                         Msg::Stop(done) => {
                             stop = Some(done);
                             break;
@@ -673,12 +673,12 @@ impl Writer {
         let (reply, rx) = oneshot::channel();
         let closed = || ExecError::Store(StoreError("writer stopped".into()));
         self.tx
-            .send(Msg::Job(Job {
+            .send(Msg::Job(Box::new(Job {
                 program,
                 write,
                 reply,
                 pin,
-            }))
+            })))
             .map_err(|_| closed())?;
         rx.await.map_err(|_| closed())?
     }
