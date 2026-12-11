@@ -149,7 +149,7 @@ policy clear_done: owns_list(:list_id);
 </ul>
 
 <h2 id="extensions">Extension functions: business code in Rust</h2>
-<p>When the source cannot write a computation (a pricing table, reading a CSV or XML feed, an algorithm), the application ships a WebAssembly module in <code>ext/</code>, written in Rust or in any language that compiles to <code>wasm32-unknown-unknown</code>. The source declares its functions and calls them from an action.</p>
+<p>When the source cannot write a computation (a pricing table, reading a CSV or XML file, an algorithm, an export), the application ships a WebAssembly module in <code>ext/</code>, written in Rust or in any language that compiles to <code>wasm32-unknown-unknown</code>. The source declares its functions and calls them from an action.</p>
 ```lingot
 extern function quote(base_cents int, nights int, guests int, season text) returns int
   from "tarifs.wasm";
@@ -167,14 +167,80 @@ end;
 ```
 <ul>
 <li><strong>Sandbox.</strong> The module imports nothing: no network, no disk, no database, no clock, no randomness, and nothing survives from one call to the next. Everything that reads or writes stays in the source, under its access rules. A module that imports anything is refused by <code>lingot check</code> (E0550).</li>
-<li><strong>Types at the boundary</strong>: <code>int</code>, <code>decimal(s)</code>, <code>bool</code>, <code>text</code>, <code>json</code>. <code>lingot check</code> compares each declaration with the module's exports (E0551) and gives the expected Rust signature.</li>
-<li><strong>A single call site</strong>: <code>let v = f(args);</code> in an action (E0553). No call from a view in this version. A <code>null</code> argument gives <code>null</code> without a call.</li>
+<li><strong>Types at the boundary</strong>: <code>int</code>, <code>decimal(s)</code>, <code>bool</code>, <code>text</code>, <code>json</code>, <code>file</code>. <code>lingot check</code> compares each declaration with the module's exports (E0551) and gives the expected Rust signature.</li>
+<li><strong>Two call sites</strong>: <code>let v = f(args);</code> in an action, and <code>download ... through f</code> for an export (below). Anywhere else: E0553. A <code>null</code> argument gives <code>null</code> without a call.</li>
 <li><strong>Where the call runs.</strong> If its arguments come only from the action's parameters, the call runs before the transaction, off the write thread: a slow module delays no other write. If an argument comes from a read of the action, the call runs inside the transaction. <code>lingot explain &lt;app&gt; &lt;action&gt;</code> says which.</li>
-<li><strong>Bounds</strong>, per action: 100 million units of fuel for the calls made before the transaction, as much for those made inside (75 ms at most on our measurement machine, memory copies and fills included: they are charged by volume, one unit per 8 bytes), 32 MiB of memory, 4 tables of 65,536 elements, a 1 MiB result. Beyond that, the action is undone and returns <code>too_costly</code> (400); a panic in the module returns <code>extension_failed</code> (500). The server keeps running. A module that declares more than these bounds is refused by <code>lingot check</code> (E0550). A <code>json</code> result has 32 levels of nesting at most.</li>
-<li><strong>Rate.</strong> The rule of the action is judged before any call: a caller it refuses runs nothing. Each account (each address for an anonymous caller) has 30 whole budgets per minute, counted in fuel actually spent; beyond that, <code>429 extension_rate_limited</code>. <code>[extensions] budgets_per_minute</code> changes that number (1 to 100,000). One caller holds only a share of the compute threads, and a single call at a time inside the transaction.</li>
-<li><strong>Fingerprint.</strong> <code>lingot check</code> records the SHA-256 fingerprint of each module in <code>ext/modules.lock</code>; <code>lingot serve</code> refuses a module changed since (E0554). <code>lingot access</code> lists the modules, their functions and the actions that call them.</li>
+<li><strong>Default bounds</strong>, per action: 100 million units of fuel for the calls made before the transaction, as much for those made inside (75 ms at most on our measurement machine), 32 MiB of memory, 4 tables of 65,536 elements, a 1 MiB <code>text</code> result, a 65,536-byte <code>json</code> result, a 2 MiB <code>file</code>. Beyond that, the action is undone and returns <code>too_costly</code> (400); a panic in the module or a malformed result returns <code>extension_failed</code> (500). The server keeps running.</li>
+<li><strong>Rate.</strong> The rule of the action is judged before any call: a caller it refuses runs nothing. Each account (each address for an anonymous caller) has 30 whole budgets per minute, counted in fuel actually spent; beyond that, <code>429 extension_rate_limited</code>. One caller holds only a share of the compute threads, and a single call at a time inside the transaction.</li>
+<li><strong>Fingerprint.</strong> <code>lingot check</code> records the SHA-256 fingerprint of each module in <code>ext/modules.lock</code>; <code>lingot serve</code> refuses a module changed since (E0554). <code>lingot access</code> lists the modules, their functions, their bounds and who calls them.</li>
 </ul>
-<p>The engine is the <code>wasmi</code> interpreter: a short call costs 9 to 12 µs, a heavy computation is 25 to 30 times slower than the same native code. The full example, module included, is in <a href="{{github}}/tree/main/examples/extension">examples/extension</a>.</p>
+
+<h3 id="extensions-fichiers">A received file, a generated file</h3>
+<p>A <code>file</code> argument: the module receives the bytes of the uploaded file. A <code>file</code> result: it returns a name and a content, which the action stores in a <code>file</code> column.</p>
+```lingot
+extern function read_listings(doc file) returns json from "tarifs.wasm";
+extern function import_report(doc file) returns file from "tarifs.wasm";
+
+action import_file(doc file) as
+begin
+  let rows = read_listings(:doc);
+  check :rows is not null else 'bad_file';
+  let report = import_report(:doc);
+  check :report is not null else 'bad_file';
+  insert into listings (reference, title)
+    select coalesce(json_text(e.value, '/reference'), ''), coalesce(json_text(e.value, '/title'), '')
+    from json_each(:rows, '') e
+    on conflict (owner, reference) do update set title = excluded.title;
+  insert into imports (doc, report) values (:doc, :report);
+end;
+```
+<ul>
+<li>The argument is a <code>file</code> parameter of the action, or the file an earlier call returned. The content is read before the transaction, off the write thread, from the disk or from a bucket alike.</li>
+<li>A file made by a module is an <strong>untrusted input</strong>, handled like an uploaded file: its name is cleaned, its type is read from the first bytes of the content, its size is bounded. It is served by <code>download</code>, as an attachment, never as HTML, under the rule of its view.</li>
+<li>A call that returns a file only takes arguments known before the transaction (E0553 otherwise): the file is stored before it, and removed if the action is refused.</li>
+</ul>
+
+<h3 id="extensions-export">Export through a module: <code>download ... through</code></h3>
+```lingot
+extern function listings_csv(doc json) returns file from "tarifs.wasm";
+
+download "/exports/listings.csv" () from all_my_listings() through listings_csv;
+```
+<p>The view answers under its access rule; its answer, as JSON (<code>{"rows": [...]}</code>, every page), goes through the function, which returns the file. A caller the rule turns away runs nothing. The call runs off the write thread, under the fuel and the rate of extensions; nothing is stored. This is the form of “call from a view” Lingot admits: one call per request. A call per row, inside the expression of a view, does not exist: compute at write time and store the result in a column.</p>
+
+<h3 id="extensions-bornes">Declared bounds</h3>
+<p>An application raises or lowers its bounds in <code>lingot.toml</code>, under a hard cap; <code>lingot access</code> lists whatever departs from the default.</p>
+```toml
+[extensions]
+fuel = 2000000000        # calls made before the transaction (default 100 million, cap 10 billion)
+transaction_fuel = 100000000  # calls made inside the transaction (cap 1 billion)
+memory_bytes = 33554432  # memory of one call (cap 1 GiB)
+json_bytes = 2097152     # json result (default 65,536, cap 16 MiB)
+file_bytes = 2097152     # file argument or result (cap 256 MiB)
+```
+<p>Also: <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. A measured landmark: reading a 10,000-line CSV costs 157 ms and 900 million units.</p>
+
+<h3 id="extensions-kit">Writing the module: the kit</h3>
+```sh
+lingot ext new app tarifs     # writes app/ext-src/tarifs/: a Rust crate that compiles as is
+lingot ext build app tarifs   # builds and copies app/ext/tarifs.wasm
+lingot check app              # checks the module, records its fingerprint
+```
+<p>The module is ordinary Rust; the <code>export!</code> list repeats the declarations of the source. The kit (no dependency) is embedded in the <code>lingot</code> binary and copied next to the module: no repository, no network.</p>
+```rust
+use lingot_kit::{File, Json, csv, json};
+
+fn quote(base_cents: i64, nights: i64, guests: i64, season: &str) -> i64 { /* ... */ }
+fn read_listings(doc: &[u8]) -> Option<Json> { /* csv::parse(doc, ';') ... */ }
+fn listings_csv(doc: &str) -> Option<File> { /* json::parse(doc) ... csv::Writer ... */ }
+
+lingot_kit::export! {
+    fn quote(base_cents: int, nights: int, guests: int, season: text) -> int;
+    fn read_listings(doc: file) -> json;
+    fn listings_csv(doc: json) -> file;
+}
+```
+<p>A module written by hand, in Rust or in another language, remains possible: the calling convention is documented. The engine is the <code>wasmi</code> interpreter: a short call costs 8 to 12 µs, a heavy computation is 25 to 30 times slower than the same native code. The full example, module included, is in <a href="{{github}}/tree/main/examples/extension">examples/extension</a>.</p>
 
 <h2 id="access">Access rules</h2>
 ```lingot

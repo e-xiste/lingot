@@ -97,7 +97,7 @@ claude mcp add lingot -- /path/to/lingot mcp
 <tr><th><code>site</code></th><td>Public site: language in the path, <code>hreflang</code>, cached pages, <code>public/</code> files, sitemap.</td></tr>
 <tr><th><code>modules-client</code></th><td>The application's JavaScript: <code>client/&lt;name&gt;.js</code>, <code>lingot-module</code> host, <code>lingot.read</code>, <code>lingot.act</code>.</td></tr>
 <tr><th><code>carte</code></th><td>Map <code>ui="map"</code> (embedded Leaflet), declared tiles, places, search by rectangle.</td></tr>
-<tr><th><code>extensions</code>, <code>extensions-module</code></th><td>Business code in Rust: <code>extern function</code>, call in an action, bounds; writing and building the WebAssembly module.</td></tr>
+<tr><th><code>extensions</code>, <code>extensions-kit</code>, <code>extensions-fichiers</code>, <code>extensions-module</code></th><td>Business code in Rust: <code>extern function</code>, call in an action, bounds and <code>[extensions]</code>; writing the module with the kit (<code>lingot ext new</code>, <code>lingot ext build</code>); a received file, a generated file, export through <code>download ... through</code>; the calling convention for a module written by hand.</td></tr>
 <tr><th><code>production</code></th><td>Going to production: behind Caddy, native TLS, upgrade without downtime, systemd unit.</td></tr>
 </tbody>
 </table>

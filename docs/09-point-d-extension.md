@@ -448,6 +448,8 @@ Il ne prouve pas :
 
 ## Plan des tranches
 
+État au 11 décembre 2026 : les bornes réglables et le kit de la tranche 1, `file` en argument et en résultat et le document au-delà de 64 Kio de la tranche 3 sont livrés, ainsi qu'une forme bornée de la tranche 4 (`download ... through` : un appel par requête sur la réponse d'une vue). L'appel par ligne dans la projection d'une vue reste une proposition chiffrée. Voir `docs/08-decisions.md`, « Point d'extension, tranche 2 ».
+
 | Tranche | Contenu | Critère de sortie |
 |---|---|---|
 | **1. Livrable minimal** | Ce prototype, durci : bornes réglables (`[extensions]` ou clause de la déclaration), empreinte du module au journal, message d'une panique remis à l'opérateur. Kit : `lingot ext new <nom>` crée la crate (convention, pile de 64 Kio, profil), une macro cache la colle, `lingot ext build` construit et copie. Documentation MCP : recette `extension`, paragraphe de la spécification, exemple publié, fiches avec exemples. Attaque du testeur | Un agent neuf écrit la tarification et l'import de flux avec la seule documentation MCP ; rapport du testeur sans défaut grave |

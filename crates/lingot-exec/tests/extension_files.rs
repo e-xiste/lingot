@@ -36,7 +36,7 @@ fn objects(store: &Store) -> usize {
 
 const FEED: &[u8] = b"reference;title;price;season\nP-1;Mas;100,00;high\nP-2;Studio;abc;mid\n";
 
-/// Sans préparation (une tâche planifiée, `lingot try`, un lot) : les appels
+/// Sans préparation (une action planifiée, la suite d'un effet) : les appels
 /// se font sur place, et le fichier produit est rangé par la transaction.
 #[test]
 fn a_sent_file_is_read_and_a_generated_one_is_stored_in_place() {
