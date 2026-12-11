@@ -6055,7 +6055,7 @@ impl<'a> Compiler<'a> {
                                 "E0216",
                                 name.span,
                                 "`let` needs an insert that always creates exactly one row",
-                                "use `insert ... values (...)` without `on conflict`; to read the row of an `on conflict ... do update`, read it after: `let v = select x.id from t x where <the unique key>;`",
+                                "use `insert ... values (...)` without `on conflict`; to know whether a row was written, drop `returning`: `let n = insert ... on conflict do nothing;` counts the rows written (0 or 1); to read the row of an `on conflict ... do update`, read it after: `let v = select x.id from t x where <the unique key>;`",
                             );
                             stmt_ok = false;
                         }
@@ -6100,6 +6100,16 @@ impl<'a> Compiler<'a> {
                                 );
                                 stmt_ok = false;
                             }
+                        }
+                    }
+                    // `let n = insert ...` sans `returning` : le nombre de
+                    // lignes écrites. Jamais avec `in batches` (E0901 plus
+                    // bas : l'instruction s'exécute après l'action).
+                    let mut count_param = None;
+                    if ins.returning.is_none() && ins.batches.is_none() && ins.let_name.is_some() {
+                        match self.count_let(unit, ins.let_name.as_ref()) {
+                            Some(p) => count_param = p,
+                            None => stmt_ok = false,
                         }
                     }
                     let upsert = match &ins.upsert {
@@ -6200,6 +6210,7 @@ impl<'a> Compiler<'a> {
                             on_conflict_nothing: ins.on_conflict_nothing,
                             upsert,
                             batch,
+                            count_param,
                         },
                         None => CStmt::InsertValues {
                             table: ti,
@@ -6207,6 +6218,7 @@ impl<'a> Compiler<'a> {
                             on_conflict_nothing: ins.on_conflict_nothing,
                             upsert,
                             let_param,
+                            count_param,
                         },
                     });
                 }

@@ -546,18 +546,20 @@ fn run_body(
                 on_conflict_nothing,
                 upsert,
                 let_param,
+                count_param,
             } => {
                 let mut vals = Vec::with_capacity(values.len());
                 for v in values {
                     vals.push(insert_value(v, &ex, &mut s, &[])?);
                 }
-                match upsert {
-                    Some(up) => {
-                        upsert_row(&ex, &mut s, *table, up, &mut vals, &mut HashSet::new())?;
-                    }
-                    None => {
-                        insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
-                    }
+                let written = match upsert {
+                    Some(up) => upsert_row(&ex, &mut s, *table, up, &mut vals, &mut HashSet::new())?,
+                    None => insert_row(w, schema, *table, &mut vals, *on_conflict_nothing)
+                        .map_err(write_error)?
+                        .is_some(),
+                };
+                if let Some(pi) = count_param {
+                    params[*pi] = Value::Int(i64::from(written));
                 }
                 if let Some((pi, col)) = let_param {
                     let v = std::mem::replace(&mut vals[*col], Value::Null);
@@ -576,8 +578,11 @@ fn run_body(
                     .unwrap_or(Value::Null);
                 params[*param] = v;
             }
-            CStmt::InsertSelect { .. } => {
-                write_whole(&ex, &mut s, stmt)?;
+            CStmt::InsertSelect { count_param, .. } => {
+                let written = write_whole(&ex, &mut s, stmt)?.unwrap_or(0);
+                if let Some(pi) = count_param {
+                    params[*pi] = Value::Int(written as i64);
+                }
             }
             CStmt::Update { let_param, .. } | CStmt::Delete { let_param, .. } => {
                 let touched = write_whole(&ex, &mut s, stmt)?.unwrap_or(0);

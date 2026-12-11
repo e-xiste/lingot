@@ -1,0 +1,4 @@
+<li class="flex items-center gap-2"><span>{{p.name}}</span>
+{{#if p.liked}}<form ui="form" lingot-action="unlike_pick"><input type="hidden" name="id" value="{{p.id}}"><button ui="button text small" aria-pressed="true" aria-label="Unlike {{p.name}}"><svg ui="icon heart solid"></svg> {{p.likes}}</button></form>
+{{else}}<form ui="form" lingot-action="like_pick"><input type="hidden" name="id" value="{{p.id}}"><button ui="button text small" aria-pressed="false" aria-label="Like {{p.name}}"><svg ui="icon heart"></svg> {{p.likes}}</button></form>{{/if}}
+</li>

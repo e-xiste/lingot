@@ -1501,6 +1501,81 @@ await test("F9 without JavaScript the same forms post and come back", async () =
   }
 });
 
+// ---- A : bouton d'action dans une zone `lingot-live` (11 décembre 2026) ----
+// `/picks` : un formulaire `ui="form"` par ligne, sans champ à remplir ni
+// texte, écrit dans un gabarit inclus dans la zone.
+const pick = (n) => `document.querySelector("[lingot-live] li:nth-child(${n}) button")`;
+const pickState = (n) => `(() => { const b = ${pick(n)}; return [b.getAttribute("aria-pressed"), b.textContent.trim(), b.form.getAttribute("action")]; })()`;
+await test("A1 an action button in a live zone is sent without reloading; the zone is rewritten", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(sent);
+  eq(await page.eval(pickState(1)), ["false", "0", "/_action/like_pick"], "before");
+  await page.clickOn("[lingot-live] li:nth-child(1) button");
+  await until(`${pick(1)}.getAttribute("aria-pressed") === "true"`, "the button pressed");
+  eq(await page.eval(pickState(1)), ["true", "1", "/_action/unlike_pick"], "after");
+  eq(await page.eval(`[window.__mark, window.__posts, location.pathname]`), [1, 1, "/picks"], "no reload, one POST");
+  eq(await page.eval(`document.activeElement === ${pick(1)}`), true, "the focus is on the button that replaced it");
+});
+await test("A2 the keyboard toggles it again and again, the focus stays on the button", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(sent);
+  await page.eval(`${pick(2)}.focus()`);
+  const likes = Number(await page.eval(`${pick(2)}.textContent.trim()`));
+  const pressed = (await page.eval(`${pick(2)}.getAttribute("aria-pressed")`)) === "true";
+  await page.key("Enter");
+  await until(`${pick(2)}.getAttribute("aria-pressed") === "${!pressed}"`, "toggled once");
+  eq(await page.eval(`document.activeElement === ${pick(2)}`), true, "focus after the first toggle");
+  // Le flux du direct relit la zone après l'écriture : le focus y survit.
+  await new Promise((r) => setTimeout(r, 1500));
+  eq(await page.eval(`document.activeElement === ${pick(2)}`), true, "focus after the live refresh");
+  await page.key("Enter");
+  await until(`${pick(2)}.getAttribute("aria-pressed") === "${pressed}"`, "toggled back");
+  eq(await page.eval(`[document.activeElement === ${pick(2)}, Number(${pick(2)}.textContent.trim()), window.__mark, window.__posts]`), [true, likes, 1, 2], "back, focused, no reload");
+});
+await test("A3 a writing made elsewhere rewrites the zone under a focused button, which keeps the focus", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(sent);
+  await page.eval(`${pick(1)}.focus()`);
+  const before = await page.eval(pickState(2));
+  const act = before[0] === "true" ? "unlike_pick" : "like_pick";
+  eq(await page.eval(`(async () => { const f = ${pick(2)}.form; const d = new URLSearchParams(); d.set("_csrf", f._csrf.value); d.set("id", "2");
+    return (await fetch("/_action/${act}", { method: "POST", body: d, redirect: "manual" })).type; })()`), "opaqueredirect", "the other writing");
+  await until(`${pick(2)}.getAttribute("aria-pressed") === "${before[0] === "true" ? "false" : "true"}"`, "the zone refreshed by the stream", 8000);
+  eq(await page.eval(`[document.activeElement === ${pick(1)}, window.__mark]`), [true, 1], "focus kept, no reload");
+});
+await test("A4 a refusal is shown by the page's own message, without reloading; offline, the ordinary sending", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(sent);
+  await page.clickOn("[lingot-live] li:nth-child(3) button");
+  await until(`document.querySelector(".ui-toast")?.textContent.trim() === "Refused: locked."`, "the message of the page");
+  eq(await page.eval(`[window.__mark, window.__posts, ${pick(3)}.getAttribute("aria-pressed")]`), [1, 1, "false"], "refused, no reload");
+  // Sans texte `data-form-offline` : hors ligne, le formulaire part comme
+  // sans script (ici arrêté avant l'envoi, pour le constater).
+  const plain = await page.eval(`(async () => {
+    Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
+    let native = 0;
+    addEventListener("submit", (e) => { if (!e.defaultPrevented) { native++; e.preventDefault(); } });
+    ${pick(1)}.click();
+    await new Promise((r) => setTimeout(r, 200));
+    return [native, window.__posts, document.querySelectorAll(".ui-form-alert:not(:empty)").length];
+  })()`);
+  eq(plain, [1, 1, 0], "one ordinary sending, no fetch, no empty alert");
+});
+await test("A5 without JavaScript the same button posts and comes back", async () => {
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  try {
+    await page.goto(base + "/picks");
+    const before = await page.eval(pickState(1));
+    const nav = page.once("Page.loadEventFired");
+    await page.clickOn("[lingot-live] li:nth-child(1) button");
+    await nav;
+    const after = await page.eval(pickState(1));
+    eq([await page.eval("location.pathname"), after[0] !== before[0]], ["/picks", true], "posted and back, toggled");
+  } finally {
+    await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  }
+});
+
 // ---- F10 à F20 : rapport n° 54 (9 décembre 2026) ----
 // Les reproductions du testeur n° 54, dans le navigateur. Vitrine
 // (`/drafts/{token}`) et `/memos` de l'application des tests.

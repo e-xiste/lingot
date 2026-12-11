@@ -904,7 +904,14 @@ pub fn check(src: &SourceSet) -> Checked {
     // Composants et classes des gabarits, feuille de l'application, liée
     // avant `</head>` (section « Composants d'interface »).
     let mut stylesheet = match &config {
-        Some(cfg) => ui::stylesheet(cfg.ui.as_ref(), &mut templates, &files, toml_file as u32, &mut errs),
+        Some(cfg) => ui::stylesheet(
+            cfg.ui.as_ref(),
+            &mut templates,
+            &files,
+            toml_file as u32,
+            &ui::app_classes(&src.statics),
+            &mut errs,
+        ),
         None => None,
     };
     // Rapport n° 60, M5 : `<meta name="viewport">` pour qui ne l'écrit pas,
