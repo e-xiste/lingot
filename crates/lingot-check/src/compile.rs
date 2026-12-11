@@ -4465,12 +4465,31 @@ impl<'a> Compiler<'a> {
             d.iter().any(|x| outer.contains(x))
         });
         if !correlated {
-            self.err(
-                "E0404",
-                sub.span,
-                "`(select ...)` is not correlated with the outer row by an equality",
-                fix,
-            );
+            // Banc n° 3 : un total par valeur d'une suite n'a pas d'égalité
+            // à écrire ; la forme admise est la jointure groupée.
+            let series = scopes
+                .iter()
+                .flat_map(|s| &s.aliases)
+                .find(|a| a.series && !a.each)
+                .map(|a| a.name.clone());
+            match series {
+                Some(g) => self.err(
+                    "E0404",
+                    sub.span,
+                    format!(
+                        "`(select ...)` is not correlated with the outer row by an equality: a value of `generate_series` (`{g}.value`) is compared by inequalities, which bound nothing"
+                    ),
+                    format!(
+                        "for a total per value of the series, join and group: `select {g}.value, count(x.id) as n from generate_series(0, 6) {g} left join t x on x.owner = session.user_id and x.at >= today() + {g}.value + interval '0 seconds' and x.at < today() + {g}.value + interval '1 day' group by {g}.value order by {g}.value limit 7`: the `on` carries one equality that bounds `t` (an account, a parameter), then the inequalities on `{g}.value`; `count(x.id)` gives 0 for a value without row"
+                    ),
+                ),
+                None => self.err(
+                    "E0404",
+                    sub.span,
+                    "`(select ...)` is not correlated with the outer row by an equality",
+                    fix,
+                ),
+            }
             return None;
         }
         let (ty, nullable) = p.cols.first().copied()?;

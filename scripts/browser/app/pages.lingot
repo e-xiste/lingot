@@ -12,6 +12,10 @@ page "/big" (v text = null)
 page "/plain" ()
   render "plain.html" layout "base.html";
 
+-- Banc n° 3 : des onglets enfants d'une rangée `flex`.
+page "/row" ()
+  render "row.html" layout "base.html";
+
 -- Sélecteur de date (module `datepicker`) : une page en anglais des
 -- États-Unis, une en français, avec `min` et `max`.
 page "/dates-en" (a text = null, b text = null)
