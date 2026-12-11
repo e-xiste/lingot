@@ -377,12 +377,36 @@ fn m4_a_hollow_predicate_or_a_literal_argument_is_not_a_guard() {
         ),
         vec![note("leak", "can_see(author_id, private)")]
     );
+    // « 2 other views » : la vue notée ne se compte pas elle-même.
+    let p = program(
+        "view leak() as select p.id, p.body from posts p where can_see(p.author_id, false) order by p.id limit 20 scan (posts);\npolicy leak: public;",
+    );
+    assert_eq!(p.unguarded[0].by, 2);
     // Avec les colonnes d'usage, dans un autre ordre d'écriture du `where`.
     assert_eq!(
         notes(
             "view fine() as select p.id from posts p where p.tag is not null and can_see(p.author_id, p.private) order by p.id limit 20 scan (posts);\npolicy fine: public;"
         ),
         Vec::new()
+    );
+}
+
+#[test]
+fn m4_the_same_row_under_two_aliases_is_guarded_once() {
+    // `q.id = p.id` : la même ligne ; la garde écrite sur `q` garde `p`.
+    assert_eq!(
+        notes(
+            "view twin() as select p.id, p.body from posts p join posts q on q.id = p.id where can_see(q.author_id, q.private) order by p.id limit 20 scan (posts);\npolicy twin: public;"
+        ),
+        Vec::new()
+    );
+    // Une autre ligne de la table (`q.author_id = p.author_id`) : `p` n'est
+    // pas gardée.
+    assert_eq!(
+        notes(
+            "view other() as select p.id, p.body from posts p join posts q on q.author_id = p.author_id where can_see(q.author_id, q.private) order by p.id limit 20 scan (posts);\npolicy other: public;"
+        ),
+        vec![note("other", "can_see")]
     );
 }
 

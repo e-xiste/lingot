@@ -297,9 +297,9 @@ mod tests {
             // → 15 000 octets (le plafond compressé reste à 5 000). Le
             // module `form` ne renvoie plus un formulaire dont la requête est
             // partie (M1) : il relit les zones, dit l'échec, et annonce le
-            // bouton réécrit après un succès (m4) ; 14 471 octets, 4 589
+            // bouton réécrit après un succès (m4) ; 14 625 octets, environ 4 660
             // compressés. La page la plus lourde des démonstrations reste à
-            // 20 889 octets, sous le budget par défaut (24 000).
+            // 21 043 octets, sous le budget par défaut (24 000).
             assert!(m.js.len() < 15_000, "{}: {} bytes", m.name, m.js.len());
             let gz = crate::gzip::gzip(m.js.as_bytes());
             assert!(gz.len() < 5_000, "{}: {} bytes gzip", m.name, gz.len());

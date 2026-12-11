@@ -1781,8 +1781,12 @@ await test("A7 M1: a gateway failure after the writing is told by the text of th
 await test("A8 m4: after a sending without message of the page, the button that replaced the sender is announced unless it has the focus", async () => {
   await page.goto(base + "/picks");
   await page.eval(tap);
-  const n = await page.eval(pickOf("false"));
-  const name = (await page.eval(`${pick(n)}.getAttribute("aria-label")`)).replace("Like", "Unlike");
+  // Un choix aimé ou non, selon ce que les essais d'avant ont laissé : le
+  // nom annoncé est celui du bouton d'après.
+  const was = (await page.eval(pickOf("false"))) ? "false" : "true";
+  const n = await page.eval(pickOf(was));
+  const label = await page.eval(`${pick(n)}.getAttribute("aria-label")`);
+  const name = was === "false" ? label.replace("Like", "Unlike") : label.replace("Unlike", "Like");
   // Envoyé sans que le bouton ait le focus (un clic sous Safari).
   await page.eval(`document.activeElement.blur(); ${pick(n)}.form.requestSubmit()`);
   await until(`document.querySelector("body > .ui-toast-announce")?.textContent === ${JSON.stringify(name)}`, "announced in the status region");
@@ -1790,7 +1794,7 @@ await test("A8 m4: after a sending without message of the page, the button that 
   // Avec le focus : le lecteur d'écran lit le bouton, rien n'est répété.
   await new Promise((r) => setTimeout(r, 400));
   await page.eval(`document.querySelector("body > .ui-toast-announce").textContent = ""; ${pick(n)}.focus(); ${pick(n)}.click()`);
-  await until(`${pick(n)}.getAttribute("aria-pressed") === "false"`, "toggled back");
+  await until(`${pick(n)}.getAttribute("aria-pressed") === "${was}"`, "toggled back");
   await new Promise((r) => setTimeout(r, 600));
   eq(await page.eval(`[document.activeElement === ${pick(n)}, document.querySelector("body > .ui-toast-announce").textContent]`), [true, ""], "focused, not repeated");
 });

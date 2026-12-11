@@ -1074,3 +1074,41 @@ Un second agent neuf a réécrit le réseau social du banc n° 1 avec la seule d
 - Dix plafonds de ressources MCP relevés dans `resources::CAPS`, chacun avec sa raison.
 
 **Questions ouvertes.** `{{#if}}` dans une liste de classes ; visibilité transitive d'une réponse ; compteur de réponses filtré ; un outil MCP pour `lingot try` ; faire taire la note de `lingot check` pour une vue qui lit tout à dessein.
+
+## Contre-essai n° 62 : route d'essai, bouton d'action, formulaires, note, feuilles (11 décembre 2026)
+
+Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, quatre majeurs, treize mineurs. Rapport : `essais/rapport-testeur-62.md`. Décision : `docs/08-decisions.md`, « Contre-essai n° 62 ».
+
+**Fait et vérifié.**
+- G1 : la route `/_lingot/dev/try/` juge l'adresse de la connexion, jamais `X-Forwarded-For` ; `lingot dev` n'écoute que `127.0.0.1`, `--host=<IPv4>` l'ouvre ; un appelant non admis reçoit `404 no_route` avant toute lecture.
+- M2 : `Host` de boucle locale exigé, requête relayée refusée ; consigne écrite de ne jamais placer `lingot dev` derrière un tunnel.
+- M1 : une requête partie n'est jamais renvoyée ; la zone est relue, l'échec est dit sous le bouton (`data-form-failed`). Essais navigateur A6 à A8.
+- M3 : champs d'un gabarit inclus et champs liés par `form="id"` jugés avec leur formulaire (E0503, E0504, E0517, E0518, secret).
+- M4 et m9 : la note de `lingot check` voit les sous-requêtes, le prédicat appelé avec un littéral, le prédicat creux, l'égalité deux contre deux ; elle ne note plus une vue gardée par sa règle ; déclaration `unguarded (table)` dans la règle d'une vue.
+- m1 à m13 : tous corrigés (liste dans la décision).
+- Chemins de `lingot try` non joués par le testeur (lots, effet HTTP, extension, fichier, lecture des champs) : essais ajoutés, aucun défaut.
+
+**Mesures** (outils du testeur rejoués sur `essais/bin/lingot-7d6fa87` puis sur le binaire `release` courant).
+- `t2_xff.sh` : `X-Forwarded-For: 127.0.0.1` depuis le réseau, 200 et écriture avant ; connexion refusée après, 404 avec `--host=0.0.0.0`.
+- `t1_try.sh` : `Host: evil.example`, 200 avant, 404 après. `t3_csrf.mjs` : état lu par rebinding, 200 avant, 404 après.
+- `t4_zone.mjs`, `t4b_504.mjs` : réponse perdue, un clic compte 2 avant, 1 après ; 504, 2 avant, 1 après.
+- `t5c_partiel.py`, `t5d_partiel_zone.py` : champ à saisir par partiel dans une zone admis avant, E0517 après ; sans textes, admis avant, E0518 après.
+- `t10_note.py` : cinq oublis muets avant sont notés ; deux notes fausses disparaissent.
+- `t6_css.py`, `t6b_css.py` : `:not(.ghost)`, `[href$=.ghost]`, `@supports not (.ghost)`, `.ghost {}` et la feuille non liée, admis avant, E0519 après ; feuille de 2 Mo, admise avant, E0521 après.
+- `t8_gabarits.py` : chaîne de 50 `{{else if}}`, E0106 avant, admise après ; 500 et plus, E0106 avec le message de la chaîne.
+- `t11_pending.py` : source remplacée par un fichier plus ancien, `pending` faux et source non relue avant ; `pending` vrai puis rechargement après.
+- `t12_import.sh`, `t13_mcp.py`, `t1b_try.sh` : message du verrou, `ui_icon` vide, action `operator` (404 `not_found` avant, 403 `operator_rule` après).
+- Module `form` : 13 682 → 14 625 octets ; page à bouton d'action de l'application du testeur, 16 814 → 17 757 octets (5 747 → 6 056 compressés).
+- `lingot check` sur `examples/` et `demo/` : aucune note, aucune erreur.
+- Vérifications : `cargo test --no-fail-fast`, 1 954 essais réussis, 0 échec, 9 ignorés ; suite navigateur, 146 sur 146 ; site, 27 pages, 0 défaut.
+
+**Écarts.**
+- `lingot dev` n'écoute plus que la boucle locale : règle publiée changée, voie de sortie `--host`.
+- Une classe déclarée par une feuille que la page ne lie pas est refusée (admise au banc n° 2) ; le poids des feuilles de l'application entre dans le budget CSS.
+- `form="id"` qui ne nomme aucun formulaire du gabarit est refusé (E0507).
+- Deux essais changés délibérément (plafond brut d'un module 14 000 → 15 000 ; gabarit d'essai `form="f"`) : liste dans la décision.
+- Neuf plafonds de ressources MCP relevés dans `resources::CAPS`, chacun avec sa raison.
+
+**Non rejoué.** m3 (deux applications sur le même port : essai automatique seulement, le testeur l'avait lu sans le jouer) ; m4 et m7 (essais automatiques) ; m13 (l'outil du testeur est un portage JavaScript de l'ancienne garde : essais unitaires de la nouvelle). Un tunnel réel, Firefox et Safari : non essayés.
+
+**Questions ouvertes.** Refuser un octet nul dans un `text` (admis par les trois chemins) ; rattacher `ui="error"` à un champ d'un gabarit inclus ; lire le corps d'un prédicat pour la note (prédicat toujours vrai) ; étendre la note aux lectures des actions.

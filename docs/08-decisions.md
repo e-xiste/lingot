@@ -4485,3 +4485,96 @@ Le module `client/likes.js` (23 lignes) et ses cinq hôtes disparaissent ; l'act
 - `json_each` avec un chemin (friction 13 du rapport) : déjà documenté dans la recette `json`, laissé.
 
 **Face à l'objectif.** Rapidité : chaque point est du temps perdu par un agent réel. Le bouton d'action, deviné deux bancs de suite, tient en un mot (`ui="form"`) ; `let n = insert`, `{{else if}}` et l'attribut conditionnel sont les formes que l'agent a écrites d'abord ; `pending` et l'import qui attend retirent deux attentes à l'aveugle ; `lingot try` essaie une action en une ligne, sans cookies ni jeton à porter. Coût : 4 lignes de `.lingot`, 10 de gabarit et 23 de JavaScript en moins sur l'application du banc, un module client de moins à écrire et à relire ; en face, le cœur grossit de 983 octets lus par tout agent (index par type, consigne `lingot_access`), prix jugé juste pour une fuite évitée et des recettes trouvées plus vite. Performance : rien à l'exécution hors ce qui est employé ; `{{else if}}` et l'attribut conditionnel se résolvent à la compilation, le compteur d'`insert` épargne une lecture par action, les scripts de Lingot sont servis sans commentaires (12 % de moins compressé sur la page la plus lourde de l'application d'essai). Défavorable : une page à bouton d'action charge le module `form` (5 260 octets compressés au lieu de 2 245 pour le module écrit à la main). Capacité : rien n'est retiré. Trois refus sont levés (formulaire sans saisie dans une zone, classe de l'application, `let n = insert`), aucun n'est ajouté ; la note de `lingot check` informe sans bloquer. `lingot try` n'ouvre rien en production : la route n'existe qu'en mode `dev`.
+
+## Contre-essai n° 62 : route d'essai, bouton d'action, formulaires, note de `lingot check`, feuilles de l'application (11 décembre 2026)
+
+Rapport : `essais/rapport-testeur-62.md` (un grave, quatre majeurs, treize mineurs, sur les livraisons du banc n° 2). Chaque constat corrigé a un essai qui échoue sur le binaire d'avant (`essais/bin/lingot-7d6fa87`) et passe après ; les outils du testeur ont été rejoués avant et après sur le binaire `release`.
+
+### G1. La route d'essai croyait `X-Forwarded-For`
+
+Avec `[server] proxies = 1` (la configuration que la recette de production fait écrire), `lingot dev` écoutait toutes les interfaces et jugeait « locale » l'adresse annoncée par l'en-tête : depuis le réseau, `X-Forwarded-For: 127.0.0.1` exécutait une action au nom de n'importe quel compte, sans mot de passe.
+
+- La route juge l'adresse de la **connexion**, jamais un en-tête. `[server] proxies` n'y change rien.
+- `lingot dev` n'écoute plus que `127.0.0.1`. `lingot dev <app> --host=<IPv4>` l'ouvre (`--host=0.0.0.0` pour un téléphone du réseau) ; toute autre option est refusée (`bad_argument`, avec la forme). `lingot serve` ne change pas : l'image des démonstrations, la suite navigateur et la suite d'acceptation emploient `serve`. L'outil MCP `lingot_dev` reste sur la boucle locale.
+- Un appelant non admis reçoit `404 no_route`, le corps de `lingot serve`, avant toute lecture : `unknown_action` (qui listait les actions) et `unknown_account` (qui confirmait un compte) ne lui apprennent plus rien.
+- *Écarté* : garder l'écoute sur toutes les interfaces et ne durcir que la route. Le serveur de développement applique seul les migrations et sert des sources en cours d'écriture : rien ne justifie de l'exposer par défaut, et l'ouvrir tient en une option.
+
+Rejoué (`t2_xff.sh`) : avant, `X-Forwarded-For: 127.0.0.1` depuis une adresse du réseau local rend 200 et écrit ; après, connexion refusée par défaut, et 404 avec `--host=0.0.0.0`.
+
+### M2. Tunnel, relais, nom étranger
+
+Un tunnel ou un relais local se connecte depuis la boucle locale : l'adresse de la connexion ne le distingue pas. La route exige en plus un `Host` de boucle locale (`localhost`, `127.0.0.1`, `[::1]`, avec ou sans port) et refuse toute requête qui porte une trace de relais (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`). La documentation dit de ne jamais placer `lingot dev` derrière un tunnel : un relais qui réécrit `Host` et ne signe pas son passage reste indétectable, c'est la limite. `GET /_lingot/dev/status` ne répond plus à un `Host` de nom étranger (m2 : une page rebindée lisait l'état).
+
+Rejoué (`t1_try.sh`, `t3_csrf.mjs`) : `Host: evil.example` 200 → 404 ; lecture de l'état par rebinding 200 → 404.
+
+### M1. Un bouton d'action exécuté deux fois quand la réponse se perd
+
+Quand la réponse n'arrivait pas (réseau coupé après l'envoi, 504 d'un relais), le module `form` retombait sur un POST ordinaire : l'action, déjà validée, s'exécutait une seconde fois (un « j'aime » compté deux fois).
+
+- Une requête partie n'est jamais renvoyée. Le module relit la page, remplace les zones par l'état vrai, et écrit le texte de `data-form-failed` (ou `data-form-offline`) sous le bouton équivalent de la zone neuve, en `role="alert"` ; le texte survit aux réécritures de la zone jusqu'à l'envoi suivant.
+- Le POST ordinaire de repli reste pour le seul cas où rien n'a pu partir (hors ligne avant l'envoi) et où le formulaire ne déclare pas de texte.
+- `ui="form"` ordinaire : un formulaire à saisie doit ses textes (E0518), il affichait donc déjà l'échec sans renvoyer ; le défaut ne touchait que le formulaire sans champ à saisir, dont les textes sont facultatifs. Le même code sert les deux.
+- m4 : quand le bouton réécrit n'a pas le focus et que la page n'affiche pas de notification, son nom est annoncé (`aria-live`).
+
+Rejoué (`t4_zone.mjs`, `t4b_504.mjs`) : réponse perdue, un clic, 0 → 2 avant, 0 → 1 après ; 504, 1 → 3 avant, 1 → 2 après. Essais navigateur A6 à A8.
+
+### M3. Un champ écrit dans un gabarit inclus, ou lié par `form=`, échappait au jugement du formulaire
+
+E0517 (formulaire à saisie dans une zone `lingot-live`), E0518 (textes exigés), E0503 et E0504 (paramètres de l'action) et le secret d'un mot de passe ne voyaient que les champs écrits entre `<form>` et `</form>` dans le même fichier.
+
+- Les champs d'un `{{> inclus}}` écrit dans un formulaire `lingot-action`, et de ses propres inclusions, sont ceux du formulaire (`crates/lingot-check/src/forms.rs`). `{{> content}}` dans un tel formulaire est refusé (E0506).
+- `form="id"` : littéral, vers un `<form id>` du même gabarit (E0507 sinon) ; le champ est jugé avec ce formulaire.
+- *Écarté* : suivre `form=` d'un gabarit à l'autre. L'`id` visé dépendrait de la page qui assemble les gabarits ; le refus est plus simple à corriger que la règle à expliquer.
+
+Rejoué (`t5c_partiel.py`, `t5d_partiel_zone.py`) : champ à saisir par partiel dans une zone, admis avant, E0517 après ; sans textes hors zone, admis avant, E0518 après ; champ inconnu par partiel, E0503 après.
+
+### M4 et m9. La note de `lingot check` sur une vue sans le prédicat des autres
+
+La note exigeait une majorité stricte, ne lisait que `from`, `join` et `array(select)`, et comptait tout appel de prédicat comme une garde.
+
+- Le prédicat d'une table est celui que le plus de vues appellent dans leur requête sur ses colonnes ; il en faut deux, plus de majorité.
+- Sont lues les sous-requêtes à toute profondeur (`exists`, `(select count(*) ...)`) et les conditions de jointure ; chaque lecture de la table doit être gardée.
+- Un prédicat appelé avec un littéral à la place d'une colonne d'usage ne garde pas (la note écrit `can_see(author_id, private)`), ni un prédicat qu'aucune autre vue n'applique à la table (prédicat creux).
+- m9 : une vue gardée par sa règle (`policy one: can_see(:author_id, :private);` et un `where` qui égale ces paramètres aux colonnes) n'est plus notée. Ces appels ne font pas d'un prédicat celui de la table : sans cela, `demo/reservations` recevait sept notes fausses.
+- Deux alias liés par `a.id = b.id` partagent leur garde ; une vue `operator` n'est jamais notée.
+- **Déclaration** : `policy trends: public unguarded (posts);`. La note se tait pour cette vue et ces tables ; `lingot access` l'écrit dans la règle et dans `review first`. Refusé (E0305) : table non lue par la vue, nommée deux fois, déclaration sur une action.
+- *Écarté* : un commentaire ou une clé de `lingot.toml` pour faire taire la note. La déclaration vit à côté de la règle, là où le relecteur regarde, et `lingot access` la rapporte.
+- Ce que la note ne voit pas (dit dans la spécification) : le corps du prédicat, une garde en clair autre que l'égalité de session, les lectures des actions, les `check` d'une vue, une table que moins de deux vues gardent.
+
+Rejoué (`t10_note.py`) : cinq cas muets avant (égalité deux contre deux, sous-requête scalaire, `exists`, prédicat creux, littéral) donnent une note ; deux notes fausses (vue gardée par sa règle, même ligne sous deux alias) disparaissent. `examples/` et `demo/` : aucune note.
+
+### Mineurs
+
+- m1 : `lingot try` sur une action `operator` répond `403 operator_rule` et dit comment l'appeler, au lieu de `404 not_found`.
+- m3 : `lingot try` envoie le dossier de l'application (`X-Lingot-App`) ; le serveur d'une autre application qui tient le même port répond `409 other_app`.
+- m5 : une classe de l'application est déclarée par une règle non vide ; une classe seulement citée (`:not(.x)`, `:has(.x)`, `[href$=.x]`, `@supports selector(.x)`, une chaîne), une règle vide ou une déclaration mal formée ne déclarent rien. La feuille doit être liée par la page qui emploie la classe (E0519, avec la ligne `<link>` à écrire).
+- m6 : les feuilles qu'une page lie comptent avec celle de Lingot dans `max_css_bytes` et `max_css_gzip_bytes` (E0521, une fois par ensemble de feuilles, avec le plafond à écrire) ; `lingot check` et `lingot access` affichent leur poids.
+- m7 : une feuille qui redéfinit un utilitaire ou une classe `ui-*` reçoit une note (`css_notes`, `notes` par MCP), pas un refus.
+- m8 : une chaîne `{{else if}}` ne compte plus dans les 32 niveaux de blocs ; 64 branches ouvertes à la fois au plus, avec un message et une correction propres (colonne `case when`).
+- m10 : `pending` compare une empreinte de chaque fichier (chemin, date, taille) et non la date la plus récente : un fichier remplacé par un plus ancien est relu.
+- m11 : le message d'attente du verrou ne suppose plus un serveur.
+- m12 : recette `upsert` (`let n = insert ... do update` compte), `ref/actions` (0 quand le `where` est faux), point 2 du banc n° 2 ci-dessus (E0901, pas E0216), `ui_icon` et `ui_class` refusent une entrée vide au lieu de rendre `{"ok":true}`.
+- m13 : la garde de `build.rs` suit les chaînes, les gabarits imbriqués (`${...}`) et les commentaires de bloc ; elle est partagée avec les essais (`crates/lingot-ui/src/strip_guard.rs`).
+
+### Chemins de `lingot try` non joués par le testeur
+
+Essais ajoutés (`crates/lingot-cli/tests/rapport_62.rs`) : action `in batches` (3 000 lignes, jusqu'au bout sous le compte joué), `perform` d'un effet HTTP et sa suite `then`, fonction d'extension, paramètre `file` (facultatif absent : `null` ; donné ou exigé : `file_param`). Les champs sont lus par la fonction du formulaire : même verdict pour un champ inconnu, un texte vide et un octet nul dans un `text`, que les deux chemins admettent. Aucun défaut trouvé. E0524 se juge à la vérification, `403 not_declared` ne concerne que les modules client : sans objet pour l'essai.
+
+### Tests modifiés délibérément
+
+- `crates/lingot-ui/src/scripts.rs`, `modules_stay_small_and_safe` : plafond brut d'un module 14 000 → 15 000 octets (le plafond compressé reste à 5 000). Le module `form` pèse 14 625 octets (13 682 avant), environ 4 660 compressés : il relit les zones, dit l'échec et annonce le bouton (M1, m4). La page la plus lourde des démonstrations reste à 21 043 octets, sous le budget de 24 000.
+- `crates/lingot-check/tests/i18n.rs`, `a_multilingual_template_writes_no_text` : le gabarit d'essai portait `form="f"` sans `<form id="f">`. Avant : admis ; après : E0507 (M3). Le gabarit déclare maintenant le formulaire.
+
+Plafonds MCP relevés (`resources::CAPS`, chacun avec sa raison) : recettes `exploitation` 3 400, `fil` 2 700, `interface` 2 400, `formulaires` 2 200, `upsert` 2 100 ; fiches E0305, E0506, E0507, E0519 à 1 200. Le cœur ne change pas (11 946 octets).
+
+### Limites qui restent
+
+- M2 : un relais qui réécrit `Host` et ne laisse aucun en-tête de relais n'est pas détecté. La seule protection est de ne pas exposer `lingot dev`.
+- M1 : un bouton d'action sans `data-form-failed` dont la réponse se perd voit sa zone relue, sans texte. Firefox et Safari ne sont pas essayés (Chrome sans tête seulement).
+- M3 : un `ui="error"` qui suit un champ écrit dans un gabarit inclus n'est pas rattaché à ce champ ; `form=` ne traverse pas les gabarits.
+- M4 : la note compare des écritures ; ce qu'elle ne voit pas est listé plus haut.
+- m5 : les valeurs CSS ne sont pas lues, un `@import` n'est pas suivi.
+- m8 : la borne de 64 est fixe.
+- Un octet nul dans un `text` reste admis (formulaire, API et essai) : laissé, faute de constat.
+
+**Face à l'objectif.** Rapidité : un agent n'apprend plus à l'exécution qu'un champ venu d'un gabarit inclus casse sa zone, qu'une classe déclarée dans une feuille non liée ne s'applique nulle part, ou qu'une chaîne de 32 cas est « trop imbriquée » ; `lingot try` lui dit pourquoi une action `operator` ne s'essaie pas ; la note lui montre cinq formes d'oubli qu'elle taisait et cesse d'en signaler deux à tort. Coût : rien de plus à écrire dans une application qui était juste ; une vue qui lit tout à dessein coûte deux mots (`unguarded (t)`), un téléphone sur le réseau une option (`--host`). Défavorable : le module `form` grossit de 943 octets (309 compressés : la page d'essai du testeur passe de 16 814 à 17 757 octets, 5 747 à 6 056 compressés), et quatre recettes et quatre fiches MCP grossissent de 60 à 380 octets chacune. Performance : une action n'est plus exécutée deux fois quand la réponse se perd ; le poids des feuilles de l'application entre dans le budget de la page, il n'était compté nulle part (2 Mo passaient). Capacité : rien n'est retiré. `lingot dev` s'ouvre au réseau par déclaration ; le budget CSS se relève par la clé que l'erreur écrit ; une classe redéfinie reste admise, avec une note ; la note de `lingot check` se fait taire par une déclaration que la revue voit. Seul refus nouveau sans voie de sortie : exécuter la route d'essai depuis une autre machine ou à travers un relais, parce qu'elle agit au nom d'un compte sans mot de passe.

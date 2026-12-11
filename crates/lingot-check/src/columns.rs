@@ -482,6 +482,10 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
             continue;
         }
         let policy = policy_of(&v.name.name);
+        // L'opérateur lit tout par définition : sa vue n'oublie rien.
+        if policy.is_some_and(|p| matches!(p.rule, PolicyRule::Operator)) {
+            continue;
+        }
         // Rapport n° 62, m9 : la règle appelle le prédicat sur des
         // paramètres, et le `where` de la vue égale ces paramètres aux
         // colonnes d'un alias : la vue est gardée par sa règle.
@@ -556,15 +560,52 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
                 own.extend(o2);
             }
             let ruled: &[(&str, &str, Sig)] = if k == 0 { &by_rule } else { &[] };
+            // Deux alias de la même table liés par `a.id = b.id` nomment la
+            // même ligne : la garde de l'un garde l'autre.
+            let mut twins: Vec<(&str, &str)> = Vec::new();
+            let mut parts = Vec::new();
+            if let Some(w) = &s.where_ {
+                conjuncts(w, &mut parts);
+            }
+            for j in &s.joins {
+                conjuncts(&j.on, &mut parts);
+            }
+            for part in parts {
+                if let ExprKind::Cmp(CmpOp::Eq, a, b) = &part.kind
+                    && let (
+                        ExprKind::Column {
+                            table: Some(ta),
+                            name: na,
+                        },
+                        ExprKind::Column {
+                            table: Some(tb),
+                            name: nb,
+                        },
+                    ) = (&a.kind, &b.kind)
+                    && na == "id"
+                    && nb == "id"
+                {
+                    let table_of = |alias: &str| tables.iter().find(|t| t.0 == alias).map(|t| t.1);
+                    if table_of(ta).is_some() && table_of(ta) == table_of(tb) {
+                        twins.push((ta.as_str(), tb.as_str()));
+                    }
+                }
+            }
             for (alias, table) in &tables {
+                let same = |other: &str| {
+                    other == *alias
+                        || twins
+                            .iter()
+                            .any(|t| (t.0 == *alias && t.1 == other) || (t.1 == *alias && t.0 == other))
+                };
                 let occ = Occ {
                     sigs: calls
                         .iter()
-                        .filter(|c| c.0 == *alias)
+                        .filter(|c| same(c.0))
                         .map(|c| (c.1, c.2.clone(), false))
-                        .chain(ruled.iter().filter(|c| c.0 == *alias).map(|c| (c.1, c.2.clone(), true)))
+                        .chain(ruled.iter().filter(|c| same(c.0)).map(|c| (c.1, c.2.clone(), true)))
                         .collect(),
-                    own: own.contains(alias),
+                    own: own.iter().any(|o| same(o)),
                 };
                 match reads.iter_mut().find(|r| r.view == v.name.name && r.table == *table) {
                     Some(r) => r.occ.push(occ),
@@ -653,7 +694,9 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
                     } else {
                         p.to_string()
                     },
-                    by: n,
+                    // Les autres vues : celle-ci ne se compte pas quand
+                    // elle appelle le prédicat autrement.
+                    by: n - usize::from(applies(r, p)),
                 });
             }
         }

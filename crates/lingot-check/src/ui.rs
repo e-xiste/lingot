@@ -287,6 +287,7 @@ pub fn app_sheets(
     }
     let lingot = sheet.map_or((0, 0), |s| (s.css.len(), s.gzip.len()));
     let mut said: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
+    let mut weighed: BTreeSet<Vec<&str>> = BTreeSet::new();
     for page in pages {
         let of = page_templates(page, templates);
         let linked: Vec<&Sheet> = sheets
@@ -345,7 +346,10 @@ pub fn app_sheets(
         if bytes > 0 && out.heaviest_page.as_ref().is_none_or(|h| bytes > h.1) {
             out.heaviest_page = Some((page.path.clone(), bytes, gzip));
         }
-        if let (Some(cfg), true) = (cfg, bytes > 0) {
+        // Une fois par ensemble de feuilles liées, sur la première page qui
+        // le lie ; rien si la feuille de Lingot a déjà son erreur.
+        let names: Vec<&str> = linked.iter().map(|s| s.name).collect();
+        if let (Some(cfg), Some(_), true) = (cfg, sheet, bytes > 0 && weighed.insert(names)) {
             let over = if lingot.0 + bytes > cfg.max_css_bytes {
                 Some(("", lingot.0, bytes, cfg.max_css_bytes, "max_css_bytes"))
             } else if lingot.1 + gzip > cfg.max_css_gzip_bytes {
