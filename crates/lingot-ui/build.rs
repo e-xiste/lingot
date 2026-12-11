@@ -27,27 +27,20 @@ fn main() {
     }
 }
 
+// La garde, partagée avec les tests de la crate (`src/strip_guard.rs`).
+include!("src/strip_guard.rs");
+
 fn strip(text: &str, file: &str) -> String {
     let mut kept = String::with_capacity(text.len());
     for (n, line) in text.lines().enumerate() {
         if line.trim_start().starts_with("//") {
             continue;
         }
-        // Un littéral de gabarit se ferme sur sa ligne ; pas de `/*`.
-        let (mut quote, mut prev) = (' ', ' ');
-        for c in line.chars() {
-            if quote == ' ' {
-                if matches!(c, '"' | '\'' | '`') {
-                    quote = c;
-                }
-            } else if c == quote && prev != '\\' {
-                quote = ' ';
-            }
-            prev = if prev == '\\' && c == '\\' { ' ' } else { c };
-        }
+        // Tout ce qui s'ouvre sur une ligne s'y ferme ; pas de `/*`.
+        let open = open_at_end(line);
         assert!(
-            quote != '`' && !line.contains("/*"),
-            "{file}:{}: a template literal left open or a block comment: close the literal on its line and write `//` comments, the build removes whole `//` lines only",
+            open.is_none() && !line.contains("/*"),
+            "{file}:{}: a string, a template literal or a `${{` left open at the end of the line ({open:?}), or a block comment: close it on its line (no `\\` continuation, no multi-line template) and write `//` comments on their own lines; the build removes whole `//` lines only. A regular expression with a lone quote reads as an open string: write the quote as `\\x27`, `\\x22` or `\\x60`",
             n + 1
         );
         kept.push_str(line);

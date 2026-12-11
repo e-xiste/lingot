@@ -116,25 +116,51 @@ function parts(doc) {
 // cachés de son formulaire.
 const sig = (f) => [...f.querySelectorAll("[type=hidden]")].map((x) => (/^_(csrf|back|then|form)$/.test(x.name) ? "" : x.name + x.value)) + "";
 const twins = (z, k) => [...z.querySelectorAll("form")].filter((g) => sig(g) === k);
+const zone = (f) => f.closest("[lingot-live]");
+// Le formulaire, ou celui qui le remplace dans sa zone réécrite.
+const heir =
+  (f, z = zone(f), k = sig(f), i = z && twins(z, k).indexOf(f)) =>
+  () =>
+    f.isConnected ? f : z && twins(z, k)[i];
+const warn = (h, text) => {
+  const g = h();
+  if (g) init(g), (alarm(g).textContent = text);
+};
+// Une zone réécrite garde le focus du bouton et le message d'un échec
+// (n° 62, M1), jusqu'au prochain envoi de ce formulaire.
 document.addEventListener(
   "lingot:live",
   (e) => {
     const z = e.target;
     const a = document.activeElement;
     const f = z.contains(a) && a.form;
-    if (!f) return;
-    const k = sig(f);
-    const i = twins(z, k).indexOf(f);
-    const j = [...f.elements].indexOf(a);
+    const h = f && heir(f);
+    const j = f && [...f.elements].indexOf(a);
+    const said = [...z.querySelectorAll(".ui-form-alert:not(:empty)")].map((p) => [heir(p.parentNode), p.textContent]);
     queueMicrotask(() => {
-      const g = !a.isConnected && twins(z, k)[i];
+      for (const w of said) warn(...w);
+      const g = f && !a.isConnected && h();
       if (g) (g.elements[j]?.type === "hidden" ? g.querySelector("button") : g.elements[j])?.focus();
     });
   },
   true,
 );
-// Sans texte (rien à remplir) : l'envoi ordinaire.
+// Rien n'est parti (hors ligne) et aucun texte : l'envoi ordinaire.
 const plain = (f) => setTimeout(() => (f.isConnected ? ((st(f).plain = 1), f.requestSubmit()) : location.reload()));
+// La page relue (`fetch` envoie les cookies du site par défaut).
+const fresh = async (t) => {
+  const r = await fetch(here(), { headers: { [H]: t } });
+  return r.headers.get("X-Lingot-Fragment") && parts(new DOMParser().parseFromString(await r.text(), "text/html"));
+};
+// Requête partie, issue inconnue (n° 62, M1) : jamais renvoyée, l'action
+// a pu s'exécuter. Les zones sont relues, l'échec dit (`role="alert"`).
+async function lost(f, text = "") {
+  const h = heir(f);
+  try {
+    zones((await fresh(tag(f))).live, zone(f));
+  } catch {}
+  warn(h, text);
+}
 
 function zones(list, mine) {
   const now = document.querySelectorAll("[lingot-live]");
@@ -145,32 +171,46 @@ function zones(list, mine) {
 }
 
 // Notifications : dans le dialogue modal ouvert (le reste est inerte).
-function toasts(list) {
-  for (const t of document.querySelectorAll(".ui-toast")) if (!t.closest("form,[lingot-live]")) t.remove();
-  if (!list.length) return;
-  const host = document.querySelector("dialog:modal") || document.body;
-  host.append(...list);
-  let said = host.querySelector(":scope > .ui-toast-announce");
-  if (!said) host.append((said = el("div", "ui-toast-announce", "status")));
-  const text = list
-    .map((t) => {
-      const c = t.cloneNode(true);
-      for (const x of c.querySelectorAll("button,[aria-hidden=true]")) x.remove();
-      return c.textContent.replace(/\s+/g, " ").trim();
-    })
-    .join(" ");
+const host = () => document.querySelector("dialog:modal") || document.body;
+function say(text) {
+  const h = host();
+  let said = h.querySelector(":scope > .ui-toast-announce");
+  if (!said) h.append((said = el("div", "ui-toast-announce", "status")));
   setTimeout(() => {
     said.textContent = text;
     setTimeout(() => (said.textContent = ""), 7000);
   }, 300);
+}
+function toasts(list) {
+  for (const t of document.querySelectorAll(".ui-toast")) if (!t.closest("form,[lingot-live]")) t.remove();
+  if (!list.length) return;
+  host().append(...list);
+  say(
+    list
+      .map((t) => {
+        const c = t.cloneNode(true);
+        for (const x of c.querySelectorAll("button,[aria-hidden=true]")) x.remove();
+        return c.textContent.replace(/\s+/g, " ").trim();
+      })
+      .join(" "),
+  );
 }
 
 // Envoi : réussi, vidé, dialogue fermé ; refusé, marqué, saisie gardée.
 function swap(f, doc, code, sent, z) {
   const p = parts(doc);
   const g = p.form;
+  const h = z && heir(f);
   zones(p.live, z);
-  if (z) return toasts(p.toast);
+  // Sans message de la page (n° 62, m4) : le bouton qui a remplacé
+  // celui-ci est annoncé par son nom, sauf s'il a le focus (déjà lu).
+  if (z)
+    return p.toast.length
+      ? toasts(p.toast)
+      : setTimeout(() => {
+          const b = h()?.querySelector("button");
+          if (b && b !== document.activeElement) say(b.ariaLabel || b.textContent.trim());
+        });
   if (!g) return location.reload();
   const a = document.activeElement;
   const name = f.contains(a) && a.name;
@@ -231,8 +271,7 @@ async function conflict(f, t) {
   for (const x of f.elements) if (typed(x)) mine[x.name] = x.value;
   alarm(f).textContent = f.dataset.formConflict;
   try {
-    const r = await fetch(here(), { headers: { [H]: t }, credentials: "same-origin" });
-    const g = r.headers.get("X-Lingot-Fragment") && parts(new DOMParser().parseFromString(await r.text(), "text/html")).form;
+    const g = (await fresh(t))?.form;
     if (!g) return;
     for (const x of f.elements) {
       const y = x.name && x.type !== "file" && g.querySelector(`[name="${x.name}"]`);
@@ -246,19 +285,22 @@ async function conflict(f, t) {
 // Refus sans champ en cause : la saisie reste, l'autosave s'arrête (M2).
 function stop(f, r) {
   const d = f.dataset;
-  if (!d.formFailed) return plain(f);
   const e = r ? r.headers.get("X-Lingot-Error") || "" : "";
   const c = r ? r.status : 0;
+  const text = (c === 401 || /^(csrf|origin)\b/.test(e) ? d.formExpired : c === 404 ? d.formGone : c === 413 ? d.formTooLarge : "") || d.formFailed;
+  if (!text || zone(f)) return lost(f, text);
   st(f).stop = auto(f);
   status(f).textContent = "";
-  alarm(f).textContent =
-    (c === 401 || /^(csrf|origin)\b/.test(e) ? d.formExpired : c === 404 ? d.formGone : c === 413 ? d.formTooLarge : "") || d.formFailed;
+  alarm(f).textContent = text;
 }
 
 // Réseau coupé, ou 502 à 504 : seul cas où l'on réessaie (2 à 64 s, six fois).
-function offline(f, retry) {
+// `sent` : la requête est partie ; sans cela, rien n'a pu être envoyé.
+function offline(f, retry, sent) {
   const s = st(f);
-  if (!f.dataset.formOffline) return plain(f);
+  const text = f.dataset.formOffline;
+  if (sent && (!text || zone(f))) return lost(f, text);
+  if (!text) return plain(f);
   s.off = true;
   status(f).textContent = "";
   alarm(f).textContent = f.dataset.formOffline;
@@ -284,7 +326,7 @@ async function send(f, sub, keep) {
   if (!navigator.onLine) return offline(f);
   s.busy = true;
   f.setAttribute("aria-busy", "true");
-  const z = f.closest("[lingot-live]");
+  const z = zone(f);
   const buttons = a || z ? [] : [...f.querySelectorAll("button:not([type=button]):not([type=reset]),input[type=submit]")].filter((b) => !b.disabled);
   for (const b of buttons) b.disabled = true;
   if (a) status(f).textContent = f.dataset.formSaving;
@@ -302,7 +344,7 @@ async function send(f, sub, keep) {
     const to = r.headers.get("X-Lingot-Location");
     const c = r.status;
     // Sans adresse : refus (jeton, taille) ou panne ; jamais renvoyé (m1).
-    if (!to) return a && c > 501 && c < 505 ? offline(f, true) : stop(f, r);
+    if (!to) return a && c > 501 && c < 505 ? offline(f, true, 1) : stop(f, r);
     s.off = false;
     s.tries = 0;
     if (!r.headers.get("X-Lingot-Fragment")) {
@@ -316,7 +358,7 @@ async function send(f, sub, keep) {
       await conflict(f, t);
     } else merge(f, doc, c);
   } catch {
-    if (!r) offline(f, a);
+    if (!r) offline(f, a, 1);
   } finally {
     s.busy = false;
     f.removeAttribute("aria-busy");

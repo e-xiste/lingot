@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -62,8 +62,13 @@ fn try_action(args: &[String]) -> ExitCode {
     };
     let port = program.config.port;
     let query = who.map(|e| format!("?as={}", pct(e))).unwrap_or_default();
+    // Le dossier de l'application : un autre `lingot dev` qui tiendrait ce
+    // port refuse (`other_app`) au lieu d'exécuter son action de même nom.
+    let folder = std::fs::canonicalize(app)
+        .map(|d| lingot_web::app::pct_path(&d.to_string_lossy()))
+        .unwrap_or_default();
     let request = format!(
-        "POST /_lingot/dev/try/{}{query} HTTP/1.1\r\nHost: localhost:{port}\r\nX-Lingot-Try: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /_lingot/dev/try/{}{query} HTTP/1.1\r\nHost: localhost:{port}\r\nX-Lingot-Try: 1\r\nX-Lingot-App: {folder}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         pct(action),
         body.len()
     );
@@ -378,7 +383,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["serve", app] => serve(app, lingot_web::Mode::Serve, args.iter().any(|a| a == "--takeover")),
-        ["dev", app] => serve(app, lingot_web::Mode::Dev, false),
+        ["dev", app] => match dev_host(&args) {
+            Ok(host) => serve_on(app, lingot_web::Mode::Dev, false, host),
+            Err(code) => code,
+        },
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         ["export", app, folder] => backup::export(app, folder),
@@ -397,7 +405,31 @@ fn main() -> ExitCode {
 /// serveur en marche de la même base, sans coupure (aussi lancé par ce
 /// serveur au signal SIGUSR2).
 fn serve(app: &str, mode: lingot_web::Mode, takeover: bool) -> ExitCode {
-    match lingot_web::run_with(Path::new(app), mode, takeover) {
+    serve_on(app, mode, takeover, None)
+}
+
+/// `lingot dev <app> [--host=<address>]` (rapport n° 62, G1) : `lingot dev`
+/// n'écoute que la boucle locale ; `--host=0.0.0.0` (ou l'adresse d'une
+/// carte) l'ouvre au réseau, par choix écrit.
+fn dev_host(args: &[String]) -> Result<Option<std::net::IpAddr>, ExitCode> {
+    let mut host = None;
+    for a in args.iter().filter(|a| a.starts_with("--")) {
+        let parsed = a.strip_prefix("--host=").map(|v| v.parse::<std::net::Ipv4Addr>());
+        match parsed {
+            Some(Ok(ip)) => host = Some(std::net::IpAddr::V4(ip)),
+            _ => {
+                eprintln!(
+                    "lingot: error[bad_argument]: `{a}` is not an option of `lingot dev`\n  fix: `lingot dev <app>` listens on 127.0.0.1 only; `lingot dev <app> --host=0.0.0.0` listens on every IPv4 address of the machine (or `--host=<IPv4 address of one interface>`)"
+                );
+                return Err(ExitCode::from(2));
+            }
+        }
+    }
+    Ok(host)
+}
+
+fn serve_on(app: &str, mode: lingot_web::Mode, takeover: bool, host: Option<std::net::IpAddr>) -> ExitCode {
+    match lingot_web::run_on(Path::new(app), mode, takeover, host) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lingot: {e}");

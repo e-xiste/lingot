@@ -1733,6 +1733,68 @@ await test("F15 m1, M2: a server failure is never resent; a gateway failure retr
   await until(`${autoForm}.querySelector(".ui-form-status").textContent === "All changes saved."`, "saved once the network is back", 6000);
 });
 
+// ---- A6 à A8 : rapport n° 62 (11 décembre 2026), M1 et m4 ----
+// Un bouton d'action dont la requête est partie n'est jamais renvoyé :
+// l'action a pu s'exécuter. La zone est relue, l'échec dit.
+const pickOf = (pressed) => `[...document.querySelectorAll("[lingot-live] li")].findIndex((l) => l.querySelector("button").getAttribute("aria-pressed") === "${pressed}" && !l.textContent.includes("Locked")) + 1`;
+const natives = `window.__native = 0; addEventListener("submit", (e) => { if (!e.defaultPrevented) { window.__native++; e.preventDefault(); } })`;
+await test("A6 M1: an action button whose answer is lost is not sent again; the zone is read again", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(tap);
+  await page.eval(natives);
+  const n = await page.eval(pickOf("false"));
+  ok(n > 0, "a pick to like");
+  const likes = Number(await page.eval(`${pick(n)}.textContent.trim()`));
+  // Le serveur a validé ; la réponse se perd en route.
+  await page.eval(`window.__after = () => { throw new TypeError("lost"); }`);
+  await page.clickOn(`[lingot-live] li:nth-child(${n}) button`);
+  await until(`window.__reads > 0 && ${pick(n)}.getAttribute("aria-pressed") === "true"`, "the zone read again");
+  await new Promise((r) => setTimeout(r, 1500));
+  eq(await page.eval(`[window.__posts, window.__native, window.__mark, Number(${pick(n)}.textContent.trim()), location.pathname]`), [1, 0, 1, likes + 1, "/picks"], "one POST, no ordinary sending, no reload, counted once");
+});
+await test("A7 M1: a gateway failure after the writing is told by the text of the form, which survives the rewriting of the zone", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(tap);
+  await page.eval(natives);
+  let n = await page.eval(pickOf("true"));
+  if (!n) {
+    // Joué seul (`--only`) : aucune ligne aimée encore.
+    n = await page.eval(pickOf("false"));
+    await page.clickOn(`[lingot-live] li:nth-child(${n}) button`);
+    await until(`${pick(n)}.getAttribute("aria-pressed") === "true"`, "liked first");
+    await page.eval(`window.__posts = 0`);
+  }
+  const likes = Number(await page.eval(`${pick(n)}.textContent.trim()`));
+  await page.eval(`window.__after = () => new Response("", { status: 504 })`);
+  await page.clickOn(`[lingot-live] li:nth-child(${n}) button`);
+  const alert = `document.querySelector("[lingot-live] li:nth-child(${n}) .ui-form-alert")`;
+  await until(`${alert}?.textContent === "Not confirmed: check the count." && ${pick(n)}.getAttribute("aria-pressed") === "false"`, "the message, on the form that replaced the sender");
+  // Le flux du direct relit la zone après l'écriture : le message y reste.
+  await new Promise((r) => setTimeout(r, 2000));
+  eq(await page.eval(`[window.__posts, window.__native, window.__mark, Number(${pick(n)}.textContent.trim()), ${alert}.textContent, ${alert}.getAttribute("role")]`), [1, 0, 1, likes - 1, "Not confirmed: check the count.", "alert"], "one POST, told, counted once");
+  // Le prochain envoi de ce bouton efface le message.
+  await page.eval(`window.__after = null`);
+  await page.clickOn(`[lingot-live] li:nth-child(${n}) button`);
+  await until(`${pick(n)}.getAttribute("aria-pressed") === "true"`, "liked again");
+  eq(await page.eval(`[window.__posts, document.querySelectorAll("[lingot-live] .ui-form-alert:not(:empty)").length]`), [2, 0], "sent once more, the message is gone");
+});
+await test("A8 m4: after a sending without message of the page, the button that replaced the sender is announced unless it has the focus", async () => {
+  await page.goto(base + "/picks");
+  await page.eval(tap);
+  const n = await page.eval(pickOf("false"));
+  const name = (await page.eval(`${pick(n)}.getAttribute("aria-label")`)).replace("Like", "Unlike");
+  // Envoyé sans que le bouton ait le focus (un clic sous Safari).
+  await page.eval(`document.activeElement.blur(); ${pick(n)}.form.requestSubmit()`);
+  await until(`document.querySelector("body > .ui-toast-announce")?.textContent === ${JSON.stringify(name)}`, "announced in the status region");
+  eq(await page.eval(`document.querySelector("body > .ui-toast-announce").getAttribute("role")`), "status", "a status region");
+  // Avec le focus : le lecteur d'écran lit le bouton, rien n'est répété.
+  await new Promise((r) => setTimeout(r, 400));
+  await page.eval(`document.querySelector("body > .ui-toast-announce").textContent = ""; ${pick(n)}.focus(); ${pick(n)}.click()`);
+  await until(`${pick(n)}.getAttribute("aria-pressed") === "false"`, "toggled back");
+  await new Promise((r) => setTimeout(r, 600));
+  eq(await page.eval(`[document.activeElement === ${pick(n)}, document.querySelector("body > .ui-toast-announce").textContent]`), [true, ""], "focused, not repeated");
+});
+
 await test("F16 M3: when the number of forms changes, nothing reloads and nothing is lost", async () => {
   await page.goto(base + "/memos");
   for (const body of ["First memo", "Second memo"]) {

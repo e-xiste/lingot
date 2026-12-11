@@ -250,13 +250,17 @@ pub fn storage_quota(program: &Program) -> lingot_store::objects::Quota {
     }
 }
 
-/// État des sources d'un dossier : date de modification la plus récente et
-/// nombre de fichiers.
-pub(crate) type Stamp = Option<(std::time::SystemTime, usize)>;
+/// État des sources d'un dossier : le nombre de fichiers et une empreinte
+/// de chacun (nom, date de modification, taille). Rapport n° 62, m10 : la
+/// date la plus récente seule ne voyait pas une source remplacée par un
+/// fichier plus ancien (`mv` d'une sauvegarde, `cp -p`, `rsync -t`).
+pub(crate) type Stamp = Option<(u64, usize)>;
 
-/// Date de modification la plus récente des sources.
+/// L'empreinte des sources : change dès qu'un fichier est ajouté, retiré,
+/// renommé, ou que sa date ou sa taille change, dans un sens ou dans l'autre.
 pub(crate) fn stamp(app_dir: &Path) -> Stamp {
-    let mut newest = std::time::UNIX_EPOCH;
+    use std::hash::{Hash, Hasher};
+    let mut print = 0u64;
     let mut count = 0;
     let mut visit = |dir: &Path| {
         if let Ok(rd) = std::fs::read_dir(dir) {
@@ -265,9 +269,13 @@ pub(crate) fn stamp(app_dir: &Path) -> Stamp {
                     && m.is_file()
                 {
                     count += 1;
-                    if let Ok(t) = m.modified() {
-                        newest = newest.max(t);
-                    }
+                    // Une empreinte par fichier, sommées : l'ordre de
+                    // lecture du dossier n'y entre pas.
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    e.path().hash(&mut h);
+                    m.modified().ok().hash(&mut h);
+                    m.len().hash(&mut h);
+                    print = print.wrapping_add(h.finish());
                 }
             }
         }
@@ -282,7 +290,7 @@ pub(crate) fn stamp(app_dir: &Path) -> Stamp {
     visit(&app_dir.join("ext"));
     visit(&app_dir.join("public"));
     visit(&app_dir.join("public").join(".well-known"));
-    Some((newest, count))
+    Some((print, count))
 }
 
 /// Le secret de l'opérateur : la valeur de la variable d'environnement que
@@ -632,32 +640,41 @@ impl Ports {
     /// dans le runtime. File d'attente du noyau de 4 096 connexions (bornée
     /// par `net.core.somaxconn`) : pendant une passation (mise à jour sans
     /// coupure), les connexions y attendent le nouveau processus.
-    pub fn bind(port: u16, redirect: Option<u16>) -> Result<Ports, String> {
-        let main = Ports::bind_one(port).map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+    pub fn bind(host: std::net::IpAddr, port: u16, redirect: Option<u16>) -> Result<Ports, String> {
+        let main = Ports::bind_one(host, port).map_err(|e| format!("cannot listen on {host}, port {port}: {e}"))?;
         let redirect = match redirect {
-            Some(p) => {
-                Some(Ports::bind_one(p).map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?)
-            }
+            Some(p) => Some(
+                Ports::bind_one(host, p)
+                    .map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?,
+            ),
             None => None,
         };
         Ok(Ports { main, redirect })
     }
 
-    fn bind_one(port: u16) -> std::io::Result<tokio::net::TcpListener> {
-        let socket = tokio::net::TcpSocket::new_v4()?;
+    fn bind_one(host: std::net::IpAddr, port: u16) -> std::io::Result<tokio::net::TcpListener> {
+        let socket = match host {
+            std::net::IpAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+            std::net::IpAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+        };
         #[cfg(unix)]
         socket.set_reuseaddr(true)?;
-        socket.bind(SocketAddr::from(([0, 0, 0, 0], port)))?;
+        socket.bind(SocketAddr::new(host, port))?;
         socket.listen(4096)
     }
 
     /// Ouvre le port de redirection à côté d'un port reçu par passation.
     #[cfg(target_os = "linux")]
     fn bind_redirect(main: tokio::net::TcpListener, redirect: Option<u16>) -> Result<Ports, String> {
+        // À côté du port reçu, sur la même adresse que lui.
+        let host = main
+            .local_addr()
+            .map_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), |a| a.ip());
         let redirect = match redirect {
-            Some(p) => {
-                Some(Ports::bind_one(p).map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?)
-            }
+            Some(p) => Some(
+                Ports::bind_one(host, p)
+                    .map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?,
+            ),
             None => None,
         };
         Ok(Ports { main, redirect })
@@ -1503,6 +1520,18 @@ fn finish(app: &App, event: &str, message: &str) -> Result<(), String> {
 /// `run`. `takeover` (`lingot serve <app> --takeover`) : prendre la main sur
 /// le serveur en marche de la même base, sans coupure (module `upgrade`).
 pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String> {
+    run_on(app_dir, mode, takeover, None)
+}
+
+/// `run_with`, sur l'adresse d'écoute `host`. Sans elle (rapport n° 62,
+/// G1) : `lingot serve` écoute sur toutes les adresses IPv4, `lingot dev`
+/// sur la boucle locale seulement (`lingot dev <app> --host=0.0.0.0`
+/// l'ouvre).
+pub fn run_on(app_dir: &Path, mode: Mode, takeover: bool, host: Option<std::net::IpAddr>) -> Result<(), String> {
+    let host = host.unwrap_or(match mode {
+        Mode::Dev => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        Mode::Serve => std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+    });
     // Un autre processus du même compte ne lit ni l'environnement (les
     // secrets) ni la mémoire du serveur (rapport n° 45).
     if let Err(e) = images::hide_from_same_user() {
@@ -1575,6 +1604,7 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
         kept,
         app_dir: app_dir.to_path_buf(),
         mode,
+        host,
         tls,
         grace,
         lock: Arc::new(std::sync::Mutex::new(lock)),
@@ -1644,6 +1674,8 @@ struct Setup {
     kept: Program,
     app_dir: PathBuf,
     mode: Mode,
+    /// L'adresse d'écoute.
+    host: std::net::IpAddr,
     tls: Option<Arc<tls::Tls>>,
     grace: Duration,
     /// Le verrou de service de la base.
@@ -1741,7 +1773,7 @@ pub fn data_lock_within(program: &Program, patience: Duration) -> Result<lingot_
                 if !answering && std::time::Instant::now() < until {
                     if !said {
                         eprintln!(
-                            "lingot: `{}` is held by a server that is starting or stopping; waiting up to {} s",
+                            "lingot: `{}` is held by another `lingot` process that does not serve it (a server that is starting or stopping, or another command such as `lingot import`); waiting up to {} s",
                             data.display(),
                             patience.as_secs()
                         );
@@ -2061,7 +2093,7 @@ async fn serve_all(
         }
         #[cfg(not(target_os = "linux"))]
         Some(()) => unreachable!(),
-        None => Ports::bind(port, redirect),
+        None => Ports::bind(setup.host, port, redirect),
     };
     let mut ports = match ports {
         Ok(p) => p,
@@ -2110,7 +2142,11 @@ async fn serve_all(
         eprintln!(
             "lingot: serving `{}` on {scheme}://localhost:{port} ({})",
             app.live().program.config.name,
-            if mode == Mode::Dev { "dev" } else { "production" }
+            match (mode, setup.host.is_loopback()) {
+                (Mode::Dev, true) => "dev, this machine only: `--host=0.0.0.0` opens it to the network".to_string(),
+                (Mode::Dev, false) => format!("dev, listening on {}", setup.host),
+                (Mode::Serve, _) => "production".to_string(),
+            }
         );
         // Banc n° 1 : `[data] path` se lit depuis le dossier de lancement,
         // pas depuis celui de l'application ; le chemin entier le dit.

@@ -57,3 +57,7 @@ mod tests {
         assert!(long.ends_with('…'));
     }
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod strip_guard;

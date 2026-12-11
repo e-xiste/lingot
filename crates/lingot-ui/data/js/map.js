@@ -58,7 +58,7 @@ function init(host, rank) {
   const map = L.map(view, { zoomControl: false, attributionControl: false, scrollWheelZoom: false, boxZoom: false });
   L.control.zoom({ zoomInTitle: labels[0], zoomOutTitle: labels[1] }).addTo(map);
   // Leaflet lit l'attribution comme du HTML : elle est échappée ici.
-  const credit = conf.dataset.mapAttribution.replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const credit = conf.dataset.mapAttribution.replace(/[&<>\x22\x27]/g, (c) => "&#" + c.charCodeAt(0) + ";");
   L.control.attribution({ prefix: false }).addAttribution(credit).addTo(map);
   L.tileLayer(conf.dataset.mapTiles, { maxZoom: 19 }).addTo(map);
   // La molette fait défiler la page tant que la carte n'a pas le focus.
