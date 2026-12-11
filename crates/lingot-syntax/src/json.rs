@@ -127,13 +127,27 @@ pub fn canonical_of(j: &Json) -> Option<String> {
 /// en double, d'au plus `DOC_MAX_BYTES` octets une fois compact. Rend sa
 /// forme compacte.
 pub fn canonical(text: &str) -> Option<String> {
+    canonical_within(text, DOC_MAX_BYTES)
+}
+
+/// Comme `canonical`, pour un document d'au plus `max` octets une fois
+/// compact : le résultat `json` d'une fonction d'extension dont
+/// l'application a relevé la borne (`[extensions] json_bytes`). Un tel
+/// document ne se range pas dans une colonne au-delà de `DOC_MAX_BYTES`.
+pub fn canonical_within(text: &str, max: usize) -> Option<String> {
     // Plus de quatre fois la borne : ne tiendrait pas, même sans ses
     // espaces, sauf pour un texte fait presque tout d'espaces. Refusé sans
     // analyse : une entrée ne coûte jamais plus que cette lecture.
-    if text.len() > 4 * DOC_MAX_BYTES {
+    if text.len() > max.saturating_mul(4) {
         return None;
     }
-    canonical_of(&parse(text.as_bytes())?)
+    let j = parse(text.as_bytes())?;
+    if j.has_duplicate_keys() {
+        return None;
+    }
+    let mut out = String::new();
+    j.write(&mut out);
+    (out.len() <= max).then_some(out)
 }
 
 /// Découpe un pointeur JSON (RFC 6901) : vide pour le document entier, sinon

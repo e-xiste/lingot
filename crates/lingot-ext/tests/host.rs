@@ -1,5 +1,5 @@
 //! L'hôte face au module de l'exemple (`examples/extension/app/ext/tarifs.wasm`,
-//! source dans `examples/extension/guest/`) et face à des modules écrits à la
+//! source dans `examples/extension/app/ext-src/tarifs/`) et face à des modules écrits à la
 //! main, octet par octet.
 
 use lingot_ext::{Arg, CallError, ExportError, Limits, LoadError, Module, Ret, Sig, Wire};
@@ -157,7 +157,16 @@ fn a_missing_or_mistyped_export_is_named() {
     assert_eq!(
         m.check_export("quota", &quote_sig()),
         Err(ExportError::Missing {
-            available: vec!["parse_feed".into(), "quote".into(), "stress".into()]
+            available: [
+                "import_report",
+                "listings_csv",
+                "parse_feed",
+                "quote",
+                "read_listings",
+                "stress"
+            ]
+            .map(String::from)
+            .to_vec()
         })
     );
     let wrong = Sig {

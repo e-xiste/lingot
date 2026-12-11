@@ -13,6 +13,14 @@
 //! Un argument `null` donne `null` sans appel : le module ne reçoit jamais
 //! de valeur absente.
 //!
+//! **Fichiers (11 décembre 2026).** Un argument `file` est le contenu du
+//! fichier reçu, lu dans le magasin d'objets (disque local ou seau) juste
+//! avant l'appel ; au-delà de `[extensions] file_bytes`, `too_costly` sans
+//! rien lire. Un résultat `file` est une entrée non fiable : une première
+//! ligne (le nom, nettoyé comme celui d'un envoi), puis le contenu, dont le
+//! type est reconnu à ses premiers octets, jamais au nom. Vide, sans ligne
+//! de nom ou au-delà de la borne : l'appel échoue.
+//!
 //! **Où l'appel s'exécute.** Le fil d'écriture est unique : un module lent
 //! appelé dans la transaction retarde toutes les écritures. Deux règles :
 //!
@@ -38,12 +46,15 @@ use crate::eval::{Exec, ExecError, Slots};
 use lingot_check::ir::{Action, CStmt, ExtFn, Policy};
 use lingot_ext::{Arg, CallError, Ret};
 use lingot_store::db::ScanFn;
+use lingot_store::objects::ObjectStore;
 use lingot_store::value::{ColType, Value};
 use lingot_store::{Schema, StoreError};
 use std::ops::Bound;
 
 /// Carburant d'une action pour ses appels `early`, et autant pour ses appels
-/// faits dans la transaction : la borne d'un appel (`Limits::default`).
+/// faits dans la transaction, par défaut : la borne d'un appel
+/// (`Limits::default`). L'application le règle par `[extensions] fuel` et
+/// `transaction_fuel` ; chaque fonction porte les valeurs retenues.
 pub const ACTION_FUEL: u64 = 100_000_000;
 
 /// Pourquoi un appel n'a pas rendu de valeur.
@@ -89,30 +100,66 @@ struct Early {
 /// Les appels `early` d'une action, faits par `prepare` hors du fil
 /// d'écriture. Vide : chaque appel se fait sur place.
 #[derive(Clone, Debug, Default)]
-pub struct Prepared(Vec<Early>);
+pub struct Prepared {
+    calls: Vec<Early>,
+    /// Le budget de l'action (`[extensions] fuel`).
+    budget: u64,
+}
+
+/// Mêmes arguments. Un fichier se compare par son nom, sa taille et son
+/// type : entre la préparation et la transaction, le fichier produit par un
+/// appel passe de la mémoire au magasin d'objets, et reste le même fichier.
+fn same_args(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (Value::File(f), Value::File(g)) => {
+                f.name == g.name
+                    && f.size == g.size
+                    && f.kind == g.kind
+                    && match (&f.object, &g.object) {
+                        (Some(s), Some(t)) => s == t,
+                        _ => true,
+                    }
+            }
+            _ => x == y,
+        })
+}
 
 impl Prepared {
     /// L'issue préparée pour l'instruction `stmt`, si elle a été calculée
     /// pour ces arguments-là.
     pub(crate) fn get(&self, stmt: usize, args: &[Value]) -> Option<Result<(Value, u64), Failure>> {
-        self.0
+        self.calls
             .iter()
-            .find(|e| e.stmt == stmt && e.args == args)
+            .find(|e| e.stmt == stmt && same_args(&e.args, args))
             .map(|e| e.out.clone())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.calls.is_empty()
     }
 
     /// Carburant dépensé par ces appels : le compte de chacun, et le budget
     /// entier dès que l'un a échoué (rapport n° 61, M1 : le débit des appels
     /// d'un appelant se compte en carburant).
     pub fn spent(&self) -> u64 {
-        if self.0.iter().any(|e| e.out.is_err()) {
-            return ACTION_FUEL;
+        if self.calls.iter().any(|e| e.out.is_err()) {
+            return self.budget;
         }
-        self.0.iter().map(|e| e.out.as_ref().map_or(0, |(_, used)| *used)).sum()
+        self.calls
+            .iter()
+            .map(|e| e.out.as_ref().map_or(0, |(_, used)| *used))
+            .sum()
+    }
+
+    /// Les fichiers produits par ces appels, encore en mémoire : le serveur
+    /// les range dans le magasin d'objets avant la transaction, hors du fil
+    /// d'écriture, et note leur empreinte ici (`FileValue::object`).
+    pub fn files_mut(&mut self) -> impl Iterator<Item = &mut lingot_store::value::FileValue> {
+        self.calls.iter_mut().filter_map(|e| match &mut e.out {
+            Ok((Value::File(f), _)) if f.content.is_some() => Some(&mut **f),
+            _ => None,
+        })
     }
 }
 
@@ -156,12 +203,28 @@ pub fn has_late(action: &Action) -> bool {
 }
 
 /// Fait, hors de toute transaction, les appels `early` de l'action pour ces
-/// paramètres. À appeler hors du fil d'écriture ; coûte au plus `ACTION_FUEL`. `user` et `operator` : ceux que recevra l'exécution.
+/// paramètres. À appeler hors du fil d'écriture ; coûte au plus le budget de
+/// l'action (`[extensions] fuel`). `user` et `operator` : ceux que recevra
+/// l'exécution. `objects` : le magasin où lire un argument `file`.
 ///
 /// S'arrête au premier appel qui échoue, et à la première condition `check`
 /// connue d'avance qui refuse : l'action s'arrêtera là, ou avant. Sans
 /// compte, une action qui en demande un ne prépare rien.
 pub fn prepare(schema: &Schema, action: &Action, params: &[Value], user: Option<u64>, operator: bool) -> Prepared {
+    prepare_with(schema, action, params, user, operator, None)
+}
+
+/// Comme `prepare`, avec le magasin où lire un argument `file` reçu en
+/// flux (le serveur l'y a rangé avant l'action).
+pub fn prepare_with(
+    schema: &Schema,
+    action: &Action,
+    params: &[Value],
+    user: Option<u64>,
+    operator: bool,
+    objects: Option<&dyn ObjectStore>,
+) -> Prepared {
+    let budget = early_fuel(action);
     let mut done = Vec::new();
     let refused = match action.policy {
         Policy::Public => false,
@@ -169,14 +232,14 @@ pub fn prepare(schema: &Schema, action: &Action, params: &[Value], user: Option<
         Policy::Operator => !operator,
     };
     if refused || !has_early(action) {
-        return Prepared(done);
+        return Prepared { calls: done, budget };
     }
     let user = if operator { None } else { user };
     let nparams = action.params.len();
     let mut vals = params.to_vec();
     vals.resize(nparams + action.nlets, Value::Null);
     let mut known = Vec::new();
-    let mut fuel = ACTION_FUEL;
+    let mut fuel = budget;
     for (si, stmt) in action.stmts.iter().enumerate() {
         match stmt {
             CStmt::Check { cond, .. } if lingot_check::compile::input_only(cond, nparams, &known) => {
@@ -199,10 +262,10 @@ pub fn prepare(schema: &Schema, action: &Action, params: &[Value], user: Option<
                     match ex.eval(a, &mut s) {
                         Ok(v) => argv.push(v),
                         // `overflow`, `division_by_zero` : l'action le dira.
-                        Err(_) => return Prepared(done),
+                        Err(_) => return Prepared { calls: done, budget },
                     }
                 }
-                let out = call(func, &argv, fuel);
+                let out = call_with(func, &argv, fuel, objects);
                 let stop = out.is_err();
                 if let Ok((v, used)) = &out {
                     vals[*param] = v.clone();
@@ -221,19 +284,70 @@ pub fn prepare(schema: &Schema, action: &Action, params: &[Value], user: Option<
             _ => {}
         }
     }
-    Prepared(done)
+    Prepared { calls: done, budget }
+}
+
+/// Le budget de carburant des appels `early` d'une action : celui que
+/// portent ses fonctions (`[extensions] fuel`).
+pub fn early_fuel(action: &Action) -> u64 {
+    action
+        .stmts
+        .iter()
+        .find_map(|s| match s {
+            CStmt::LetExtern { func, .. } => Some(func.limits.fuel),
+            _ => None,
+        })
+        .unwrap_or(ACTION_FUEL)
+}
+
+/// Le budget de carburant des appels d'une action faits dans la
+/// transaction (`[extensions] transaction_fuel`).
+pub fn tx_fuel(action: &Action) -> u64 {
+    action
+        .stmts
+        .iter()
+        .find_map(|s| match s {
+            CStmt::LetExtern { func, .. } => Some(func.tx_fuel),
+            _ => None,
+        })
+        .unwrap_or(ACTION_FUEL)
 }
 
 /// Appelle `func` avec `args`, déjà évalués et du type déclaré, sous `fuel`
 /// unités de carburant au plus. Rend aussi le carburant consommé.
 pub fn call(func: &ExtFn, args: &[Value], fuel: u64) -> Result<(Value, u64), Failure> {
+    call_with(func, args, fuel, None)
+}
+
+/// Comme `call`, avec le magasin où lire un argument `file` qui n'est pas
+/// en mémoire.
+pub fn call_with(
+    func: &ExtFn,
+    args: &[Value],
+    fuel: u64,
+    objects: Option<&dyn ObjectStore>,
+) -> Result<(Value, u64), Failure> {
+    if args.iter().any(|v| matches!(v, Value::Null)) {
+        return Ok((Value::Null, 0));
+    }
+    // Le contenu des arguments `file`, lu avant l'appel.
+    let mut contents: Vec<std::sync::Arc<[u8]>> = Vec::new();
+    for v in args {
+        if let Value::File(f) = v {
+            contents.push(file_content(func, f, objects)?);
+        }
+    }
+    let mut contents_it = contents.iter();
     let mut wire = Vec::with_capacity(args.len());
     for v in args {
         wire.push(match v {
-            Value::Null => return Ok((Value::Null, 0)),
             Value::Int(n) => Arg::Int(*n),
             Value::Bool(b) => Arg::Bool(*b),
             Value::Text(t) => Arg::Bytes(t.as_bytes()),
+            Value::File(_) => match contents_it.next() {
+                Some(c) => Arg::Bytes(c),
+                None => return Err(failed("a file argument has no content")),
+            },
             _ => return Err(failed("an argument has a type that does not cross the boundary")),
         });
     }
@@ -250,11 +364,76 @@ pub fn call(func: &ExtFn, args: &[Value], fuel: u64) -> Result<(Value, u64), Fai
     Ok((value, used))
 }
 
+/// Le contenu d'un argument `file` : en mémoire s'il vient d'un appel
+/// précédent, sinon lu dans le magasin d'objets, où le serveur a rangé le
+/// fichier reçu avant l'action. Jamais plus que `[extensions] file_bytes`.
+fn file_content(
+    func: &ExtFn,
+    f: &lingot_store::value::FileValue,
+    objects: Option<&dyn ObjectStore>,
+) -> Result<std::sync::Arc<[u8]>, Failure> {
+    if f.size > func.file_bytes as u64 {
+        return Err(Failure::TooCostly);
+    }
+    if let Some(c) = &f.content {
+        return Ok(c.clone());
+    }
+    let (Some(sha), Some(objects)) = (&f.object, objects) else {
+        return Err(failed(
+            "a file argument is not a received file: a stored file is not read back",
+        ));
+    };
+    let mut out = Vec::with_capacity(f.size as usize);
+    let read = objects
+        .read(sha, 0, f.size)
+        .and_then(|r| std::io::Read::read_to_end(&mut std::io::Read::take(r, f.size), &mut out));
+    match read {
+        Ok(_) if out.len() as u64 == f.size => Ok(out.into()),
+        Ok(_) => Err(failed("a file argument is shorter in the object store than announced")),
+        Err(e) => Err(failed(&format!(
+            "cannot read a file argument from the object store: {e}"
+        ))),
+    }
+}
+
+/// Un résultat `file` : la première ligne est le nom, le reste le contenu.
+/// Rien n'est cru : le nom est nettoyé comme celui d'un envoi (dernier
+/// segment, sans caractère de contrôle, 255 caractères), le type vient des
+/// premiers octets du contenu, la taille est bornée.
+fn file_result(func: &ExtFn, bytes: Vec<u8>) -> Result<Value, Failure> {
+    let head = &bytes[..bytes.len().min(lingot_ext::FILE_NAME_LINE_MAX + 1)];
+    let Some(cut) = head.iter().position(|b| *b == b'\n') else {
+        return Err(failed(
+            "the `file` result does not start with a name line: return the file name, a line feed, then the content",
+        ));
+    };
+    let Ok(name) = std::str::from_utf8(&bytes[..cut]) else {
+        return Err(failed("the name line of the `file` result is not valid UTF-8"));
+    };
+    let name = lingot_store::value::clean_file_name(name.trim_end_matches('\r'));
+    if name.is_empty() {
+        return Err(failed(
+            "the name line of the `file` result is empty once cleaned: return a file name such as `report.csv`",
+        ));
+    }
+    let content = &bytes[cut + 1..];
+    if content.is_empty() {
+        return Err(failed("the `file` result has no content after its name line"));
+    }
+    if content.len() > func.file_bytes {
+        return Err(Failure::TooCostly);
+    }
+    Ok(Value::File(Box::new(lingot_store::value::FileValue::received(
+        &name, content,
+    ))))
+}
+
 fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
     Ok(match (func.ret, ret) {
         (ColType::Int | ColType::Decimal(_), Ret::Int(n)) => Value::Int(n),
         (ColType::Bool, Ret::Bool(b)) => Value::Bool(b),
-        (ColType::Text | ColType::Json, Ret::Bytes(None)) => Value::Null,
+        (ColType::Text | ColType::Json | ColType::File, Ret::Bytes(None)) => Value::Null,
+        (ColType::File, Ret::Bytes(Some(bytes))) => file_result(func, bytes)?,
         (ColType::Text, Ret::Bytes(Some(bytes))) => match String::from_utf8(bytes) {
             Ok(t) => Value::Text(t.into()),
             Err(_) => return Err(failed("the `text` result is not valid UTF-8")),
@@ -265,14 +444,15 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
             // `null` est la valeur nulle.
             match std::str::from_utf8(&bytes)
                 .ok()
-                .and_then(lingot_syntax::json::canonical)
+                .and_then(|t| lingot_syntax::json::canonical_within(t, func.json_bytes))
             {
                 Some(doc) if doc == "null" => Value::Null,
                 Some(doc) => Value::Text(doc.into()),
                 None => {
                     // Rapport n° 61, m8 : la profondeur est une des causes.
                     return Err(failed(&format!(
-                        "the `json` result is not a valid document (RFC 8259, no duplicate key, 65536 bytes at most, {} levels of nesting at most)",
+                        "the `json` result is not a valid document (RFC 8259, no duplicate key, {} bytes at most, {} levels of nesting at most)",
+                        func.json_bytes,
                         lingot_syntax::json::MAX_DEPTH
                     )));
                 }

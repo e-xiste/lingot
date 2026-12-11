@@ -1,0 +1,26 @@
+# Extension module `tarifs`: business code the Lingot source does not
+# describe, compiled to WebAssembly and run in a sandbox.
+#
+#   lingot ext build <app> tarifs     builds it and copies it to ext/tarifs.wasm
+#   lingot check <app>                verifies it and records its fingerprint
+#   cargo test                        runs its tests natively, here
+[package]
+name = "tarifs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lingot-kit = { path = "kit" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

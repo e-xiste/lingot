@@ -30,9 +30,10 @@ Une lecture traverse le serveur, le routeur, l'exécuteur et redb en lecture seu
 | `lingot-store` | redb : encodage des lignes et des clés, tables, index, journal, compteurs, import et export CSV, sauvegarde | redb |
 | `lingot-exec` | Interprétation des plans de vues et des actions, évaluation des règles | `lingot-check`, `lingot-store` |
 | `lingot-image` | Réduction des images envoyées (`as image(n)`) : lecture JPEG, PNG, WebP, réduction, orientation, encodage JPEG ou PNG, sans métadonnées | jpeg-decoder, png, image-webp, jpeg-encoder |
-| `lingot-ext` | Bac à sable des fonctions d'extension (`extern function`, 10 décembre 2026, `docs/09-point-d-extension.md`) : charge un module WebAssembly, contrôle ses exports, exécute un appel sous bornes | wasmi |
+| `lingot-ext` | Bac à sable des fonctions d'extension (`extern function`, 10 décembre 2026, `docs/09-point-d-extension.md`) : charge un module WebAssembly, contrôle ses exports, exécute un appel sous bornes (`[extensions]`, 11 décembre 2026) | wasmi |
 | `lingot-web` | Serveur hyper, routeur, sessions, authentification, formulaires, rendu des gabarits, passerelle JSON | `lingot-exec` |
 | `lingot-cli` | Binaire `lingot` et ses commandes | tous |
+| `kit/lingot-kit` (hors de l'espace de travail) | Le kit d'un module d'extension, compilé pour `wasm32-unknown-unknown` : macro `export!`, types `File` et `Json`, aides `json` et `csv`. Hors de l'espace de travail parce que celui-ci interdit `unsafe`, que la convention d'appel d'un module demande. Embarqué dans le binaire (`include_str!`) et recopié par `lingot ext new` | rien |
 | `lingot-mcp` | Serveur MCP (jalon 9) | `lingot-check` |
 
 Les analyseurs sont écrits à la main, en descente récursive. C'est ce qui permet des erreurs précises avec correction proposée.

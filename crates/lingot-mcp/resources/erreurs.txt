@@ -62,7 +62,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{else if c}}` (dans un `{{#if}}`), `{{#each x a
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 4294967296), `max_request_bytes`, `[storage]`, `[extensions] budgets_per_minute`, `[operator] token_env` et `header` (les deux ou aucune), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
+Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 4294967296), `max_request_bytes`, `[storage]`, `[extensions]` (`lingot://recettes/extensions`), `[operator] token_env` et `header` (les deux ou aucune), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
 --- bad toml
 name = "notes"
 colour = "red"
@@ -588,15 +588,15 @@ Un module est un seul fichier autonome : aucun `import ... from` ni `export ... 
 extern function quote(base int) returns int from "tarifs.wasm";
 --- good none
 # E0551 Fonction d'extension non exportée avec les types déclarés
-Le module exporte la fonction sous le nom déclaré, avec les types que la déclaration donne : `int` et `decimal(s)` sont un `i64`, `bool` un `i32` (0 ou 1), `text` et `json` deux `i32` (adresse, longueur) ; un résultat `text` ou `json` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text` ou un `json` demande l'export `lingot_alloc(i32) -> i32`. Le message donne la signature Rust attendue et les fonctions que le module exporte. Après correction, reconstruis le module et recopie-le dans `ext/`. `lingot://recettes/extensions-module`.
+Le module exporte la fonction sous le nom déclaré, avec les types que la déclaration donne : `int` et `decimal(s)` sont un `i64`, `bool` un `i32` (0 ou 1), `text`, `json` et `file` deux `i32` (adresse, longueur) ; un résultat `text`, `json` ou `file` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit l'un d'eux demande l'export `lingot_alloc(i32) -> i32`. Le message donne la signature Rust attendue et les fonctions que le module exporte. Avec le kit, la liste `export!` répète la déclaration (`lingot://recettes/extensions-kit`) ; puis `lingot ext build`. À la main : `lingot://recettes/extensions-module`.
 --- bad none
 --- good none
 # E0552 Déclaration `extern function` invalide
-Seuls `int`, `decimal(s)`, `bool`, `text` et `json` passent la frontière d'un module, en paramètre comme en résultat. Un `id` n'y passe pas : un module ne nomme jamais une ligne. Ni `file`, ni `date`, ni `timestamp`, ni énumération (passer un `int` ou un `text`). Un paramètre n'a pas de valeur par défaut. `lingot://recettes/extensions`.
+Seuls `int`, `decimal(s)`, `bool`, `text`, `json` et `file` passent la frontière d'un module, en paramètre comme en résultat. Un `id` n'y passe pas : un module ne nomme jamais une ligne. Ni `date`, ni `timestamp`, ni énumération (passer un `int` ou un `text`). Un paramètre n'a pas de valeur par défaut. `lingot://recettes/extensions`.
 --- bad none
 --- good none
 # E0553 Appel d'une fonction d'extension mal placé ou mal typé
-Une fonction d'extension ne s'appelle qu'à une place : toute la valeur d'un `let` d'une action, `let v = f(:a, :b);`. L'appel a lieu une fois par instruction, jamais une fois par ligne : il est refusé dans une vue, une condition, un `values` et à l'intérieur d'une autre expression. Les arguments ont le nombre et les types déclarés et ne lisent aucune table (lire d'abord par `let x = select ...`). Un argument `null` donne `null` sans appel. `lingot://recettes/extensions`.
+Une fonction d'extension ne s'appelle qu'à une place : toute la valeur d'un `let` d'une action, `let v = f(:a, :b);`. L'appel a lieu une fois par instruction, jamais une fois par ligne : il est refusé dans une vue, une condition, un `values` et à l'intérieur d'une autre expression. Les arguments ont le nombre et les types déclarés et ne lisent aucune table (lire d'abord par `let x = select ...`). Un argument `null` donne `null` sans appel. Un argument `file` est un paramètre `file` de l'action ou le `file` d'un appel précédent. Un appel qui rend un `file` n'a que des arguments connus avant la transaction (paramètres, constantes, résultats d'appels) : pour un fichier tiré de lignes rangées, `download "/x" () from <vue>() through f;`. `lingot://recettes/extensions`, `lingot://recettes/extensions-fichiers`.
 --- bad none
 --- good none
 # E0554 Module d'extension changé depuis `lingot check`
@@ -628,7 +628,7 @@ expose view my_notes as get "/api/notes";
 schedule add_note every interval '1 minute';
 --- good lingot
 # E0605 `download` invalide
-`download "<chemin>" (<paramètres>) from <vue>(<arguments>);` sert en `GET` le seul `file` d'une vue `returns one`, sous sa règle. Chemin d'une page, hors `/api/`, `/static/`, `/_action/`, `/_lingot/`. `as csv` : vue `page` ou `limit` sans `array`, chemin fini par `x.csv` littéral, sans `cursor` ni `limit` ; `[i18n]` : un message `csv.<vue>.<colonne>` par colonne.
+`download "<chemin>" (<paramètres>) from <vue>(<arguments>);` sert en `GET` le seul `file` d'une vue `returns one`, sous sa règle. Chemin d'une page, hors `/api/`, `/static/`, `/_action/`, `/_lingot/`. `as csv` : vue `page` ou `limit` sans `array`, chemin fini par `x.csv` littéral, sans `cursor` ni `limit` ; `[i18n]` : un message `csv.<vue>.<colonne>` par colonne. `through f` : `f` est une fonction d'extension `(doc json) returns file`, la vue ne rend pas un `file`, sans `cursor`, `limit` ni `sort` (`lingot://recettes/extensions-fichiers`).
 --- bad lingot
 download "/notes/{id}/file" (id id) from my_notes();
 --- good lingot

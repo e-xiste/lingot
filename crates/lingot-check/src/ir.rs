@@ -33,6 +33,8 @@ pub struct Config {
     /// appels d'extension (rapport n° 61, M1). Au-delà, `429
     /// extension_rate_limited`.
     pub ext_budgets_per_minute: u32,
+    /// Les autres bornes de `[extensions]` (11 décembre 2026).
+    pub ext: ExtBounds,
     /// Section `[operator]` : `None` si l'application n'en a pas.
     pub operator: Option<Operator>,
     /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
@@ -616,6 +618,51 @@ pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 300;
 /// Budgets de carburant par minute et par appelant, par défaut : 2,4 s
 /// d'un cœur à 80 ms le budget ; un appel court en dépense un dix-millième.
 pub const DEFAULT_EXT_BUDGETS_PER_MINUTE: u32 = 30;
+/// Bornes des fonctions d'extension qu'une application déclare dans
+/// `[extensions]` (11 décembre 2026). Les défauts sont ceux d'avant ; les
+/// plafonds durs sont dans `lingot_ext::caps`. `lingot access` liste toute
+/// valeur qui s'écarte du défaut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtBounds {
+    /// `fuel` : carburant d'une action pour ses appels faits avant la
+    /// transaction (et pour l'appel d'une route `download ... through`).
+    pub fuel: u64,
+    /// `transaction_fuel` : carburant d'une action pour ses appels faits
+    /// dans la transaction, fil d'écriture retenu.
+    pub transaction_fuel: u64,
+    /// `memory_bytes` : mémoire linéaire d'un appel.
+    pub memory_bytes: usize,
+    /// `text_bytes` : taille d'un résultat `text`.
+    pub text_bytes: usize,
+    /// `json_bytes` : taille d'un résultat `json`, forme compacte.
+    pub json_bytes: usize,
+    /// `file_bytes` : taille d'un fichier passé à une fonction ou rendu par
+    /// elle, et du document passé par une route `download ... through`.
+    pub file_bytes: usize,
+    /// `caller_share_percent` : part des fils de calcul qu'un appelant
+    /// tient à la fois, en pour cent (au moins un fil).
+    pub caller_share_percent: u32,
+    /// `caller_waiting` : requêtes à appel d'un appelant admises à la fois,
+    /// en cours et en attente.
+    pub caller_waiting: u32,
+}
+
+impl Default for ExtBounds {
+    fn default() -> Self {
+        let l = lingot_ext::Limits::default();
+        ExtBounds {
+            fuel: l.fuel,
+            transaction_fuel: l.fuel,
+            memory_bytes: l.memory_bytes,
+            text_bytes: l.result_bytes,
+            json_bytes: lingot_syntax::json::DOC_MAX_BYTES,
+            file_bytes: lingot_ext::FILE_BYTES,
+            caller_share_percent: 25,
+            caller_waiting: 16,
+        }
+    }
+}
+
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 /// Lignes d'un export CSV au plus, par défaut (`[server] max_export_rows`).
 pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;
@@ -1788,6 +1835,10 @@ pub struct Download {
     pub shared: bool,
     /// `as csv` : la route sert les lignes d'une vue de liste en CSV.
     pub csv: Option<Csv>,
+    /// `through f` : le résultat de la vue, écrit en JSON comme le rendrait
+    /// une route `expose`, est passé à cette fonction d'extension, qui rend
+    /// le fichier servi. La vue n'est alors pas une vue de fichier.
+    pub through: Option<std::sync::Arc<ExtFn>>,
 }
 
 /// Export CSV d'une route `download ... as csv` (8 décembre 2026).
@@ -2071,8 +2122,15 @@ pub struct ExtFn {
     pub ret: ColType,
     /// La signature à la frontière, déduite des types déclarés.
     pub sig: lingot_ext::Sig,
-    /// Bornes d'un appel.
+    /// Bornes d'un appel : le carburant de l'action avant la transaction,
+    /// la mémoire, et la taille du résultat selon son type (`[extensions]`).
     pub limits: lingot_ext::Limits,
+    /// Carburant de l'action pour ses appels faits dans la transaction.
+    pub tx_fuel: u64,
+    /// Taille d'un argument `file`, au plus.
+    pub file_bytes: usize,
+    /// Taille d'un résultat `json` une fois compact, au plus.
+    pub json_bytes: usize,
     /// Où la déclaration nomme le module : fichier, ligne, colonne.
     pub at: (String, u32, u32),
 }

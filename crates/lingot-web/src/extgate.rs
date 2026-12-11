@@ -32,8 +32,36 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// budgets entiers, soit 2,4 s d'un cœur à 80 ms le budget. Réglé par
 /// `[extensions] budgets_per_minute`.
 pub const FUEL_PER_MINUTE: u64 = lingot_check::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE as u64 * ACTION_FUEL;
-/// Requêtes d'un appelant admises à la fois, en cours et en attente.
+/// Requêtes d'un appelant admises à la fois, en cours et en attente, par
+/// défaut (`[extensions] caller_waiting`).
 pub const WAITING_MAX: usize = 16;
+
+/// Le partage qu'une application déclare (`[extensions]`, 11 décembre
+/// 2026) : part des fils de calcul d'un appelant, en pour cent, et requêtes
+/// qu'il peut avoir en cours ou en attente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub percent: u32,
+    pub waiting: usize,
+}
+
+impl Default for Share {
+    fn default() -> Self {
+        Share {
+            percent: 25,
+            waiting: WAITING_MAX,
+        }
+    }
+}
+
+impl Share {
+    pub fn of(b: &lingot_check::ir::ExtBounds) -> Share {
+        Share {
+            percent: b.caller_share_percent,
+            waiting: b.caller_waiting as usize,
+        }
+    }
+}
 /// Actions à appel dans la transaction admises à la fois dans la file du
 /// fil d'écriture.
 pub const TX_WAITING: usize = 2;
@@ -78,7 +106,7 @@ pub struct ExtGate {
     slots: Arc<Semaphore>,
     /// Places dans la file du fil d'écriture.
     tx_slots: Arc<Semaphore>,
-    share: usize,
+    cores: usize,
     callers: Mutex<HashMap<Caller, Entry>>,
     born: Instant,
 }
@@ -111,7 +139,7 @@ impl ExtGate {
         Arc::new(ExtGate {
             slots: Arc::new(Semaphore::new(cores)),
             tx_slots: Arc::new(Semaphore::new(TX_WAITING)),
-            share: (cores / 4).max(1),
+            cores,
             callers: Mutex::new(HashMap::new()),
             born: Instant::now(),
         })
@@ -149,13 +177,25 @@ impl ExtGate {
     /// part de l'appelant, puis une place commune. `per_minute` : carburant
     /// que l'appelant peut dépenser dans la minute.
     pub async fn enter(self: &Arc<Self>, caller: Caller, tx: bool, per_minute: u64) -> Result<Pass, Limited> {
+        self.enter_with(caller, tx, per_minute, Share::default()).await
+    }
+
+    /// Comme `enter`, sous le partage que l'application déclare. La part
+    /// d'un appelant est fixée à sa première requête de la minute.
+    pub async fn enter_with(
+        self: &Arc<Self>,
+        caller: Caller,
+        tx: bool,
+        per_minute: u64,
+        rule: Share,
+    ) -> Result<Pass, Limited> {
         let now = self.minute();
         let (own, inside) = {
             let mut map = self.lock();
             if map.len() >= SWEEP_FLOOR {
                 map.retain(|_, e| e.inside > 0 || e.minute == now);
             }
-            let share = self.share;
+            let share = (self.cores * rule.percent as usize / 100).clamp(1, self.cores);
             let e = map.entry(caller).or_insert_with(|| Entry {
                 minute: now,
                 spent: 0,
@@ -166,7 +206,7 @@ impl ExtGate {
             if e.minute != now {
                 (e.minute, e.spent) = (now, 0);
             }
-            if caller != Caller::Operator && (e.spent >= per_minute || e.inside >= WAITING_MAX) {
+            if caller != Caller::Operator && (e.spent >= per_minute || e.inside >= rule.waiting) {
                 return Err(Limited);
             }
             e.inside += 1;

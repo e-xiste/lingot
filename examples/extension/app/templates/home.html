@@ -25,6 +25,18 @@
   <label>reference,title,price,season <textarea name="csv" rows="6" cols="60"></textarea></label>
   <button>Importer</button>
 </form>
+<h2>Fichier du partenaire (CSV)</h2>
+<form lingot-action="import_file" lingot-then="/">
+  <label>Fichier <input type="file" name="doc"></label>
+  <button>Importer le fichier</button>
+</form>
+<ul>
+  {{#each imports.rows as i}}
+  <li>{{i.name}} ({{i.bytes}} octets) : {{i.written}} logements écrits.
+    <a href="/imports/{{i.id}}/report">Compte rendu</a>, <a href="/imports/{{i.id}}/file">fichier reçu</a></li>
+  {{/each}}
+</ul>
+<p><a href="/exports/listings.csv" download>Exporter les logements (CSV)</a></p>
 <h2>Devis</h2>
 <ul>
   {{#each quotes.rows as q}}

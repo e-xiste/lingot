@@ -177,7 +177,7 @@ Recettes, quand l'application a ce besoin :
 - Listes : `recettes/pagination`, `recettes/listes` (`scan`, `contains`), `recettes/agregats`, `recettes/collections` (`array`), `recettes/fil` (fil d'actualité), `recettes/creneaux` (`generate_series`), `recettes/verifications` (`check` de vue).
 - Recherche : `recettes/recherche` (plein texte), `recettes/geo`.
 - Types : `recettes/decimaux`, `recettes/json`, `recettes/fonctions` (type rendu, noms pris), `recettes/historique`.
-- Écritures : `recettes/upsert`, `recettes/lots` (`in batches`), `recettes/flux` (`json_each`), `recettes/effets` (appel HTTP), `recettes/extensions`, `recettes/extensions-module` (Rust).
+- Écritures : `recettes/upsert`, `recettes/lots` (`in batches`), `recettes/flux` (`json_each`), `recettes/effets` (appel HTTP), `recettes/extensions`, `recettes/extensions-kit`, `recettes/extensions-fichiers`, `recettes/extensions-module`.
 - Gabarits : `recettes/formulaires` (erreur, saisie rendue), `recettes/gabarits` (partiel à argument, `{{date}}`, `{{links}}`), `recettes/gabarit-commun` (utilisateur courant), `recettes/formulaire-direct`, `recettes/direct` (`lingot-live`, bouton d'action sans rechargement), `recettes/traductions`, `recettes/site` (site public, cache), `recettes/modules-client` (JavaScript).
 - Fichiers : `recettes/fichiers`, `recettes/images`, `recettes/stockage`, `recettes/exports` (CSV, impression).
 - API : `recettes/api`, `recettes/api-contrat`.

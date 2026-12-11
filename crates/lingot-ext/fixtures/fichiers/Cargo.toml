@@ -1,0 +1,27 @@
+# Module d'essai des fichiers à la frontière : ce qu'un module fautif rend à
+# la place d'un fichier (pas de nom, pas de contenu, un nom hostile, trop
+# d'octets). Écrit sans le kit, sur la convention d'appel nue. N'est pas un
+# exemple pour une application (voir `examples/extension/`).
+#
+#   cargo build --release --target wasm32-unknown-unknown \
+#     --manifest-path crates/lingot-ext/fixtures/fichiers/Cargo.toml
+#   cp crates/lingot-ext/fixtures/fichiers/target/wasm32-unknown-unknown/release/fichiers.wasm \
+#     crates/lingot-ext/fixtures/fichiers.wasm
+[package]
+name = "fichiers"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Hors de l'espace de travail de Lingot : cible et profil différents.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

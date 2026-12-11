@@ -169,6 +169,36 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         1_400,
         "nomme chaque clé de lingot.toml et ses bornes",
     ),
+    (
+        "lingot://recettes/extensions",
+        2_700,
+        "les bornes déclarées `[extensions]` et le type `file` : tranche du 11 décembre 2026",
+    ),
+    (
+        "lingot://recettes/extensions-kit",
+        2_900,
+        "un module entier (calcul, fichier lu, fichier produit), la table des types et les aides du kit",
+    ),
+    (
+        "lingot://recettes/extensions-fichiers",
+        2_900,
+        "l'import d'un fichier et l'export d'une vue, de la table à la route, avec leurs bornes",
+    ),
+    (
+        "lingot://recettes/extensions-module",
+        2_400,
+        "la convention nue reste documentée à côté du kit, `file` compris",
+    ),
+    (
+        "lingot://erreurs/E0553",
+        1_400,
+        "les deux règles du type `file` s'ajoutent à la place de l'appel",
+    ),
+    (
+        "lingot://erreurs/E0605",
+        1_400,
+        "la forme `through` s'ajoute à `as csv`",
+    ),
 ];
 
 /// Plafond d'une ressource, en octets : le sien s'il est déclaré dans
@@ -460,12 +490,22 @@ const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "extensions",
-        "Code métier en Rust : extern function ... from \"m.wasm\", appel let v = f(args) dans une action, bornes, où l'appel s'exécute",
+        "Code métier en Rust : extern function ... from \"m.wasm\", appel let v = f(args) dans une action, bornes et [extensions], où l'appel s'exécute",
         include_str!("../resources/recettes/extensions.md"),
     ),
     (
+        "extensions-kit",
+        "Écrire un module d'extension : lingot ext new, lingot ext build, fonctions Rust ordinaires et export!, aides json et csv",
+        include_str!("../resources/recettes/extensions-kit.md"),
+    ),
+    (
+        "extensions-fichiers",
+        "Fichier passé à un module, fichier produit rangé dans une colonne file, export d'une vue par download ... through",
+        include_str!("../resources/recettes/extensions-fichiers.md"),
+    ),
+    (
         "extensions-module",
-        "Écrire un module d'extension : Cargo.toml, fonction exportée, colle text/json, construire pour wasm32-unknown-unknown",
+        "Module d'extension sans le kit ou dans un autre langage : convention d'appel nue, colle text/json/file, wasm32-unknown-unknown",
         include_str!("../resources/recettes/extensions-module.md"),
     ),
     (

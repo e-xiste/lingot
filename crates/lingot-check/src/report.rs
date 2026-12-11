@@ -1043,6 +1043,8 @@ pub fn routes(p: &Program) -> Vec<Route> {
                 "image"
             } else if d.csv.is_some() {
                 "csv"
+            } else if d.through.is_some() {
+                "extension"
             } else {
                 "download"
             },
@@ -1238,6 +1240,29 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         "[extensions] budgets_per_minute",
         u64::from(c.ext_budgets_per_minute),
         u64::from(crate::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE),
+    );
+    // Bornes des fonctions d'extension relevées ou abaissées (11 décembre
+    // 2026) : un relecteur voit qu'une application s'est donné plus.
+    let (e, d) = (&c.ext, crate::ir::ExtBounds::default());
+    num("[extensions] fuel", e.fuel, d.fuel);
+    num("[extensions] transaction_fuel", e.transaction_fuel, d.transaction_fuel);
+    num(
+        "[extensions] memory_bytes",
+        e.memory_bytes as u64,
+        d.memory_bytes as u64,
+    );
+    num("[extensions] text_bytes", e.text_bytes as u64, d.text_bytes as u64);
+    num("[extensions] json_bytes", e.json_bytes as u64, d.json_bytes as u64);
+    num("[extensions] file_bytes", e.file_bytes as u64, d.file_bytes as u64);
+    num(
+        "[extensions] caller_share_percent",
+        u64::from(e.caller_share_percent),
+        u64::from(d.caller_share_percent),
+    );
+    num(
+        "[extensions] caller_waiting",
+        u64::from(e.caller_waiting),
+        u64::from(d.caller_waiting),
     );
     num(
         "[auth] password_min_length",
@@ -1819,14 +1844,16 @@ pub fn access_json(p: &Program) -> String {
         .collect();
     for f in &p.externs {
         entries.push(format!(
-            "{{\"name\":{},\"kind\":\"extension\",\"module\":{},\"sha256\":{},\"bytes\":{},\"signature\":{},\"fuel\":{},\"memory_bytes\":{},\"callers\":{}}}",
+            "{{\"name\":{},\"kind\":\"extension\",\"module\":{},\"sha256\":{},\"bytes\":{},\"signature\":{},\"fuel\":{},\"transaction_fuel\":{},\"memory_bytes\":{},\"result_bytes\":{},\"callers\":{}}}",
             json_str(&f.name),
             json_str(&format!("ext/{}", f.module_name)),
             json_str(&f.module.sha256_hex()),
             f.module.size(),
             json_str(&extern_signature(p, f)),
             f.limits.fuel,
+            f.tx_fuel,
             f.limits.memory_bytes,
+            extern_result_bytes(f),
             json_list(&extern_callers(p, f))
         ));
     }
@@ -1971,7 +1998,8 @@ fn extern_signature(p: &Program, f: &ExtFn) -> String {
     )
 }
 
-/// Actions qui appellent une fonction d'extension.
+/// Actions qui appellent une fonction d'extension, et routes `download ...
+/// through` qui passent par elle.
 fn extern_callers(p: &Program, f: &ExtFn) -> Vec<String> {
     p.actions
         .iter()
@@ -1981,7 +2009,23 @@ fn extern_callers(p: &Program, f: &ExtFn) -> Vec<String> {
                 .any(|s| matches!(s, CStmt::LetExtern { func, .. } if func.name == f.name))
         })
         .map(|a| a.name.clone())
+        .chain(
+            p.downloads
+                .iter()
+                .filter(|d| d.through.as_ref().is_some_and(|x| x.name == f.name))
+                .map(|d| format!("get {}", d.path)),
+        )
         .collect()
+}
+
+/// Taille du résultat d'une fonction, au plus : celle de son type.
+fn extern_result_bytes(f: &ExtFn) -> usize {
+    match f.ret {
+        ColType::Json => f.json_bytes,
+        ColType::File => f.file_bytes,
+        ColType::Text => f.limits.result_bytes,
+        _ => 8,
+    }
 }
 
 /// Les modules d'extension d'une application : ce qui sort de la source
@@ -2007,14 +2051,26 @@ fn extensions_text(p: &Program) -> String {
         ));
         for f in p.externs.iter().filter(|f| f.module_name == m) {
             let callers = extern_callers(p, f);
+            let sized = match f.ret {
+                ColType::Text | ColType::Json | ColType::File => {
+                    format!(", a result of {} bytes at most", extern_result_bytes(f))
+                }
+                _ => String::new(),
+            };
+            let files = if f.params.iter().any(|x| x.1 == ColType::File) {
+                format!(", a file argument of {} bytes at most", f.file_bytes)
+            } else {
+                String::new()
+            };
             out.push_str(&format!(
-                "    {}{}, at most {} fuel per action and {} MiB per call; called by: {}\n",
+                "    {}{}, at most {} fuel per action ({} in the transaction) and {} MiB per call{sized}{files}; called by: {}\n",
                 f.name,
                 extern_signature(p, f),
                 f.limits.fuel,
+                f.tx_fuel,
                 f.limits.memory_bytes >> 20,
                 if callers.is_empty() {
-                    "no action".to_string()
+                    "no action, no route".to_string()
                 } else {
                     callers.join(", ")
                 }

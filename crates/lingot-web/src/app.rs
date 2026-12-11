@@ -4067,6 +4067,12 @@ impl App {
             drop(r);
             return self.csv_export(live, idx, args, client.user, headers, peer, head, trace);
         }
+        if let Some(func) = &dl.through {
+            drop(r);
+            return self
+                .through_export(live, idx, func.clone(), args, client.user, headers, peer, head, trace)
+                .await;
+        }
         let started = Instant::now();
         let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
         trace.exec_us = started.elapsed().as_micros() as u64;
@@ -4134,6 +4140,180 @@ impl App {
         let slot = || downloads.start(client.user, peer);
         object_response(
             &file, source, sha, size, headers, dl.image, dl.shared, head, direct, slot,
+        )
+    }
+
+    /// Le document d'une route `download ... through f` : la réponse de la
+    /// vue, écrite en JSON comme le ferait une route `expose` (un objet
+    /// pour une vue `returns one` ; sinon `{"rows": [...]}`, toutes les
+    /// pages lues par paquets comme un export CSV, chacun dans sa propre
+    /// transaction de lecture, règle et `check` jugés à chaque paquet).
+    /// S'arrête dès que le document dépasse `max_bytes` ou `max_rows`.
+    fn through_doc(
+        &self,
+        live: &Live,
+        view: &View,
+        args: &[Value],
+        user: Option<u64>,
+        max_bytes: usize,
+        max_rows: u64,
+    ) -> Result<String, crate::csv::Stop> {
+        use crate::csv::Stop;
+        let program = &live.program;
+        let mut doc = String::with_capacity(4096);
+        let read = || self.read(program).map_err(|e| Stop::View(ExecError::Store(e)));
+        if view.returns_one {
+            let now = self.clock.at(now_micros());
+            let res = run_view(&program.schema, &read()?, view, args, user, None, now).map_err(Stop::View)?;
+            match res.rows.first() {
+                Some(row) => json_object(row, &view.out, &live.enums, &mut doc),
+                None => return Err(Stop::View(ExecError::NotFound)),
+            }
+            return if doc.len() > max_bytes {
+                Err(Stop::TooLarge)
+            } else {
+                Ok(doc)
+            };
+        }
+        doc.push_str("{\"rows\":[");
+        let (mut cursor, mut sent, mut first) = (None::<String>, 0u64, true);
+        loop {
+            let r = read()?;
+            let now = self.clock.at(now_micros());
+            let size = crate::csv::CHUNK_ROWS.min(max_rows.saturating_sub(sent) + 1);
+            let res = lingot_exec::run_view_export(&program.schema, &r, view, args, user, cursor.as_deref(), size, now)
+                .map_err(Stop::View)?;
+            drop(r);
+            sent += res.rows.len() as u64;
+            if sent > max_rows {
+                return Err(Stop::TooLarge);
+            }
+            for row in &res.rows {
+                if !first {
+                    doc.push(',');
+                }
+                first = false;
+                json_object(row, &view.out, &live.enums, &mut doc);
+                if doc.len() > max_bytes {
+                    return Err(Stop::TooLarge);
+                }
+            }
+            cursor = res.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        doc.push_str("]}");
+        Ok(doc)
+    }
+
+    /// Une route `download ... through f` (11 décembre 2026) : la vue
+    /// répond sous sa règle (un appelant qu'elle écarte ne fait rien
+    /// tourner) ; son résultat, écrit en JSON, passe par la fonction
+    /// d'extension, hors du fil d'écriture et hors de toute transaction,
+    /// sous le carburant d'une action et le partage entre appelants. Le
+    /// fichier rendu est une entrée non fiable : servi en pièce jointe,
+    /// type reconnu au contenu, `nosniff`, politique de contenu fermée,
+    /// comme tout `download`.
+    #[allow(clippy::too_many_arguments)]
+    async fn through_export(
+        self: &Arc<App>,
+        live: &Arc<Live>,
+        idx: usize,
+        func: Arc<lingot_check::ir::ExtFn>,
+        args: Vec<Value>,
+        user: Option<u64>,
+        headers: &HeaderMap,
+        peer: IpAddr,
+        head: bool,
+        trace: &mut Trace,
+    ) -> Resp {
+        use crate::csv::Stop;
+        let program = &live.program;
+        let view = &program.views[program.downloads[idx].view];
+        let too_costly = |why: &str| error_why(StatusCode::BAD_REQUEST, "too_costly", why);
+        let started = Instant::now();
+        let doc = {
+            let (app, live, max_bytes) = (self.clone(), live.clone(), func.file_bytes);
+            tokio::task::spawn_blocking(move || {
+                let program = &live.program;
+                let view = &program.views[program.downloads[idx].view];
+                app.through_doc(&live, view, &args, user, max_bytes, program.config.max_export_rows)
+            })
+            .await
+        };
+        trace.exec_us = started.elapsed().as_micros() as u64;
+        let doc = match doc {
+            Ok(Ok(doc)) => doc,
+            Ok(Err(Stop::View(ExecError::Unauthenticated))) => return self.login_redirect(live),
+            Ok(Err(Stop::View(ExecError::NotFound))) => return exec_page(&ExecError::NotFound, &view.name),
+            Ok(Err(Stop::View(e))) => return view_page(&e, view),
+            Ok(Err(Stop::TooLarge)) => {
+                return too_costly(
+                    "the rows of the view, written as JSON, weigh more than `[extensions] file_bytes` (or count more than `[server] max_export_rows`): narrow the route with its parameters, or raise the bound",
+                );
+            }
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+        };
+        let caller = crate::extgate::Caller::of(user, false, peer);
+        let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
+        let share = crate::extgate::Share::of(&program.config.ext);
+        let Ok(pass) = self.ext_gate.enter_with(caller, false, per_minute, share).await else {
+            let mut r = error_why(
+                StatusCode::TOO_MANY_REQUESTS,
+                "extension_rate_limited",
+                "this caller has spent its share of extension calls for the minute",
+            );
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            return r;
+        };
+        let started = Instant::now();
+        let f = func.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            let budget = f.limits.fuel;
+            let out = lingot_exec::ext::call(&f, &[Value::Text(doc.into())], budget);
+            pass.charge(out.as_ref().map_or(budget, |(_, used)| *used));
+            out
+        })
+        .await;
+        trace.exec_us += started.elapsed().as_micros() as u64;
+        let file = match out {
+            Ok(Ok((Value::File(f), _))) => f,
+            // La fonction a rendu `null` : pas de fichier pour ces lignes.
+            Ok(Ok(_)) => return exec_page(&ExecError::NotFound, &view.name),
+            Ok(Err(lingot_exec::ext::Failure::TooCostly)) => {
+                return too_costly("the extension call went over its fuel, its memory or `[extensions] file_bytes`");
+            }
+            Ok(Err(lingot_exec::ext::Failure::Failed(why))) => {
+                eprintln!(
+                    "lingot: download through extension function {} (ext/{}) failed: {why}",
+                    func.name, func.module_name
+                );
+                return error_why(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "extension_failed",
+                    "the extension function failed; the cause is in the server log",
+                );
+            }
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+        };
+        let Some(content) = file.content.clone() else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let sha = lingot_store::objects::sha256(&content);
+        let size = content.len() as u64;
+        object_response(
+            &file,
+            crate::serve::Source::Memory(Bytes::from(content.to_vec())),
+            sha,
+            size,
+            headers,
+            false,
+            false,
+            head,
+            None,
+            || None,
         )
     }
 
@@ -4695,7 +4875,15 @@ impl App {
         let admitted = (early || late) && self.rule_admits_now(program, action, &params, user, operator);
         let limited = || ExecError::Failed("extension_rate_limited".into());
         let caller = crate::extgate::Caller::of(user, operator, peer);
-        let per_minute = u64::from(program.config.ext_budgets_per_minute) * lingot_exec::ext::ACTION_FUEL;
+        let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
+        let share = crate::extgate::Share::of(&program.config.ext);
+        // Les fichiers que produisent les appels faits ici : rangés avant
+        // la transaction, tenus jusqu'à sa fin, retirés si rien ne les
+        // référence (action refusée ou défaite).
+        let mut placed = Placed {
+            store: self.store.clone(),
+            items: Vec::new(),
+        };
         // Ceux dont les arguments ne dépendent que de l'entrée : faits ici,
         // hors du fil d'écriture, un par cœur au plus et une part par
         // appelant. La place part avec le travail : une requête abandonnée
@@ -4704,17 +4892,42 @@ impl App {
             let internal = || ExecError::Store(lingot_store::StoreError("extension call failed".into()));
             let pass = self
                 .ext_gate
-                .enter(caller, false, per_minute)
+                .enter_with(caller, false, per_minute, share)
                 .await
                 .map_err(|_| limited())?;
             let (program, params) = (program.clone(), params.clone());
+            let objects = self.store.objects();
             input.ext = tokio::task::spawn_blocking(move || {
-                let done = lingot_exec::ext::prepare(&program.schema, &program.actions[idx], &params, user, operator);
+                let done = lingot_exec::ext::prepare_with(
+                    &program.schema,
+                    &program.actions[idx],
+                    &params,
+                    user,
+                    operator,
+                    Some(&*objects),
+                );
                 pass.charge(done.spent());
                 done
             })
             .await
             .map_err(|_| internal())?;
+            // Un fichier produit va au magasin d'objets maintenant, hors du
+            // fil d'écriture (disque local comme seau) : la transaction ne
+            // fera que le référencer.
+            for f in input.ext.files_mut() {
+                let Some(content) = f.content.take() else { continue };
+                let sha = lingot_store::objects::sha256(&content);
+                match self.place(Placing::Bytes(sha, content.to_vec())).await {
+                    Ok(h) => placed.items.push(h),
+                    Err(e) => {
+                        eprintln!("lingot: {e}");
+                        return Err(ExecError::Store(lingot_store::StoreError(
+                            "cannot store a file produced by an extension function".into(),
+                        )));
+                    }
+                }
+                f.object = Some(sha);
+            }
         }
         // Ceux qui se font dans la transaction : peu à la fois dans la file
         // du fil d'écriture, un par appelant. La place et le compte suivent
@@ -4722,7 +4935,7 @@ impl App {
         let late_pass = if late && admitted {
             let pass = self
                 .ext_gate
-                .enter(caller, true, per_minute)
+                .enter_with(caller, true, per_minute, share)
                 .await
                 .map_err(|_| limited())?;
             let spent = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -4739,14 +4952,16 @@ impl App {
             auth: input,
         };
         let Some((pass, spent)) = late_pass else {
-            return if pin {
+            let done = if pin {
                 self.writer.send_pinned(program.clone(), write).await
             } else {
                 self.writer.send(program.clone(), write).await
             };
+            placed.settle().await;
+            return done;
         };
         let (writer, program) = (self.writer.clone(), program.clone());
-        tokio::spawn(async move {
+        let done = tokio::spawn(async move {
             let done = if pin {
                 writer.send_pinned(program, write).await
             } else {
@@ -4760,7 +4975,9 @@ impl App {
             Err(ExecError::Store(lingot_store::StoreError(
                 "extension call failed".into(),
             )))
-        })
+        });
+        placed.settle().await;
+        done
     }
 
     /// `lingot try` (banc n° 2, 11 décembre 2026) : exécute une action

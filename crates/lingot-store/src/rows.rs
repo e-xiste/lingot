@@ -143,6 +143,16 @@ fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteEr
         {
             return Err(WriteError::BadId(ti, c));
         }
+        // 11 décembre 2026 : une colonne `json` ne garde qu'un document de
+        // `DOC_MAX_BYTES` octets. Tout document reçu ou lu tient déjà cette
+        // borne ; seul le résultat d'une fonction d'extension dont
+        // l'application a relevé `[extensions] json_bytes` peut la passer.
+        if let Value::Text(doc) = &vals[c]
+            && col.ty == ColType::Json
+            && doc.len() > lingot_syntax::json::DOC_MAX_BYTES
+        {
+            return Err(WriteError::TooCostly);
+        }
     }
     Ok(())
 }
@@ -177,7 +187,7 @@ fn store_files(w: &WriteTx, t: &TableDef, vals: &mut [Value], only: Option<&[boo
             (Some(sha), _) => (sha, f.size),
             (None, Some(content)) => {
                 let sha = crate::objects::sha256(&content);
-                w.objects().put_bytes(&sha, &content).map_err(StoreError::from)?;
+                w.put_object(&sha, &content).map_err(StoreError::from)?;
                 (sha, content.len() as u64)
             }
             (None, None) => {

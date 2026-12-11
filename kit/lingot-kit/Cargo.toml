@@ -1,0 +1,18 @@
+# lingot-kit : la colle d'un module d'extension Lingot, sans dépendance.
+# `lingot ext new <app> <nom>` en écrit une copie à côté du module : un
+# agent n'a pas besoin de ce dépôt.
+[package]
+name = "lingot-kit"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Hors de l'espace de travail de Lingot, qui interdit `unsafe` : la
+# convention d'appel d'un module WebAssembly en demande (voir `src/lib.rs`).
+# La copie écrite par `lingot ext new` n'a pas cette section : elle
+# appartient à l'espace de travail du module.
+[workspace]
+
+[lib]
+path = "src/lib.rs"

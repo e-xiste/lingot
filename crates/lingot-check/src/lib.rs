@@ -1063,7 +1063,8 @@ pub fn check(src: &SourceSet) -> Checked {
     c.effects = effects::signatures(&mut c, &d.effects);
     // Les fonctions d'extension aussi : chaque module est chargé et ses
     // exports contrôlés avant qu'une action ne les appelle.
-    let externs = ext::signatures(&mut c, &d.externs, &src.exts);
+    let ext_bounds = config.as_ref().map(|c| c.ext).unwrap_or_default();
+    let externs = ext::signatures(&mut c, &d.externs, &src.exts, &ext_bounds);
     c.externs = externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
 
     // Première passe : relève les index nécessaires.
