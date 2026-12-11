@@ -292,32 +292,129 @@ fn measure() {
 }
 
 /// Un module qui réclame plus que la borne dès sa création (1 000 pages,
-/// 64 Mio) : refusé à l'appel, sans rien allouer de tel.
+/// 64 Mio). Refusé à l'appel jusqu'au 11 décembre 2026 ; refusé au
+/// chargement depuis (rapport n° 61, m3 : `lingot check` l'admettait et
+/// tout appel rendait `too_costly`, sans cause).
 #[test]
 fn a_memory_larger_than_the_bound_at_instantiation_is_refused() {
     // (type (func (result i64))) (func (type 0) i64.const 0)
     // (memory 1000) (export "memory" (memory 0)) (export "f" (func 0))
-    let wasm = module(&[
-        section(1, &[1, 0x60, 0, 1, 0x7e]),
-        section(3, &[1, 0]),
-        section(5, &[1, 0, 0xe8, 0x07]),
-        section(7, &[2, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0, 1, b'f', 0, 0]),
-        section(10, &[1, 4, 0, 0x42, 0, 0x0b]),
-    ]);
-    let m = Module::load(&wasm).unwrap();
+    let with_pages = |pages: &[u8]| {
+        let mut mem = vec![1, 0];
+        mem.extend_from_slice(pages);
+        module(&[
+            section(1, &[1, 0x60, 0, 1, 0x7e]),
+            section(3, &[1, 0]),
+            section(5, &mem),
+            section(7, &[2, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0, 1, b'f', 0, 0]),
+            section(10, &[1, 4, 0, 0x42, 0, 0x0b]),
+        ])
+    };
+    for pages in [&[0xe8, 0x07][..], &[0x81, 0x04]] {
+        match Module::load(&with_pages(pages)) {
+            Err(LoadError::Bounds(why)) => assert!(why.contains("its memory starts at"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    // 512 pages, la borne exacte : chargé et appelé.
+    let m = Module::load(&with_pages(&[0x80, 0x04])).unwrap();
     let sig = Sig {
         params: vec![],
         ret: Wire::Int,
     };
-    m.check_export("f", &sig).unwrap();
-    assert_eq!(
-        m.call("f", &sig, &[], &Limits::default()).unwrap_err(),
-        CallError::Memory
-    );
-    // Sous une borne plus large, le même module répond.
-    let wide = Limits {
-        memory_bytes: 128 << 20,
+    assert_eq!(m.call("f", &sig, &[], &Limits::default()).unwrap().0, Ret::Int(0));
+}
+
+/// Module `(i64) -> i64` à une mémoire d'une page, avec ces tables et ce
+/// corps de fonction.
+fn spin_module(tables: &[&[u8]], mem: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut sections = vec![section(1, &[1, 0x60, 1, 0x7e, 1, 0x7e]), section(3, &[1, 0])];
+    if !tables.is_empty() {
+        let mut t = vec![tables.len() as u8];
+        for table in tables {
+            t.extend_from_slice(table);
+        }
+        sections.push(section(4, &t));
+    }
+    sections.push(section(5, mem));
+    sections.push(section(
+        7,
+        &[
+            2, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0, 4, b's', b'p', b'i', b'n', 0, 0,
+        ],
+    ));
+    let mut code = vec![1, body.len() as u8];
+    code.extend_from_slice(body);
+    sections.push(section(10, &code));
+    module(&sections)
+}
+
+/// Rapport n° 61, M2 : les tables étaient hors de la borne de mémoire. Un
+/// module à cent tables de dix millions d'éléments passait `lingot check`,
+/// ne dépensait aucun carburant et coûtait 3,9 Go par appel.
+#[test]
+fn r61_declared_tables_over_the_bounds_are_refused_at_load() {
+    let ret0: &[u8] = &[0, 0x42, 0, 0x0b];
+    let one_page: &[u8] = &[1, 0, 1];
+    // funcref, sans maximum, n éléments.
+    let big: &[u8] = &[0x70, 0, 0x80, 0xad, 0xe2, 0x04]; // 10 000 000
+    let over: &[u8] = &[0x70, 0, 0x81, 0x80, 0x04]; // 65 537
+    let full: &[u8] = &[0x70, 0, 0x80, 0x80, 0x04]; // 65 536
+    let tiny: &[u8] = &[0x70, 0, 1];
+    for tables in [&[big][..], &[over], &[tiny; 5]] {
+        match Module::load(&spin_module(tables, one_page, ret0)) {
+            Err(LoadError::Bounds(why)) => assert!(why.contains("4 tables of 65536 elements"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    // Aux bornes exactes : quatre tables de 65 536 éléments.
+    let m = Module::load(&spin_module(&[full; 4], one_page, ret0)).unwrap();
+    let (ret, _) = m
+        .call("spin", &stress_sig(), &[Arg::Int(0)], &Limits::default())
+        .unwrap();
+    assert_eq!(ret, Ret::Int(0));
+}
+
+/// Rapport n° 61, M2 : `table.grow` en boucle montait à 4 Go en 1,5 s
+/// avant d'épuiser le carburant. Une table ne dépasse plus 65 536 éléments.
+#[test]
+fn r61_a_table_cannot_grow_past_its_bound() {
+    // loop { ref.null func ; local.get 0 ; i32.wrap_i64 ; table.grow 0 ; drop ; br 0 }
+    let body: &[u8] = &[
+        0, 0x03, 0x40, 0xd0, 0x70, 0x20, 0x00, 0xa7, 0xfc, 0x0f, 0x00, 0x1a, 0x0c, 0x00, 0x0b, 0x42, 0x00, 0x0b,
+    ];
+    let m = Module::load(&spin_module(&[&[0x70, 0, 0]], &[1, 0, 1], body)).unwrap();
+    for by in [1_000_000, 1000, 1] {
+        let started = std::time::Instant::now();
+        let out = m.call("spin", &stress_sig(), &[Arg::Int(by)], &Limits::default());
+        assert_eq!(out.unwrap_err(), CallError::Memory, "growing by {by}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+}
+
+/// Rapport n° 61, M2 : une opération de masse coûtait une unité de
+/// carburant pour 64 octets, et un budget durait 413 ms en `memory.copy`.
+/// Elle en coûte une pour 8 octets.
+#[test]
+fn r61_bulk_memory_is_charged_by_volume() {
+    // memory.copy(dest 65536, src 0, len 65536) dans une mémoire de 2 pages.
+    let body: &[u8] = &[
+        0, 0x41, 0x80, 0x80, 0x04, 0x41, 0x00, 0x41, 0x80, 0x80, 0x04, 0xfc, 0x0a, 0x00, 0x00, 0x42, 0x00, 0x0b,
+    ];
+    let m = Module::load(&spin_module(&[], &[1, 0, 2], body)).unwrap();
+    let (ret, fuel) = m
+        .call("spin", &stress_sig(), &[Arg::Int(0)], &Limits::default())
+        .unwrap();
+    assert_eq!(ret, Ret::Int(0));
+    let volume = 65_536 / u64::from(lingot_ext::BYTES_PER_FUEL);
+    assert!((volume..volume + 64).contains(&fuel), "{fuel}");
+    // Sous un budget plus petit que le volume, la copie n'a pas lieu.
+    let small = Limits {
+        fuel: volume / 2,
         ..Limits::default()
     };
-    assert_eq!(m.call("f", &sig, &[], &wide).unwrap().0, Ret::Int(0));
+    assert_eq!(
+        m.call("spin", &stress_sig(), &[Arg::Int(0)], &small).unwrap_err(),
+        CallError::Fuel
+    );
 }

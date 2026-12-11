@@ -434,7 +434,7 @@ pub struct App {
     /// abandonnée entre-temps.
     hash_slots: Arc<tokio::sync::Semaphore>,
     /// Appels d'extension faits avant la transaction : un par cœur.
-    ext_slots: Arc<tokio::sync::Semaphore>,
+    ext_gate: Arc<crate::extgate::ExtGate>,
     /// Hachages admis (en attente ou en cours), bornés en tout et par
     /// client : un client au-delà de ses places est refusé tout de suite
     /// (`rate_limited`) ; une file pleine fait attendre au plus
@@ -2144,6 +2144,9 @@ fn exec_status(e: &ExecError) -> StatusCode {
         // Un module d'extension qui piège : une faute du serveur, pas de
         // l'appelant. Compté comme tel par la supervision.
         ExecError::Failed(code) if code == "extension_failed" => StatusCode::INTERNAL_SERVER_ERROR,
+        // Rapport n° 61, M1 : la part d'appels d'extension de cet appelant
+        // est dépensée pour la minute.
+        ExecError::Failed(code) if code == "extension_rate_limited" => StatusCode::TOO_MANY_REQUESTS,
         ExecError::BadCursor | ExecError::Failed(_) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -2463,7 +2466,7 @@ impl App {
             dev,
             dev_error: RwLock::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
-            ext_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
+            ext_gate: crate::extgate::ExtGate::new(cores),
             hash_queue: HashQueue::new(
                 hash_queue_bound(cores),
                 HASH_PLACES_PER_CLIENT,
@@ -3571,6 +3574,21 @@ impl App {
     ) -> Resp {
         let program = &live.program;
         let page = &program.pages[idx];
+        // Rapport n° 61, M3 : `?_data=...` est l'adresse propre au chargeur
+        // des modules. Sans l'en-tête qui nomme le chargement, elle rendait
+        // la page, cachable une heure sur une page `cache` : un cache qui
+        // ne suit pas `Vary` rangeait du HTML là où le chargeur attend du
+        // JSON. Elle rend désormais un refus, jamais gardé.
+        if !live.page_data[idx].is_empty()
+            && !headers.contains_key(DATA_HEADER)
+            && query.split('&').any(|p| p == "_data" || p.starts_with("_data="))
+        {
+            let mut resp = json_error(StatusCode::BAD_REQUEST, "data_header_missing");
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            vary_data(&mut resp);
+            return resp;
+        }
         // Rapport n° 51, m7 : une page `cache` ignore les paramètres qu'elle
         // ne déclare pas ; son corps (liens de langue, `request.target`,
         // retour) n'en dépend jamais.
@@ -4551,21 +4569,50 @@ impl App {
                 input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
         }
-        // Appels d'extension dont les arguments ne dépendent que de l'entrée :
-        // faits ici, hors du fil d'écriture, un par cœur au plus. La place
-        // part avec le travail : une requête abandonnée ne la rend qu'à la
-        // fin de l'appel, borné par son carburant.
-        if lingot_exec::ext::has_early(action) {
+        // Appels d'extension (rapport n° 61, M1 et M2). Rien ne se prépare
+        // ni n'attend pour un appelant que la règle écarte : elle est jugée
+        // ici sur une lecture, puis de nouveau dans la transaction, qui
+        // seule fait foi.
+        let (early, late) = (lingot_exec::ext::has_early(action), lingot_exec::ext::has_late(action));
+        let admitted = (early || late) && self.rule_admits_now(program, action, &params, user, operator);
+        let limited = || ExecError::Failed("extension_rate_limited".into());
+        let caller = crate::extgate::Caller::of(user, operator, peer);
+        let per_minute = u64::from(program.config.ext_budgets_per_minute) * lingot_exec::ext::ACTION_FUEL;
+        // Ceux dont les arguments ne dépendent que de l'entrée : faits ici,
+        // hors du fil d'écriture, un par cœur au plus et une part par
+        // appelant. La place part avec le travail : une requête abandonnée
+        // ne la rend qu'à la fin de l'appel, borné par son carburant.
+        if early && admitted {
             let internal = || ExecError::Store(lingot_store::StoreError("extension call failed".into()));
-            let slot = self.ext_slots.clone().acquire_owned().await.map_err(|_| internal())?;
+            let pass = self
+                .ext_gate
+                .enter(caller, false, per_minute)
+                .await
+                .map_err(|_| limited())?;
             let (program, params) = (program.clone(), params.clone());
             input.ext = tokio::task::spawn_blocking(move || {
-                let _held = slot;
-                lingot_exec::ext::prepare(&program.schema, &program.actions[idx], &params, user, operator)
+                let done = lingot_exec::ext::prepare(&program.schema, &program.actions[idx], &params, user, operator);
+                pass.charge(done.spent());
+                done
             })
             .await
             .map_err(|_| internal())?;
         }
+        // Ceux qui se font dans la transaction : peu à la fois dans la file
+        // du fil d'écriture, un par appelant. La place et le compte suivent
+        // l'écriture, même si la requête est abandonnée.
+        let late_pass = if late && admitted {
+            let pass = self
+                .ext_gate
+                .enter(caller, true, per_minute)
+                .await
+                .map_err(|_| limited())?;
+            let spent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            input.ext_spent = Some(spent.clone());
+            Some((pass, spent))
+        } else {
+            None
+        };
         let write = Write::Action {
             action: idx,
             params,
@@ -4573,10 +4620,65 @@ impl App {
             operator,
             auth: input,
         };
-        if pin {
-            self.writer.send_pinned(program.clone(), write).await
-        } else {
-            self.writer.send(program.clone(), write).await
+        let Some((pass, spent)) = late_pass else {
+            return if pin {
+                self.writer.send_pinned(program.clone(), write).await
+            } else {
+                self.writer.send(program.clone(), write).await
+            };
+        };
+        let (writer, program) = (self.writer.clone(), program.clone());
+        tokio::spawn(async move {
+            let done = if pin {
+                writer.send_pinned(program, write).await
+            } else {
+                writer.send(program, write).await
+            };
+            pass.charge(spent.load(std::sync::atomic::Ordering::Relaxed));
+            done
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(ExecError::Store(lingot_store::StoreError(
+                "extension call failed".into(),
+            )))
+        })
+    }
+
+    /// Faux si la règle de l'action écarte cet appelant sur l'état validé
+    /// le plus récent (ou s'il lui manque un compte). Sert à ne rien
+    /// dépenser pour lui ; la transaction rejuge et répond.
+    fn rule_admits_now(
+        &self,
+        program: &Program,
+        action: &lingot_check::ir::Action,
+        params: &[Value],
+        user: Option<u64>,
+        operator: bool,
+    ) -> bool {
+        match &action.policy {
+            Policy::Public => true,
+            Policy::Operator => operator,
+            Policy::Authenticated => user.is_some() || operator,
+            Policy::Expr(_) if operator => true,
+            Policy::Expr(_) => {
+                let vals: Vec<Option<Value>> = params.iter().cloned().map(Some).collect();
+                user.is_some()
+                    && self.read(program).is_ok_and(|r| {
+                        refuses(
+                            &program.schema,
+                            &r,
+                            &action.policy,
+                            action.params.len() + action.nlets,
+                            action.nslots,
+                            &vals,
+                            user,
+                            self.clock.now(),
+                            &std::cell::Cell::new(0),
+                        )
+                        .is_none()
+                    })
+            }
         }
     }
 

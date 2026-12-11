@@ -28,6 +28,11 @@ pub struct Config {
     /// Inscriptions tentées admises par minute et par client (IPv4, ou /64
     /// en IPv6).
     pub signups_per_minute: u32,
+    /// `[extensions] budgets_per_minute` : budgets de carburant entiers
+    /// qu'un appelant (compte, sinon adresse) peut dépenser par minute en
+    /// appels d'extension (rapport n° 61, M1). Au-delà, `429
+    /// extension_rate_limited`.
+    pub ext_budgets_per_minute: u32,
     /// Section `[operator]` : `None` si l'application n'en a pas.
     pub operator: Option<Operator>,
     /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
@@ -595,6 +600,9 @@ pub const DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE: u32 = 10;
 /// réseau entier derrière une adresse (NAT) et ramènent une inscription en
 /// masse depuis un client à 600 comptes par heure au plus.
 pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 300;
+/// Budgets de carburant par minute et par appelant, par défaut : 2,4 s
+/// d'un cœur à 80 ms le budget ; un appel court en dépense un dix-millième.
+pub const DEFAULT_EXT_BUDGETS_PER_MINUTE: u32 = 30;
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 /// Lignes d'un export CSV au plus, par défaut (`[server] max_export_rows`).
 pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;

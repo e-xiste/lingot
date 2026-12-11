@@ -224,8 +224,11 @@ impl SourceSet {
                 // Comme `static/` : ni lien suivi, ni fichier spécial lu ;
                 // lecture bornée.
                 if path.extension().is_some_and(|e| e == "wasm")
-                    && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                    && !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
                 {
+                    // Rapport n° 61, m1 : noté, pour un message exact.
+                    set.exts.push((format!("{name}@"), Vec::new()));
+                } else if path.extension().is_some_and(|e| e == "wasm") {
                     let mut body = Vec::new();
                     let read = std::fs::File::open(&path).and_then(|f| {
                         use std::io::Read;
@@ -1013,6 +1016,7 @@ pub fn check(src: &SourceSet) -> Checked {
         paged_view: false,
         effects: Vec::new(),
         externs: HashMap::new(),
+        broken_externs: HashMap::new(),
         json_id_at: Vec::new(),
         insert_target: None,
         authority: Vec::new(),

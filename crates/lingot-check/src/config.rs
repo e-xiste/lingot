@@ -29,6 +29,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         proxies: 0,
         login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
         signups_per_minute: crate::ir::DEFAULT_SIGNUPS_PER_MINUTE,
+        ext_budgets_per_minute: crate::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE,
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
         max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
@@ -190,6 +191,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     | "operator"
                     | "uploads"
                     | "effects"
+                    | "extensions"
                     | "api.errors"
                     | "monitor.alerts"
                     | "i18n"
@@ -530,6 +532,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         ln,
                         "`signups_per_minute` must be a number between 1 and 1000".into(),
                         "write `signups_per_minute = 10`",
+                    );
+                    ok = false;
+                }
+            },
+            "extensions.budgets_per_minute" => match val.parse::<u32>() {
+                Ok(n) if (1..=100_000).contains(&n) => cfg.ext_budgets_per_minute = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`budgets_per_minute` must be a number between 1 and 100000".into(),
+                        "write `budgets_per_minute = 30` (the default): full fuel budgets of extension calls one caller may spend per minute, before `429 extension_rate_limited`",
                     );
                     ok = false;
                 }
@@ -878,7 +891,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1278,6 +1291,7 @@ const KEYS: &[&str] = &[
     "storage.secret_key",
     "effects.concurrency",
     "effects.timeout_seconds",
+    "extensions.budgets_per_minute",
     "operator.token_env",
     "operator.header",
     "monitor.alerts.webhook",

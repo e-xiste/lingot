@@ -10,6 +10,7 @@ pub mod csv;
 mod cursor;
 pub mod direct;
 mod effects;
+pub mod extgate;
 mod flash;
 pub mod fragment;
 pub mod images;

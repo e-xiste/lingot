@@ -224,11 +224,29 @@ async fn m3_a_cached_page_and_its_data_are_told_apart() {
     assert!(data.all("vary").contains("X-Lingot-Data"), "{}", data.head);
     assert!(data.header("etag").is_none());
     assert_eq!(data.body, "{\"rows\":[],\"next_cursor\":null}");
-    // Sans l'en-tête, `_data` n'est rien : la page, la même réponse gardée.
-    let a = send(s.port, "GET", "/cached?q=x", &[], "").await;
-    let b = send(s.port, "GET", "/cached?q=x&_data=1", &[], "").await;
-    assert!(b.header("content-type").unwrap().starts_with("text/html"));
-    assert_eq!(a.header("etag"), b.header("etag"));
+    // Sans l'en-tête, l'adresse du chargeur ne rend jamais la page (règle
+    // changée le 11 décembre 2026, rapport n° 61, M3 : elle rendait le HTML
+    // cachable une heure, qu'un cache qui ne suit pas `Vary` aurait servi
+    // au chargeur à la place du JSON). Un refus, jamais gardé.
+    for path in [
+        "/cached?q=x&_data=1",
+        "/cached?_data=2&_x=y",
+        "/cached?_data",
+        "/?_data=1",
+    ] {
+        let b = send(s.port, "GET", path, &[], "").await;
+        assert_eq!(b.status, 400, "{path}: {}", b.head);
+        assert_eq!(b.body, "{\"error\":{\"code\":\"data_header_missing\"}}", "{path}");
+        assert_eq!(b.header("content-type"), Some("application/json"), "{path}");
+        assert_eq!(b.header("cache-control"), Some("no-store"), "{path}");
+        assert!(b.header("etag").is_none(), "{path}");
+    }
+    // Un paramètre qui lui ressemble n'est pas elle, et la page reste gardée.
+    let near = send(s.port, "GET", "/cached?q=x&_database=1", &[], "").await;
+    assert!(near.header("content-type").unwrap().starts_with("text/html"));
+    // Une page sans hôte de données n'a pas d'adresse de chargeur.
+    let plain = send(s.port, "GET", "/plain?_data=1", &[], "").await;
+    assert!(plain.header("content-type").unwrap().starts_with("text/html"));
     // Une page sans hôte de données ne varie pas sur l'en-tête.
     let plain = send(s.port, "GET", "/plain", &[], "").await;
     assert!(!plain.all("vary").contains("X-Lingot-Data"), "{}", plain.head);

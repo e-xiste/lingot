@@ -29,12 +29,25 @@
 
 use sha2::{Digest, Sha256};
 use wasmi::{
-    CompilationMode, Config, Engine, ExternType, Instance, Store, StoreLimits, StoreLimitsBuilder, TrapCode, Val,
-    ValType,
+    CompilationMode, Config, CustomFuelCosts, Engine, ExternType, Instance, Store, StoreLimits, StoreLimitsBuilder,
+    TrapCode, Val, ValType,
 };
 
 /// Plus gros module admis : 16 Mio.
 pub const MODULE_MAX_BYTES: usize = 16 << 20;
+
+/// Tables d'un module, au plus, et éléments de chacune (rapport n° 61, M2 :
+/// les tables échappaient à la borne de mémoire, 4 Go par appel). Un module
+/// Rust a une table, de quelques centaines d'éléments.
+pub const TABLES_MAX: usize = 4;
+pub const TABLE_ELEMENTS_MAX: usize = 65_536;
+
+/// Octets copiés ou remplis pour une unité de carburant (`memory.copy`,
+/// `memory.fill`, `memory.init`, `table.*`). `wasmi` en compte 64 par
+/// défaut : un budget durait 413 ms en copie de mémoire contre 80 ms en
+/// arithmétique (rapport n° 61, M2). À 8, une opération de masse coûte au
+/// moins autant de temps par unité que le reste (mesures dans la décision).
+pub const BYTES_PER_FUEL: u32 = 8;
 
 /// Forme d'une valeur à la frontière.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +156,9 @@ pub enum LoadError {
     Start,
     /// Pas de mémoire exportée sous le nom `memory`.
     NoMemory,
+    /// Le module déclare plus que les bornes d'un appel (mémoire, tables),
+    /// ou ne s'instancie pas : aucun appel ne pourrait l'exécuter.
+    Bounds(String),
 }
 
 /// Pourquoi une fonction déclarée ne correspond pas au module.
@@ -208,6 +224,14 @@ impl Module {
             // Tout est traduit au chargement : le carburant d'un appel ne
             // dépend pas des appels précédents.
             .compilation_mode(CompilationMode::Eager)
+            // Les deux derniers champs sont les valeurs par défaut de
+            // `wasmi` ; ils ne servent pas (tout est traduit au chargement,
+            // hors carburant).
+            .fuel_cost(CustomFuelCosts {
+                bytes_copied_per_fuel: BYTES_PER_FUEL,
+                fuel_per_bytes_translated: 7,
+                fuel_per_bytes_validated: 2,
+            })
             .allow_start_fn(false);
         let engine = Engine::new(&config);
         let module = wasmi::Module::new(&engine, bytes).map_err(|e| {
@@ -228,12 +252,73 @@ impl Module {
         if !matches!(module.get_export("memory"), Some(ExternType::Memory(_))) {
             return Err(LoadError::NoMemory);
         }
-        Ok(Module {
+        let loaded = Module {
             engine,
             module,
             sha256: Sha256::digest(bytes).into(),
             size: bytes.len(),
-        })
+        };
+        loaded.fits(&Limits::default())?;
+        Ok(loaded)
+    }
+
+    /// Rapport n° 61, M2 et m3 : un module dont la mémoire ou les tables
+    /// déclarées dépassent les bornes est refusé au chargement, pas au
+    /// premier appel. L'instanciation d'essai se fait sous le limiteur de
+    /// ressources : elle ne peut pas prendre plus que les bornes.
+    fn fits(&self, limits: &Limits) -> Result<(), LoadError> {
+        if let Some(bytes) = self.declared_memory()
+            && bytes > limits.memory_bytes as u64
+        {
+            return Err(LoadError::Bounds(format!(
+                "its memory starts at {bytes} bytes, over the {} bytes of a call",
+                limits.memory_bytes
+            )));
+        }
+        let mut store = self.store(limits);
+        match Instance::new(&mut store, &self.module, &[]) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(LoadError::Bounds(match call_error(e) {
+                CallError::Memory | CallError::Fuel => bounds(limits),
+                // Le limiteur de ressources a refusé une table ou une
+                // mémoire à l'instanciation.
+                CallError::Trap(why) if why.contains("limiter") || why.contains("too many") => bounds(limits),
+                CallError::Trap(why) => format!("it cannot be instantiated: {why}"),
+            })),
+        }
+    }
+}
+
+fn bounds(limits: &Limits) -> String {
+    format!(
+        "it declares more than a call may hold: {} bytes of memory, {TABLES_MAX} tables of {TABLE_ELEMENTS_MAX} elements",
+        limits.memory_bytes
+    )
+}
+
+impl Module {
+    /// Octets de la mémoire exportée à l'instanciation.
+    fn declared_memory(&self) -> Option<u64> {
+        self.module
+            .exports()
+            .find(|e| e.name() == "memory")
+            .and_then(|e| e.ty().memory().map(|m| m.minimum().saturating_mul(65_536)))
+    }
+
+    fn store(&self, limits: &Limits) -> Store<Host> {
+        let host = Host {
+            limits: StoreLimitsBuilder::new()
+                .memory_size(limits.memory_bytes)
+                .memories(1)
+                .tables(TABLES_MAX)
+                .table_elements(TABLE_ELEMENTS_MAX)
+                .instances(1)
+                .trap_on_grow_failure(true)
+                .build(),
+        };
+        let mut store = Store::new(&self.engine, host);
+        store.limiter(|h| &mut h.limits);
+        store
     }
 
     pub fn sha256_hex(&self) -> String {
@@ -286,25 +371,14 @@ impl Module {
     /// Appelle `name` dans une instance neuve, sous `limits`. Rend aussi le
     /// carburant consommé. `sig` a été contrôlée par `check_export`.
     pub fn call(&self, name: &str, sig: &Sig, args: &[Arg<'_>], limits: &Limits) -> Result<(Ret, u64), CallError> {
-        let host = Host {
-            limits: StoreLimitsBuilder::new()
-                .memory_size(limits.memory_bytes)
-                .memories(1)
-                .instances(1)
-                .trap_on_grow_failure(true)
-                .build(),
-        };
-        let mut store = Store::new(&self.engine, host);
-        store.limiter(|h| &mut h.limits);
+        let mut store = self.store(limits);
         store.set_fuel(limits.fuel).map_err(internal)?;
         // Une mémoire déclarée plus grande que la borne : refusée avant
         // l'instanciation, qui ne dirait pas laquelle des bornes a cédé.
-        let declared = self
-            .module
-            .exports()
-            .find(|e| e.name() == "memory")
-            .and_then(|e| e.ty().memory().map(|m| m.minimum().saturating_mul(65_536)));
-        if declared.is_some_and(|bytes| bytes > limits.memory_bytes as u64) {
+        if self
+            .declared_memory()
+            .is_some_and(|bytes| bytes > limits.memory_bytes as u64)
+        {
             return Err(CallError::Memory);
         }
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(call_error)?;
