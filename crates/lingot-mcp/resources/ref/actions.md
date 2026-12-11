@@ -1,0 +1,22 @@
+# Référence : actions
+
+Complète `lingot://spec` (une action d'exemple, la liste des instructions). Ce qu'une action a le droit d'écrire : `ref/acces`.
+
+## Instructions
+
+- Après `check :x is not null else '...';`, `:x` n'est plus `null`.
+- `insert into t (cols) select ...` : `order by`, `limit` admis. Après l'`insert` : `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (recette `upsert`).
+- `let nom = insert ... returning col;`, `let nom = select <expr> from ... where ...;`, `let nom = <expr>;` (lu ensuite par `:nom`).
+- `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from ...;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`.
+- Écriture sans ligne touchée : réussie ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
+- Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
+
+Codes de Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`, `quota_exceeded`.
+
+## Actions intégrées
+
+`auth_signup(email, password)` (`email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), et `rate_limited`, `auth_logout()`, `auth_create_token(label)` rend `token`, `auth_revoke_tokens(label)` (recette `api`). Dans une action : recettes `comptes`, `mot-de-passe` ; OIDC : recette `oidc`.
+
+## Au-delà
+
+Opérateur (recette `operateur`) : `policy x: operator;` (en-tête `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP (`effect`) : recette `effets` ; `json_each` : recettes `flux`, `mentions` ; `in batches` : recette `lots` ; Rust (`extern function`) : recette `extensions`.

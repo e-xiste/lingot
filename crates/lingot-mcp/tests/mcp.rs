@@ -57,20 +57,37 @@ fn every_resource_answers_and_fits_its_budget() {
     // et `extensions-module`, 52 → 54 (changement délibéré).
     // Banc n° 1 (10 décembre 2026) : recettes `gabarits`, `fonctions`,
     // `mentions` et `fil`, 54 → 58 (changement délibéré).
-    assert_eq!(items.len(), 58, "spec, example, catalog, classes, fifty-four recipes");
+    // Cœur et références (11 décembre 2026) : huit références par sujet
+    // `lingot://ref/<sujet>`, 58 → 66 (changement délibéré).
+    assert_eq!(
+        items.len(),
+        66,
+        "core, example, catalog, classes, eight references, fifty-four recipes"
+    );
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");
-        // Budget : une borne prudente de trois octets par token.
-        let budget = match uri.as_str() {
-            "lingot://spec" => 6500 * 3,
-            "lingot://exemples/notes" => 15_000,
-            "lingot://ui" | "lingot://ui/classes" => 6000,
-            u if u.starts_with("lingot://recettes/") => 2000,
-            _ => 1000,
-        };
-        assert!(text.len() < budget, "{uri}: {} bytes", text.len());
+        // Cœur et références (11 décembre 2026), changement délibéré de règle :
+        // le plafond est celui de la ressource (`resources::cap`), déclaré dans
+        // `resources::CAPS` ou repris de sa famille. Avant : 19 500 pour la
+        // spécification, 15 000 pour l'exemple, 6 000 pour le catalogue et les
+        // classes, 2 000 par recette, 1 000 par fiche, écrits ici. Seuls
+        // changent le cœur (19 500 → 12 000) et la fiche E0130 (1 000 → 1 400).
+        let cap = resources::cap(&uri);
+        assert!(
+            text.len() < cap,
+            "{uri}: {} bytes for a cap of {cap}. Do not cut a precision to fit: move the detail to a reference (lingot://ref/...), or raise this resource's cap in `resources::CAPS` with its reason",
+            text.len()
+        );
     }
+    // Le chemin de démarrage : ce qu'un agent lit forcément.
+    let startup = resources::startup_bytes();
+    assert!(
+        startup < resources::STARTUP_BUDGET,
+        "the startup path (resource list and {:?}) weighs {startup} bytes for a budget of {}: move detail from the core to a reference",
+        resources::STARTUP,
+        resources::STARTUP_BUDGET
+    );
     let missing = call(&mut server, "resources/read", r#"{"uri":"lingot://nope"}"#);
     assert_eq!(
         missing.get("error").and_then(|e| e.get("code")),
