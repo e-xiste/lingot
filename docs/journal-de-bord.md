@@ -1186,3 +1186,26 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - La vitrine est à 357 octets du budget par défaut de sa feuille.
 - La carte en action dans le catalogue du site demande que le générateur porte un module et une source de tuiles : non fait.
 - Glisser-déposer et sélection de créneau dans l'agenda : à écrire en module client si une application le demande.
+
+## Contre-essai n° 64 : agenda, étape courante, mot de passe, code, note, profil, vitrine (12 décembre 2026)
+
+**Fait.** Les constats de `essais/rapport-testeur-64.md` : quatre moyens et vingt-deux mineurs corrigés, deux remarques documentaires, deux points hors lot (l'un corrigé, l'autre jugé conforme avec sa raison). Décision : `docs/08-decisions.md`, même titre.
+
+- M1 : le minimum d'une demi-heure ne vaut que pour le dessin ; durée nulle et fin avant le début montrées comme un instant.
+- M2 : trois couloirs et un lien « +N » vers le jour au-delà de quatre de front ; le jour dense en liste.
+- M3 : une seule étape courante, par le chemin puis la requête ; doublons et étapes sans lien refusés à la compilation.
+- M4 : en-tête de la vitrine, liens dans le tiroir jusqu'à 1 024 px, sans icône au-delà.
+- Mineurs : dates extrêmes, vue pleine signalée, heure double, formes refusées par `lingot check` (agenda, mot de passe, code, profil, étapes), jauge par la longueur, code en toute écriture, code secret, étoiles vides à 3:1, note absente estompée, compteurs longs.
+- Hors lot : un `timestamp` lit ce qu'envoie un champ `datetime-local`, dans le fuseau de l'application.
+
+**Écarts à la spécification.** Aucun retrait. `docs/02-langage-v0.md` : section « Compte, note et agenda », règle des étapes, `timestamp` d'un formulaire. Cinq essais existants changent d'attente à dessein, listés dans la décision.
+
+**Mesures.** CSS compressé de l'agenda sur une page qui a déjà un champ : 1 953 → 2 047 (seul : 2 098, plafond 2 100 inchangé). Modules compressés : `password` 1 070 → 1 285, `inputotp` 857 → 1 274. Feuilles : voir la décision (démos et site allégés de 80 à 150 octets compressés ; vitrine à 19,7 Ko en Material, budget déclaré à 26 000).
+
+**Essais.** `lingot-web/tests/rapport_64.rs` (9), `lingot-syntax/tests/rapport_64.rs` (5), `lingot-check/tests/rapport_64.rs` (4), un essai dans `lingot-ui` (variantes de bouton), un dans `lingot-exec` (`datetime-local`), sept dans Chrome (X12 à X18).
+
+**Questions ouvertes.**
+
+- La jauge d'un mot de passe reste une heuristique de longueur et de variété : pas de dictionnaire. Faut-il un module déclaré (zxcvbn) pour qui le veut ?
+- La grille de l'agenda garde l'heure qui n'existe pas au passage à l'heure d'été.
+- La vitrine a son budget déclaré : la scinder en deux applications le rendrait inutile.
