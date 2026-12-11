@@ -429,7 +429,7 @@ Ce que le serveur fait, utile pour tester une application sans navigateur :
 - Une vue `returns one` dont la règle dépend de la ligne répond 403, pas 404, pour une ligne absente : la règle est évaluée d'abord et ne révèle pas l'existence d'une ligne.
 - `GET /_lingot/health` répond `ok`. `HEAD` suit `GET`.
 - `lingot serve` écrit une ligne par requête : horodatage, méthode, chemin, statut, durées, et `error="..."` le cas échéant.
-- `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` (`reloads` compte les rechargements appliqués). Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
+- `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "pending": false, "reloads": 3, "errors": "..."}` (`reloads` compte les rechargements appliqués ; `pending`, depuis le 11 décembre 2026, est vrai tant qu'une modification sur le disque n'a pas été relue : voir « Banc n° 2 »). Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
 
 ### Fichiers statiques (ajout du 6 décembre 2026, après le POC)
 
@@ -488,7 +488,7 @@ let n = update bookings set status = 'cancelled' where id = :id and owner = sess
 let m = delete from outbox;
 ```
 
-Dans toute action, `let nom = update ...;` et `let nom = delete ...;` donnent un `int` jamais nul : le nombre de lignes de la table visée que l'instruction a touchées (les suppressions en cascade ne comptent pas). Ce nombre ne désigne pas une ligne au sens de E0305.
+(`let nom = insert ...;` sans `returning`, depuis le 11 décembre 2026 : voir « Banc n° 2 ».) Dans toute action, `let nom = update ...;` et `let nom = delete ...;` donnent un `int` jamais nul : le nombre de lignes de la table visée que l'instruction a touchées (les suppressions en cascade ne comptent pas). Ce nombre ne désigne pas une ligne au sens de E0305.
 
 ### `put` et `delete`
 
@@ -3243,3 +3243,72 @@ Hors `operator`, une table lue sous `json_each` porte l'égalité de session (E0
 
 - Nouvelle ligne de `review first` : `views reading a table without the predicate most other views apply to it`. Un prédicat garde une table quand la majorité stricte des vues qui la lisent (deux au moins, hors vues bornées à l'utilisateur par une colonne de cette table) l'appellent sur une de ses colonnes ; les autres sont nommées, avec la table, le prédicat et le nombre de vues qui l'appliquent. C'est un signalement, pas un refus.
 - Section `authority` : une ligne par colonne écartée ne porte plus que la première écriture en cause, sans sa parenthèse, puis le nom des autres actions ; le JSON (`why`) garde tout.
+
+## Banc n° 2 : ajouts (11 décembre 2026)
+
+Un second agent a écrit un réseau social avec la seule documentation MCP. Ce qui suit lève ses frictions ; la décision du même jour dans `docs/08-decisions.md` dit pourquoi et ce qui a été écarté.
+
+### Bouton d'action dans une zone `lingot-live`
+
+```html
+<ul lingot-live>
+  {{#each posts.rows as p}}
+  <li>{{p.body}}
+    <form ui="form" lingot-action="like_post">
+      <input type="hidden" name="post_id" value="{{p.id}}">
+      <button ui="button text" aria-pressed="{{p.liked}}">Aimer ({{p.likes}})</button>
+    </form>
+  </li>
+  {{/each}}
+</ul>
+```
+
+Remplace « `ui="form"` dans une zone `lingot-live` : E0517 » de la section du composant `form`.
+
+- **Règle.** Un `ui="form"` est admis dans une zone `lingot-live`, directement ou par une inclusion, s'il n'a **aucun champ à saisir** : ni `<select>`, ni `<textarea>`, ni `<input>` d'un autre type que `hidden`, `submit`, `button`, `reset`, `image`. Avec un champ à saisir, E0517 reste (« has a field to fill ») : la zone réécrite perdrait la saisie. Le motif du refus d'origine était celui-là seul ; un formulaire sans saisie n'a rien à perdre.
+- **Textes.** Sans champ à saisir, `data-form-offline`, `-failed` et `-expired` sont facultatifs (E0518 ne les exige que d'un formulaire à saisie, jugé à sa balise fermante). Absents, un envoi qui échoue hors ligne ou sur une réponse illisible retombe sur l'envoi ordinaire du navigateur.
+- **Envoi.** Le module `form` envoie comme toujours (`X-Lingot-Form`). La réponse porte les zones `lingot-live` de la page, relues dans la lecture qui suit la validation ; le module remplace la zone du formulaire (et les autres), puis rend le focus au bouton équivalent de la zone neuve, retrouvé par l'action et les champs cachés du formulaire. Un refus (`check`) s'affiche par le `ui="toast"` de la page. Le bouton n'est pas désactivé pendant l'envoi : la zone entière est remplacée.
+- **Sans script.** POST ordinaire et 303, comme tout formulaire.
+- **Poids.** La page charge le module `form` (servi par Lingot, en cache). Les scripts de Lingot sont désormais servis sans leurs lignes de commentaire (`crates/lingot-ui/build.rs`).
+- **Limite.** Le focus n'est pas rendu si les champs cachés du formulaire changent entre deux rendus (un numéro de version, par exemple).
+
+### `let n = insert ...;` : lignes écrites
+
+```sql
+let added = insert into likes (post_id, user_id) values (:post_id, session.user_id)
+  on conflict do nothing;
+update posts set likes = likes + :added where id = :post_id;
+```
+
+`let nom = insert ...;` sans `returning` donne un `int` jamais nul, le nombre de lignes écrites : 1 pour un `insert ... values`, 0 si `on conflict do nothing` l'a écarté, 1 pour `on conflict (...) do update` (ligne créée ou mise à jour), le nombre de lignes pour un `insert ... select`. Refusé avec `in batches` (E0216). Avec `returning`, rien ne change.
+
+### Gabarits
+
+- **`{{else if c}}`.** Dans un `{{#if}}`, autant de fois qu'il faut, avant un `{{else}}` final facultatif. `{{#if a}}A{{else if b}}B{{else}}C{{/if}}` vaut `{{#if a}}A{{else}}{{#if b}}B{{else}}C{{/if}}{{/if}}`. Dans un `{{#each}}` : E0501. Tout autre mot après `else` : E0120.
+- **Attribut booléen conditionnel.** Dans une balise ouvrante, `{{#if c}}attr{{/if}}` pose ou non un attribut booléen : `checked` (`<input>`), `selected` (`<option>`), `disabled` (`<input>`, `<select>`, `<textarea>`, `<button>`, `<option>`, `<optgroup>`, `<fieldset>`), `required` (`<input>`, `<select>`, `<textarea>`), `readonly` (`<input>`, `<textarea>`). Le bloc contient le nom de l'attribut seul : ni valeur, ni `{{else}}`, ni second attribut ; le même attribut n'est pas écrit deux fois. Toute autre forme dans une balise reste refusée (E0501), et la correction montre celle-ci. C'est la seule interpolation de structure admise dans une balise : l'ensemble des sorties possibles est fini et connu à la compilation, rien d'interpolé ne devient un nom d'attribut.
+- **Valeur d'attribut.** Un `bool` interpolé rend `true` ou `false` : `aria-pressed="{{p.liked}}"`.
+- **E0518, second champ d'un `<label>`.** La correction nomme le cas d'une case écrite deux fois dans `{{#if}}` et `{{else}}` et montre la forme à une balise.
+
+### Classes de l'application (E0519)
+
+Dans une application `[ui]`, une classe est admise si une feuille `static/*.css` de l'application la déclare : un sélecteur de classe (`.chart`, `figure .bar`, `.a.b`) dans le prélude d'une règle, hors commentaires, chaînes et déclarations. `lingot check` lit ces feuilles ; une classe ni Tailwind ni déclarée reçoit, dans `fix`, la classe déclarée voisine (faute de frappe) ou la ligne à écrire dans `static/app.css`. Une classe `ui-*` reste refusée, et une classe de l'application ne prend pas de préfixe (`md:chart`) : la variante s'écrit dans la feuille.
+
+### `lingot check` : vue sans le prédicat des autres
+
+Quand une vue lit une table sans le prédicat que la majorité des autres vues lui appliquent (le calcul de `lingot access`, section du banc n° 1), `lingot check` l'écrit en une ligne après son résumé, sans refuser : `note: view `trends` reads `posts` without `can_see_post`, which 7 other views apply to it: ...`. En JSON : `"unguarded": [{"view", "table", "predicate", "applied_by"}]` ; l'outil MCP `lingot_check` rend `notes`.
+
+### `lingot try` : exécuter une action sans navigateur
+
+```
+lingot try <app> <action> [--as <email>] [nom=valeur ...]
+```
+
+- Parle au serveur `lingot dev` de l'application (port de `lingot.toml`) : `POST /_lingot/dev/try/<action>?as=<email>`, corps `nom=valeur` encodé comme un formulaire, en-tête `X-Lingot-Try`.
+- L'action passe par le chemin d'un formulaire : paramètres lus comme des champs (absent ou vide : défaut ou `null`), règle d'accès jugée pour le compte nommé (anonyme sans `--as`), `check`, contraintes, transaction. Ce que l'essai écarte est la session (mot de passe, cookie, jeton CSRF), pas la règle.
+- Réponse : `{"ok":true,"status":200,"returns":{...}}`, ou `{"ok":false,"status":n,"code":"...","why":"..."}` avec le statut que rendrait une route `expose`. Codes propres à l'essai : `unknown_action` (liste des actions), `unknown_param` et `invalid_param` (signature), `unknown_account`, `file_param` (un `file` exigé ; facultatif, il vaut `null`). La commande sort avec 0 ou 1.
+- **Bornes.** La route n'existe qu'en mode `dev` (404 sous `lingot serve`), pour une connexion venue de la machine elle-même, sans en-tête `Origin` et avec `X-Lingot-Try` : une page d'un autre site ne peut pas la poster. Les actions intégrées (`auth_login`...) n'y passent pas.
+
+### Mode `dev` et import
+
+- `GET /_lingot/dev/status` rend aussi `pending` : vrai tant que les sources sur le disque diffèrent de celles du dernier chargement, réussi ou refusé. Le serveur regarde toutes les 300 ms : un agent qui lit l'état juste après avoir écrit voyait `reloads` inchangé et concluait que rien n'était pris en compte. Attendre `"pending": false`.
+- `lingot import` lancé pendant qu'un serveur s'arrête (verrou tenu, socket muette) attend la fin de ce serveur, 12 s au plus, au lieu de refuser `data_file_in_use`. Un serveur qui sert fait toujours refuser aussitôt.

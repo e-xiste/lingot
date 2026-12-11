@@ -56,7 +56,7 @@ expose action clock_read as get "/_ops/clock";
 <li>Une requête passe si l'en-tête, présent une fois, vaut la variable d'environnement (lue au démarrage, définie et non vide). Sinon la réponse est un 404, exactement celui d'une route inconnue.</li>
 <li>Une unité <code>operator</code> ne s'atteint que par <code>expose</code> (sur un chemin libre, hors <code>/_action/</code>, <code>/_lingot/</code>, <code>/static/</code> et des pages) et par <code>schedule</code> : ni <code>load</code>, ni formulaire. <code>session.user_id</code> y vaut <code>null</code>.</li>
 <li>Elle peut lire une table entière sans <code>scan</code>, et son <code>where</code> est facultatif. <code>lingot explain</code> et <code>lingot access</code> le signalent. Une vue garde <code>limit</code>, <code>page</code> ou <code>returns one</code>.</li>
-<li><code>let n = update ...;</code> et <code>let n = delete ...;</code> rendent le nombre de lignes touchées, dans toute action.</li>
+<li><code>let n = update ...;</code> et <code>let n = delete ...;</code> rendent le nombre de lignes touchées, dans toute action. <code>let n = insert ...;</code> sans <code>returning</code> rend le nombre de lignes écrites : 0 quand <code>on conflict do nothing</code> a écarté la ligne.</li>
 </ul>
 
 <h2 id="horloge">L'horloge</h2>

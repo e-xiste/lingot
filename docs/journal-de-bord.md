@@ -1043,3 +1043,33 @@ La documentation servie par `lingot mcp` était à ses plafonds et perdait du co
 **Limites.** Pour une application qui touche les huit sujets, un agent lit environ 8 500 octets de plus qu'avant (8 %) : l'index, les descriptions et les en-têtes des références. Le rejeu est fait à la main sur la liste de lectures du banc ; aucun agent neuf n'a encore travaillé sur la nouvelle structure.
 
 **Question ouverte.** Refaire le banc n° 1 sur cette structure pour mesurer ce qu'un agent lit vraiment, et si une règle laissée dans une référence lui coûte des `lingot check` ?
+
+## Banc n° 2 : frictions d'un second agent neuf (11 décembre 2026)
+
+Un second agent neuf a réécrit le réseau social du banc n° 1 avec la seule documentation MCP : 9 min 40 (15 min au banc n° 1), 94 ko lus (102), 7 `lingot check` dont 3 en échec (16 dont 8), 482 lignes de `.lingot` (588). Rapport : `essais/banc-2/rapport.md`. Décision : `docs/08-decisions.md`, même titre.
+
+**Fait et vérifié.**
+- 1 : `ui="form"` sans champ à saisir admis dans une zone `lingot-live` (bouton d'action sans rechargement, focus rendu, POST ordinaire sans script). C'était le point 12 du banc n° 1, resté « proposé ». Essais navigateur A1 à A5.
+- 2 : `let n = insert ...;` sans `returning` compte les lignes écrites.
+- 3 : `{{else if}}` ; attribut booléen conditionnel dans une balise (`{{#if c}}checked{{/if}}`) ; correction d'E0518 pour la case écrite deux fois.
+- 4 : classe de l'application admise si une feuille `static/*.css` la déclare, voisine proposée sinon.
+- 5 : `lingot check` note une vue sans le prédicat des autres (`notes` par MCP) ; le cœur dit de lancer `lingot_access` avant d'essayer ; la recette `fil` porte la règle et son exemple.
+- 6 : format CSV par type ; `pending` dans `/_lingot/dev/status` ; `lingot import` attend un serveur qui s'arrête ; 303 et `X-Lingot-Error` d'un `check ... status 403` par formulaire ; outil `ui_icon`.
+- 7 : `lingot try <app> <action> --as <email> nom=valeur`, mode `dev` seulement.
+- 8 : index par type d'application dans le cœur.
+
+**Constat écarté.** « La liste MCP rend 31 ressources » : elle en rend 68 ; la sortie de l'agent était tronquée par `rtk`.
+
+**Mesures.**
+- Copie de l'application du banc : `.lingot` 482 → 478, gabarits 292 → 282, JavaScript 62 → 39 (`client/likes.js` disparaît), CSS 5 → 6 ; `lingot check` passe, sans note.
+- JavaScript d'une page à bouton d'action : 4 938 octets (2 245 compressés) avant, 15 910 (5 260) après : le module `form` de Lingot remplace le module de l'application.
+- Scripts de Lingot servis sans lignes de commentaire : `/grid` de l'application d'essai, 7 948 → 6 979 octets compressés.
+- Cœur MCP : 10 963 → 11 946 octets (plafond 12 000) ; chemin de démarrage : 20 264 octets (budget 22 000).
+- Import après le signal d'arrêt : `data_file_in_use` avant ; après, l'import aboutit en moins de 100 ms sur l'application d'essai.
+
+**Écarts.**
+- Deux essais changés délibérément (message d'E0517 pour un formulaire à saisie dans une zone ; déclencheur d'E0120, puisque `{{else if}}` existe) : liste dans la décision.
+- `ui="form"` dans une zone `lingot-live` n'est plus toujours refusé : la règle publiée change, pour le seul formulaire sans saisie.
+- Dix plafonds de ressources MCP relevés dans `resources::CAPS`, chacun avec sa raison.
+
+**Questions ouvertes.** `{{#if}}` dans une liste de classes ; visibilité transitive d'une réponse ; compteur de réponses filtré ; un outil MCP pour `lingot try` ; faire taire la note de `lingot check` pour une vue qui lit tout à dessein.

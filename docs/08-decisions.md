@@ -4394,3 +4394,93 @@ H1 est la plus probable pour cette application : cet agent lisait tout d'avance 
 - Le renvoi en forme « recette `x` » est reconnu par un analyseur écrit pour le test ; une forme nouvelle (« voir la fiche x ») lui échapperait.
 
 **Face à l'objectif.** Rapidité : un agent écrit sa première ligne après 19 300 octets au lieu de 26 800 (44 400 → 36 900 avec l'exemple, que la consigne ne rend plus obligatoire), et l'index lui dit où est chaque sujet au lieu de le laisser parcourir une liste de 66 lignes ; un agent qui documente Lingot n'a plus à rogner une phrase pour en ajouter une. Coût : défavorable pour une grande application, environ 8 500 octets lus de plus (8 %) si l'agent ouvre les huit références ; favorable pour une petite, qui n'en ouvre que deux ou trois. Performance de l'application : sans effet. Capacité : rien n'est retiré, quatre précisions reviennent, et un plafond ne peut plus bloquer une documentation nécessaire : il se relève par une ligne déclarée, comme un budget de poids.
+
+## Banc n° 2 : frictions d'un second agent neuf sur le même réseau social (11 décembre 2026)
+
+**Contexte.** Un second agent neuf a réécrit « Volée » avec la seule documentation MCP, après les corrections du banc n° 1 et la restructuration de la documentation (cœur court, références). Son rapport (`essais/banc-2/rapport.md`) liste six gênes de capacité et treize frictions. Chacune a été reproduite, puis corrigée, documentée ou écartée ci-dessous.
+
+| | Banc n° 1 | Banc n° 2 |
+|---|---|---|
+| Durée | 15 min | 9 min 40 s |
+| Lectures MCP | 102 ko | 94 ko |
+| `lingot check` (dont en échec) | 16 (8) | 7 (3) |
+| Lignes de `.lingot` | 588 | 482 |
+| Blocage de capacité | aucun | aucun |
+
+**Constat écarté.** « `mcp.py list` rend 31 ressources » : la liste en rend 68. La sortie de l'agent passait par `rtk`, qui l'a tronquée. Rien à corriger dans Lingot ; un banc futur lit la liste par `rtk proxy`.
+
+### 1. Bouton d'action sans rechargement dans une zone `lingot-live` : fait
+
+C'était le point 12 du banc n° 1, « proposé, non fait ». Le second agent a de nouveau écrit un module client (23 lignes) pour un « j'aime », en devinant trois choses. Le refus d'un `ui="form"` dans une zone avait un seul motif : la zone réécrite perd la saisie en cours. Un formulaire sans champ à saisir (champs cachés et boutons) n'a rien à perdre : il est admis. E0517 reste pour un formulaire qui a un champ à saisir, et son message le dit (« has a field to fill »). Les textes `data-form-offline`, `-failed`, `-expired` ne sont exigés que d'un formulaire à saisie ; sans eux, un envoi qui échoue retombe sur l'envoi ordinaire du navigateur. Le module `form` remplace la zone par celle de la réponse et rend le focus au bouton équivalent, retrouvé par l'action et les champs cachés. Sans script : POST et 303. Essai navigateur : `scripts/browser/run.mjs`, A1 à A5 (clic sans rechargement, focus gardé, clavier, refus affiché sur place, hors ligne).
+
+*Coût accepté.* Le module `form` avait atteint son plafond d'essai (14 000 octets). Plutôt que de relever le plafond, les scripts de Lingot sont servis sans leurs lignes de commentaire (`crates/lingot-ui/build.rs`, sans dépendance ; une garde refuse la construction si un littéral de gabarit reste ouvert en fin de ligne). Effet sur toutes les pages : `/grid` de l'application d'essai passe de 7 948 à 6 979 octets compressés. *Écarté* : un composant nouveau (`ui="action"`), qui aurait doublé `form` pour le même envoi.
+
+### 2. `let n = insert ...;` : fait
+
+Sans `returning`, `let n = insert ...` donne le nombre de lignes écrites : 0 quand `on conflict do nothing` a écarté la ligne, 1 pour une ligne créée ou mise à jour, le nombre de lignes d'un `insert ... select`. C'est la forme que l'agent a écrite d'abord, par analogie avec `let n = update`. Refusé avec `in batches` (E0216, dont la correction nomme la forme). *Écarté* : garder le refus avec un meilleur message ; il aurait laissé le `select count(*)` d'avant l'`insert`, une lecture de plus par action.
+
+### 3. Gabarits : fait
+
+- `{{else if c}}`, dans un `{{#if}}` seulement. Sucre de l'imbrication : même arbre, même rendu.
+- Attribut booléen conditionnel dans une balise : `<input type="checkbox" name="x" {{#if c}}checked{{/if}}>`. Liste fermée : `checked`, `selected`, `disabled`, `required`, `readonly`, chacun sur ses éléments. Le bloc ne contient que le nom de l'attribut. C'est la forme la plus courte, et elle est sûre : rien d'interpolé ne devient un nom ou une valeur d'attribut, les sorties possibles sont connues à la compilation. *Écarté* : `checked="{{c}}"` (en HTML, un attribut booléen présent est vrai quelle que soit sa valeur : la forme mentirait) ; un `{{#if}}` général dans une balise (il rouvrirait l'analyse des attributs interpolés).
+- `aria-pressed` n'est pas un attribut booléen : sa valeur s'interpole déjà (`aria-pressed="{{p.liked}}"` rend `true` ou `false`). Documenté, essayé.
+- E0518, « second field inside the same `<label>` » : la correction nomme le cas de la case écrite deux fois et montre la forme à une balise.
+
+### 4. Classes de l'application (E0519) : fait
+
+Une classe est admise dès qu'une feuille `static/*.css` la déclare. `lingot check` lit les sélecteurs de classe de ces feuilles ; une classe inconnue reçoit la voisine déclarée (faute de frappe) ou la ligne à écrire dans `static/app.css`. La garantie d'E0519 tient : aucune classe sans règle, aucune faute de frappe silencieuse. *Bornes* : pas de préfixe sur une classe de l'application (`md:chart` : la variante s'écrit dans la feuille) ; `ui-*` reste réservé.
+
+### 5. Sécurité des vues dérivées : fait
+
+L'agent avait écrit une vue `trends` qui comptait le mot-dièse d'une réponse publique à un message privé. `lingot access` le signalait ; il l'a lancé après ses essais. Trois réponses :
+
+- le cœur dit, dans « Outils », de lancer `lingot_access` **avant** d'essayer l'application ;
+- la recette `fil` dit que tout ce qui dérive des messages porte le même prédicat, avec cet exemple ;
+- `lingot check` écrit une note d'une ligne (pas une erreur) pour chaque vue qui lit une table sans le prédicat que les autres lui appliquent ; `--json` : `unguarded` ; outil MCP : `notes`. Aucune application de `examples/` ni de `demo/` n'est notée ; sur l'application du banc, la note désigne `trends` et elle seule.
+
+### 6. Petits points
+
+- **Format CSV par type** (recette `exploitation`) : `bool`, énumération, `date`, `timestamp`, `decimal`, `json`, `file`, `null`. Vérifié par un import réel de chaque type.
+- **`/_lingot/dev/status`, `reloads: 0`** : reproduit. Le serveur regarde les sources toutes les 300 ms ; lu aussitôt après l'écriture, l'état n'avait pas changé. L'état porte maintenant `pending`, vrai tant que les sources du disque ne sont pas celles du dernier chargement (réussi ou refusé). La consigne devient « attends `pending: false` ».
+- **`data_file_in_use` après l'arrêt** : reproduit. Le verrou est bien lâché, mais à la fin du processus, quelques dizaines de millisecondes après le signal. `lingot import` attend désormais un serveur qui tient le verrou sans répondre sur sa socket (il s'arrête ou démarre), 12 s au plus ; un serveur qui sert fait toujours refuser aussitôt. `lingot storage` et `lingot serve` gardent le refus immédiat.
+- **`check ... status 403` par un formulaire** : 303 et `X-Lingot-Error`, le statut ne vaut que par l'API. Dit dans `ref/gabarits` et dans la recette `exploitation`.
+- **Noms d'icônes** : outil MCP `ui_icon`, sur le modèle de `ui_class` (`{"ok": true}` ou le nom voisin).
+
+### 7. Essayer une action : `lingot try`, fait
+
+`lingot try <app> <action> --as <email> nom=valeur` exécute une action sur le serveur `lingot dev`, sous sa règle d'accès, pour le compte nommé, et rend en JSON ce qu'elle rend ou le code de son refus. L'agent du banc avait écrit 242 lignes d'outillage pour remplir et essayer l'application par HTTP ; poster un formulaire demande de charger la page, de garder ses cookies et de renvoyer son jeton CSRF. La route (`POST /_lingot/dev/try/<action>`) n'existe qu'en mode `dev`, pour la machine elle-même, sans `Origin` et avec un en-tête que seule une requête préalable CORS autoriserait : une page d'un autre site ne peut pas l'appeler. Elle écarte la session, jamais la règle. *Écarté* : un outil MCP `lingot_try` de plus (le serveur MCP ne parle pas HTTP aujourd'hui ; la commande suffit à un agent qui a un terminal) ; l'essai d'une action intégrée (`auth_login`), qui ouvrirait une session.
+
+### 8. Index par type d'application : fait
+
+Six lignes dans le cœur (réseau social, outil interne, réservation, site public, tableau de bord, API seule), chacune avec ses recettes. Le cœur passe de 10 963 à 11 946 octets (plafond 12 000) ; le chemin de démarrage pèse 20 264 octets pour un budget de 22 000.
+
+**Plafonds relevés** (`resources::CAPS`, chacun avec sa raison) : recettes `fil` 2 600, `exploitation` 3 200, `direct` 3 000, `formulaire-direct` 2 300, `interface` 2 200 ; fiches E0216, E0501, E0517, E0518 et composant `form` 1 200.
+
+**Sur l'application du banc** (copie de `essais/banc-2/app`, original non modifié ; `lingot check` passe).
+
+| | Avant | Après |
+|---|---|---|
+| `.lingot` | 482 | 478 |
+| Gabarits | 292 | 282 |
+| JavaScript de l'application | 62 | 39 |
+| CSS | 5 | 6 |
+
+Le module `client/likes.js` (23 lignes) et ses cinq hôtes disparaissent ; l'action `like` perd son `select count(*)` ; l'interrupteur du profil s'écrit une fois ; la vue `trends` porte `can_see_post` au lieu de deux jointures, et la note de `lingot check` disparaît. *Coût, dit sans détour* : les pages qui listent des messages chargent le module `form` de Lingot au lieu du module de l'application : 15 910 octets (5 260 compressés) au lieu de 4 938 (2 245). Le script est servi par Lingot, mis en cache, sous le budget par page (24 000 et 8 000).
+
+**Tests changés, délibérément (11 décembre 2026).**
+- `crates/lingot-syntax/tests/interface_riche.rs` : un `ui="form"` à champ de saisie dans une zone. Avant : message « a `ui="form"` inside a `lingot-live` zone ». Après : « a `ui="form"` inside a `lingot-live` zone has a field to fill ». Le cas reste refusé (E0517).
+- `crates/lingot-check/tests/errors.rs`, déclencheur d'E0120. Avant : `{{else if notes.rows}}`. Après : `{{else unless notes.rows}}`, puisque `{{else if}}` existe.
+- `crates/lingot-ui`, `modules_stay_small_and_safe` : essai inchangé, mais il mesure maintenant les scripts servis, sans leurs lignes de commentaire.
+- Fiche MCP d'E0120 : même changement d'exemple fautif.
+
+**Limites, non traitées.**
+- `{{#if}}` dans une liste de classes : deux éléments dans `{{#if}}`/`{{else}}`, comme avant.
+- Visibilité d'une réponse : elle ne remonte que d'un niveau (réponse à une réponse à un message privé).
+- Compteur de réponses : il compte aussi les réponses masquées.
+- Attributs booléens hors de la liste (`open`, `hidden`, `multiple`) : non admis dans `{{#if}}` de balise.
+- Bouton d'action dans une zone : le focus n'est pas rendu si un champ caché change entre deux rendus (numéro de version).
+- La note de `lingot check` reste affichée pour une vue qui lit tout à dessein ; elle ne se fait pas taire.
+- `lingot try` ne passe pas un fichier (un `file` facultatif vaut `null`) et n'essaie pas une vue.
+- `json_each` avec un chemin (friction 13 du rapport) : déjà documenté dans la recette `json`, laissé.
+
+**Face à l'objectif.** Rapidité : chaque point est du temps perdu par un agent réel. Le bouton d'action, deviné deux bancs de suite, tient en un mot (`ui="form"`) ; `let n = insert`, `{{else if}}` et l'attribut conditionnel sont les formes que l'agent a écrites d'abord ; `pending` et l'import qui attend retirent deux attentes à l'aveugle ; `lingot try` essaie une action en une ligne, sans cookies ni jeton à porter. Coût : 4 lignes de `.lingot`, 10 de gabarit et 23 de JavaScript en moins sur l'application du banc, un module client de moins à écrire et à relire ; en face, le cœur grossit de 983 octets lus par tout agent (index par type, consigne `lingot_access`), prix jugé juste pour une fuite évitée et des recettes trouvées plus vite. Performance : rien à l'exécution hors ce qui est employé ; `{{else if}}` et l'attribut conditionnel se résolvent à la compilation, le compteur d'`insert` épargne une lecture par action, les scripts de Lingot sont servis sans commentaires (12 % de moins compressé sur la page la plus lourde de l'application d'essai). Défavorable : une page à bouton d'action charge le module `form` (5 260 octets compressés au lieu de 2 245 pour le module écrit à la main). Capacité : rien n'est retiré. Trois refus sont levés (formulaire sans saisie dans une zone, classe de l'application, `let n = insert`), aucun n'est ajouté ; la note de `lingot check` informe sans bloquer. `lingot try` n'ouvre rien en production : la route n'existe qu'en mode `dev`.
