@@ -2,7 +2,7 @@ path: /docs/agents/
 section: docs
 title: Brancher un agent IA sur Lingot
 h1: Brancher un agent
-description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, trente-neuf recettes, le catalogue des composants d'interface, une fiche par erreur et les outils de vérification.
+description: Le serveur MCP de Lingot donne à un agent IA un cœur court du langage et son index, huit références par sujet, un exemple complet, cinquante-quatre recettes, le catalogue des composants d'interface, une fiche par erreur et les outils de vérification.
 ---
 <p class="lede">Lingot n'est pas fait pour être écrit à la main. Le binaire embarque un serveur MCP qui donne à un agent tout ce qu'il lui faut : le langage, un exemple, des recettes et les outils pour se corriger.</p>
 
@@ -26,9 +26,10 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <table>
 <thead><tr><th>Ressource</th><th>Contenu</th></tr></thead>
 <tbody>
-<tr><th><code>lingot://spec</code></th><td>La spécification du langage, en moins de 20 000 octets. À lire en premier.</td></tr>
-<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière, tous fichiers avec leur chemin : carnets partagés, rôles, mots-clés, rappels, API. À lire en second.</td></tr>
-<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Trente-neuf recettes, une par besoin (tableau ci-dessous).</td></tr>
+<tr><th><code>lingot://spec</code></th><td>Le cœur, en moins de 12 000 octets, à lire en premier : le projet, les types, une déclaration de chaque sorte avec ses règles de base, les gabarits, un formulaire, les outils, puis un index qui dit quelle ressource lire pour chaque sujet, et quand.</td></tr>
+<tr><th><code>lingot://ref/&lt;sujet&gt;</code></th><td>Huit références qui complètent le cœur sans le répéter, lues quand l'agent arrive au sujet : <code>donnees</code>, <code>vues</code>, <code>expressions</code>, <code>actions</code>, <code>acces</code>, <code>pages</code>, <code>gabarits</code>, <code>api</code>.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière, tous fichiers avec leur chemin : carnets partagés, rôles, mots-clés, rappels, API. À lire avant une première application.</td></tr>
+<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Cinquante-quatre recettes, une par besoin (tableau ci-dessous).</td></tr>
 <tr><th><code>lingot://ui</code></th><td>Le catalogue des composants d'interface : clés de <code>[ui]</code> et leurs défauts, thèmes, palettes, une ligne par composant (éléments, options), règles communes. Environ 4 000 octets.</td></tr>
 <tr><th><code>lingot://ui/composants/&lt;nom&gt;</code></th><td>La fiche d'un composant, moins de 1 000 octets : élément, options, attributs que Lingot pose, module JavaScript et son poids, ce qui est obligatoire, règles et leurs codes d'erreur, un exemple qui compile.</td></tr>
 <tr><th><code>lingot://ui/classes</code></th><td>Les 2 466 classes Tailwind admises, écrites en familles et en plages (<code>{p,px,py}-{S,px}</code>), moins de 4 000 octets.</td></tr>
@@ -36,6 +37,8 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 </tbody>
 </table>
 </div>
+
+<p>Chaque ressource a son plafond de taille, déclaré dans le code et relevable ressource par ressource : aucune précision n'est retirée pour faire tenir un texte, et un sujet qui grandit ne prend pas la place d'un autre. Le seul budget commun porte sur ce qu'un agent lit forcément avant d'écrire, la liste des ressources et le cœur : moins de 22 000 octets, contre 26 760 avant le 11 décembre 2026. Un test vérifie que l'index du cœur cite chaque ressource et qu'aucun renvoi ne mène à une ressource absente.</p>
 
 <h3 id="recettes">Les recettes</h3>
 <div class="table-scroll">
@@ -85,6 +88,15 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <tr><th><code>fonctions</code></th><td>Fonctions intégrées, type rendu, noms réservés.</td></tr>
 <tr><th><code>mentions</code></th><td>Notifier les comptes nommés dans un tableau JSON.</td></tr>
 <tr><th><code>fil</code></th><td>Fil d'actualité paginé, écrit à la publication ; colonnes reprises par <code>columns</code>.</td></tr>
+<tr><th><code>formulaire-direct</code></th><td>Formulaire sans rechargement <code>ui="form"</code>, validation à la sortie d'un champ, sauvegarde automatique avec version.</td></tr>
+<tr><th><code>tableau-editable</code></th><td>Tableau éditable comme un tableur : <code>ui="datatable editable"</code>, clavier, version par ligne.</td></tr>
+<tr><th><code>markdown</code></th><td>Texte mis en forme : Markdown restreint, rendu échappé <code>{{markdown x}}</code>, champ avec barre d'outils et aperçu.</td></tr>
+<tr><th><code>selecteurs</code></th><td>Choix multiple <code>ui="multiselect"</code>, référence par recherche <code>ui="reference"</code>.</td></tr>
+<tr><th><code>site</code></th><td>Site public : langue dans le chemin, <code>hreflang</code>, pages en cache, fichiers <code>public/</code>, plan du site.</td></tr>
+<tr><th><code>modules-client</code></th><td>JavaScript de l'application : <code>client/&lt;nom&gt;.js</code>, hôte <code>lingot-module</code>, <code>lingot.read</code>, <code>lingot.act</code>.</td></tr>
+<tr><th><code>carte</code></th><td>Carte <code>ui="map"</code> (Leaflet embarqué), tuiles déclarées, lieux, recherche par rectangle.</td></tr>
+<tr><th><code>extensions</code>, <code>extensions-module</code></th><td>Code métier en Rust : <code>extern function</code>, appel dans une action, bornes ; écrire et construire le module WebAssembly.</td></tr>
+<tr><th><code>production</code></th><td>Mettre en production : derrière Caddy, TLS natif, mise à jour sans coupure, unité systemd.</td></tr>
 </tbody>
 </table>
 </div>
@@ -113,8 +125,9 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <p>Donnez à l'agent votre cahier des charges et une consigne de ce genre :</p>
 ```text
 Écris cette application en Lingot dans le dossier app/.
-Lis d'abord lingot://spec puis lingot://exemples/notes,
-et la recette qui correspond à chaque besoin (lingot://recettes/...).
+Lis d'abord lingot://spec : c'est le cœur, et son index dit quoi lire
+pour chaque sujet (lingot://ref/..., lingot://recettes/...) quand tu y arrives.
+lingot://exemples/notes est une application entière.
 Pour l'interface, lis lingot://ui et demande à ui_component la fiche
 de chaque composant que tu emploies.
 Lance lingot_check après chaque modification et corrige d'après le champ fix ;
@@ -133,7 +146,8 @@ Application Lingot : source dans app/, compilée par le binaire lingot.
 
 - Brancher le MCP : claude mcp add lingot -- lingot mcp
   (ailleurs : serveur local, commande lingot, argument mcp).
-- Lire lingot://spec, lingot://exemples/notes, puis lingot://ui pour l'interface.
+- Lire lingot://spec (le cœur et son index), puis ce que l'index nomme pour
+  chaque sujet ; lingot://ui pour l'interface.
 - Cycle : lingot check app après chaque modification (suivre chaque fix),
   puis lingot dev app pour essayer par HTTP.
 

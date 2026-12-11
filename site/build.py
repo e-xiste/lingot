@@ -369,7 +369,7 @@ The binary serves the application (HTTP, redb storage, no JavaScript written by 
 
 ## MCP server
 
-The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the specification (`lingot://spec`, read first), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
+The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the core of the language (`lingot://spec`, read first: its index names the resource to read for each topic), references by topic (`lingot://ref/<topic>`), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
 
 - [Connect an agent]({ORIGIN}/docs/agents/): {en['/docs/agents/']['description']}
 
