@@ -272,6 +272,26 @@ pub(crate) fn signatures(
             rust_params(&params),
             rust_ret(ret)
         );
+        // Rapport n° 63, m14 : un module écrit avec le kit (`lingot ext
+        // new`) exporte par sa liste `export!` ; lui proposer la convention
+        // nue lui faisait écrire l'`unsafe` que le kit épargne.
+        let kit_word = |ty: ColType| match ty {
+            ColType::Int => "int",
+            ColType::Decimal(_) => "decimal",
+            ColType::Bool => "bool",
+            ColType::Json => "json",
+            ColType::File => "file",
+            _ => "text",
+        };
+        let kit = format!(
+            "with the kit (`lingot ext new`), write the Rust function `{name}` in `ext-src/<module>/src/lib.rs`, add `fn {name}({}) -> {};` to its `lingot_kit::export! {{ ... }}` list, then `lingot ext build <app> <module>`; without the kit",
+            params
+                .iter()
+                .map(|p| format!("{}: {}", p.0, kit_word(p.1)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            kit_word(ret)
+        );
         match module.check_export(name, &sig) {
             Ok(()) => {}
             Err(ExportError::Missing { available }) => {
@@ -280,10 +300,10 @@ pub(crate) fn signatures(
                     d.name.span,
                     format!("module `ext/{file}` exports no function `{name}`"),
                     if available.is_empty() {
-                        format!("export it from the module and rebuild: `{rust}`")
+                        format!("export it from the module and rebuild: {kit}, `{rust}`")
                     } else {
                         format!(
-                            "name an exported function ({}), or export this one from the module and rebuild: `{rust}`",
+                            "name an exported function ({}), or export this one from the module and rebuild: {kit}, `{rust}`",
                             available
                                 .iter()
                                 .map(|a| format!("`{a}`"))

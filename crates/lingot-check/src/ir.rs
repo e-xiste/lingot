@@ -618,6 +618,17 @@ pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 300;
 /// Budgets de carburant par minute et par appelant, par défaut : 2,4 s
 /// d'un cœur à 80 ms le budget ; un appel court en dépense un dix-millième.
 pub const DEFAULT_EXT_BUDGETS_PER_MINUTE: u32 = 30;
+/// Carburant qu'un appelant peut dépenser par minute **dans la
+/// transaction**, fil d'écriture retenu (rapport n° 63, M1) :
+/// `budgets_per_minute` budgets de 100 millions d'unités, la borne par
+/// défaut d'un appel. Ne dépend ni de `[extensions] fuel` ni de
+/// `transaction_fuel` : relever ces bornes allonge un appel, pas le temps
+/// du fil d'écriture qu'un appelant obtient par minute.
+pub fn ext_tx_fuel_per_minute(budgets_per_minute: u32) -> u64 {
+    u64::from(budgets_per_minute) * EXT_TX_BUDGET
+}
+/// Le budget dans lequel se compte le débit du fil d'écriture.
+pub const EXT_TX_BUDGET: u64 = 100_000_000;
 /// Bornes des fonctions d'extension qu'une application déclare dans
 /// `[extensions]` (11 décembre 2026). Les défauts sont ceux d'avant ; les
 /// plafonds durs sont dans `lingot_ext::caps`. `lingot access` liste toute
@@ -2184,6 +2195,9 @@ pub struct Program {
     /// Vues qui lisent une table sans le prédicat que la plupart des autres
     /// lui appliquent (banc n° 1), pour `lingot access`.
     pub unguarded: Vec<Unguarded>,
+    /// (vue, table) : `unguarded (table)` déclaré sur une vue dont chaque
+    /// lecture de la table est gardée (rapport n° 63, m13).
+    pub unguarded_unneeded: Vec<(String, String)>,
     /// Feuilles de l'application : poids et notes (rapport n° 62).
     pub app_css: AppCss,
     /// Traductions : langues et catalogues compilés ; `None` sans `[i18n]`.

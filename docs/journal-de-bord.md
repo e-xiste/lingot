@@ -1140,3 +1140,28 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 **Non fait.** L'appel dans l'expression d'une vue, une fois par ligne : chiffré (8,4 µs et 10 781 unités par ligne, à chaque lecture) et proposé dans la décision. Bornes par fonction.
 
 **Questions ouvertes.** Faut-il l'appel par ligne dans une vue, et pour quelle application ; relire un fichier rangé dans une action (retraiter un fichier déjà envoyé) ; un flux pour `download ... through` au-delà de 256 Mio ; mettre à jour la copie du kit d'un module existant (`lingot ext new` refuse un dossier qui existe).
+
+## Contre-essai n° 63 : fichier en cours de rangement, fil d'écriture, export par un module, kit (12 décembre 2026)
+
+**Fait.** Les dix-neuf constats de `essais/rapport-testeur-63.md` : un grave, quatre moyens, douze mineurs corrigés, deux mineurs (m3, m9) traités par la documentation avec leur raison. Décision : `docs/08-decisions.md`, même titre.
+
+- G1 : la garde d'un fichier en cours de rangement vit sur le fil qui l'écrit (`lingot-web/src/placing.rs`) ; un fichier compte dans les quotas dès qu'il est admis ; l'écriture d'une action qui tient des fichiers est détachée de la requête ; l'arrêt attend 5 s au plus ; `lingot storage` compte les objets attachés à aucune ligne et ne crée plus de base.
+- M1 : un compte de carburant propre à la transaction, par appelant, que `fuel` ne relève pas.
+- M2 : `download ... through` juge l'appelant avant de lire ; mémoire des exports bornée (`503 busy`).
+- M3, M4 : `no_mangle` pour `wasm32` seulement ; `--target-dir target` imposé.
+- Mineurs : borne nommée par `too_costly`, `json` trop large en `too_costly`, colonne `text` bornée à 1 Mio, notes de `lingot check` (bornes incohérentes, `unguarded` superflu, `left join`), nombres avec `_`, liens refusés par `lingot ext`, messages de `lingot try`, recettes recopiables, E0551 en forme du kit.
+
+**Écarts à la spécification.** Aucun : `docs/02-langage-v0.md` reçoit la section « Après le contre-essai n° 63 ». Deux essais existants changent d'attente à dessein (`extension_failed` → `too_costly` pour un `json` trop large), listés dans la décision.
+
+**Mesures** (binaire `release`, outils du testeur, avant → après).
+
+- Requêtes coupées, 10 s, quota de 5 Mo : +1 910 objets et +3 824 Mo → +0. Envois coupés : 29 orphelins → 0.
+- Écritures ordinaires pendant qu'un compte boucle dans la transaction : `fuel = 1e9`, 47/s → 210/s ; aux plafonds, 6/s → 187/s (sans attaque : 230 à 500/s selon l'exécution).
+- 48 exports `through` de 18 Mo par un compte : 2 012 Mo → 186 Mo au plus haut.
+- Journal du serveur sur `b3_depassements.py` : 0 ligne qui nomme une borne → 10.
+
+**Trouvé en chemin.** Un SIGTERM pendant un rangement laissait des objets (fils bloquants abandonnés à l'arrêt) : l'essai des requêtes coupées échouait une fois sur deux avant l'attente à l'arrêt. Une garde lâchée par une requête partie pouvait retirer un objet qu'une transaction encore en file allait référencer : défaut antérieur au rapport, corrigé par l'écriture détachée.
+
+**Questions ouvertes.**
+- Le compte de transaction est fixé à 100 millions d'unités par budget. Faut-il une clé pour le relever sans relever aussi le compte total ? Aujourd'hui `budgets_per_minute` relève les deux.
+- m3 : ranger le fichier d'un `through` pour répondre aux requêtes conditionnelles demanderait un cache invalidé par les écritures de la vue. Non proposé tant qu'aucune application ne le demande.

@@ -68,6 +68,9 @@ pub fn separator(bytes: &[u8]) -> char {
 /// quotes where needed. A text cell a spreadsheet would run as a formula
 /// (it starts with `=`, `+`, `-`, `@`, a tab or a line break) is written as
 /// text, behind an apostrophe; a cell that is a plain number is left alone.
+/// A cell that holds a comma or a semicolon is always quoted, whichever
+/// separator the writer uses: a spreadsheet set to the other one would
+/// split it, and run what follows (`;=1`) as a formula.
 pub struct Writer {
     out: String,
     sep: char,
@@ -91,7 +94,7 @@ impl Writer {
         let first = value.trim_start().chars().next();
         let formula = matches!(value.chars().next(), Some('\t' | '\r' | '\n'))
             || (matches!(first, Some('=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠')) && !is_number(value));
-        let quote = formula || value.contains([self.sep, '"', '\r', '\n']);
+        let quote = formula || value.contains([self.sep, ',', ';', '"', '\r', '\n']);
         if !quote {
             self.out.push_str(value);
             return self;
@@ -163,6 +166,19 @@ mod tests {
     fn the_separator_is_read_from_the_header() {
         assert_eq!(separator(b"a;b;c\n1,5;2;3"), ';');
         assert_eq!(separator(b"a,b\n"), ',');
+    }
+
+    /// Report 63, m10: a formula behind the other separator. Written with
+    /// a comma, `;=1` went out bare: a spreadsheet that splits on `;` read
+    /// an empty cell, then `=1`.
+    #[test]
+    fn a_cell_that_holds_the_other_separator_is_quoted() {
+        let mut w = Writer::new(',');
+        w.row([";=1", "a"]);
+        let mut v = Writer::new(';');
+        v.row(["a,=1", "b"]);
+        assert_eq!(String::from_utf8(w.finish()).unwrap(), "\u{feff}\";=1\",a\r\n");
+        assert_eq!(String::from_utf8(v.finish()).unwrap(), "\u{feff}\"a,=1\";b\r\n");
     }
 
     #[test]

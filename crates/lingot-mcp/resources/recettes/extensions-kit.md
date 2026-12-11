@@ -27,10 +27,18 @@ fn read_listings(doc: &[u8]) -> Option<Json> {
         if out.len() > 1 { out.push(','); }
         out.push_str("{\"reference\":");
         json::write_str(&mut out, row.first()?);
+        out.push_str(",\"title\":");
+        json::write_str(&mut out, row.get(1)?);
         out.push('}');
     }
     out.push(']');
     Some(Json(out))
+}
+
+// Fichier envoyé -> fichier produit.
+fn import_report(doc: &[u8]) -> Option<File> {
+    let rows = csv::parse(doc, csv::separator(doc))?;
+    Some(File::new("report.txt", format!("{} rows\n", rows.len().saturating_sub(1))))
 }
 
 // Réponse d'une vue (`download ... through`) -> fichier.
@@ -47,6 +55,7 @@ fn listings_csv(doc: &str) -> Option<File> {
 lingot_kit::export! {
     fn quote(base_cents: int, nights: int, guests: int, season: text) -> int;
     fn read_listings(doc: file) -> json;
+    fn import_report(doc: file) -> file;
     fn listings_csv(doc: json) -> file;
 }
 ```
@@ -61,5 +70,7 @@ lingot_kit::export! {
 
 - `json` : `parse(&str) -> Option<Value>`, `get("clé")`, `items()`, `text()`, `as_i64()`, `as_bool()`, `write_str`. `csv` : `parse`, `separator`, `Writer` (`cell`, `row`, `end_row`, `finish` ; formules neutralisées).
 - Aucun import (E0550) : ni `std::time`, `std::fs`, aléa, `wasm-bindgen`, ni crate qui en dépend.
+- Un `json` rendu : 32 niveaux d'imbrication au plus, sinon `extension_failed`.
 - `cargo test` dans `ext-src/tarifs/` essaie la logique en natif. Après chaque `ext build` : `lingot check`.
+- `ext build` lance `cargo` : un `build.rs` ou une macro d'une dépendance s'exécute sur la machine, hors du bac à sable. N'ajoute que des crates lues.
 - Sans le kit, ou dans un autre langage : `lingot://recettes/extensions-module`.

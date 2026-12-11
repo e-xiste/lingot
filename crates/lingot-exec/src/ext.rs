@@ -44,7 +44,7 @@
 
 use crate::eval::{Exec, ExecError, Slots};
 use lingot_check::ir::{Action, CStmt, ExtFn, Policy};
-use lingot_ext::{Arg, CallError, Ret};
+use lingot_ext::{Arg, Ret, Stop};
 use lingot_store::db::ScanFn;
 use lingot_store::objects::ObjectStore;
 use lingot_store::value::{ColType, Value};
@@ -60,19 +60,84 @@ pub const ACTION_FUEL: u64 = 100_000_000;
 /// Pourquoi un appel n'a pas rendu de valeur.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// Carburant, mémoire ou résultat au-delà de la borne.
-    TooCostly,
+    /// Carburant, mémoire ou résultat au-delà de la borne : laquelle.
+    TooCostly(Over),
     /// Piège, ou résultat qui n'a pas le type déclaré : la cause, pour
     /// l'opérateur.
     Failed(String),
 }
 
-impl Failure {
-    /// Le code que rend l'action. La cause d'un piège va à l'opérateur, sur
-    /// la sortie d'erreur ; l'appelant ne reçoit que le code.
-    pub fn into_error(self, action: &str, func: &ExtFn) -> ExecError {
+/// La borne qu'un appel a passée (rapport n° 63, m5). Avant, `too_costly`
+/// ne disait ni laquelle ni quelle clé relever : six clés à essayer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Le carburant de l'action.
+    Fuel,
+    /// La mémoire d'un appel (ou sa pile).
+    Memory,
+    /// Le résultat, de cette taille.
+    Result(usize),
+    /// Un fichier passé en argument, de cette taille.
+    FileArgument(u64),
+}
+
+impl Over {
+    /// La phrase pour l'opérateur et l'agent : la borne, sa valeur, la clé
+    /// de `lingot.toml` à relever et son plafond. `in_tx` : l'appel s'est
+    /// fait dans la transaction.
+    pub fn why(&self, func: &ExtFn, in_tx: bool) -> String {
+        use lingot_ext::caps;
         match self {
-            Failure::TooCostly => ExecError::Failed("too_costly".into()),
+            Over::Fuel if in_tx => format!(
+                "the calls made in the transaction spent `[extensions] transaction_fuel` ({} units): raise `transaction_fuel` in lingot.toml (at most {}; it is time the write thread is held), or give the call only the input of the action, so that it runs before the transaction under `fuel`",
+                func.tx_fuel,
+                caps::TRANSACTION_FUEL.1
+            ),
+            Over::Fuel => format!(
+                "the calls of the action spent `[extensions] fuel` ({} units): raise `fuel` in lingot.toml (at most {}), or give the function less to do",
+                func.limits.fuel,
+                caps::FUEL.1
+            ),
+            Over::Memory => format!(
+                "the call needed more than `[extensions] memory_bytes` ({} bytes) of memory or stack: raise `memory_bytes` in lingot.toml (at most {})",
+                func.limits.memory_bytes,
+                caps::MEMORY_BYTES.1
+            ),
+            Over::Result(len) => {
+                let (key, now, cap) = match func.ret {
+                    ColType::Json => ("json_bytes", func.json_bytes, caps::JSON_BYTES.1),
+                    ColType::File => ("file_bytes", func.file_bytes, caps::FILE_BYTES.1),
+                    _ => ("text_bytes", func.limits.result_bytes, caps::TEXT_BYTES.1),
+                };
+                format!(
+                    "the result weighs {len} bytes, over `[extensions] {key}` ({now} bytes): raise `{key}` in lingot.toml (at most {cap}), or return less"
+                )
+            }
+            Over::FileArgument(size) => format!(
+                "the file passed to the function weighs {size} bytes, over `[extensions] file_bytes` ({} bytes): raise `file_bytes` in lingot.toml (at most {})",
+                func.file_bytes,
+                caps::FILE_BYTES.1
+            ),
+        }
+    }
+}
+
+impl Failure {
+    /// Le code que rend l'action. La cause va à l'opérateur, sur la sortie
+    /// d'erreur : celle d'un piège, et la borne passée avec la clé à
+    /// relever ; l'appelant ne reçoit que le code. `in_tx` : l'appel s'est
+    /// fait dans la transaction.
+    pub fn into_error(self, action: &str, func: &ExtFn, in_tx: bool) -> ExecError {
+        match self {
+            Failure::TooCostly(bound) => {
+                eprintln!(
+                    "lingot: action {action}: extension function {} (ext/{}): too_costly: {}",
+                    func.name,
+                    func.module_name,
+                    bound.why(func, in_tx)
+                );
+                ExecError::Failed("too_costly".into())
+            }
             Failure::Failed(why) => {
                 eprintln!(
                     "lingot: action {action}: extension function {} (ext/{}) failed: {why}",
@@ -351,14 +416,28 @@ pub fn call_with(
             _ => return Err(failed("an argument has a type that does not cross the boundary")),
         });
     }
+    call_wire(func, &wire, fuel)
+}
+
+/// L'appel d'une route `download ... through` : le document JSON de la
+/// vue, passé au module tel quel. Rapport n° 63, M2 : sans passer par une
+/// valeur, qui en ferait une copie de plus (256 Mio au plafond).
+pub fn call_json(func: &ExtFn, doc: &str, fuel: u64) -> Result<(Value, u64), Failure> {
+    call_wire(func, &[Arg::Bytes(doc.as_bytes())], fuel)
+}
+
+fn call_wire(func: &ExtFn, wire: &[Arg<'_>], fuel: u64) -> Result<(Value, u64), Failure> {
     let limits = lingot_ext::Limits {
         fuel: fuel.min(func.limits.fuel),
         ..func.limits
     };
-    let (ret, used) = match func.module.call(&func.name, &func.sig, &wire, &limits) {
+    let (ret, used) = match func.module.call_bounded(&func.name, &func.sig, wire, &limits) {
         Ok(done) => done,
-        Err(CallError::Fuel | CallError::Memory) => return Err(Failure::TooCostly),
-        Err(CallError::Trap(why)) => return Err(failed(&why)),
+        Err(Stop::Fuel) => return Err(Failure::TooCostly(Over::Fuel)),
+        Err(Stop::Memory) => return Err(Failure::TooCostly(Over::Memory)),
+        // Un `file` porte sa ligne de nom ; un `json` se compte compact.
+        Err(Stop::Result(len)) => return Err(Failure::TooCostly(Over::Result(len))),
+        Err(Stop::Trap(why)) => return Err(failed(&why)),
     };
     let value = convert(func, ret)?;
     Ok((value, used))
@@ -373,7 +452,7 @@ fn file_content(
     objects: Option<&dyn ObjectStore>,
 ) -> Result<std::sync::Arc<[u8]>, Failure> {
     if f.size > func.file_bytes as u64 {
-        return Err(Failure::TooCostly);
+        return Err(Failure::TooCostly(Over::FileArgument(f.size)));
     }
     if let Some(c) = &f.content {
         return Ok(c.clone());
@@ -403,9 +482,11 @@ fn file_content(
 fn file_result(func: &ExtFn, bytes: Vec<u8>) -> Result<Value, Failure> {
     let head = &bytes[..bytes.len().min(lingot_ext::FILE_NAME_LINE_MAX + 1)];
     let Some(cut) = head.iter().position(|b| *b == b'\n') else {
-        return Err(failed(
-            "the `file` result does not start with a name line: return the file name, a line feed, then the content",
-        ));
+        // Rapport n° 63, m1 : un nom trop long n'est pas un nom absent.
+        return Err(failed(&format!(
+            "the `file` result has no line feed in its first {} bytes: return the file name (255 characters are kept), a line feed, then the content",
+            lingot_ext::FILE_NAME_LINE_MAX
+        )));
     };
     let Ok(name) = std::str::from_utf8(&bytes[..cut]) else {
         return Err(failed("the name line of the `file` result is not valid UTF-8"));
@@ -421,7 +502,7 @@ fn file_result(func: &ExtFn, bytes: Vec<u8>) -> Result<Value, Failure> {
         return Err(failed("the `file` result has no content after its name line"));
     }
     if content.len() > func.file_bytes {
-        return Err(Failure::TooCostly);
+        return Err(Failure::TooCostly(Over::Result(content.len())));
     }
     Ok(Value::File(Box::new(lingot_store::value::FileValue::received(
         &name, content,
@@ -443,12 +524,15 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
             // clé en double, dans la taille d'un document. Le document
             // `null` est la valeur nulle.
             match std::str::from_utf8(&bytes)
-                .ok()
-                .and_then(|t| lingot_syntax::json::canonical_within(t, func.json_bytes))
+                .map_err(|_| None)
+                .and_then(|t| lingot_syntax::json::canonical_sized(t, func.json_bytes))
             {
-                Some(doc) if doc == "null" => Value::Null,
-                Some(doc) => Value::Text(doc.into()),
-                None => {
+                Ok(doc) if doc == "null" => Value::Null,
+                Ok(doc) => Value::Text(doc.into()),
+                // Rapport n° 63, m4 : un document valide et trop grand est
+                // une borne passée (400), pas une faute du module (500).
+                Err(Some(len)) => return Err(Failure::TooCostly(Over::Result(len))),
+                Err(None) => {
                     // Rapport n° 61, m8 : la profondeur est une des causes.
                     return Err(failed(&format!(
                         "the `json` result is not a valid document (RFC 8259, no duplicate key, {} bytes at most, {} levels of nesting at most)",

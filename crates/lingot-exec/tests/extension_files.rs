@@ -164,7 +164,9 @@ fn a_json_result_is_bounded_by_default() {
     );
     // 1 000 lignes : environ 87 Kio de JSON.
     let err = app.act("count_feed", &[text(&feed(1_000))], Some(user)).unwrap_err();
-    assert_eq!(err, failed("extension_failed"));
+    // Une borne relevable (`json_bytes`) : `too_costly` (rapport n° 63, m4 ;
+    // avant : `extension_failed`).
+    assert_eq!(err, failed("too_costly"));
 }
 
 /// `json_bytes` relevé : le résultat large se parcourt par `json_each`,

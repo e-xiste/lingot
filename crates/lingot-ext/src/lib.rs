@@ -162,8 +162,11 @@ pub mod caps {
 pub const FILE_BYTES: usize = 2 << 20;
 
 /// Longueur maximale, en octets, de la première ligne d'un résultat `file`
-/// (le nom proposé par le module).
-pub const FILE_NAME_LINE_MAX: usize = 1024;
+/// (le nom proposé par le module). Rapport n° 63, m1 : 4 096 au lieu de
+/// 1 024. Lingot garde 255 caractères du nom ; à quatre octets le
+/// caractère, un nom de 300 émojis (1 200 octets) faisait échouer l'appel
+/// au lieu d'être tronqué.
+pub const FILE_NAME_LINE_MAX: usize = 4096;
 
 impl Default for Limits {
     /// 100 millions d'unités de carburant (de 20 à 90 ms d'un
@@ -218,6 +221,29 @@ pub enum CallError {
     /// Le module s'est arrêté (panique, accès hors mémoire, division par
     /// zéro) ou n'a pas respecté la convention d'appel.
     Trap(String),
+}
+
+/// Comme `CallError`, en distinguant le résultat trop grand de la mémoire
+/// (rapport n° 63, m5 : `too_costly` nomme la borne qui a cédé).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Carburant épuisé.
+    Fuel,
+    /// Mémoire linéaire ou pile au-delà de la borne.
+    Memory,
+    /// Résultat de cette taille, au-delà de `Limits::result_bytes`.
+    Result(usize),
+    Trap(String),
+}
+
+impl From<CallError> for Stop {
+    fn from(e: CallError) -> Stop {
+        match e {
+            CallError::Fuel => Stop::Fuel,
+            CallError::Memory => Stop::Memory,
+            CallError::Trap(why) => Stop::Trap(why),
+        }
+    }
 }
 
 /// Un module chargé et contrôlé. Partageable entre fils : chaque appel crée
@@ -412,6 +438,22 @@ impl Module {
     /// Appelle `name` dans une instance neuve, sous `limits`. Rend aussi le
     /// carburant consommé. `sig` a été contrôlée par `check_export`.
     pub fn call(&self, name: &str, sig: &Sig, args: &[Arg<'_>], limits: &Limits) -> Result<(Ret, u64), CallError> {
+        self.call_bounded(name, sig, args, limits).map_err(|e| match e {
+            Stop::Fuel => CallError::Fuel,
+            Stop::Memory | Stop::Result(_) => CallError::Memory,
+            Stop::Trap(why) => CallError::Trap(why),
+        })
+    }
+
+    /// Comme `call`, en disant quelle borne a cédé.
+    pub fn call_bounded(&self, name: &str, sig: &Sig, args: &[Arg<'_>], limits: &Limits) -> Result<(Ret, u64), Stop> {
+        self.call_inner(name, sig, args, limits).map_err(|e| match e {
+            Inner::Call(e) => e.into(),
+            Inner::Result(len) => Stop::Result(len),
+        })
+    }
+
+    fn call_inner(&self, name: &str, sig: &Sig, args: &[Arg<'_>], limits: &Limits) -> Result<(Ret, u64), Inner> {
         let mut store = self.store(limits);
         store.set_fuel(limits.fuel).map_err(internal)?;
         // Une mémoire déclarée plus grande que la borne : refusée avant
@@ -420,7 +462,7 @@ impl Module {
             .declared_memory()
             .is_some_and(|bytes| bytes > limits.memory_bytes as u64)
         {
-            return Err(CallError::Memory);
+            return Err(CallError::Memory.into());
         }
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(call_error)?;
         let memory = instance
@@ -458,7 +500,7 @@ impl Module {
                 if ptr == 0 {
                     Ret::Bytes(None)
                 } else if len > limits.result_bytes {
-                    return Err(CallError::Memory);
+                    return Err(Inner::Result(len));
                 } else {
                     let mut buf = vec![0u8; len];
                     memory
@@ -467,10 +509,22 @@ impl Module {
                     Ret::Bytes(Some(buf))
                 }
             }
-            _ => return Err(CallError::Trap("the result has another type than declared".into())),
+            _ => return Err(CallError::Trap("the result has another type than declared".into()).into()),
         };
         let left = store.get_fuel().map_err(internal)?;
         Ok((ret, limits.fuel - left))
+    }
+}
+
+/// Arrêt d'un appel, avant la mise en forme pour l'appelant.
+enum Inner {
+    Call(CallError),
+    Result(usize),
+}
+
+impl From<CallError> for Inner {
+    fn from(e: CallError) -> Inner {
+        Inner::Call(e)
     }
 }
 

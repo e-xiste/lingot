@@ -151,8 +151,14 @@ impl Server {
         // Banc n° 2 : une vue sans le prédicat des autres, en une ligne.
         // Rapport n° 62, m7 : une feuille de l'application qui redéfinit une
         // classe de Lingot.
+        // Rapport n° 63, m7 : bornes `[extensions]` incohérentes.
+        let ext_notes: Vec<String> = res.program.as_ref().map_or_else(Vec::new, |p| {
+            let mut notes = report::extension_notes(p);
+            notes.extend(report::unneeded_unguarded_notes(p));
+            notes
+        });
         if let Some(p) = &res.program
-            && !(p.unguarded.is_empty() && p.app_css.notes.is_empty())
+            && !(p.unguarded.is_empty() && p.app_css.notes.is_empty() && ext_notes.is_empty())
             && out.ends_with('}')
         {
             let notes: Vec<String> = p
@@ -160,6 +166,7 @@ impl Server {
                 .iter()
                 .map(|u| json_str(&report::unguarded_note(u)))
                 .chain(p.app_css.notes.iter().map(|n| json_str(n)))
+                .chain(ext_notes.iter().map(|n| json_str(n)))
                 .collect();
             out.pop();
             out.push_str(&format!(",\"notes\":[{}]}}", notes.join(",")));

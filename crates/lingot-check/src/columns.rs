@@ -361,7 +361,14 @@ pub(crate) fn tables_read(s: &Select) -> Vec<&str> {
 /// compte (`t.col = session.user_id`), une vue dont la règle appelle `P`
 /// sur des paramètres que son `where` égale aux colonnes (m9), une vue qui
 /// déclare `unguarded (T)` dans sa règle.
-pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
+///
+/// Rapport n° 63, m13 : la garde écrite dans la condition d'une jointure
+/// externe (`left join q on q.id = p.id and can_see(q...)`) ne garde que
+/// l'alias joint ; les lignes de gauche restent toutes. Et une vue qui
+/// déclare `unguarded (T)` alors que chacune de ses lectures de `T` est
+/// gardée est rendue à part (second élément) : la déclaration ferait taire
+/// la note le jour où la garde disparaît.
+pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(String, String)>) {
     let preds: Vec<&str> = decls
         .iter()
         .filter_map(|d| match d {
@@ -552,12 +559,21 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
                 Some(w) => guards(w, &preds),
                 None => (Vec::new(), Vec::new()),
             };
-            // La condition d'une jointure filtre les lignes jointes comme
-            // le `where`.
+            // La condition d'une jointure interne filtre les lignes jointes
+            // comme le `where`. Celle d'une jointure externe ne filtre que
+            // l'alias qu'elle joint : ni les autres alias, ni un jumeau.
+            let mut outer_calls: Vec<(&str, &str, Sig)> = Vec::new();
+            let mut outer_own: Vec<&str> = Vec::new();
             for j in &s.joins {
                 let (c2, o2) = guards(&j.on, &preds);
-                calls.extend(c2);
-                own.extend(o2);
+                if j.left {
+                    let joined = j.table.alias.name.as_str();
+                    outer_calls.extend(c2.into_iter().filter(|c| c.0 == joined));
+                    outer_own.extend(o2.into_iter().filter(|o| *o == joined));
+                } else {
+                    calls.extend(c2);
+                    own.extend(o2);
+                }
             }
             let ruled: &[(&str, &str, Sig)] = if k == 0 { &by_rule } else { &[] };
             // Deux alias de la même table liés par `a.id = b.id` nomment la
@@ -603,9 +619,15 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
                         .iter()
                         .filter(|c| same(c.0))
                         .map(|c| (c.1, c.2.clone(), false))
+                        .chain(
+                            outer_calls
+                                .iter()
+                                .filter(|c| c.0 == *alias)
+                                .map(|c| (c.1, c.2.clone(), false)),
+                        )
                         .chain(ruled.iter().filter(|c| same(c.0)).map(|c| (c.1, c.2.clone(), true)))
                         .collect(),
-                    own: own.iter().any(|o| same(o)),
+                    own: own.iter().any(|o| same(o)) || outer_own.contains(alias),
                 };
                 match reads.iter_mut().find(|r| r.view == v.name.name && r.table == *table) {
                     Some(r) => r.occ.push(occ),
@@ -620,6 +642,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
         }
     }
     let mut out = Vec::new();
+    let mut unneeded: Vec<(String, String)> = Vec::new();
     let mut tables: Vec<&str> = reads.iter().map(|r| r.table).collect();
     tables.sort_unstable();
     tables.dedup();
@@ -628,6 +651,12 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
         format!("{p}({})", cols.join(", "))
     };
     for t in tables {
+        // `unguarded (t)` sur une vue bornée au compte à chaque lecture.
+        for r in reads.iter().filter(|r| r.table == t && r.declared) {
+            if r.occ.iter().all(|o| o.own) {
+                unneeded.push((r.view.to_string(), t.to_string()));
+            }
+        }
         // Hors les vues bornées au compte à chaque lecture.
         let of: Vec<&Read> = reads
             .iter()
@@ -663,7 +692,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
             continue;
         };
         let settled = sigs.iter().filter(|s| **s == usual).count() * 2 > sigs.len();
-        for r in of.iter().filter(|r| !r.declared) {
+        for r in of.iter() {
             // Chaque lecture non bornée au compte : par le prédicat avec ses
             // colonnes usuelles, ou par un autre prédicat que deux vues au
             // moins appliquent à la table.
@@ -680,6 +709,13 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
                 } else {
                     bare = true;
                 }
+            }
+            if r.declared {
+                // Déclarée sans besoin : chaque lecture est gardée.
+                if !(bare || other_args) {
+                    unneeded.push((r.view.to_string(), t.to_string()));
+                }
+                continue;
             }
             if bare || other_args {
                 out.push(crate::ir::Unguarded {
@@ -701,5 +737,5 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
             }
         }
     }
-    out
+    (out, unneeded)
 }

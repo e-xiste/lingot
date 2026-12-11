@@ -218,7 +218,8 @@ memory_bytes = 33554432  # memory of one call (cap 1 GiB)
 json_bytes = 2097152     # json result (default 65,536, cap 16 MiB)
 file_bytes = 2097152     # file argument or result (cap 256 MiB)
 ```
-<p>Also: <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. A measured landmark: reading a 10,000-line CSV costs 157 ms and 900 million units.</p>
+<p>Also: <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. A number takes <code>_</code> (<code>fuel = 2_000_000_000</code>). A measured landmark: reading a 10,000-line CSV costs 157 ms and 900 million units.</p>
+<p>A bound that gives way answers <code>too_costly</code>; the output of the server names the bound, its value, the key to raise and its cap, and the response of a <code>download ... through</code> carries the same sentence. <code>lingot check</code> notes bounds that contradict each other (<code>file_bytes</code> over <code>memory_bytes</code>, over a quota or over the size of an upload). Raising <code>fuel</code> gives no more time of the write thread: the fuel spent in the transaction has its own account per caller, <code>budgets_per_minute</code> times 100 million units per minute. A file being stored counts in the quotas as soon as it is admitted, and a request that is cut leaves no object. A <code>download ... through</code> judges the rate of the caller before it reads the view; the memory of the exports in flight is bounded (<code>503 busy</code> beyond).</p>
 
 <h3 id="extensions-kit">Writing the module: the kit</h3>
 ```sh

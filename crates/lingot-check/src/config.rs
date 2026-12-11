@@ -256,6 +256,15 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             ok = false;
             continue;
         }
+        // Rapport n° 63, m7 : `1_000_000` est un entier TOML valide ; il
+        // était refusé comme « not a number ».
+        let plain;
+        let val = if underscored_int(val) {
+            plain = val.replace('_', "");
+            plain.as_str()
+        } else {
+            val
+        };
         let as_str = |v: &str| {
             v.strip_prefix('"')
                 .and_then(|x| x.strip_suffix('"'))
@@ -1998,4 +2007,13 @@ fn strip_comment(line: &str) -> &str {
         }
     }
     line
+}
+
+/// Un entier TOML écrit avec des `_` entre ses chiffres (`1_000_000`).
+fn underscored_int(v: &str) -> bool {
+    v.contains('_')
+        && !v.contains("__")
+        && v.starts_with(|c: char| c.is_ascii_digit())
+        && v.ends_with(|c: char| c.is_ascii_digit())
+        && v.bytes().all(|b| b.is_ascii_digit() || b == b'_')
 }

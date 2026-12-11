@@ -148,7 +148,8 @@ pub fn write_str(out: &mut String, s: &str) {
 }
 
 /// Reads a document. `None`: not valid JSON, or nested deeper than 64
-/// levels.
+/// levels. (Lingot itself keeps 32 levels: a `json` result nested deeper
+/// fails the call with `extension_failed`.)
 pub fn parse(text: &str) -> Option<Value> {
     let mut p = Parser {
         s: text.as_bytes(),
@@ -267,9 +268,14 @@ impl Parser<'_> {
     }
 
     fn hex4(&mut self) -> Option<u32> {
-        let h = std::str::from_utf8(self.s.get(self.i..self.i + 4)?).ok()?;
+        let h = self.s.get(self.i..self.i + 4)?;
+        // Four hexadecimal digits: `from_str_radix` alone also takes a sign
+        // (report 63, m10: `"\u+041"` was read as `A`).
+        if !h.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
         self.i += 4;
-        u32::from_str_radix(h, 16).ok()
+        u32::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
     }
 
     fn string(&mut self) -> Option<String> {
@@ -336,6 +342,15 @@ mod tests {
         assert_eq!(row.get("price").unwrap().text(), "12.50");
         assert_eq!(row.get("x").unwrap().text(), "");
         assert_eq!(parse(r#""\u00e9\ud83d\ude00""#), Some(Value::str("é😀")));
+    }
+
+    /// Report 63, m10: the four digits of `\u` are hexadecimal digits, not
+    /// a signed number.
+    #[test]
+    fn a_unicode_escape_takes_no_sign() {
+        assert_eq!(parse(r#""\u0041""#), Some(Value::str("A")));
+        assert_eq!(parse(r#""\u+041""#), None);
+        assert_eq!(parse(r#""\u-041""#), None);
     }
 
     #[test]

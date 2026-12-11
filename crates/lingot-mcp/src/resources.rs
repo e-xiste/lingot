@@ -171,18 +171,23 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/extensions",
-        2_700,
-        "les bornes déclarées `[extensions]` et le type `file` : tranche du 11 décembre 2026",
+        2_900,
+        "les bornes déclarées `[extensions]` et le type `file` : tranche du 11 décembre 2026 ; les deux comptes du débit et la borne nommée de `too_costly` : rapport n° 63",
     ),
     (
         "lingot://recettes/extensions-kit",
-        2_900,
-        "un module entier (calcul, fichier lu, fichier produit), la table des types et les aides du kit",
+        3_300,
+        "un module entier (calcul, fichier lu, fichier produit), la table des types et les aides du kit ; le module écrit les trois fonctions de `extensions-fichiers`, `build.rs` et les 32 niveaux sont dits : rapport n° 63",
     ),
     (
         "lingot://recettes/extensions-fichiers",
-        2_900,
-        "l'import d'un fichier et l'export d'une vue, de la table à la route, avec leurs bornes",
+        3_400,
+        "l'import d'un fichier et l'export d'une vue, de la table à la route, avec leurs bornes ; ce que `through` juge avant de lire, `503 busy`, `HEAD` et `Range` : rapport n° 63",
+    ),
+    (
+        "lingot://recettes/stockage",
+        2_200,
+        "le fichier en cours de rangement compte dans les quotas, et `lingot storage` compte les objets sans ligne : rapport n° 63",
     ),
     (
         "lingot://recettes/extensions-module",
