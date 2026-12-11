@@ -361,6 +361,10 @@ pub struct DownloadDecl {
     pub params: Vec<Param>,
     pub view: Ident,
     pub args: Vec<(Ident, Expr)>,
+    /// `from a(...) or b(...)` : les vues suivantes, chacune avec ses
+    /// arguments. La première dont la règle admet l'appelant répond
+    /// (12 décembre 2026, comme `load` et `expose`).
+    pub alts: Vec<(Ident, Vec<(Ident, Expr)>)>,
     /// `as image` : servie `inline`, png, jpeg, gif ou webp seulement.
     pub image: bool,
     /// `as csv` : les lignes d'une vue paginée ou à `limit`, en CSV.

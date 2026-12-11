@@ -373,7 +373,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 32] = [
+const BUILTIN_FUNCS: [&str; 34] = [
     "round",
     "matches",
     "within",
@@ -405,6 +405,8 @@ const BUILTIN_FUNCS: [&str; 32] = [
     "min",
     "max",
     "random_token",
+    "random_code",
+    "date_trunc",
     "secret",
 ];
 

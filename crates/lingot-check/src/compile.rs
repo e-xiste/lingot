@@ -2148,6 +2148,46 @@ impl<'a> Compiler<'a> {
                     nullable: t.nullable,
                 })
             }
+            "date_trunc" => {
+                let sig = "date_trunc('month', date)";
+                if !arity(self, 2, sig) {
+                    return None;
+                }
+                let unit_of = match &args[0].kind {
+                    ExprKind::Str(u) => match u.as_str() {
+                        "week" => Some(Trunc::Week),
+                        "month" => Some(Trunc::Month),
+                        "year" => Some(Trunc::Year),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(to) = unit_of else {
+                    self.err(
+                        "E0204",
+                        args[0].span,
+                        "the first argument of `date_trunc` is one of the literals 'week', 'month', 'year'",
+                        "write `date_trunc('month', :day)`: the first day of that month, a `date` (`'week'`: its Monday); the day itself needs no call, and an hour is bounded by `interval`",
+                    );
+                    return None;
+                };
+                let t = self.expr(unit, scopes, penv, &args[1], Some(ColType::Date), aggs)?;
+                // Un instant : son jour local d'abord.
+                let (e, ok) = match t.ty {
+                    Some(ColType::Date) => (t.e, true),
+                    Some(ColType::Timestamp) => (CExpr::Unary(UnOp::DateOf, Box::new(t.e)), true),
+                    _ => (t.e, false),
+                };
+                if !ok || matches!(e, CExpr::Const(Value::Null)) {
+                    self.mismatch(args[1].span, "second argument of `date_trunc`", ColType::Date, t.ty);
+                    return None;
+                }
+                Some(Typed {
+                    e: CExpr::Unary(UnOp::Trunc(to), Box::new(e)),
+                    ty: Some(ColType::Date),
+                    nullable: t.nullable,
+                })
+            }
             "lpad" => {
                 let sig = "lpad(value, n, 'c')";
                 if !arity(self, 3, sig) {
@@ -2416,6 +2456,15 @@ impl<'a> Compiler<'a> {
                     e.span,
                     "`random_token()` is only allowed as the whole value of a `let` in an action",
                     "write `let token = random_token();` as a statement of an action, then use `:token`; it is refused in views, conditions, defaults and inside other expressions",
+                );
+                None
+            }
+            "random_code" => {
+                self.err(
+                    "E0217",
+                    e.span,
+                    "`random_code(n)` is only allowed as the whole value of a `let` in an action",
+                    "write `let code = random_code(6);` as a statement of an action, then use `:code`; it is refused in views, conditions, defaults and inside other expressions",
                 );
                 None
             }
@@ -5010,6 +5059,26 @@ impl<'a> Compiler<'a> {
                 }
                 let param = self.declare_let(unit, name, ColType::Text, false)?;
                 return Some(CStmt::LetToken { param });
+            }
+            if f == "random_code" {
+                let digits = match (args.as_slice(), *star || filter.is_some()) {
+                    ([a], false) => match &a.kind {
+                        ExprKind::Int(n) if (4..=12).contains(n) => Some(*n as u8),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(digits) = digits else {
+                    self.err(
+                        "E0204",
+                        expr.span,
+                        "`random_code` takes one argument: the number of digits, a literal from 4 to 12",
+                        "write `let code = random_code(6);`: a text of 6 decimal digits, leading zeros kept",
+                    );
+                    return None;
+                };
+                let param = self.declare_let(unit, name, ColType::Text, false)?;
+                return Some(CStmt::LetCode { param, digits });
             }
             if let Some(func) = self.externs.get(f).cloned() {
                 return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), nparams, codes);

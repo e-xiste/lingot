@@ -128,7 +128,8 @@ impl Router {
                 .collect();
             r.add(&segs, Method::Get, false, Target::Page(i));
         }
-        for (i, d) in p.downloads.iter().enumerate() {
+        // Une vue suivante d'un `or` n'a pas de route à elle.
+        for (i, d) in p.downloads.iter().enumerate().filter(|(_, d)| !d.alt) {
             let segs: Vec<Option<&str>> = d
                 .segs
                 .iter()

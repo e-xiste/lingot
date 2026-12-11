@@ -1492,7 +1492,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 }
                 CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
                 CStmt::Let { expr, .. } => expr_tables(expr, &mut reads),
-                CStmt::LetToken { .. } => {}
+                CStmt::LetToken { .. } | CStmt::LetCode { .. } => {}
                 CStmt::LetExtern { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 CStmt::Perform { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 // Les comptes vivent dans `auth_user` (table 0).
@@ -3017,6 +3017,7 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::DayLocal | UnOp::FromLocal, a) => self.expr(a, params),
             CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Extract(part), a) => format!("extract({} from {})", part.name(), self.expr(a, params)),
+            CExpr::Unary(UnOp::Trunc(u), a) => format!("date_trunc('{}', {})", u.name(), self.expr(a, params)),
             CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Trim, a) => format!("trim({})", self.expr(a, params)),
             // La conversion en texte ne s'écrit pas dans la source ; un calcul
@@ -3581,6 +3582,7 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                 ex.sub(expr, &names, 1);
             }
             CStmt::LetToken { param } => ex.line(0, format!("Let {} = random_token()", let_name(*param))),
+            CStmt::LetCode { param, digits } => ex.line(0, format!("Let {} = random_code({digits})", let_name(*param))),
             CStmt::LetExtern {
                 param,
                 func,

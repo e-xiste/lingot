@@ -550,6 +550,22 @@ pub fn random_token() -> String {
     b64_encode(&random_bytes::<32>())
 }
 
+/// Code à `digits` chiffres décimaux pour la source (`random_code(n)`),
+/// zéros de tête gardés. Même source d'aléa que `random_token()` ; chaque
+/// chiffre est uniforme : un octet de 250 à 255 est rejeté, sans quoi 0 à 5
+/// sortiraient plus souvent.
+pub fn random_code(digits: u8) -> String {
+    let mut out = String::with_capacity(digits as usize);
+    while out.len() < digits as usize {
+        for b in random_bytes::<32>() {
+            if b < 250 && out.len() < digits as usize {
+                out.push(char::from(b'0' + b % 10));
+            }
+        }
+    }
+    out
+}
+
 /// Crée un jeton d'API et le rend. Il n'est montré qu'ici : seule son
 /// empreinte SHA-256 est stockée.
 pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecError> {

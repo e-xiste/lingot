@@ -724,140 +724,44 @@ pub fn compile_pages(
         }
     }
     // Téléchargements : des routes `GET`, dans l'espace des pages.
-    let mut dls = Vec::new();
-    for d in downloads {
-        let Some(raw) = parse_path(c, &d.path, d.span, "E0605", false) else {
-            continue;
-        };
-        if let Some(RawSeg::Lit(first)) = raw.first()
-            && matches!(first.as_str(), "api" | "_action" | "_lingot" | "static")
-        {
-            c.err(
-                "E0605",
-                d.span,
-                format!("download path \"{}\" uses the reserved prefix `/{first}`", d.path),
-                "choose another path, for example \"/files/{id}\": `/api/` is for `expose`, `/static/` serves the files of `static/`, `/_action/` and `/_lingot/` belong to Lingot",
-            );
-            continue;
-        }
-        let sh = shape(&raw);
-        if let Some(prev) = shapes.get(&sh) {
-            c.err(
-                "E0602",
-                d.span,
-                format!("download \"{}\" conflicts with \"{prev}\"", d.path),
-                "give each page and each download a distinct path",
-            );
-            continue;
-        }
-        shapes.insert(sh, d.path.clone());
-        let Some(params) = crate::params(c, &d.params, &[]) else {
-            continue;
-        };
-        let mut ok = crate::no_file_params(c, &d.params, "download") & crate::no_else_params(c, &d.params, "download");
-        let mut segs = Vec::new();
-        for s in raw {
-            match s {
-                RawSeg::Lit(l) => segs.push(Seg::Lit(l)),
-                RawSeg::Param(name) => match params.iter().position(|x| x.name == name) {
-                    Some(i) if segs.contains(&Seg::Param(i)) || !params[i].required => {
-                        c.err(
-                            "E0605",
-                            d.span,
-                            format!("path parameter `{{{name}}}` appears twice or has a default"),
-                            format!("use `{{{name}}}` once in the path and declare `{name} <type>` without a default"),
-                        );
-                        ok = false;
-                    }
-                    Some(i) => segs.push(Seg::Param(i)),
-                    None => {
-                        c.err(
-                            "E0605",
-                            d.span,
-                            format!("path parameter `{{{name}}}` is not declared"),
-                            format!("add `{name} <type>` to the download's parameter list"),
-                        );
-                        ok = false;
-                    }
-                },
-            }
-        }
-        let Some(vi) = views
-            .iter()
-            .position(|v| v.as_ref().is_some_and(|v| v.name == d.view.name))
-        else {
-            if !views.iter().any(|v| v.is_none()) {
-                let mut names: Vec<&str> = views
-                    .iter()
-                    .flatten()
-                    .filter(|v| v.is_file())
-                    .map(|v| v.name.as_str())
-                    .collect();
-                names.sort();
-                c.err(
-                    "E0211",
-                    d.view.span,
-                    format!("unknown view `{}`", d.view.name),
-                    if names.is_empty() {
-                        "declare a view that returns the file: `view v(id id) returns one as select x.doc from t x where x.id = :id;`".to_string()
-                    } else {
-                        format!("views that return a file: {}", names.join(", "))
+    let mut dls: Vec<Download> = Vec::new();
+    // `from a(...) or b(...)` (12 décembre 2026) : chaque vue suivante est
+    // un téléchargement entier (mêmes contrôles), sans route à lui.
+    let expanded: Vec<(ast::DownloadDecl, bool)> = downloads
+        .iter()
+        .flat_map(|d| {
+            let mut first = (*d).clone();
+            let alts = std::mem::take(&mut first.alts);
+            std::iter::once((first.clone(), false)).chain(alts.into_iter().map(move |(view, args)| {
+                (
+                    ast::DownloadDecl {
+                        view,
+                        args,
+                        ..first.clone()
                     },
-                );
+                    true,
+                )
+            }))
+        })
+        .collect();
+    // Rang du téléchargement de la première vue du `or` en cours.
+    let mut primary: Option<usize> = None;
+    for (d, is_alt) in &expanded {
+        let (d, is_alt) = (d, *is_alt);
+        if !is_alt {
+            primary = None;
+        }
+        let before = dls.len();
+        compile_download(c, d, is_alt, views, &mut shapes, &mut dls);
+        if dls.len() > before {
+            if is_alt {
+                dls[before].alt = true;
+                if let Some(p) = primary {
+                    dls[p].alts.push(before);
+                }
+            } else {
+                primary = Some(before);
             }
-            continue;
-        };
-        let Some(view) = views[vi].as_ref() else { continue };
-        if d.csv {
-            if let Some(dl) = csv_download(c, d, view, vi, segs, params, ok, file_name_of(&d.path)) {
-                dls.push(dl);
-            }
-            continue;
-        }
-        if let Some(f) = &d.through {
-            if let Some(dl) = through_download(c, d, f, view, vi, segs, params, ok) {
-                dls.push(dl);
-            }
-            continue;
-        }
-        if !view.is_file() {
-            c.err(
-                "E0605",
-                d.view.span,
-                format!("download \"{}\" reads view `{}`, which does not return a `file`", d.path, view.name),
-                format!(
-                    "a download reads a `returns one` view that selects one `file` column alone: `view {}(id id) returns one as select x.doc from t x where x.id = :id;`",
-                    view.name
-                ),
-            );
-            continue;
-        }
-        if view.policy == Policy::Operator {
-            c.err(
-                "E0306",
-                d.view.span,
-                format!("download \"{}\" reads view `{}`, whose policy is `operator`", d.path, view.name),
-                "a download is reached by a browser, with the session of a user: give the view a policy that tests `session.user_id`",
-            );
-            continue;
-        }
-        let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
-        if ok && args_ok {
-            let shared = d.image
-                && !view.reads_session()
-                && view.user_conds.is_empty()
-                && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser));
-            dls.push(Download {
-                path: d.path.clone(),
-                segs,
-                params,
-                view: vi,
-                args,
-                image: d.image,
-                shared,
-                csv: None,
-                through: None,
-            });
         }
     }
 
@@ -1858,6 +1762,8 @@ fn through_download(
         params,
         view: vi,
         args,
+        alts: Vec::new(),
+        alt: false,
         image: false,
         shared: false,
         csv: None,
@@ -2064,6 +1970,8 @@ fn csv_download(
         params,
         view: vi,
         args,
+        alts: Vec::new(),
+        alt: false,
         image: false,
         shared: false,
         csv: Some(Csv {
@@ -4958,5 +4866,155 @@ pub fn image_sources(c: &mut Compiler, downloads: &[Download], templates: &HashM
                 ),
             );
         }
+    }
+}
+
+/// Compile un `download` (ou l'une des vues suivantes de son `or`,
+/// `is_alt`) et l'ajoute à `dls`.
+fn compile_download(
+    c: &mut Compiler,
+    d: &ast::DownloadDecl,
+    is_alt: bool,
+    views: &[Option<View>],
+    shapes: &mut HashMap<String, String>,
+    dls: &mut Vec<Download>,
+) {
+    let Some(raw) = parse_path(c, &d.path, d.span, "E0605", false) else {
+        return;
+    };
+    if let Some(RawSeg::Lit(first)) = raw.first()
+        && matches!(first.as_str(), "api" | "_action" | "_lingot" | "static")
+    {
+        c.err(
+            "E0605",
+            d.span,
+            format!("download path \"{}\" uses the reserved prefix `/{first}`", d.path),
+            "choose another path, for example \"/files/{id}\": `/api/` is for `expose`, `/static/` serves the files of `static/`, `/_action/` and `/_lingot/` belong to Lingot",
+        );
+        return;
+    }
+    let sh = shape(&raw);
+    // Une vue suivante d'un `or` partage le chemin de la première.
+    if !is_alt {
+        if let Some(prev) = shapes.get(&sh) {
+            c.err(
+                "E0602",
+                d.span,
+                format!("download \"{}\" conflicts with \"{prev}\"", d.path),
+                "give each page and each download a distinct path",
+            );
+            return;
+        }
+        shapes.insert(sh, d.path.clone());
+    }
+    let Some(params) = crate::params(c, &d.params, &[]) else {
+        return;
+    };
+    let mut ok = crate::no_file_params(c, &d.params, "download") & crate::no_else_params(c, &d.params, "download");
+    let mut segs = Vec::new();
+    for s in raw {
+        match s {
+            RawSeg::Lit(l) => segs.push(Seg::Lit(l)),
+            RawSeg::Param(name) => match params.iter().position(|x| x.name == name) {
+                Some(i) if segs.contains(&Seg::Param(i)) || !params[i].required => {
+                    c.err(
+                        "E0605",
+                        d.span,
+                        format!("path parameter `{{{name}}}` appears twice or has a default"),
+                        format!("use `{{{name}}}` once in the path and declare `{name} <type>` without a default"),
+                    );
+                    ok = false;
+                }
+                Some(i) => segs.push(Seg::Param(i)),
+                None => {
+                    c.err(
+                        "E0605",
+                        d.span,
+                        format!("path parameter `{{{name}}}` is not declared"),
+                        format!("add `{name} <type>` to the download's parameter list"),
+                    );
+                    ok = false;
+                }
+            },
+        }
+    }
+    let Some(vi) = views
+        .iter()
+        .position(|v| v.as_ref().is_some_and(|v| v.name == d.view.name))
+    else {
+        if !views.iter().any(|v| v.is_none()) {
+            let mut names: Vec<&str> = views
+                .iter()
+                .flatten()
+                .filter(|v| v.is_file())
+                .map(|v| v.name.as_str())
+                .collect();
+            names.sort();
+            c.err(
+                "E0211",
+                d.view.span,
+                format!("unknown view `{}`", d.view.name),
+                if names.is_empty() {
+                    "declare a view that returns the file: `view v(id id) returns one as select x.doc from t x where x.id = :id;`".to_string()
+                } else {
+                    format!("views that return a file: {}", names.join(", "))
+                },
+            );
+        }
+        return;
+    };
+    let Some(view) = views[vi].as_ref() else { return };
+    if d.csv {
+        if let Some(dl) = csv_download(c, d, view, vi, segs, params, ok, file_name_of(&d.path)) {
+            dls.push(dl);
+        }
+        return;
+    }
+    if let Some(f) = &d.through {
+        if let Some(dl) = through_download(c, d, f, view, vi, segs, params, ok) {
+            dls.push(dl);
+        }
+        return;
+    }
+    if !view.is_file() {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!("download \"{}\" reads view `{}`, which does not return a `file`", d.path, view.name),
+            format!(
+                "a download reads a `returns one` view that selects one `file` column alone: `view {}(id id) returns one as select x.doc from t x where x.id = :id;`",
+                view.name
+            ),
+        );
+        return;
+    }
+    if view.policy == Policy::Operator {
+        c.err(
+            "E0306",
+            d.view.span,
+            format!("download \"{}\" reads view `{}`, whose policy is `operator`", d.path, view.name),
+            "a download is reached by a browser, with the session of a user: give the view a policy that tests `session.user_id`",
+        );
+        return;
+    }
+    let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    if ok && args_ok {
+        let shared = d.image
+            && !view.reads_session()
+            && view.user_conds.is_empty()
+            && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser));
+        dls.push(Download {
+            path: d.path.clone(),
+            segs,
+            params,
+            view: vi,
+            args,
+            alts: Vec::new(),
+            alt: false,
+            image: d.image,
+            shared,
+            csv: None,
+            through: None,
+        });
     }
 }

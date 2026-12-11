@@ -616,6 +616,7 @@ fn run_body(
                 params[*param] = v;
             }
             CStmt::LetToken { param } => params[*param] = Value::text(&crate::auth::random_token()),
+            CStmt::LetCode { param, digits } => params[*param] = Value::text(&crate::auth::random_code(*digits)),
             CStmt::LetExtern {
                 param,
                 func,
