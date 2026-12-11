@@ -3554,3 +3554,14 @@ pub fn explain_text(e: &Explain) -> String {
     });
     out
 }
+
+/// La note d'une vue qui lit une table sans le prédicat que la plupart des
+/// autres lui appliquent (banc n° 2, 11 décembre 2026) : une ligne, rendue
+/// par `lingot check` et par l'outil `lingot_check`. Pas un refus : la vue
+/// peut être voulue.
+pub fn unguarded_note(u: &Unguarded) -> String {
+    format!(
+        "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; `lingot access` lists what each rule lets read",
+        u.view, u.table, u.predicate, u.by
+    )
+}

@@ -85,6 +85,52 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
     (
+        "lingot://recettes/fil",
+        2_600,
+        "la règle des vues dérivées (même prédicat partout), avec son exemple : banc n° 2",
+    ),
+    (
+        "lingot://recettes/exploitation",
+        3_200,
+        "le format CSV par type, `lingot try` et l'état `pending` : banc n° 2",
+    ),
+    (
+        "lingot://recettes/direct",
+        3_000,
+        "le bouton d'action dans une zone, avec son exemple : banc n° 2",
+    ),
+    (
+        "lingot://recettes/formulaire-direct",
+        2_300,
+        "ce qu'une zone `lingot-live` admet d'un `ui=\"form\"`",
+    ),
+    ("lingot://recettes/interface", 2_200, "les classes de l'application"),
+    (
+        "lingot://ui/composants/form",
+        1_200,
+        "ce qu'une zone `lingot-live` admet du composant",
+    ),
+    (
+        "lingot://erreurs/E0216",
+        1_200,
+        "`let n = insert` (lignes comptées) s'ajoute aux formes de `let`",
+    ),
+    (
+        "lingot://erreurs/E0501",
+        1_200,
+        "l'attribut booléen conditionnel, seule interpolation admise dans une balise",
+    ),
+    (
+        "lingot://erreurs/E0517",
+        1_200,
+        "le `ui=\"form\"` sans champ à saisir, admis dans une zone `lingot-live`",
+    ),
+    (
+        "lingot://erreurs/E0518",
+        1_200,
+        "la case écrite deux fois dans un `<label>` et les textes d'un formulaire à saisie",
+    ),
+    (
         "lingot://erreurs/E0130",
         1_400,
         "nomme chaque clé de lingot.toml et ses bornes",

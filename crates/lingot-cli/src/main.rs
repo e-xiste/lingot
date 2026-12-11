@@ -284,10 +284,7 @@ fn main() -> ExitCode {
                         .collect();
                     sheet_json.push_str(&format!(",\"unguarded\":[{}]", each.join(",")));
                     for u in &p.unguarded {
-                        client_text.push_str(&format!(
-                            "\nnote: view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; `lingot access` lists what each rule lets read",
-                            u.view, u.table, u.predicate, u.by
-                        ));
+                        client_text.push_str(&format!("\nnote: {}", report::unguarded_note(u)));
                     }
                 }
                 let sheet_text = sheet_text + &client_text;

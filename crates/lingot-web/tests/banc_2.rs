@@ -66,7 +66,7 @@ const TEMPLATES: [(&str, &str); 2] = [
     ),
     (
         "_pick.html",
-        "<li>{{p.name}} {{#if p.liked}}<form ui=\"form\" lingot-action=\"unlike\"><input type=\"hidden\" name=\"id\" value=\"{{p.id}}\"><button ui=\"button\" aria-pressed=\"true\">Aimé</button></form>\
+        "<li>{{p.name}} <span aria-current=\"{{p.liked}}\">.</span> {{#if p.liked}}<form ui=\"form\" lingot-action=\"unlike\"><input type=\"hidden\" name=\"id\" value=\"{{p.id}}\"><button ui=\"button\" aria-pressed=\"true\">Aimé</button></form>\
 {{else}}<form ui=\"form\" lingot-action=\"like\"><input type=\"hidden\" name=\"id\" value=\"{{p.id}}\"><button ui=\"button\" aria-pressed=\"false\">Aimer</button></form>{{/if}}</li>",
     ),
 ];
@@ -203,6 +203,12 @@ async fn an_action_button_in_a_live_zone_gets_its_zone_back() {
     assert!(body.contains("action=\"/_action/unlike\""), "{body}");
     assert!(
         body.contains("aria-pressed=\"true\" class=\"ui-button\">Aimé</button>"),
+        "{body}"
+    );
+    // Un `bool` interpolé dans une valeur d'attribut : `true` ou `false`.
+    assert!(
+        body.contains("Un <span aria-current=\"false\">.</span>")
+            && body.contains("Deux <span aria-current=\"true\">.</span>"),
         "{body}"
     );
     // La première ligne garde son formulaire `like`.
