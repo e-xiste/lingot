@@ -61,13 +61,13 @@ begin
   update services set name = :name, duration_min = :duration_min, price_cents = :price_cents
     where id = :id;
 end;
-policy update_service: is_admin() unscoped (services);
+policy update_service: is_admin();
 
 action toggle_service(id id) as
 begin
   update services set active = not active where id = :id;
 end;
-policy toggle_service: is_admin() unscoped (services);
+policy toggle_service: is_admin();
 
 -- Le jeu de caractères A-Z, 0-9 ne se vérifie pas (ni expression régulière, ni
 -- découpage) : on refuse les minuscules et quelques caractères courants.
@@ -91,7 +91,7 @@ action toggle_code(id id) as
 begin
   update codes set active = not active where id = :id;
 end;
-policy toggle_code: is_admin() unscoped (codes);
+policy toggle_code: is_admin();
 
 -- Réservations ---------------------------------------------------------------
 
@@ -157,7 +157,7 @@ begin
     join services s on s.id = b.service_id
     where b.id = :id;
 end;
-policy confirm_booking: can_see_booking(:id) unscoped (bookings);
+policy confirm_booking: can_see_booking(:id);
 
 action cancel_booking(id id) as
 begin
@@ -180,7 +180,7 @@ begin
     join services s on s.id = b.service_id
     where b.id = :id;
 end;
-policy cancel_booking: can_see_booking(:id) unscoped (bookings);
+policy cancel_booking: can_see_booking(:id);
 
 -- Pièces jointes -------------------------------------------------------------
 
