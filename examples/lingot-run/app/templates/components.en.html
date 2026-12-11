@@ -1422,7 +1422,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null, day date = '
 <li><b>Checked</b> missing or other <code>autocomplete</code>, <code>meter</code> on a current password, a written <code>value</code> (the password would be in the page), a field in a form that calls no action (a GET form would write it in the address): E0517; texts missing, empty, miscounted or read from a value of the page: E0518.</li>
 <li><b>Bar</b> length first, in any script: weak under 8 characters, strong at 20, or at 12 of two kinds. It informs; the rule is the <code>check</code> of the action.</li>
 <li><b>Accessibility</b> the button is a <code>&lt;button type="button"&gt;</code> with <code>aria-pressed</code>; the strength is announced in a <code>role="status"</code>; the field is masked again when its form is sent.</li>
-<li><b>Module</b> 1,285 bytes compressed, on the pages that hold a password only.</li>
+<li><b>Module</b> 1,408 bytes compressed, on the pages that hold a password only.</li>
 </ul>
 
 <h3 id="inputotp">One-time code <code>inputotp</code> <span class="js">JS module</span></h3>
@@ -1443,7 +1443,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null, day date = '
 <li><b>Checked</b> no <code>maxlength</code>, or one out of range, an attribute Lingot sets written by the author (<code>autocomplete</code>, <code>inputmode</code>, <code>pattern</code>), an action parameter that is not <code>text</code> (a number loses the leading zeros): E0517; no label: E0518.</li>
 <li><b>Typing</b> full-width, Arabic and Persian digits are read as digits; of a pasted message, the run of exactly <code>maxlength</code> digits; select all, then type, replaces the code.</li>
 <li><b>Secret</b> like a password: the code enters neither the error cookie nor the log, and the field comes back empty after a refusal.</li>
-<li><b>Module</b> 1,274 bytes compressed.</li>
+<li><b>Module</b> 1,391 bytes compressed.</li>
 </ul>
 
 <h3 id="rating">Rating <code>rating</code></h3>
@@ -1482,7 +1482,8 @@ page "/en" (sort text = null, cursor text = null, limit int = null, day date = '
 <li><b>To read</b> an empty <code>&lt;span&gt;</code> with <code>aria-label</code> and <code>data-rating</code>: a number from 0 to 5 by halves, or a value of the page (<code>int</code> or <code>decimal</code>), rounded to the nearest half star by the server. Lingot sets <code>role="img"</code>.</li>
 <li><b>To choose</b> a <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code>, then 2 to 10 <code>&lt;label&gt;</code>s, each a radio button of the same <code>name</code> with <code>value</code> 1, 2, 3… and its text (read by screen readers, not shown).</li>
 <li><b>Options</b> <code>small</code> or <code>large</code>.</li>
-<li><b>No rating</b> a <code>null</code> value is drawn as dimmed stars, not as a zero.</li>
+<li><b>Shape</b> an empty star is an outline, a full star a solid shape: the rating reads without colour.</li>
+<li><b>No rating</b> a <code>null</code> value is drawn as outlines struck through by a line, not as a zero.</li>
 <li><b>Checked</b> values out of order, another field, a written <code>role</code>, a rating that is not a number: E0517; no legend, no name, a star without text: E0518.</li>
 </ul>
 
@@ -1504,7 +1505,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null, day date = '
 <li><b>Hours</b> those of the row: the minimum of half an hour is for the drawing only. A zero duration, or an end before the start, is shown as an instant, at its start. An hour that exists twice (clocks going back) carries its offset, <code>02:30 UTC+2</code>.</li>
 <li><b>More than four abreast</b> the week draws three lanes and a "+N" link to the day, which then lists its events. No script.</li>
 <li><b>Checked</b> the shape of the agenda, an empty link or one that holds an element, an unknown <code>data-scheduler-*</code> attribute, the types of the values and of the parameters, the language: E0548; no name, no texts or an empty text: E0518.</li>
-<li><b>Weight</b> 2,047 bytes of CSS compressed, on the pages that hold an agenda only; no JavaScript.</li>
+<li><b>Weight</b> 2,068 bytes of CSS compressed, on the pages that hold an agenda only; no JavaScript.</li>
 </ul>
 
 <h3 id="profile">Profile banner <code>profile</code></h3>

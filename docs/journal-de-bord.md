@@ -1209,3 +1209,25 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - La jauge d'un mot de passe reste une heuristique de longueur et de variété : pas de dictionnaire. Faut-il un module déclaré (zxcvbn) pour qui le veut ?
 - La grille de l'agenda garde l'heure qui n'existe pas au passage à l'heure d'été.
 - La vitrine a son budget déclaré : la scinder en deux applications le rendrait inutile.
+
+## Contre-essai n° 65 : étapes à venir, étoile vide, champ de date, agenda (12 décembre 2026)
+
+**Fait.** Les constats de `essais/rapport-testeur-65.md` : quatre notables (N1 à N4) corrigés, treize mineurs traités (dix corrigés, trois en partie avec leur raison). Décision : `docs/08-decisions.md`, même titre.
+
+- N1 : des étapes faites en liens et à venir en texte passent de nouveau `lingot check` ; refusé seulement ce qui ne marque aucune étape.
+- N2 : étoile vide en contour, pleine en aplat ; note absente barrée, à pleine couleur.
+- N3 : la forme `datetime-local` n'est lue que dans le formulaire d'une action et l'adresse d'une page ; une route d'API reste stricte.
+- N4 : `value="{{e.at}}"` dans un champ `datetime-local`, `date` ou `time` écrit la forme que le champ lit, à l'heure de l'application.
+- Mineurs : fin au recul d'heure, « +N » lisible, nommé et borné aux endroits denses, événement sans fin dans son jour, jauge (suites, remise à zéro), chiffres de toute écriture, adresses d'étapes équivalentes, mot de passe et code hors d'un formulaire d'action, profil, en-tête de la vitrine à 320 px, `aria-current="page"` dans sa navigation.
+
+**Écarts à la spécification.** Aucun retrait. Une règle du n° 64 est desserrée (étapes toutes en liens). `docs/02-langage-v0.md` : `timestamp` d'un formulaire, valeur d'un champ de date, étapes, mot de passe, code, note, agenda, profil. Neuf essais ou plafonds changent à dessein, listés dans la décision.
+
+**Mesures.** CSS compressé sur une page qui a déjà un champ : note 663 → 926, agenda 2 047 → 2 068 (seul : 2 098 → 2 116, plafond 2 100 → 2 150). Modules compressés : `password` 1 285 → 1 408, `inputotp` 1 274 → 1 391. Vitrine : 121 750 (19 521) → 123 337 (19 858), budget déclaré 26 000. Démos inchangées (aucune n'emploie ces composants).
+
+**Essais.** `lingot-web/tests/rapport_65.rs` (6), `lingot-syntax/tests/rapport_65.rs` (5), `lingot-check/tests/rapport_65.rs` (3), six dans Chrome (X19 à X24), dont l'aller-retour d'un champ `datetime-local` sur une application à l'heure de Paris.
+
+**Questions ouvertes.**
+
+- La seconde des deux 02:30 du recul d'heure, préremplie puis renvoyée sans y toucher, revient une heure plus tôt : un champ `datetime-local` ne porte pas de décalage. Faut-il un champ caché de décalage posé par Lingot ?
+- Une page dont l'étape n'a pas de lien (la dernière, « Done ») ne marque aucune étape : l'auteur y écrit `aria-current="step"` dans un gabarit à lui. Un marquage par rang demanderait une syntaxe nouvelle.
+- Un `<nav>` ordinaire n'a pas de marquage automatique du lien courant : la vitrine l'écrit avec `{{#if request.path == ...}}`.

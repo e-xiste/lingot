@@ -92,6 +92,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         1_200,
         "rapport n° 64 : la jauge est indicative, pas de `value`, pas de formulaire GET ; sans ces lignes un agent écrit un mot de passe dans la page ou dans l'adresse",
     ),
+    (
+        "lingot://ui/composants/inputotp",
+        1_100,
+        "rapport n° 65 : le code part par un formulaire d'action ; sans cette ligne un agent l'écrit dans un formulaire GET, et le code va dans l'adresse",
+    ),
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
     (

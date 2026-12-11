@@ -459,7 +459,7 @@ pub const GUIDES: &[Guide] = &[
             ("E0517", "un `<li>` par étape, un lien ou un texte ; pas d'inclusion"),
             (
                 "E0517",
-                "étapes toutes en liens, d'adresses distinctes (`/cart`, `/pay` ou `/order?step=1`, `/order?step=2`) : Lingot marque celle de la page servie, par son chemin puis ses paramètres ; une seule, rien à écrire",
+                "étapes en liens d'adresses distinctes (`/cart`, `/pay` ou `/order?step=1`, `/order?step=2`), celles à venir en texte : Lingot marque le lien de la page servie, par son chemin puis ses paramètres ; un seul, rien à écrire ; un lien au moins mène à une page déclarée",
             ),
         ],
         example: "<ol ui=\"steps\">\n  <li>Account</li>\n  <li aria-current=\"step\">Profile</li>\n  <li>Done</li>\n</ol>",
@@ -729,11 +729,11 @@ pub const GUIDES: &[Guide] = &[
         rules: &[
             (
                 "E0518",
-                "`meter` (avec `new-password`, E0517) : 4 textes, `Show password|Weak|Medium|Strong` ; jauge indicative (longueur d'abord), l'action juge : `check length(:password) >= 12`",
+                "`meter` (avec `new-password`, E0517) : 4 textes, `Show password|Weak|Medium|Strong` ; jauge indicative (longueur, suites à part), l'action juge : `check length(:password) >= 12`",
             ),
             (
                 "E0517",
-                "sans `value` ; dans un `<form lingot-action>`, jamais `method=\"get\"`",
+                "sans `value` ; dans un `<form lingot-action>` (ou lié par `form=`), jamais hors formulaire ni `method=\"get\"`",
             ),
         ],
         example: "<form lingot-action=\"auth_login\">\n  <label ui=\"label\">Email <input ui=\"input\" type=\"email\" name=\"email\"></label>\n  <label ui=\"label\">Password <input ui=\"password\" type=\"password\" name=\"password\" autocomplete=\"current-password\" data-password-labels=\"Show password\"></label>\n  <button ui=\"button\">Sign in</button>\n</form>",
@@ -748,7 +748,7 @@ pub const GUIDES: &[Guide] = &[
         rules: &[
             (
                 "E0517",
-                "un seul champ, un paramètre `text` (un code commence parfois par 0) ; l'action le juge : `check length(:code) = 6 and only(:code, '0123456789')`",
+                "un seul champ, dans un `<form lingot-action>`, un paramètre `text` (un code commence parfois par 0) ; l'action le juge : `check length(:code) = 6 and only(:code, '0123456789')`",
             ),
             (
                 "",
@@ -777,7 +777,7 @@ pub const GUIDES: &[Guide] = &[
                 "E0517",
                 "à choisir : 2 à 10 `<label>`, chacun un `<input type=\"radio\">` sans `ui`, même `name`, `value` 1, 2, 3…, puis son texte (masqué, lu ; E0518)",
             ),
-            ("", "`{{x}}` `null` : estompée, pas un zéro"),
+            ("", "`{{x}}` `null` : barrée, pas un zéro"),
         ],
         example: "<span ui=\"rating\" aria-label=\"3.5 out of 5\" data-rating=\"3.5\"></span>\n<form lingot-action=\"rate\">\n  <fieldset ui=\"rating\">\n    <legend>Your rating</legend>\n    <label><input type=\"radio\" name=\"score\" value=\"1\"> 1 star</label>\n    <label><input type=\"radio\" name=\"score\" value=\"2\"> 2 stars</label>\n  </fieldset>\n  <button ui=\"button\">Rate</button>\n</form>",
     },
@@ -786,7 +786,7 @@ pub const GUIDES: &[Guide] = &[
         required: &[
             req("un nom (`aria-label`)", "E0518", " aria-label=\"Due dates\""),
             req(
-                "`data-scheduler-labels` : 7 textes, ou 8 (le dernier dit que la vue a atteint son `limit`), ou un `{{t}}`",
+                "`data-scheduler-labels` : 7 textes, 8 (la vue a atteint son `limit`) ou 9 (après le nombre de « +N » : `more`), ou un `{{t}}`",
                 "E0518",
                 " data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\"",
             ),
@@ -825,7 +825,7 @@ pub const GUIDES: &[Guide] = &[
         ],
         rules: &[(
             "E0517",
-            "enfants, dans l'ordre : `<img>` de couverture (facultatif ; l'exemple lit `static/ada.png`), avatar, `<div>` du titre, `<div>` d'actions, `<dl>` de compteurs (`<div><dt><dd>`), un de chaque",
+            "enfants, dans l'ordre : `<img>` de couverture (facultatif ; l'exemple lit `static/ada.png`), avatar, `<div>` du titre, `<div>` d'actions, `<dl>` de compteurs (`<div><dt><dd>`, le nom puis la valeur), un de chaque ; aucun texte hors d'eux",
         )],
         example: "<header ui=\"profile\">\n  <img src=\"/static/ada.png\" alt=\"\" width=\"800\" height=\"200\">\n  <span ui=\"avatar\">A</span>\n  <div><h2>Ada Lovelace</h2><p>Mathematician</p></div>\n  <div><a ui=\"button\" href=\"/\">Follow</a></div>\n  <dl><div><dt>Notes</dt><dd>128</dd></div><div><dt>Pinned</dt><dd>12</dd></div></dl>\n</header>",
     },
