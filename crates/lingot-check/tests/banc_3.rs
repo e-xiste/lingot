@@ -358,21 +358,24 @@ action promote(profile_id id) as begin
 end;
 policy promote: authenticated unscoped (profiles);"
     )));
-    let e: Vec<_> = r
-        .errors
-        .iter()
-        .filter(|e| e.message.contains("not covered"))
-        .collect();
+    let e: Vec<_> = r.errors.iter().filter(|e| e.message.contains("not covered")).collect();
     assert_eq!(e.len(), 1, "{:#?}", r.errors);
     let (m, f) = (&e[0].message, &e[0].fix);
     assert!(
         m.starts_with("3 write(s) are not covered: their policy counts on the global role `profiles.role = 'admin'`, which is not proven: action `promote` may write that role"),
         "{m}"
     );
-    for place in ["action `rename` (app.lingot:", "action `relabel` (app.lingot:", "action `wipe` (app.lingot:"] {
+    for place in [
+        "action `rename` (app.lingot:",
+        "action `relabel` (app.lingot:",
+        "action `wipe` (app.lingot:",
+    ] {
         assert!(m.contains(place), "{m}");
     }
-    assert!(f.starts_with("make the policy of action `promote` require the role"), "{f}");
+    assert!(
+        f.starts_with("make the policy of action `promote` require the role"),
+        "{f}"
+    );
     assert!(m.len() + f.len() < 1100, "{} + {}", m.len(), f.len());
 }
 
@@ -400,7 +403,11 @@ action ask(item_id id) as begin
 end;
 policy ask: owns(:item_id);");
     let ask = p.actions.iter().find(|a| a.name == "ask").unwrap();
-    assert!(matches!(ask.stmts[0], CStmt::LetCode { digits: 6, .. }), "{:?}", ask.stmts[0]);
+    assert!(
+        matches!(ask.stmts[0], CStmt::LetCode { digits: 6, .. }),
+        "{:?}",
+        ask.stmts[0]
+    );
     for bad in ["random_code()", "random_code(3)", "random_code(13)", "random_code(:n)"] {
         let (_, fix) = error(
             &format!("action ask(n int) as begin let code = {bad}; end; policy ask: authenticated;"),
@@ -456,7 +463,10 @@ fn a_download_joins_views_by_or() {
     assert_eq!(p.downloads.len(), 2);
     assert!(p.downloads[0].alts == [1] && !p.downloads[0].alt && p.downloads[1].alt);
     let text = lingot_check::report::access_text(&p);
-    assert!(text.contains("view all_items [is_admin()]") && text.contains("view my_items [authenticated]"), "{text}");
+    assert!(
+        text.contains("view all_items [is_admin()]") && text.contains("view my_items [authenticated]"),
+        "{text}"
+    );
     // Chaque vue suivante est jugée comme la première.
     let (_, fix) = error(
         &format!("{EXPORTS}download \"/exports/items.csv\" () from all_items() or nope() as csv;"),
@@ -464,6 +474,20 @@ fn a_download_joins_views_by_or() {
         "unknown view `nope`",
     );
     assert!(!fix.is_empty());
+    // Deux à quatre vues, chacune une fois.
+    error(
+        &format!("{EXPORTS}download \"/exports/items.csv\" () from all_items() or my_items() or my_items() as csv;"),
+        "E0607",
+        "view `my_items` is named twice in this `or`",
+    );
+    let five = (0..5)
+        .map(|i| format!("view v{i}() as select i.id, i.name from items i where i.owner = session.user_id order by i.id limit 100;\npolicy v{i}: authenticated;\n"))
+        .collect::<String>();
+    error(
+        &format!("{five}download \"/exports/items.csv\" () from v0() or v1() or v2() or v3() or v4() as csv;"),
+        "E0607",
+        "more than four views joined by `or` (`v0` ... `v4`)",
+    );
     // Un autre `download` du même chemin reste un conflit.
     error(
         &format!(
@@ -529,14 +553,17 @@ page \"/login\" () load it = first_item() render \"x.html\";"),
         .unwrap_or_else(|| panic!("{:#?}", r.errors));
     assert!(e.message.contains("neither `tag=` nor `mention=`"), "{e:?}");
     assert!(
-        e.fix.starts_with("to show a text with its line breaks, write `<p class=\"whitespace-pre-line\">{{it.name}}</p>`"),
+        e.fix.starts_with(
+            "to show a text with its line breaks, write `<p class=\"whitespace-pre-line\">{{it.name}}</p>`"
+        ),
         "{e:?}"
     );
     // La forme proposée compile.
     let mut fixed = src.clone();
-    fixed.templates[0].1 = fixed.templates[0]
-        .1
-        .replace("<p>{{links it.name}}</p>", "<p class=\"whitespace-pre-line\">{{it.name}}</p>");
+    fixed.templates[0].1 = fixed.templates[0].1.replace(
+        "<p>{{links it.name}}</p>",
+        "<p class=\"whitespace-pre-line\">{{it.name}}</p>",
+    );
     let r = check(&fixed);
     assert!(r.errors.is_empty(), "{:#?}", r.errors);
 }

@@ -744,6 +744,33 @@ pub fn compile_pages(
             }))
         })
         .collect();
+    // Deux à quatre vues, chacune une fois : comme `load ... or` (E0607).
+    for d in downloads.iter() {
+        if d.alts.len() > 3 {
+            c.err(
+                "E0607",
+                d.alts[3].0.span,
+                format!(
+                    "more than four views joined by `or` (`{}` ... `{}`)",
+                    d.view.name,
+                    d.alts[d.alts.len() - 1].0.name
+                ),
+                "keep two to four views; beyond that, give each audience its own route",
+            );
+        }
+        let mut seen = vec![d.view.name.as_str()];
+        for (v, _) in &d.alts {
+            if seen.contains(&v.name.as_str()) {
+                c.err(
+                    "E0607",
+                    v.span,
+                    format!("view `{}` is named twice in this `or`", v.name),
+                    "name each view once: the first one whose policy admits the caller answers, a second mention never does",
+                );
+            }
+            seen.push(v.name.as_str());
+        }
+    }
     // Rang du téléchargement de la première vue du `or` en cours.
     let mut primary: Option<usize> = None;
     for (d, is_alt) in &expanded {

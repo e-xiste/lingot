@@ -35,7 +35,10 @@ fn the_roles_recipe_compiles_and_proves_its_role() {
     assert_eq!(sql.len(), 2);
     let p = program(format!("{}\n{}\n{PAGE}", sql[0], sql[1]));
     let access = lingot_check::report::access_text(&p);
-    assert!(access.contains("global role proven: profiles.role = 'admin'"), "{access}");
+    assert!(
+        access.contains("global role proven: profiles.role = 'admin'"),
+        "{access}"
+    );
     // Une seule action du rôle déclare une dérogation, et la recette dit
     // pourquoi ; l'invitation déclare la sienne.
     let all = format!("{}{}", sql[0], sql[1]);
@@ -47,7 +50,10 @@ fn the_roles_recipe_compiles_and_proves_its_role() {
         sql[0], sql[1]
     ));
     // Sans l'exigence du rôle sur `set_role`, plus rien n'est prouvé.
-    let open = sql[0].replace("policy set_role: is_admin() unscoped (profiles);", "policy set_role: authenticated unscoped (profiles);");
+    let open = sql[0].replace(
+        "policy set_role: is_admin() unscoped (profiles);",
+        "policy set_role: authenticated unscoped (profiles);",
+    );
     let res = check(&SourceSet {
         toml: Some(TOML.into()),
         files: vec![("app.lingot".into(), format!("{open}\n{PAGE}"))],
@@ -74,5 +80,8 @@ predicate owns_order(order_id id) as
     ));
     // La fiche du champ renvoie à la recette.
     let sheet = resources::read("lingot://ui/composants/inputotp").unwrap();
-    assert!(sheet.contains("random_code(6)") && sheet.contains("lingot://recettes/code"), "{sheet}");
+    assert!(
+        sheet.contains("random_code(6)") && sheet.contains("lingot://recettes/code"),
+        "{sheet}"
+    );
 }

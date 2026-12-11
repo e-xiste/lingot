@@ -4057,7 +4057,10 @@ impl App {
             break;
         }
         let Some((idx, dl, view, args)) = chosen else {
-            return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &"a download without a view");
+            return internal(
+                error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                &"a download without a view",
+            );
         };
         if dl.csv.is_some() {
             drop(r);

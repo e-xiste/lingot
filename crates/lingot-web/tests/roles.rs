@@ -297,7 +297,12 @@ async fn a_reader_cannot_make_herself_owner_and_the_owner_promotes() {
     let e = load_error("attack", BASE);
     assert!(
         e.contains("E0305")
-            && e.contains("the policy `owns(:list_id)` of action `unshare` tests the role in `members.role`")
+            // Banc n° 3 (12 décembre 2026), changement délibéré : une erreur par
+            // cause. Elle porte sur la première unité refusée et nomme les autres.
+            && e.contains("the policy `owns(:list_id)` of action `share` tests the role in `members.role`")
+            && e.contains("One cause, one correction: it also refuses the policy of")
+            && e.contains("of action `unshare`")
+            && e.contains("1 error(s)")
             && e.contains("action `set_my_role` (app.lingot:"),
         "{e}"
     );

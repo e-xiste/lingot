@@ -1318,7 +1318,7 @@ Liste complète des codes :
 | E0214 | Agrégat ou groupement invalide |
 | E0215 | Valeur par défaut invalide |
 | E0216 | Instruction d'écriture invalide |
-| E0217 | Appel `auth_*` ou `random_token()` mal placé ou mal formé |
+| E0217 | Appel `auth_*`, `random_token()` ou `random_code(n)` mal placé ou mal formé |
 | E0218 | Mot de passe lu hors d'un appel `auth_*` |
 | E0219 | Usage invalide d'un `file` |
 | E0220 | Alias pointé (`as objet.clé`) invalide |
@@ -3505,3 +3505,76 @@ lingot try <app> <action> [--as <email>] [nom=valeur ...]
 
 - `GET /_lingot/dev/status` rend aussi `pending` : vrai tant que les sources sur le disque diffèrent de celles du dernier chargement, réussi ou refusé. La comparaison porte sur une empreinte de chaque fichier (chemin, date, taille) : un fichier remplacé par un plus ancien (`cp -p`, `git checkout`) est vu (rapport n° 62, m10). Le serveur regarde toutes les 300 ms : un agent qui lit l'état juste après avoir écrit voyait `reloads` inchangé et concluait que rien n'était pris en compte. Attendre `"pending": false`.
 - `lingot import` lancé pendant qu'un serveur s'arrête (verrou tenu, socket muette) attend la fin de ce serveur, 12 s au plus, au lieu de refuser `data_file_in_use`. Un serveur qui sert fait toujours refuser aussitôt. Le message d'attente ne suppose plus un serveur : le verrou peut être tenu par une autre commande (`lingot import`), il le dit (rapport n° 62, m11).
+
+## Banc n° 3 : ajouts (12 décembre 2026)
+
+Un troisième agent a écrit une application de cabinet à trois rôles avec la seule documentation MCP. Ce qui suit lève ses frictions ; la décision du même jour dans `docs/08-decisions.md` dit pourquoi, ce qui a été écarté, et les essais changés à dessein.
+
+### Rôle global prouvé (E0305, forme G)
+
+```sql
+predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+predicate can_manage(case_id id) as
+  exists (select 1 from cases c where c.id = :case_id and c.staff_id = session.user_id) or is_admin();
+
+policy rename_case: can_manage(:case_id);   -- plus de `unscoped (cases)`
+```
+
+Une règle, ou une branche d'`or` d'une règle, qui exige un **rôle global prouvé** couvre toutes les écritures de l'action (`update`, `delete`, dépôt par `insert` ou `set` dans une ligne gardée, clé d'un `on conflict`), pour tout domaine. Les autres branches de l'`or` suivent la règle de toujours : chacune rattache la ligne au compte. L'`or` est aussi lu à l'intérieur d'un `exists` (`exists (select 1 from parts p where p.id = :part_id and can_manage(p.case_id))`), jusqu'à quatre niveaux.
+
+Un test de rôle est **global** quand son `exists` lit une ligne attachée au seul compte (`colonne de compte = session.user_id`, sans autre lien à un paramètre ni à une ligne), sans groupement, agrégat, `limit` ni suite, et compare la colonne de rôle à des valeurs littérales (`=`, `in`). Il est **prouvé** quand les quatre conditions tiennent :
+
+1. la table du rôle a une seule colonne `references auth_user(id)`, et une contrainte `unique` sur cette colonne seule : une ligne par compte ;
+2. l'ensemble des valeurs exigées est fini et ne contient pas le défaut de la colonne ;
+3. chaque écriture de la colonne de rôle qui peut y mettre une de ces valeurs (`insert`, `update`, `set` d'un `on conflict`) est faite par une action dont la règle exige elle-même un rôle global compris dans cet ensemble ; une valeur bornée par un `check :role in (...)` hors de l'ensemble ne compte pas ;
+4. chaque `update` de la colonne de compte de cette table est fait sous la même exigence.
+
+Rien n'en dispense : ni `unscoped`, ni une ligne fondatrice, ni une action lancée par `then` ou `schedule`. Sont hors du compte, parce qu'ils ne sont pas un utilisateur : une action `operator` et `lingot import`, d'où viennent les premiers titulaires.
+
+Restent à déclarer, rôle prouvé ou non : `auth_set_password` et `auth_revoke_tokens` sur un autre compte (`unscoped (auth_user)` : seule l'identité désigne un compte), une ligne trouvée par un jeton (`public`), et l'action qui donne le rôle (`policy set_role: is_admin() unscoped (profiles);`, règle « rôle donné » du 7 décembre, inchangée).
+
+`lingot access` écrit, après les tables d'autorité : `global role proven: profiles.role = 'admin' (...); whoever holds it writes any row these actions name: rename_case, ...`. Le rapport JSON n'a pas encore de clé pour cela.
+
+### Une erreur par cause
+
+- Un rôle global **non prouvé** sur lequel comptent plusieurs écritures donne **une** E0305, à la position de la première : elle nomme le rôle, l'action qui le laisse prendre (ou la condition qui manque), la correction, puis la liste des écritures (« Not covered: ... »).
+- Les refus d'un même rôle testé (règle du 7 décembre) qui partagent leur correction sont une erreur : « One cause, one correction: it also refuses the policy of ... ».
+- Le `fix` d'E0305 finit par `lingot://erreurs/E0305` au lieu d'énumérer toutes les formes.
+
+### Dérogation inutile : dite mot pour mot
+
+- Une dérogation de précaution reste une erreur E0305, et son `fix` donne la ligne à écrire : ``write `policy a: <règle> [unscoped (ce qui reste)];` ``.
+- Une dérogation qu'un rôle global prouvé a rendue inutile est une **note** de `lingot check`, avec la même ligne à écrire. Ce n'est pas une erreur : une application qui compilait avant la preuve compile toujours.
+
+### `random_code(n)`
+
+`let code = random_code(6);` rend un `text` de `n` chiffres décimaux, zéros de tête gardés. `n` est un entier littéral de 4 à 12 (E0204 sinon). Même générateur que `random_token()`, chaque chiffre uniforme. Mêmes règles : seulement comme valeur entière d'un `let` d'action (E0217 ailleurs), jamais dans une table d'historique.
+
+### Compter un échec
+
+Un `check` refusé défait toute l'action. Compter les essais d'un code ne demande pas de construction nouvelle : l'action ne refuse pas. Elle lit si le code est bon (`let good = select count(*) ...`, 0 ou 1), écrit le compteur sous `and :good = 0`, agit sous `and :good = 1`, et rend le résultat (`return case when :good = 1 then '/a' else '/b' end as redirect;`). Recette MCP `code`.
+
+### `date_trunc`
+
+`date_trunc('week' | 'month' | 'year', x)` : le lundi de la semaine, le premier jour du mois ou de l'année de `x`. `x` est une `date` ou un `timestamp` (son jour à l'heure de l'application) ; le résultat est une `date`. L'unité est un littéral (E0204 sinon). Il n'y a pas d'intervalle d'un mois : le premier jour du mois suivant s'écrit `date_trunc('month', date_trunc('month', :d) + 31)`. Une borne ainsi écrite est une borne d'index comme `today()`.
+
+Une expression nommée locale à une vue (`let` de vue) n'est pas ajoutée : elle toucherait l'analyse de toute vue pour épargner une répétition.
+
+### `download ... from a(...) or b(...)`
+
+```sql
+download "/exports/cases.csv" () from all_cases() or my_cases() as csv;
+```
+
+Comme `load ... or` : deux à quatre vues, chacune avec ses arguments ; la première dont la règle admet l'appelant répond, sinon le dernier refus. Toutes sont de la même sorte (fichier, `as image`, `as csv`, `through`), et chacune est vérifiée comme un `download` seul.
+
+### Corrections proposées
+
+- E0404, sous-requête d'agrégat liée à une valeur de `generate_series` par une inégalité : le `fix` nomme la jointure groupée, `from generate_series(...) g left join t x on x.owner = session.user_id and ... group by g.value` avec `count(x.id)`.
+- E0120, `{{links x}}` sans `tag=` ni `mention=` : le `fix` dit comment rendre un texte de plusieurs lignes, `<p class="whitespace-pre-line">{{x}}</p>`.
+- E0517, `aria-current` sous condition dans `<ol ui="steps">` : quand une valeur décide de l'étape sur une seule adresse, une liste entière par étape, chacune dans sa branche `{{#if}}`. Il n'y a pas d'attribut conditionnel non booléen.
+
+### Onglets dans une rangée `flex`
+
+`<nav ui="tabs">` et `<div ui="tabs">` enfants d'une rangée `flex` gardent leur largeur. La barre de liens n'est plus un conteneur de taille ; la forme à panneaux prend la place restante.

@@ -4,7 +4,9 @@
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
-use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, days_from_civil, pow10, round_div, write_text};
+use lingot_store::value::{
+    DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, days_from_civil, pow10, round_div, write_text,
+};
 use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;

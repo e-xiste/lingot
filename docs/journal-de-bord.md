@@ -1231,3 +1231,37 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - La seconde des deux 02:30 du recul d'heure, préremplie puis renvoyée sans y toucher, revient une heure plus tôt : un champ `datetime-local` ne porte pas de décalage. Faut-il un champ caché de décalage posé par Lingot ?
 - Une page dont l'étape n'a pas de lien (la dernière, « Done ») ne marque aucune étape : l'auteur y écrit `aria-current="step"` dans un gabarit à lui. Un marquage par rang demanderait une syntaxe nouvelle.
 - Un `<nav>` ordinaire n'a pas de marquage automatique du lien courant : la vitrine l'écrit avec `{{#if request.path == ...}}`.
+
+## Banc n° 3 : rôle global prouvé, une erreur par cause, code à usage unique, dates, onglets (12 décembre 2026)
+
+**Fait.** Les frictions de `essais/banc-3/rapport.md`, dix points. Décision : `docs/08-decisions.md`, même titre.
+
+- 1, rôle global prouvé : `policy a: can_manage(:id);` avec `... or is_admin()` compile sans `unscoped` quand personne ne peut se donner le rôle. Copie de l'application du banc : 10 `unscoped` → 2.
+- 2, une erreur par cause : rôle non prouvé, rôle testé, dérogation de précaution (la ligne `policy` à écrire) ; dérogation rendue inutile par la preuve : une note.
+- 3, compter un échec : déjà possible sans `check` ; recette `code`, citée par la fiche `inputotp`. Aucune construction.
+- 4, `random_code(n)`. 5, `download ... from a() or b()`. 6, `date_trunc`.
+- 7, `fix` d'E0404 (total par valeur d'une suite) et d'E0120 (`{{links x}}` sans préfixe).
+- 8, onglets dans une rangée `flex` : feuille corrigée, essai dans Chrome.
+- 9, recette `roles` (trois rôles, invitation d'un tiers par jeton).
+- 10, étape courante sur une seule adresse : trois listes entières sont la forme voulue ; la fiche et l'erreur le disent.
+
+**Écarts à la spécification.** Aucun retrait. Ajouts dans `docs/02-langage-v0.md`, « Banc n° 3 » : forme G d'E0305, `random_code`, `date_trunc`, `download ... or`. Essais changés à dessein : `lingot-check/tests/given.rs`, `lingot-check/tests/roles.rs`, `lingot-web/tests/roles.rs` (quatre erreurs de même cause → une), `lingot-mcp/tests/mcp.rs` (68 → 70 ressources), six plafonds de `CAPS`.
+
+**Mesures.** `unscoped` sur la copie du banc : 10 → 2. Cœur MCP : 11 998 sur 12 000, inchangé ; démarrage 20 894 sur 22 000 ; recettes `roles` 3 459 et `code` 2 158 ; `ref/acces` 2 247 → 3 915. Largeur d'une barre d'onglets dans une rangée `flex` : 0 px → 267 px au moins.
+
+**Essais.** `lingot-check/tests/banc_3.rs` (22), `lingot-web/tests/banc_3.rs` (4, de bout en bout avec de vrais comptes), `lingot-mcp/tests/banc_3.rs` (2, les recettes compilent), `lingot-syntax/tests/banc_3.rs` (2), un essai d'unité de `random_code`, un essai dans Chrome.
+
+**Hors du lot, notés.**
+
+- Composant de graphique rendu par le serveur (barres, courbe) : l'agent du banc a dessiné son tableau de bord à la main. À faire comme l'agenda : SVG produit depuis les lignes d'une vue, sans script.
+- `lingot try` pour une page et pour un fichier (`download`) : aujourd'hui il essaie une vue ou une action.
+- Poids par page dans la sortie de `lingot check` (il donne le maximum et sa page).
+
+**Questions ouvertes.**
+
+- Invitation par jeton : les deux `unscoped` qui restent sur la copie du banc. Proposition, non appliquée : une forme « capacité » où une ligne trouvée par `colonne = :token` est couverte si la colonne ne reçoit que `random_token()`, n'est lue par aucune vue ni réponse hors de l'action qui la crée, que cette action est elle-même couverte, et que le jeton est effacé par l'action qui le consomme. Quatre conditions de plus dans E0305 pour une dérogation par application ; à décider.
+- `check ... keep` (un refus qui garde les écritures) : écarté, la forme à `:good` suffit. À revoir si un autre besoin que le compteur d'essais apparaît.
+- Expression nommée locale à une vue : pas petite ; la répétition de `date_trunc('month', :d)` reste.
+- Intervalle d'un mois : `date_trunc('month', x + 31)` contourne ; un `interval '1 month'` demanderait une arithmétique de calendrier dans les bornes d'index.
+- `lingot access --json` : pas de clé pour le rôle global prouvé.
+- `demo/reservations` et `reference/reservations` gardent des dérogations que la preuve rend inutiles (notes de `lingot check`). La référence est gelée ; la démo la suit.

@@ -519,10 +519,7 @@ fn controls(schema: &Schema, e: &CExpr, p: usize, trust: &Trust, depth: u8) -> V
     }
     let is_p = |x: &CExpr| matches!(x, CExpr::Param(i) if *i == p);
     match e {
-        CExpr::And(v) => v
-            .iter()
-            .flat_map(|x| controls(schema, x, p, trust, depth))
-            .collect(),
+        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p, trust, depth)).collect(),
         CExpr::Or(v) => meet_branches(v.iter().map(|b| controls(schema, b, p, trust, depth))),
         CExpr::Exists { query, negated: false } => {
             // `exists (... and (lien or rôle global))` : chaque branche qui
@@ -693,7 +690,9 @@ pub(crate) fn global_roles(schema: &Schema, policy: &Policy, trust: &Trust) -> V
         }
         match e {
             CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| go(schema, x, trust, out)),
-            CExpr::Exists { query, negated: false } => top_terms(query).into_iter().for_each(|x| go(schema, x, trust, out)),
+            CExpr::Exists { query, negated: false } => {
+                top_terms(query).into_iter().for_each(|x| go(schema, x, trust, out))
+            }
             _ => {}
         }
     }

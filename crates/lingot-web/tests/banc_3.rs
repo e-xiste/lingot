@@ -297,7 +297,6 @@ async fn seen(port: u16, path: &str) -> String {
     r.body
 }
 
-
 /// La session d'un compte déjà inscrit : l'en-tête `Cookie` d'un navigateur.
 async fn session(port: u16, name: &str) -> String {
     let r = form(
@@ -344,17 +343,38 @@ async fn the_global_role_is_judged_at_run_time_for_each_caller() {
     // Carol non plus, tant que l'opérateur ne l'a pas nommée.
     let r = post(port, &carol, "/api/rename", &rename("carol")).await;
     assert_eq!(r.status, 403, "{}", r.body);
-    let r = send(port, "GET", &format!("/api/items/{item}"), &[("authorization", &alice)], "").await;
+    let r = send(
+        port,
+        "GET",
+        &format!("/api/items/{item}"),
+        &[("authorization", &alice)],
+        "",
+    )
+    .await;
     assert!(r.status == 200 && r.body.contains("\"name\":\"a\""), "{}", r.body);
     // La propriétaire écrit sa ligne.
     let r = post(port, &alice, "/api/rename", &rename("mine")).await;
     assert_eq!(r.status, 200, "{}", r.body);
     // Nommée par l'opérateur, Carol écrit la ligne d'une autre.
-    let r = send(port, "POST", "/_test/admin", &[JSON, OP], &format!("{{\"user_id\":{carol_id}}}")).await;
+    let r = send(
+        port,
+        "POST",
+        "/_test/admin",
+        &[JSON, OP],
+        &format!("{{\"user_id\":{carol_id}}}"),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let r = post(port, &carol, "/api/rename", &rename("by-admin")).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let r = send(port, "GET", &format!("/api/items/{item}"), &[("authorization", &carol)], "").await;
+    let r = send(
+        port,
+        "GET",
+        &format!("/api/items/{item}"),
+        &[("authorization", &carol)],
+        "",
+    )
+    .await;
     assert!(r.body.contains("\"name\":\"by-admin\""), "{}", r.body);
     // Bob reste refusé.
     let r = post(port, &bob, "/api/rename", &rename("bob")).await;
@@ -384,7 +404,14 @@ async fn a_failed_code_is_counted_and_the_code_dies_after_three_tries() {
     // Le bon code ne vaut plus rien.
     let r = post(port, &alice, "/api/confirm", &confirm(&code)).await;
     assert!(r.status == 200 && r.body.contains("\"deleted\":0"), "{}", r.body);
-    let r = send(port, "GET", &format!("/api/items/{item}"), &[("authorization", &alice)], "").await;
+    let r = send(
+        port,
+        "GET",
+        &format!("/api/items/{item}"),
+        &[("authorization", &alice)],
+        "",
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     // Un nouveau code remet le compteur à zéro ; le bon code supprime.
     assert_eq!(post(port, &alice, "/api/ask", &ask).await.status, 200);
@@ -393,7 +420,14 @@ async fn a_failed_code_is_counted_and_the_code_dies_after_three_tries() {
     let code = field(&codes, item, "code");
     let r = post(port, &alice, "/api/confirm", &confirm(&code)).await;
     assert!(r.status == 200 && r.body.contains("\"deleted\":1"), "{}", r.body);
-    let r = send(port, "GET", &format!("/api/items/{item}"), &[("authorization", &alice)], "").await;
+    let r = send(
+        port,
+        "GET",
+        &format!("/api/items/{item}"),
+        &[("authorization", &alice)],
+        "",
+    )
+    .await;
     assert_ne!(r.status, 200, "{}", r.body);
 }
 
@@ -415,7 +449,14 @@ async fn a_download_answers_with_the_first_view_that_admits_the_caller() {
         r.body
     );
     // Avec le rôle : `all_items`, toutes.
-    let r = send(port, "POST", "/_test/admin", &[JSON, OP], &format!("{{\"user_id\":{bob_id}}}")).await;
+    let r = send(
+        port,
+        "POST",
+        "/_test/admin",
+        &[JSON, OP],
+        &format!("{{\"user_id\":{bob_id}}}"),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let bob = session(port, "bob").await;
     let r = send(port, "GET", "/exports/items.csv", &[("cookie", &bob)], "").await;
@@ -445,7 +486,14 @@ async fn date_trunc_gives_the_first_day_of_the_week_the_month_and_the_year() {
         ("2025-01-01", "2024-12-30", "2025-01-01", "2025-01-01", "2025-02-01"),
         ("1969-12-31", "1969-12-29", "1969-12-01", "1969-01-01", "1970-01-01"),
     ] {
-        let r = send(port, "GET", &format!("/api/bounds?d={d}"), &[("authorization", &alice)], "").await;
+        let r = send(
+            port,
+            "GET",
+            &format!("/api/bounds?d={d}"),
+            &[("authorization", &alice)],
+            "",
+        )
+        .await;
         assert_eq!(r.status, 200, "{d}: {}", r.body);
         for (k, v) in [("week", week), ("month", month), ("year", year), ("next_month", next)] {
             assert!(r.body.contains(&format!("\"{k}\":\"{v}\"")), "{d} {k} {v}: {}", r.body);

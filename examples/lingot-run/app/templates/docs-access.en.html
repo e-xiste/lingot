@@ -67,12 +67,33 @@ begin
 end;
 policy buy: authenticated unscoped (stock);
 {{/code}}
-<p>A row that belongs to nobody (a seller's stock, a shared counter, a reset token, an administrator's action) is declared after the rule: <code>unscoped (t1, t2)</code>. The action's <code>update</code> and <code>delete</code> on those tables are no longer checked; the author answers for them.</p>
+<p>A row that belongs to nobody (a seller's stock, a shared counter, a reset token) is declared after the rule: <code>unscoped (t1, t2)</code>. The action's <code>update</code> and <code>delete</code> on those tables are no longer checked; the author answers for them.</p>
 <ul>
 <li>No precautionary exemption: a table the action does not write, already covered or named twice is rejected, with the fix "remove it from <code>unscoped</code>". Also rejected on a view and on an <code>operator</code> rule.</li>
 <li>To change the password of an account other than the current one: <code>unscoped (auth_user)</code>.</li>
 <li>For an <code>insert</code> or an <code>update</code> any account may make into a <a href="#deposit">guarded container</a>: the container's table, <code>unscoped (notebooks)</code>. Naming the written table (<code>unscoped (notes)</code>) is not enough: it exempts the choice of the row, not where the row is put.</li>
 <li><code>lingot access</code> lists every exemption at the top of its report, under <code>review first</code>.</li>
+</ul>
+
+<h2 id="global-role">Proven global role: the administrator without an exemption</h2>
+<pre><code>predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+predicate can_manage(case_id id) as
+  exists (select 1 from cases c where c.id = :case_id and c.staff_id = session.user_id) or is_admin();
+
+policy rename_case: can_manage(:case_id);
+policy set_role: is_admin() unscoped (profiles);</code></pre>
+<p>A rule, or a branch of an <code>or</code>, that requires a <strong>proven</strong> global role covers every write of the action for whoever holds that role, with no <code>unscoped</code>. The other branches still tie the row to the account. The role is proven when nobody can give it to themselves:</p>
+<ul>
+<li>the role table has one row per account: a single <code>references auth_user(id)</code> column, <code>unique</code> on its own;</li>
+<li>the required value is not the column's default;</li>
+<li>every action that can write that value into the column, or change the account of a row, requires the role itself. Neither <code>unscoped</code> nor an action started by the code is exempt.</li>
+</ul>
+<p>The first holders come from <code>lingot import</code> or an <code>operator</code> action. The rule is still judged on every call: the proof only says that this check is enough. <code>lingot access</code> writes <code>global role proven: profiles.role = 'admin'</code> and the actions it covers. A role that is not proven gives a single E0305 error, which names the action that lets a user take it and lists the writes concerned.</p>
+<ul>
+<li>Still to declare: the password or tokens of another account (<code>unscoped (auth_user)</code>), a row found by an invitation token, and the action that gives the role (<code>unscoped (profiles)</code>).</li>
+<li>An exemption that became useless is a note of <code>lingot check</code>, with the <code>policy</code> line to write.</li>
+<li>A role per container (<code>members.role</code> of a notebook) is not global: see <a href="#roles">Role columns</a>.</li>
 </ul>
 
 <h2 id="authority">Authority tables</h2>
@@ -314,4 +335,4 @@ guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows o
 <li>Two ways out: a rule that controls the parameter (through the account column, or through the members table), or <code>public</code> if the content really is public by link. A catalogue every account may read is flagged too: it is then intended, and the fix says so.</li>
 <li>In JSON, the view's <code>guessable</code> field: <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code>; absent when nothing is flagged. <code>lingot check</code> does not reject it: it is a review point.</li>
 </ul>
-<p class="next"><a href="/docs/data/">Next page: Data and API</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#rules">Access rules</a></li><li><a href="#writes">Write control</a></li><li><a href="#unscoped">The unscoped exemption</a></li><li><a href="#authority">Authority tables</a></li><li><a href="#deposit">Inserting into a guarded container</a></li><li><a href="#roles">Role columns</a></li><li><a href="#derived">Derived rights</a></li><li><a href="#given">Role given by a member</a></li><li><a href="#accounts">Sign-up and login inside an action</a></li><li><a href="#passwords">Forgotten or changed password</a></li><li><a href="#tokens">API tokens</a></li><li><a href="#sessions">Sessions and login limits</a></li><li><a href="#oidc">Sign-in through an identity provider (OIDC)</a></li><li><a href="#review">Reviewing security</a></li></ul></nav></div>
+<p class="next"><a href="/docs/data/">Next page: Data and API</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#rules">Access rules</a></li><li><a href="#writes">Write control</a></li><li><a href="#unscoped">The unscoped exemption</a></li><li><a href="#global-role">Proven global role: the administrator without an exemption</a></li><li><a href="#authority">Authority tables</a></li><li><a href="#deposit">Inserting into a guarded container</a></li><li><a href="#roles">Role columns</a></li><li><a href="#derived">Derived rights</a></li><li><a href="#given">Role given by a member</a></li><li><a href="#accounts">Sign-up and login inside an action</a></li><li><a href="#passwords">Forgotten or changed password</a></li><li><a href="#tokens">API tokens</a></li><li><a href="#sessions">Sessions and login limits</a></li><li><a href="#oidc">Sign-in through an identity provider (OIDC)</a></li><li><a href="#review">Reviewing security</a></li></ul></nav></div>

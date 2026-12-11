@@ -72,12 +72,33 @@ begin
 end;
 policy buy: authenticated unscoped (stock);
 ```
-<p>Une ligne qui n'appartient à personne (le stock d'un vendeur, un compteur partagé, un jeton de réinitialisation, l'action d'un administrateur) se déclare après la règle : <code>unscoped (t1, t2)</code>. Les <code>update</code> et <code>delete</code> de l'action sur ces tables ne sont plus soumis au contrôle ; l'auteur en répond.</p>
+<p>Une ligne qui n'appartient à personne (le stock d'un vendeur, un compteur partagé, un jeton de réinitialisation) se déclare après la règle : <code>unscoped (t1, t2)</code>. Les <code>update</code> et <code>delete</code> de l'action sur ces tables ne sont plus soumis au contrôle ; l'auteur en répond.</p>
 <ul>
 <li>Pas de dérogation de précaution : une table que l'action n'écrit pas, déjà couverte ou nommée deux fois est refusée, avec la correction « remove it from <code>unscoped</code> ». Refusée aussi sur une vue et sur une règle <code>operator</code>.</li>
 <li>Pour un changement de mot de passe hors du compte courant : <code>unscoped (auth_user)</code>.</li>
 <li>Pour un <code>insert</code> ou un <code>update</code> que tout compte peut faire vers un <a href="#depot">conteneur gardé</a> : la table du conteneur, <code>unscoped (notebooks)</code>. Nommer la table écrite (<code>unscoped (notes)</code>) ne suffit pas : elle exempte le choix de la ligne, pas l'endroit où on la range.</li>
 <li><code>lingot access</code> liste chaque dérogation en tête de son rapport, sous <code>review first</code>.</li>
+</ul>
+
+<h2 id="role-global">Rôle global prouvé : l'administrateur sans dérogation</h2>
+<pre><code>predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+predicate can_manage(case_id id) as
+  exists (select 1 from cases c where c.id = :case_id and c.staff_id = session.user_id) or is_admin();
+
+policy rename_case: can_manage(:case_id);
+policy set_role: is_admin() unscoped (profiles);</code></pre>
+<p>Une règle, ou une branche d'<code>or</code>, qui exige un rôle global <strong>prouvé</strong> couvre toutes les écritures de l'action pour qui tient ce rôle, sans <code>unscoped</code>. Les autres branches rattachent toujours la ligne au compte. Le rôle est prouvé quand personne ne peut se le donner :</p>
+<ul>
+<li>la table du rôle a une ligne par compte : une seule colonne <code>references auth_user(id)</code>, <code>unique</code> à elle seule ;</li>
+<li>la valeur exigée n'est pas le défaut de la colonne ;</li>
+<li>chaque action qui peut écrire cette valeur dans la colonne, ou changer le compte d'une ligne, exige elle-même ce rôle. Ni <code>unscoped</code> ni une action lancée par le code n'en dispensent.</li>
+</ul>
+<p>Les premiers titulaires viennent de <code>lingot import</code> ou d'une action <code>operator</code>. La règle reste jugée à chaque appel : la preuve dit seulement que ce contrôle suffit. <code>lingot access</code> écrit <code>global role proven: profiles.role = 'admin'</code> et les actions couvertes. Un rôle non prouvé donne une seule erreur E0305, qui nomme l'action qui le laisse prendre et liste les écritures touchées.</p>
+<ul>
+<li>Restent à déclarer : le mot de passe ou les jetons d'un autre compte (<code>unscoped (auth_user)</code>), une ligne trouvée par un jeton d'invitation, et l'action qui donne le rôle (<code>unscoped (profiles)</code>).</li>
+<li>Une dérogation devenue inutile est une note de <code>lingot check</code>, avec la ligne <code>policy</code> à écrire.</li>
+<li>Un rôle par conteneur (<code>members.role</code> d'un carnet) n'est pas global : voir <a href="#roles">Colonnes de rôle</a>.</li>
 </ul>
 
 <h2 id="autorite">Tables d'autorité</h2>

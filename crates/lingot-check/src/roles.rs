@@ -1318,15 +1318,16 @@ impl Globals {
                     format!(
                         "table `{tn}` is not a table of one row per account (a single column that `references auth_user(id)`, `unique` by itself), so the test reads a row among others, not a role of the account"
                     ),
-                    format!(
-                        "keep the role in a table of one row per account: a single `references auth_user(id)` column and `unique (<that column>)`"
-                    ),
+                    "keep the role in a table of one row per account: a single `references auth_user(id)` column and `unique (<that column>)`".to_string(),
                 ));
             }
             if let Some(d) = g.default.as_ref().filter(|d| s.contains(d)) {
                 return Some((
                     test,
-                    format!("`{}` is the default of `{tn}.{cn}`, the role of every account", show(schema, ty, d)),
+                    format!(
+                        "`{}` is the default of `{tn}.{cn}`, the role of every account",
+                        show(schema, ty, d)
+                    ),
                     format!("require a role that is not the default of `{tn}.{cn}`"),
                 ));
             }
@@ -1487,7 +1488,11 @@ pub fn globals(schema: &Schema, policies: &[&Policy], sites: &[Site]) -> Globals
                         if let Some(u) = upsert {
                             for (c, e) in &u.sets {
                                 if *c == r {
-                                    writes.push((values(Some((u.excluded, vals.as_slice(), q))).of(e), req.clone(), act.name.clone()));
+                                    writes.push((
+                                        values(Some((u.excluded, vals.as_slice(), q))).of(e),
+                                        req.clone(),
+                                        act.name.clone(),
+                                    ));
                                 } else if accounts.contains(c) {
                                     writes.push((None, req.clone(), act.name.clone()));
                                 }

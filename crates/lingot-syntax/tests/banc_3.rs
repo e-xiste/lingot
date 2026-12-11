@@ -6,18 +6,19 @@ use lingot_syntax::parse_template;
 
 fn errors(src: &str) -> Vec<(String, String, String)> {
     let (_, errs) = parse_template(0, "p.html", src);
-    errs.iter().map(|e| (e.code.to_string(), e.message.clone(), e.fix.clone())).collect()
+    errs.iter()
+        .map(|e| (e.code.to_string(), e.message.clone(), e.fix.clone()))
+        .collect()
 }
 
 #[test]
 fn a_conditional_current_step_is_told_to_write_one_list_per_step() {
     // Premier essai de l'auteur : l'attribut conditionnel. Il n'est pas
     // booléen (E0501), et la correction renvoie aux éléments entiers.
-    let errs = errors(
-        "<ol ui=\"steps\"><li {{#if c.step == 1}}aria-current=\"step\"{{/if}}>A</li><li>B</li></ol>",
-    );
+    let errs = errors("<ol ui=\"steps\"><li {{#if c.step == 1}}aria-current=\"step\"{{/if}}>A</li><li>B</li></ol>");
     assert!(
-        errs.iter().any(|e| e.0 == "E0501" && e.2.contains("wrap whole elements in `{{#if}}`")),
+        errs.iter()
+            .any(|e| e.0 == "E0501" && e.2.contains("wrap whole elements in `{{#if}}`")),
         "{errs:#?}"
     );
     // Second essai : le `<li>` entier sous condition. La correction nomme
@@ -34,8 +35,13 @@ fn a_conditional_current_step_is_told_to_write_one_list_per_step() {
         "{e:?}"
     );
     // Un fil d'Ariane garde sa correction courte.
-    let errs = errors("<nav ui=\"breadcrumb\" aria-label=\"B\"><ol><li><a href=\"/\">A</a></li>{{#if c.x}}<li><span aria-current=\"page\">B</span></li>{{/if}}</ol></nav>");
-    assert!(errs.iter().all(|e| !e.2.contains("one whole list per step")), "{errs:#?}");
+    let errs = errors(
+        "<nav ui=\"breadcrumb\" aria-label=\"B\"><ol><li><a href=\"/\">A</a></li>{{#if c.x}}<li><span aria-current=\"page\">B</span></li>{{/if}}</ol></nav>",
+    );
+    assert!(
+        errs.iter().all(|e| !e.2.contains("one whole list per step")),
+        "{errs:#?}"
+    );
 }
 
 #[test]
