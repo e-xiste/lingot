@@ -2129,6 +2129,19 @@ fn review_first(
                 },
         ),
         (
+            // Rapport n° 62, M4 : la vue le déclare dans sa règle ; la note
+            // de `lingot check` se tait, la revue le rappelle ici.
+            "views reading a table without that predicate on purpose (`unguarded`)",
+            entries
+                .iter()
+                .filter_map(|e| {
+                    let (_, tables) = e.policy.split_once(" unguarded (")?;
+                    Some(format!("{} (`{}`)", e.name, tables.trim_end_matches(')')))
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        (
             "actions reading rows of other accounts through `unscoped`",
             entries
                 .iter()
@@ -3561,7 +3574,7 @@ pub fn explain_text(e: &Explain) -> String {
 /// peut être voulue.
 pub fn unguarded_note(u: &Unguarded) -> String {
     format!(
-        "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; `lingot access` lists what each rule lets read",
-        u.view, u.table, u.predicate, u.by
+        "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; if the view reads them all on purpose, say so in its rule, `policy {}: <rule> unguarded ({});`; `lingot access` lists what each rule lets read",
+        u.view, u.table, u.predicate, u.by, u.view, u.table
     )
 }

@@ -300,7 +300,42 @@ pub struct FormInfo {
     /// tel champ (11 décembre 2026) : un bouton d'action, admis dans une
     /// zone `lingot-live` (rien de saisi à perdre) et sans texte requis.
     pub typed: bool,
+    /// Le formulaire est écrit dans une zone `lingot-live` de ce gabarit.
+    pub live: bool,
+    /// `ui="form"` sans l'un de ses textes : le message et la correction de
+    /// E0518, dus dès que le formulaire a un champ à remplir. Rapport n° 62,
+    /// M3 : ce champ peut venir d'un gabarit inclus (le vérificateur le
+    /// rattache) ou d'un champ lié par `form="id"`.
+    pub texts_due: Option<(String, String)>,
 }
+
+/// Un champ écrit hors de tout formulaire de son gabarit (rapport n° 62,
+/// M3) : inclus dans le formulaire d'un autre gabarit, il lui appartient.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LooseField {
+    /// Le champ, s'il porte un `name`.
+    pub field: Option<FormField>,
+    /// Un champ à remplir (ni caché, ni bouton).
+    pub typed: bool,
+    pub span: Span,
+}
+
+/// Ce qu'un `ui="form"` qui vient de recevoir un champ à remplir enfreint :
+/// E0517 dans une zone `lingot-live`, E0518 sans l'un de ses textes. Le
+/// même jugement qu'à la fermeture du formulaire, pour un champ venu d'un
+/// gabarit inclus ou lié par `form="id"` (rapport n° 62, M3).
+pub fn typed_form_fault(form: &FormInfo) -> Option<(&'static str, String, String)> {
+    if !form.enhanced || !form.typed {
+        return None;
+    }
+    if form.live {
+        return Some(("E0517", LIVE_FORM_MSG.to_string(), LIVE_FORM_FIX.to_string()));
+    }
+    form.texts_due.clone().map(|(msg, fix)| ("E0518", msg, fix))
+}
+
+const LIVE_FORM_MSG: &str = "a `ui=\"form\"` inside a `lingot-live` zone has a field to fill";
+const LIVE_FORM_FIX: &str = "put the form outside the zone: a live zone is rewritten when its data changes, and the text being typed would be lost; the zones of the page are refreshed after each sending anyway. Only a form of hidden fields and buttons (a like, a delete) stays in a zone";
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Template {
@@ -426,6 +461,13 @@ pub struct Template {
     /// `<base>` : la politique d'une page à module client en tient compte.
     pub form_targets: Vec<String>,
     pub base_tag: bool,
+    /// Rapport n° 62, M3. Champs écrits hors de tout formulaire du gabarit.
+    pub loose_fields: Vec<LooseField>,
+    /// Inclusions écrites dans un formulaire d'action : (gabarit inclus,
+    /// rang du formulaire, position).
+    pub form_includes: Vec<(String, usize, Span)>,
+    /// Inclusions écrites hors de tout formulaire d'action.
+    pub loose_includes: Vec<String>,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -892,6 +934,15 @@ struct P<'a> {
     coords: Vec<(Span, &'static str)>,
     form_targets: Vec<String>,
     base_tag: bool,
+    loose_fields: Vec<LooseField>,
+    form_includes: Vec<(String, usize, Span)>,
+    loose_includes: Vec<String>,
+    /// `id` littéral de chaque `<form>` du gabarit, et son rang s'il
+    /// appelle une action.
+    form_ids: Vec<(String, Option<usize>)>,
+    /// Champs liés à un formulaire par `form="id"` : résolus en fin de
+    /// gabarit.
+    form_refs: Vec<(String, LooseField)>,
     /// Carte `ui="map"` ouverte : sa position, le nombre de `<div>` encore
     /// ouverts (elle comprise) et le nombre de lieux lus.
     map: Option<(Span, usize, usize)>,
@@ -1298,6 +1349,11 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         coords: Vec::new(),
         form_targets: Vec::new(),
         base_tag: false,
+        loose_fields: Vec::new(),
+        form_includes: Vec::new(),
+        loose_includes: Vec::new(),
+        form_ids: Vec::new(),
+        form_refs: Vec::new(),
         map: None,
         styles: Vec::new(),
         lists: Vec::new(),
@@ -1343,6 +1399,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         Err(Abort) => Vec::new(),
     };
     let mut nodes = nodes;
+    p.bind_form_refs();
     p.finish_controls(&mut nodes);
     (
         Template {
@@ -1376,6 +1433,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             coords: p.coords,
             form_targets: p.form_targets,
             base_tag: p.base_tag,
+            loose_fields: p.loose_fields,
+            form_includes: p.form_includes,
+            loose_includes: p.loose_includes,
             styles: p.styles,
             lists: p.lists,
             code: p.code,
@@ -1389,6 +1449,39 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
 }
 
 impl<'a> P<'a> {
+    /// Rapport n° 62, M3 : rattache chaque champ lié par `form="id"` au
+    /// formulaire de ce gabarit qui porte cet `id`, et rejuge ce formulaire
+    /// (E0517 dans une zone, E0518 sans ses textes).
+    fn bind_form_refs(&mut self) {
+        for (id, loose) in std::mem::take(&mut self.form_refs) {
+            let fi = match self.form_ids.iter().find(|f| f.0 == id) {
+                None => {
+                    self.errs.push(Diagnostic::new(
+                        "E0507",
+                        self.file_name,
+                        loose.span,
+                        format!("`form=\"{id}\"` names no `<form id=\"{id}\">` of this template"),
+                        "write the field inside its `<form>`, or in the template that holds the form with this literal `id`: Lingot checks a form with its fields, and follows `form=` inside one template",
+                    ));
+                    continue;
+                }
+                // Un formulaire de recherche (`method=\"get\"`) : rien à juger.
+                Some((_, None)) => continue,
+                Some((_, Some(fi))) => *fi,
+            };
+            let form = &mut self.forms[fi];
+            form.fields.extend(loose.field);
+            if !loose.typed || form.typed {
+                continue;
+            }
+            form.typed = true;
+            if let Some((code, msg, fix)) = typed_form_fault(form) {
+                let d = Diagnostic::new(code, self.file_name, loose.span, msg, fix);
+                self.errs.push(d);
+            }
+        }
+    }
+
     fn span(&self) -> Span {
         Span::new(self.file, self.line, self.col)
     }
@@ -1697,6 +1790,12 @@ impl<'a> P<'a> {
                         }
                         if self.edit_table.is_some() {
                             self.edit_table_include.get_or_insert_with(|| name.clone());
+                        }
+                        // Rapport n° 62, M3 : les champs du gabarit inclus
+                        // sont ceux du formulaire ouvert ici.
+                        match self.open_form {
+                            Some(fi) => self.form_includes.push((name.clone(), fi, span)),
+                            None => self.loose_includes.push(name.clone()),
                         }
                         out.push(TNode::Include { name, args, span });
                     }
@@ -2056,16 +2155,15 @@ impl<'a> P<'a> {
                 // bouton d'action (champs cachés et boutons) est admis dans
                 // une zone, sans texte.
                 let due = self.form_due.take();
+                if let Some(fi) = self.open_form {
+                    self.forms[fi].live = self.live.is_some();
+                    self.forms[fi].texts_due = due.as_ref().and_then(|d| d.1.clone());
+                }
                 if let (Some(fi), Some((sp, missing))) = (self.open_form, due)
                     && self.forms[fi].typed
                 {
                     if self.live.is_some() {
-                        return self.fail(
-                            "E0517",
-                            sp,
-                            "a `ui=\"form\"` inside a `lingot-live` zone has a field to fill",
-                            "put the form outside the zone: a live zone is rewritten when its data changes, and the text being typed would be lost; the zones of the page are refreshed after each sending anyway. Only a form of hidden fields and buttons (a like, a delete) stays in a zone",
-                        );
+                        return self.fail("E0517", sp, LIVE_FORM_MSG, LIVE_FORM_FIX);
                     }
                     if let Some((msg, fix)) = missing {
                         return self.fail("E0518", sp, msg, fix);
@@ -2291,6 +2389,7 @@ impl<'a> P<'a> {
         let mut lingot_action: Option<(String, Span)> = None;
         let mut lingot_then: Option<Vec<TNode>> = None;
         let mut field_name: Option<(String, Span)> = None;
+        let mut form_attr: Option<(String, Span)> = None;
         let mut is_checkbox = false;
         let mut is_file = false;
         // `type="password"`, ou un `type` qui n'est pas littéral : peut-être
@@ -3058,6 +3157,17 @@ impl<'a> P<'a> {
                         self.check_url(&attr, &value, attr_span)?;
                     }
                 }
+                "form" if matches!(name.as_str(), "input" | "select" | "textarea" | "button") => {
+                    let Some(v) = literal_value.as_deref().and_then(decode_attr) else {
+                        return self.fail(
+                            "E0507",
+                            attr_span,
+                            "the `form` attribute of a field must be literal: Lingot must know which form sends it",
+                            "write the `id` of the form as a literal, `form=\"new-note\"`, or write the field inside its `<form>`",
+                        );
+                    };
+                    form_attr = Some((v.trim().to_string(), attr_span));
+                }
                 "name" => {
                     let Some(v) = literal_value.clone() else {
                         return self.fail(
@@ -3731,22 +3841,31 @@ impl<'a> P<'a> {
             }
         }
         // Un champ à remplir : ni caché, ni bouton.
-        if let Some(fi) = self.open_form
-            && (matches!(name.as_str(), "select" | "textarea")
-                || name == "input"
-                    && !matches!(
-                        input_type.as_deref(),
-                        Some("hidden" | "submit" | "button" | "reset" | "image")
-                    ))
+        let fillable = matches!(name.as_str(), "select" | "textarea")
+            || name == "input"
+                && !matches!(
+                    input_type.as_deref(),
+                    Some("hidden" | "submit" | "button" | "reset" | "image")
+                );
+        let control = matches!(name.as_str(), "input" | "select" | "textarea" | "button");
+        // Rapport n° 62, M3 : `form="id"` lie le champ à un autre formulaire
+        // que celui où il est écrit ; il est rattaché en fin de gabarit.
+        let bound = form_attr.filter(|_| control);
+        if bound.is_none()
+            && fillable
+            && let Some(fi) = self.open_form
         {
             self.forms[fi].typed = true;
         }
         // Champs de formulaire.
+        let mut field = None;
         if let Some((fname, fspan)) = field_name
-            && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
-            && let Some(fi) = self.open_form
+            && control
         {
-            if is_file && let Some(sp) = has_multiple {
+            if is_file
+                && let Some(sp) = has_multiple
+                && (self.open_form.is_some() || bound.is_some())
+            {
                 return self.fail(
                     "E0507",
                     sp,
@@ -3758,7 +3877,7 @@ impl<'a> P<'a> {
                 .as_ref()
                 .filter(|(e, _)| e.component == "reference")
                 .and_then(|(e, _)| e.arg.clone());
-            self.forms[fi].fields.push(FormField {
+            field = Some(FormField {
                 name: fname,
                 span: fspan,
                 checkbox: is_checkbox,
@@ -3767,6 +3886,30 @@ impl<'a> P<'a> {
                 multiple: name == "select" && has_multiple.is_some(),
                 reference,
             });
+        }
+        match (bound, self.open_form) {
+            (Some((id, sp)), _) => {
+                if field.is_some() || fillable {
+                    self.form_refs.push((
+                        id,
+                        LooseField {
+                            field,
+                            typed: fillable,
+                            span: sp,
+                        },
+                    ));
+                }
+            }
+            (None, Some(fi)) => self.forms[fi].fields.extend(field),
+            (None, None) => {
+                if control && (field.is_some() || fillable) {
+                    self.loose_fields.push(LooseField {
+                        field,
+                        typed: fillable,
+                        span: tag_span,
+                    });
+                }
+            }
         }
         if let Some((attr, sp)) = fixed_by_lingot
             && (name != "form" || lingot_action.is_some())
@@ -3847,8 +3990,13 @@ impl<'a> P<'a> {
                     kept: enhanced && has("data-form-kept"),
                     conflict: enhanced && has("data-form-conflict"),
                     typed: false,
+                    live: false,
+                    texts_due: None,
                 });
                 let idx = self.forms.len() - 1;
+                if let Some(id) = &id_value {
+                    self.form_ids.push((id.trim().to_string(), Some(idx)));
+                }
                 self.open_form = Some(idx);
                 self.last_control = None;
                 out.push(TNode::Form {
@@ -3865,6 +4013,9 @@ impl<'a> P<'a> {
                     "`lingot-then` without `lingot-action`",
                     "add `lingot-action=\"action_name\"` to the form",
                 );
+            }
+            if let Some(id) = &id_value {
+                self.form_ids.push((id.trim().to_string(), None));
             }
             self.open_form = None;
         } else if lingot_then.is_some() {

@@ -1315,6 +1315,7 @@ impl<'a> Parser<'a> {
         if (self.is_kw("public") || self.is_kw("authenticated") || self.is_kw("operator"))
             && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
             && !self.is_kw_at(1, "unscoped")
+            && !self.is_kw_at(1, "unguarded")
         {
             self.bump();
             return self.unexpected(
@@ -1323,7 +1324,8 @@ impl<'a> Parser<'a> {
             );
         }
         // Le mot seul, suivi de `;` ou de la dérogation `unscoped (...)`.
-        let alone = matches!(self.peek_at(1), Tok::Semi) || self.is_kw_at(1, "unscoped");
+        let alone =
+            matches!(self.peek_at(1), Tok::Semi) || self.is_kw_at(1, "unscoped") || self.is_kw_at(1, "unguarded");
         let rule = if self.is_kw("public") && alone {
             self.bump();
             PolicyRule::Public
@@ -1351,8 +1353,28 @@ impl<'a> Parser<'a> {
             }
             self.expect(Tok::RParen, FIX)?;
         }
+        // `unguarded (t1, t2)` (rapport n° 62) : la vue lit ces tables à
+        // dessein sans le prédicat des autres vues.
+        let mut unguarded = Vec::new();
+        if self.is_kw("unguarded") {
+            const FIX: &str = "name the tables the view reads on purpose without the predicate other views apply to them: `policy name: <rule> unguarded (table_a, table_b);`";
+            self.bump();
+            self.expect(Tok::LParen, FIX)?;
+            loop {
+                unguarded.push(self.ident("a table name")?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, FIX)?;
+        }
         self.end_decl("policy")?;
-        Ok(PolicyDecl { target, rule, unscoped })
+        Ok(PolicyDecl {
+            target,
+            rule,
+            unscoped,
+            unguarded,
+        })
     }
 
     /// `(param => valeur, ...)` : les arguments nommés d'une vue.

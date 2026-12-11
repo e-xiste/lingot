@@ -17,6 +17,7 @@ mod derived;
 pub(crate) mod effects;
 pub mod ext;
 mod formrules;
+mod forms;
 mod history;
 pub mod i18n;
 mod ingest;
@@ -887,6 +888,9 @@ pub fn check(src: &SourceSet) -> Checked {
         }
         templates.insert(name.clone(), (t, file));
     }
+    // Rapport n° 62, M3 : les champs d'un gabarit inclus dans un formulaire
+    // sont ceux de ce formulaire, avant tout jugement des formulaires.
+    forms::fields_through_includes(&mut templates, &files, &mut errs);
     // Rapport n° 52, B6 : `docs.fr.html` et `docs.en.html` sont les versions
     // de `docs.html`, jointes en un seul gabarit.
     if let Some(cfg) = &config {
@@ -2429,6 +2433,46 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         );
         pol = None;
     }
+    // `unguarded (t)` (rapport n° 62, M4) : la vue dit lire `t` à dessein
+    // sans le prédicat que les autres vues lui appliquent. Chaque table est
+    // nommée une fois, et la vue la lit.
+    let declared = policy.map_or(&[][..], |p| &p.unguarded);
+    for (k, id) in declared.iter().enumerate() {
+        if c.table_idx(id).is_none() {
+            pol = None;
+        } else if declared[..k].iter().any(|x| x.name == id.name) {
+            c.err(
+                "E0305",
+                id.span,
+                format!("`unguarded` names table `{}` twice", id.name),
+                "remove it from `unguarded`: name each table once",
+            );
+            pol = None;
+        } else if !columns::tables_read(&v.select).contains(&id.name.as_str()) {
+            c.err(
+                "E0305",
+                id.span,
+                format!("`unguarded` names `{}`, but view `{}` does not read it", id.name, v.name.name),
+                format!(
+                    "remove it from `unguarded`: the declaration is for a table the view reads (`from`, `join`, or a subquery) without the predicate other views apply to it; view `{}` reads: {}",
+                    v.name.name,
+                    {
+                        let mut read = columns::tables_read(&v.select);
+                        read.sort_unstable();
+                        read.dedup();
+                        read.join(", ")
+                    }
+                ),
+            );
+            pol = None;
+        }
+    }
+    if !declared.is_empty()
+        && let Some((_, text)) = &mut pol
+    {
+        let names: Vec<&str> = declared.iter().map(|t| t.name.as_str()).collect();
+        *text = format!("{text} unguarded ({})", names.join(", "));
+    }
     // Les conditions d'entrée se jugent hors de la requête : ni ses lignes,
     // ni son `scan (...)`.
     let checks = view_checks(c, &mut unit, v);
@@ -3163,6 +3207,15 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     let rule_text = policy_text.clone();
     let mut exempt: Vec<(usize, Span)> = Vec::new();
     let mut covered = true;
+    if let Some(id) = decl.and_then(|d| d.unguarded.first()) {
+        c.err(
+            "E0305",
+            id.span,
+            "`unguarded (...)` on the policy of an action: it is a declaration of a view",
+            "remove `unguarded (...)`: it says that a view reads a table on purpose without the predicate other views apply to it; the writes of an action are exempted by `unscoped (...)`",
+        );
+        covered = false;
+    }
     for id in decl.map_or(&[][..], |d| &d.unscoped) {
         let Some(t) = c.table_idx(id) else {
             covered = false;
