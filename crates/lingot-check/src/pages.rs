@@ -4249,8 +4249,9 @@ fn compile_nodes(
                         attrs.insert(0, Op::Text(" enctype=\"multipart/form-data\"".into()));
                     }
                     // Interface riche : les règles de l'action que le module
-                    // `form` juge à la sortie des champs.
-                    if info.enhanced {
+                    // `form` juge à la sortie des champs. Sans champ à remplir
+                    // (un bouton d'action, répété à chaque ligne), rien à juger.
+                    if info.enhanced && info.typed {
                         let names: Vec<&str> = info.fields.iter().map(|f| f.name.as_str()).collect();
                         let rules = crate::formrules::client_rules(action, &names);
                         let mut v = String::with_capacity(rules.len() + 16);

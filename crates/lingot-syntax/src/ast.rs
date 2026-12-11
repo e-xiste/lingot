@@ -247,7 +247,8 @@ pub struct Insert {
     pub on_conflict_nothing: bool,
     /// `on conflict (a, b) do update set c = excluded.c [where ...]`.
     pub upsert: Option<Upsert>,
-    /// `let nom = insert ... returning col`
+    /// `let nom = insert ... returning col` : la valeur de la colonne.
+    /// Sans `returning` : le nombre de lignes écrites.
     pub let_name: Option<Ident>,
     pub returning: Option<Ident>,
     /// `in batches` : l'instruction s'exécute après la validation de

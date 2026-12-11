@@ -202,7 +202,7 @@ fn a_form_component_is_a_lingot_action_form_with_its_texts() {
     refused(
         &format!("<div lingot-live>{}</div>", form("form", OFFLINE)),
         "E0517",
-        "a `ui=\"form\"` inside a `lingot-live` zone",
+        "a `ui=\"form\"` inside a `lingot-live` zone has a field to fill",
     );
     refused(
         &form("form live", OFFLINE),

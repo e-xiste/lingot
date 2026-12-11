@@ -112,11 +112,35 @@ function parts(doc) {
   return p;
 }
 
-function zones(list) {
+// Zone réécrite : le bouton qui a le focus est retrouvé par les champs
+// cachés de son formulaire.
+const sig = (f) => [...f.querySelectorAll("[type=hidden]")].map((x) => (/^_(csrf|back|then|form)$/.test(x.name) ? "" : x.name + x.value)) + "";
+const twins = (z, k) => [...z.querySelectorAll("form")].filter((g) => sig(g) === k);
+document.addEventListener(
+  "lingot:live",
+  (e) => {
+    const z = e.target;
+    const a = document.activeElement;
+    const f = z.contains(a) && a.form;
+    if (!f) return;
+    const k = sig(f);
+    const i = twins(z, k).indexOf(f);
+    const j = [...f.elements].indexOf(a);
+    queueMicrotask(() => {
+      const g = !a.isConnected && twins(z, k)[i];
+      if (g) (g.elements[j]?.type === "hidden" ? g.querySelector("button") : g.elements[j])?.focus();
+    });
+  },
+  true,
+);
+// Sans texte (rien à remplir) : l'envoi ordinaire.
+const plain = (f) => setTimeout(() => (f.isConnected ? ((st(f).plain = 1), f.requestSubmit()) : location.reload()));
+
+function zones(list, mine) {
   const now = document.querySelectorAll("[lingot-live]");
-  if (list.length !== now.length) return;
+  if (list.length !== now.length) return mine && location.reload();
   list.forEach((z, i) => {
-    if (!now[i].isEqualNode(z) && !now[i].contains(document.activeElement) && now[i].dispatchEvent(new CustomEvent("lingot:live", { detail: z, cancelable: !0 }))) now[i].replaceChildren(...z.childNodes);
+    if (!now[i].isEqualNode(z) && (now[i] === mine || !now[i].contains(document.activeElement)) && now[i].dispatchEvent(new CustomEvent("lingot:live", { detail: z, cancelable: !0 }))) now[i].replaceChildren(...z.childNodes);
   });
 }
 
@@ -142,10 +166,11 @@ function toasts(list) {
 }
 
 // Envoi : réussi, vidé, dialogue fermé ; refusé, marqué, saisie gardée.
-function swap(f, doc, code, sent) {
+function swap(f, doc, code, sent, z) {
   const p = parts(doc);
   const g = p.form;
-  zones(p.live);
+  zones(p.live, z);
+  if (z) return toasts(p.toast);
   if (!g) return location.reload();
   const a = document.activeElement;
   const name = f.contains(a) && a.name;
@@ -221,6 +246,7 @@ async function conflict(f, t) {
 // Refus sans champ en cause : la saisie reste, l'autosave s'arrête (M2).
 function stop(f, r) {
   const d = f.dataset;
+  if (!d.formFailed) return plain(f);
   const e = r ? r.headers.get("X-Lingot-Error") || "" : "";
   const c = r ? r.status : 0;
   st(f).stop = auto(f);
@@ -232,6 +258,7 @@ function stop(f, r) {
 // Réseau coupé, ou 502 à 504 : seul cas où l'on réessaie (2 à 64 s, six fois).
 function offline(f, retry) {
   const s = st(f);
+  if (!f.dataset.formOffline) return plain(f);
   s.off = true;
   status(f).textContent = "";
   alarm(f).textContent = f.dataset.formOffline;
@@ -243,6 +270,7 @@ function offline(f, retry) {
 async function send(f, sub, keep) {
   const s = st(f);
   const a = auto(f);
+  init(f);
   if (s.stop) return;
   if (s.busy) {
     s.again = a;
@@ -256,7 +284,8 @@ async function send(f, sub, keep) {
   if (!navigator.onLine) return offline(f);
   s.busy = true;
   f.setAttribute("aria-busy", "true");
-  const buttons = a ? [] : [...f.querySelectorAll("button:not([type=button]):not([type=reset]),input[type=submit]")].filter((b) => !b.disabled);
+  const z = f.closest("[lingot-live]");
+  const buttons = a || z ? [] : [...f.querySelectorAll("button:not([type=button]):not([type=reset]),input[type=submit]")].filter((b) => !b.disabled);
   for (const b of buttons) b.disabled = true;
   if (a) status(f).textContent = f.dataset.formSaving;
   const t = tag(f);
@@ -280,7 +309,7 @@ async function send(f, sub, keep) {
       return a && c !== 200 ? stop(f, r) : location.assign(to);
     }
     const doc = new DOMParser().parseFromString(await r.text(), "text/html");
-    if (!a) swap(f, doc, c, data);
+    if (!a) swap(f, doc, c, data, z);
     else if (c === 409) {
       s.stop = true;
       merge(f, doc, c);
@@ -328,7 +357,7 @@ addEventListener("pageshow", (e) => {
 });
 document.addEventListener("submit", (e) => {
   const f = e.target;
-  if (!ours(f) || e.defaultPrevented) return;
+  if (!ours(f) || e.defaultPrevented || st(f).plain) return;
   e.preventDefault();
   if (!st(f).busy) send(f, e.submitter);
 });

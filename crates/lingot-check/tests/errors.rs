@@ -72,7 +72,7 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - interval '1 week' limit 1; policy v: authenticated;", HOME, TOML),
         ("E0101", "view v(a id) as select n.id from notes n where n.id = $1 limit 1; policy v: public;", HOME, TOML),
         ("E0101", "policy my_notes2: public or authenticated;", HOME, TOML),
-        ("E0120", "", "{{#if notes.rows}}a{{else if notes.rows}}b{{/if}}", TOML),
+        ("E0120", "", "{{#if notes.rows}}a{{else unless notes.rows}}b{{/if}}", TOML),
         ("E0120", "", "{{#if (eq notes.next_cursor 'x')}}a{{/if}}", TOML),
         ("E0304", "view v(a id) as select n.id from notes n where n.id = :a limit 1; policy v: :a = :a;", HOME, TOML),
         ("E0304", "view v(a id) as select n.id from notes n where n.id = :a limit 1; policy v: exists (select 1 from notes x where x.id = :a);", HOME, TOML),

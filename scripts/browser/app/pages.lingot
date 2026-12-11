@@ -158,3 +158,32 @@ policy size_cell: public unscoped (cells);
 page "/grid" (sort text = null, cursor text = null)
   load cells = cell_list(sort => :sort, cursor => :cursor)
   render "grid.html" layout "base.html";
+
+-- 11 décembre 2026 : bouton d'action dans une zone `lingot-live`. Le
+-- formulaire n'a que des champs cachés et un bouton : envoyé sans
+-- rechargement, la zone réécrite, le focus rendu au bouton qui le remplace.
+table picks (id id primary key, name text not null, liked bool not null default false, likes int not null default 0);
+
+view pick_list() as
+  select p.id, p.name, p.liked, p.likes from picks p
+  order by p.id
+  limit 50
+  scan (picks);
+policy pick_list: public;
+
+action like_pick(id id) as
+begin
+  check exists (select 1 from picks p where p.id = :id and p.name <> 'Locked') else 'locked' status 403;
+  update picks set liked = true, likes = likes + 1 where id = :id;
+end;
+policy like_pick: public unscoped (picks);
+
+action unlike_pick(id id) as
+begin
+  update picks set liked = false, likes = likes - 1 where id = :id;
+end;
+policy unlike_pick: public unscoped (picks);
+
+page "/picks" ()
+  load picks = pick_list()
+  render "picks.html" layout "base.html";

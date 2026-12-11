@@ -6,13 +6,14 @@
 <table>
 <thead><tr><th>Command</th><th>Role</th></tr></thead>
 <tbody>
-<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix; a repeated mistake takes one line, followed by its other positions (<code>also at:</code>). Records the fingerprint of the <a href="/docs/language/#extensions">extension modules</a> in <code>ext/modules.lock</code>, which <code>lingot serve</code> verifies.</td></tr>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix; a repeated mistake takes one line, followed by its other positions (<code>also at:</code>). Records the fingerprint of the <a href="/docs/language/#extensions">extension modules</a> in <code>ext/modules.lock</code>, which <code>lingot serve</code> verifies. A <code>note:</code> line names each view that reads a table without the predicate the other views apply to it: not an error, something to review before serving.</td></tr>
 <tr><th><code>lingot explain &lt;app&gt; &lt;view|action&gt; [--json]</code></th><td>Shows the plan of a view or an action: indexes used, worst-case rows read.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Returns the <a href="/docs/access/#review">review report</a>: rules, tables read and written, routes, exemptions, security settings, and the <a href="/docs/access/#guessed">views read by a guessed id</a> (<code>guessable</code>), each with its fix.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>
+<tr><th><code>lingot try &lt;app&gt; &lt;action&gt; [--as &lt;email&gt;] [name=value ...]</code></th><td>Runs an action on the application's <code>lingot dev</code> server, on behalf of an account (anonymous without <code>--as</code>), under its access rule, and returns as JSON what it returns or the code of its refusal. See <a href="#dev">Developing</a>.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt; [--takeover]</code></th><td>Serves the application in production; with <code>--takeover</code>, <a href="#update">takes over</a> from the running server, without downtime.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
-<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name. Started while the server is stopping, it waits for it to end (12 s at most).</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;folder&gt;</code></th><td>Writes the rows of the database as CSV, in the format of <code>import</code>, without any secret.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs. A damaged file stops the backup; <code>--skip-damaged</code> writes it without that file, names it with its row and exits with code 2.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database. A damaged file of the store is replaced by the one in the backup.</td></tr>
@@ -84,7 +85,8 @@ path = "data/notes.redb"
 </ul>
 
 <h2 id="dev">Developing</h2>
-<p><code>lingot dev</code> watches the application folder. If the source becomes invalid, the previous version keeps answering (header <code>X-Lingot-Dev: stale</code>) and the error is printed in the terminal. <code>GET /_lingot/dev/status</code> returns <code>&#123;"stale": false, "reloads": 3, "errors": ""&#125;</code>, for an agent waiting for its change to be served: <code>reloads</code> grows with every applied reload.</p>
+<p><code>lingot dev</code> watches the application folder. If the source becomes invalid, the previous version keeps answering (header <code>X-Lingot-Dev: stale</code>) and the error is printed in the terminal. <code>GET /_lingot/dev/status</code> returns <code>&#123;"stale": false, "pending": false, "reloads": 3, "errors": null&#125;</code>, for an agent waiting for its change to be served: <code>pending</code> is true until the files on disk have been read again (the server looks every 300 ms), <code>reloads</code> grows with every applied reload.</p>
+<p><code>lingot try app like post_id=1 --as ana@example.org</code> tries an action without a browser. It takes the path of a form: parameters, access rule judged for that account, <code>check</code>, constraints. The answer is <code>&#123;"ok": true, "status": 200, "returns": &#123;...&#125;&#125;</code> or <code>&#123;"ok": false, "status": 403, "code": "...", "why": "..."&#125;</code>. The route exists in <code>dev</code> mode only, for the machine itself, and a page of another site cannot call it; it sets the session aside, never the rule.</p>
 <p><code>lingot dev</code> applies schema migrations on its own and prints what it did.</p>
 
 <h2 id="serve">Serving</h2>

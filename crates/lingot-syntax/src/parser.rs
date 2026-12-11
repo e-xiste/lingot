@@ -974,7 +974,7 @@ impl<'a> Parser<'a> {
                 let name = self.ident("a variable name")?;
                 self.expect(
                     Tok::Eq,
-                    "write `let name = insert into ... returning col;`, `let name = select <expr> from ... where ...;` or `let n = update ...;`",
+                    "write `let name = insert into ... returning col;`, `let name = select <expr> from ... where ...;` or `let n = update ...;` (`let n = insert ...;` and `let n = delete ...;` count rows too)",
                 )?;
                 if self.is_kw("select") {
                     let select = Box::new(self.select()?);
@@ -1010,10 +1010,10 @@ impl<'a> Parser<'a> {
                     )?;
                     return Ok(Stmt::LetExpr { name, expr, span });
                 }
+                // Avec `returning` : la valeur d'une colonne de la ligne
+                // créée. Sans (11 décembre 2026) : le nombre de lignes
+                // écrites, comme `let n = update` et `let n = delete`.
                 let mut ins = self.insert()?;
-                if ins.returning.is_none() {
-                    return self.unexpected("`returning`", "end the insert with `returning <column>`");
-                }
                 ins.let_name = Some(name);
                 Stmt::Insert(ins)
             }

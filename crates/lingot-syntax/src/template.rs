@@ -296,6 +296,10 @@ pub struct FormInfo {
     /// les exige quand l'action vérifie une version, et les refuse sinon.
     pub kept: bool,
     pub conflict: bool,
+    /// Le formulaire a un champ à remplir (ni caché, ni bouton). Sans un
+    /// tel champ (11 décembre 2026) : un bouton d'action, admis dans une
+    /// zone `lingot-live` (rien de saisi à perdre) et sans texte requis.
+    pub typed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -981,6 +985,14 @@ struct P<'a> {
     /// Deux champs de même nom dans `{{#if}}` et `{{else}}` (une case
     /// cochée ou non) éditent une seule colonne.
     cell_form: Option<(Vec<String>, bool, Span)>,
+    /// `ui="form"` ouvert (11 décembre 2026) : sa position et, s'il lui
+    /// manque un texte requis, le message et la correction. Jugé à la
+    /// fermeture : un formulaire sans champ à remplir n'en a pas besoin.
+    form_due: Option<(Span, Option<(String, String)>)>,
+    /// `{{else if c}}` vient d'être lu (11 décembre 2026) : la branche
+    /// `else` qui s'ouvre ne contient qu'un `{{#if c}}`, fermé par le même
+    /// `{{/if}}`.
+    else_if: Option<(TExpr, Span)>,
     /// Squelette ouvert : son élément (rapport n° 48, B6).
     skeleton: Option<String>,
     /// Rapport n° 49, B1 : éléments ouverts qui portent un `id` littéral
@@ -1156,6 +1168,24 @@ const COMMANDS: &[&str] = &[
 ];
 
 /// Imbrication maximale des blocs, et taille maximale d'une condition.
+/// Attributs booléens qu'un `{{#if c}}attr{{/if}}` pose dans une balise, et
+/// les éléments qui les portent. Liste fermée : aucun n'ouvre une adresse,
+/// un script ni un style ; `multiple`, `hidden`, `open` n'y sont pas (ils
+/// changent ce que Lingot vérifie de la balise).
+const BOOL_ATTRS: &[(&str, &[&str])] = &[
+    ("checked", &["input"]),
+    ("selected", &["option"]),
+    (
+        "disabled",
+        &[
+            "input", "select", "textarea", "button", "option", "optgroup", "fieldset",
+        ],
+    ),
+    ("required", &["input", "select", "textarea"]),
+    ("readonly", &["input", "textarea"]),
+];
+const BOOL_ATTR_FIX: &str = "inside a tag, `{{#if <condition>}}checked{{/if}}` sets one boolean attribute alone, `checked`, `selected`, `disabled`, `required` or `readonly`: `<input type=\"checkbox\" name=\"done\" {{#if row.done}}checked{{/if}}>`; for a valued attribute interpolate the value (`aria-pressed=\"{{row.liked}}\"`); for anything else wrap whole elements in `{{#if}}`";
+
 const MAX_BLOCK_DEPTH: usize = 32;
 const MAX_COND_TOKENS: usize = 200;
 
@@ -1284,6 +1314,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         empty_cells: Vec::new(),
         edit_table: None,
         cell_form: None,
+        form_due: None,
+        else_if: None,
         skeleton: None,
         id_open: Vec::new(),
         plain_labelled: Vec::new(),
@@ -1428,6 +1460,43 @@ impl<'a> P<'a> {
         r
     }
 
+    /// Un bloc `{{#if}}` dont la condition vient d'être lue : ses branches,
+    /// jusqu'à son `{{/if}}`.
+    fn if_block(&mut self, cond: TExpr, span: Span) -> TResult<TNode> {
+        // Un texte dans un `{{#if}}` sans `{{else}}` ne nomme
+        // pas toujours le bouton qui l'entoure ; avec un
+        // `{{else}}` qui en a un aussi, si (rapport n° 47, B6).
+        let k = self.interactive.len();
+        let before = self.take_text(k);
+        let (then, stop) = self.nodes()?;
+        let in_then = self.take_text(k);
+        let mut in_else = None;
+        let els = match stop {
+            Stop::Else => {
+                let (els, stop2) = self.nodes()?;
+                self.expect_close(stop2, "if", span)?;
+                in_else = self.take_text(k);
+                els
+            }
+            other => {
+                self.expect_close(other, "if", span)?;
+                Vec::new()
+            }
+        };
+        if let Some(b) = before
+            && let Some(i) = self.interactive.get_mut(k - 1)
+        {
+            i.text = b || in_then == Some(true) && in_else == Some(true);
+        }
+        Ok(TNode::If {
+            cond,
+            then,
+            els,
+            span,
+            failed_form: false,
+        })
+    }
+
     fn nodes_inner(&mut self) -> TResult<(Vec<TNode>, Stop)> {
         let mut out: Vec<TNode> = Vec::new();
         let mut text = String::new();
@@ -1448,6 +1517,13 @@ impl<'a> P<'a> {
                     out.push(TNode::Text(std::mem::take(&mut text)));
                 }
             };
+        }
+        // `{{else if c}}` : cette branche `else` est un `{{#if c}}` seul, qui
+        // lit le `{{/if}}` commun.
+        if let Some((cond, span)) = self.else_if.take() {
+            let node = self.if_block(cond, span)?;
+            self.zone_closed_here()?;
+            return Ok((vec![node], Stop::Close("if".to_string())));
         }
         loop {
             if self.eof() {
@@ -1483,38 +1559,8 @@ impl<'a> P<'a> {
                     }
                     Tag::If(cond) => {
                         flush!();
-                        // Un texte dans un `{{#if}}` sans `{{else}}` ne nomme
-                        // pas toujours le bouton qui l'entoure ; avec un
-                        // `{{else}}` qui en a un aussi, si (rapport n° 47, B6).
-                        let k = self.interactive.len();
-                        let before = self.take_text(k);
-                        let (then, stop) = self.nodes()?;
-                        let in_then = self.take_text(k);
-                        let mut in_else = None;
-                        let els = match stop {
-                            Stop::Else => {
-                                let (els, stop2) = self.nodes()?;
-                                self.expect_close(stop2, "if", span)?;
-                                in_else = self.take_text(k);
-                                els
-                            }
-                            other => {
-                                self.expect_close(other, "if", span)?;
-                                Vec::new()
-                            }
-                        };
-                        if let Some(b) = before
-                            && let Some(i) = self.interactive.get_mut(k - 1)
-                        {
-                            i.text = b || in_then == Some(true) && in_else == Some(true);
-                        }
-                        out.push(TNode::If {
-                            cond,
-                            then,
-                            els,
-                            span,
-                            failed_form: false,
-                        });
+                        let node = self.if_block(cond, span)?;
+                        out.push(node);
                     }
                     Tag::Each(list, var) => {
                         flush!();
@@ -1549,6 +1595,14 @@ impl<'a> P<'a> {
                         }
                         let els = match stop {
                             Stop::Else => {
+                                if let Some((_, at)) = self.else_if.take() {
+                                    return self.fail(
+                                        "E0501",
+                                        at,
+                                        "`{{else if ...}}` in an `{{#each}}`",
+                                        "the `{{else}}` of a loop is shown when the list is empty and takes no condition: write `{{else}}{{#if ...}} ... {{/if}}{{/each}}`; `{{else if}}` continues an `{{#if}}`",
+                                    );
+                                }
                                 let (els, stop2) = self.nodes()?;
                                 self.expect_close(stop2, "each", span)?;
                                 els
@@ -1847,6 +1901,58 @@ impl<'a> P<'a> {
         }
     }
 
+    /// `{{#if c}}attr{{/if}}` dans une balise (11 décembre 2026) : la
+    /// condition et l'attribut, un booléen de [`BOOL_ATTRS`] admis sur
+    /// l'élément `el`, écrit seul et sans valeur. La balise rendue porte
+    /// l'attribut quand la condition est vraie ; aucune donnée n'y entre.
+    fn bool_attr(&mut self, el: &str, at: Span) -> TResult<(TExpr, String)> {
+        let Tag::If(cond) = self.mustache()? else {
+            return self.fail(
+                "E0501",
+                at,
+                "interpolation inside a tag, outside a quoted attribute value",
+                BOOL_ATTR_FIX,
+            );
+        };
+        self.skip_ws();
+        let start = self.i;
+        while !self.eof() && (self.b[self.i].is_ascii_alphanumeric() || self.b[self.i] == b'-') {
+            self.next();
+        }
+        let attr = self.src[start..self.i].to_ascii_lowercase();
+        self.skip_ws();
+        let closed = self.at("{{") && !self.at("{{{") && matches!(self.mustache(), Ok(Tag::Close(n)) if n == "if");
+        let on = BOOL_ATTRS.iter().find(|b| b.0 == attr).map(|b| b.1);
+        if !closed || on.is_none() {
+            return self.fail(
+                "E0501",
+                at,
+                if attr.is_empty() || on.is_some() {
+                    "`{{#if}}` inside a tag does not hold one boolean attribute alone".to_string()
+                } else {
+                    format!("`{{{{#if}}}}` inside a tag around `{attr}`, which is not a boolean attribute it can set")
+                },
+                BOOL_ATTR_FIX,
+            );
+        }
+        if on.is_some_and(|els| !els.contains(&el)) {
+            return self.fail(
+                "E0501",
+                at,
+                format!("`{attr}` on `<{el}>`"),
+                format!(
+                    "`{attr}` belongs on {}: move the `{{{{#if}}}}` there, or wrap the whole `<{el}>` in `{{{{#if}}}}`",
+                    on.unwrap_or_default()
+                        .iter()
+                        .map(|e| format!("`<{e}>`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        Ok((cond, attr))
+    }
+
     fn expect_close(&mut self, stop: Stop, block: &str, open: Span) -> TResult<()> {
         match stop {
             Stop::Close(n) if n == block => Ok(()),
@@ -1945,6 +2051,26 @@ impl<'a> P<'a> {
                 }
             }
             if name == "form" {
+                // 11 décembre 2026 : un `ui="form"` qui a un champ à remplir
+                // vit hors d'une zone `lingot-live` et porte ses textes ; un
+                // bouton d'action (champs cachés et boutons) est admis dans
+                // une zone, sans texte.
+                let due = self.form_due.take();
+                if let (Some(fi), Some((sp, missing))) = (self.open_form, due)
+                    && self.forms[fi].typed
+                {
+                    if self.live.is_some() {
+                        return self.fail(
+                            "E0517",
+                            sp,
+                            "a `ui=\"form\"` inside a `lingot-live` zone has a field to fill",
+                            "put the form outside the zone: a live zone is rewritten when its data changes, and the text being typed would be lost; the zones of the page are refreshed after each sending anyway. Only a form of hidden fields and buttons (a like, a delete) stays in a zone",
+                        );
+                    }
+                    if let Some((msg, fix)) = missing {
+                        return self.fail("E0518", sp, msg, fix);
+                    }
+                }
                 self.open_form = None;
                 self.last_control = None;
                 // Interface riche, tranche 2 : la cellule éditable modifie
@@ -2248,6 +2374,9 @@ impl<'a> P<'a> {
         // Tranche 3 : `rel` littéral d'un lien de pagination.
         let mut rel_value: Option<String> = None;
         let mut self_closed = false;
+        // Attributs booléens posés par `{{#if c}}attr{{/if}}` : comptés à
+        // part, la balise est jugée sans eux.
+        let mut cond_attrs: Vec<String> = Vec::new();
         // Rapport n° 52, B5 : `<meta property>` littéral, et le texte
         // littéral d'un `content` (montré par un réseau ou un moteur).
         let mut meta_property: Option<String> = None;
@@ -2279,11 +2408,35 @@ impl<'a> P<'a> {
             }
             if self.at("{{") {
                 let sp = self.span();
+                // 11 décembre 2026 : `{{#if c}}checked{{/if}}`, un attribut
+                // booléen littéral posé selon une condition. Rien d'autre
+                // n'entre dans une balise : ni valeur, ni nom calculé.
+                let rest = self.src[self.i + 2..].trim_start();
+                if rest.starts_with("#if") {
+                    let attr = self.bool_attr(&name, sp)?;
+                    if seen_attrs.iter().chain(&cond_attrs).any(|a| *a == attr.1) {
+                        return self.fail(
+                            "E0501",
+                            sp,
+                            format!("attribute `{}` is written twice", attr.1),
+                            format!("keep the conditional one alone: `{{{{#if ...}}}}{}{{{{/if}}}}`", attr.1),
+                        );
+                    }
+                    cond_attrs.push(attr.1.clone());
+                    parts.push(TNode::If {
+                        cond: attr.0,
+                        then: vec![TNode::Text(format!(" {}", attr.1))],
+                        els: Vec::new(),
+                        span: sp,
+                        failed_form: false,
+                    });
+                    continue;
+                }
                 return self.fail(
                     "E0501",
                     sp,
                     "interpolation inside a tag, outside a quoted attribute value",
-                    "interpolate only in element content or inside a quoted attribute value: `attr=\"{{value}}\"`; wrap whole elements in `{{#if}}` for conditional attributes",
+                    format!("interpolate only in element content or inside a quoted attribute value: `attr=\"{{{{value}}}}\"`; {BOOL_ATTR_FIX}"),
                 );
             }
             let attr_span = self.span();
@@ -2526,7 +2679,9 @@ impl<'a> P<'a> {
             // Lingot jugerait sinon la balise sur un autre attribut que celui
             // que lit le navigateur (`<meta name="referrer" name="description">`).
             // `type` d'un `<input>` et `class` ont leur propre message.
-            if seen_attrs.contains(&attr) && !(attr == "class" || attr == "type" && name == "input") {
+            if (seen_attrs.contains(&attr) || cond_attrs.contains(&attr))
+                && !(attr == "class" || attr == "type" && name == "input")
+            {
                 return self.fail(
                     "E0501",
                     attr_span,
@@ -3575,6 +3730,17 @@ impl<'a> P<'a> {
                 _ => {}
             }
         }
+        // Un champ à remplir : ni caché, ni bouton.
+        if let Some(fi) = self.open_form
+            && (matches!(name.as_str(), "select" | "textarea")
+                || name == "input"
+                    && !matches!(
+                        input_type.as_deref(),
+                        Some("hidden" | "submit" | "button" | "reset" | "image")
+                    ))
+        {
+            self.forms[fi].typed = true;
+        }
         // Champs de formulaire.
         if let Some((fname, fspan)) = field_name
             && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
@@ -3680,6 +3846,7 @@ impl<'a> P<'a> {
                     autosave,
                     kept: enhanced && has("data-form-kept"),
                     conflict: enhanced && has("data-form-conflict"),
+                    typed: false,
                 });
                 let idx = self.forms.len() - 1;
                 self.open_form = Some(idx);
@@ -5084,14 +5251,7 @@ impl<'a> P<'a> {
                 "write it on a form that calls an action, `<form ui=\"form\" lingot-action=\"save_note\" data-form-offline=\"...\" data-form-failed=\"...\" data-form-expired=\"...\">`: Lingot sends it without reloading the page; a search form (`method=\"get\"`) has no component",
             );
         }
-        if self.live.is_some() {
-            return self.fail(
-                "E0517",
-                sp,
-                "a `ui=\"form\"` inside a `lingot-live` zone",
-                "put the form outside the zone: a live zone is rewritten when its data changes, and the text being typed would be lost; the zones of the page are refreshed after each sending anyway",
-            );
-        }
+        self.form_due = Some((sp, None));
         let autosave = e.classes.contains(&"ui-form-autosave");
         // Rapport n° 54, M2 : un refus définitif (5xx, refus inattendu) et
         // une session expirée ont leur texte, distinct de « hors ligne ».
@@ -5139,12 +5299,23 @@ impl<'a> P<'a> {
                     );
                 }
                 None => {
-                    return self.fail(
-                        "E0518",
-                        sp,
-                        format!("a `<form ui=\"{}\">` without `{attr}`", if autosave { "form autosave" } else { "form" }),
-                        format!("add the text the page shows and announces, in its language: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`)"),
+                    let msg = format!(
+                        "a `<form ui=\"{}\">` without `{attr}`",
+                        if autosave { "form autosave" } else { "form" }
                     );
+                    let fix = format!(
+                        "add the text the page shows and announces, in its language: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`); only a form with nothing to fill (hidden fields and buttons) needs no text"
+                    );
+                    if autosave {
+                        return self.fail("E0518", sp, msg, fix);
+                    }
+                    // Sans champ à remplir, rien à perdre : jugé à la
+                    // fermeture du formulaire.
+                    if let Some(due) = &mut self.form_due
+                        && due.1.is_none()
+                    {
+                        due.1 = Some((msg, fix));
+                    }
                 }
             }
         }
@@ -6583,7 +6754,7 @@ impl<'a> P<'a> {
                     self.file_name,
                     *span,
                     "a second field inside the same `<label>`",
-                    "give each field its own label: `<label ui=\"label\">From <input ...></label> <label ui=\"label\">To <input ...></label>`, or group them in a `<fieldset>` with a `<legend>`",
+                    "give each field its own label: `<label ui=\"label\">From <input ...></label> <label ui=\"label\">To <input ...></label>`, or group them in a `<fieldset>` with a `<legend>`; if it is one field written twice in `{{#if}}` and `{{else}}` to tick it, write it once: `<input type=\"checkbox\" name=\"done\" {{#if row.done}}checked{{/if}}>`",
                 ));
                 break;
             }
@@ -6902,6 +7073,54 @@ impl<'a> P<'a> {
     }
 
     /// Lit `{{ ... }}`.
+    /// La condition d'un `{{#if ...}}` ou d'un `{{else if ...}}`.
+    fn condition(&mut self, args: &str, span: Span, inner_span: Span) -> TResult<TExpr> {
+        let mut ep = EP {
+            toks: Vec::new(),
+            pos: 0,
+        };
+        let fail = |this: &mut Self, msg: String, fix: &str| -> TResult<TExpr> {
+            this.fail("E0120", span, msg, fix.to_string())
+        };
+        if let Err(m) = ep.lex(args) {
+            return fail(
+                self,
+                m,
+                "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+            );
+        }
+        if ep.toks.len() > MAX_COND_TOKENS {
+            return self.fail(
+                "E0106",
+                span,
+                format!("condition longer than {MAX_COND_TOKENS} tokens"),
+                "compute the flag in the view (a boolean column) and test it with `{{#if row.flag}}`",
+            );
+        }
+        if let (Some(ET::LP), Some(ET::Path(h)), Some(ET::Path(_) | ET::Str(_) | ET::Int(_))) =
+            (ep.toks.first(), ep.toks.get(1), ep.toks.get(2))
+        {
+            return fail(
+                self,
+                format!("helper call `({h} ...)` does not exist"),
+                "write the comparison inline: `{{#if a == b}}`, `{{#if a != 'x'}}`, `{{#if a and not b}}`",
+            );
+        }
+        match ep.expr(inner_span) {
+            Ok(e) if ep.done() => Ok(e),
+            Ok(_) => fail(
+                self,
+                format!("unexpected `{}` in condition", ep.rest()),
+                "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+            ),
+            Err(m) => fail(
+                self,
+                m,
+                "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+            ),
+        }
+    }
+
     fn mustache(&mut self) -> TResult<Tag> {
         let span = self.span();
         if self.at("{{{") {
@@ -6920,10 +7139,6 @@ impl<'a> P<'a> {
         let inner_span = self.span();
         self.skip(end + 2);
         let trimmed = inner.trim();
-        let mut ep = EP {
-            toks: Vec::new(),
-            pos: 0,
-        };
         let fail = |this: &mut Self, msg: String, fix: &str| -> TResult<Tag> {
             this.fail("E0120", span, msg, fix.to_string())
         };
@@ -6933,45 +7148,7 @@ impl<'a> P<'a> {
                 None => (rest, ""),
             };
             match kw {
-                "if" => {
-                    if let Err(m) = ep.lex(args) {
-                        return fail(
-                            self,
-                            m,
-                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
-                        );
-                    }
-                    if ep.toks.len() > MAX_COND_TOKENS {
-                        return self.fail(
-                            "E0106",
-                            span,
-                            format!("condition longer than {MAX_COND_TOKENS} tokens"),
-                            "compute the flag in the view (a boolean column) and test it with `{{#if row.flag}}`",
-                        );
-                    }
-                    if let (Some(ET::LP), Some(ET::Path(h)), Some(ET::Path(_) | ET::Str(_) | ET::Int(_))) =
-                        (ep.toks.first(), ep.toks.get(1), ep.toks.get(2))
-                    {
-                        return fail(
-                            self,
-                            format!("helper call `({h} ...)` does not exist"),
-                            "write the comparison inline: `{{#if a == b}}`, `{{#if a != 'x'}}`, `{{#if a and not b}}`",
-                        );
-                    }
-                    match ep.expr(inner_span) {
-                        Ok(e) if ep.done() => Ok(Tag::If(e)),
-                        Ok(_) => fail(
-                            self,
-                            format!("unexpected `{}` in condition", ep.rest()),
-                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
-                        ),
-                        Err(m) => fail(
-                            self,
-                            m,
-                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
-                        ),
-                    }
-                }
+                "if" => self.condition(args, span, inner_span).map(Tag::If),
                 "each" => {
                     let words: Vec<&str> = args.split_whitespace().collect();
                     if words.len() == 3 && words[1] == "as" && is_path(words[0]) && is_name(words[2]) {
@@ -7051,12 +7228,22 @@ impl<'a> P<'a> {
             }
         } else if trimmed == "else" {
             Ok(Tag::Else)
-        } else if trimmed.starts_with("else ") {
-            fail(
-                self,
-                "`{{else if ...}}` does not exist".into(),
-                "nest the second test: `{{else}}{{#if ...}} ... {{/if}}{{/if}}`",
-            )
+        } else if let Some(rest) = trimmed.strip_prefix("else ") {
+            // `{{else if c}}` (11 décembre 2026) : `{{else}}{{#if c}}`, fermé
+            // par le `{{/if}}` du bloc.
+            let rest = rest.trim_start();
+            match rest.strip_prefix("if").filter(|a| a.starts_with(char::is_whitespace)) {
+                Some(args) => {
+                    let cond = self.condition(args.trim(), span, inner_span)?;
+                    self.else_if = Some((cond, span));
+                    Ok(Tag::Else)
+                }
+                None => fail(
+                    self,
+                    format!("unexpected `{rest}` after `else`"),
+                    "write `{{else}}`, or `{{else if <condition>}}` to test again: `{{#if a}} ... {{else if b}} ... {{else}} ... {{/if}}`",
+                ),
+            }
         } else if trimmed.starts_with('!') {
             fail(
                 self,

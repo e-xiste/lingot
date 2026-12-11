@@ -51,7 +51,7 @@ expose action clock_read as get "/_ops/clock";
 <li>A request goes through if the header, present once, equals the environment variable (read at startup, defined and not empty). Otherwise the response is a 404, exactly that of an unknown route.</li>
 <li>An <code>operator</code> unit is only reached through <code>expose</code> (on any path outside <code>/_action/</code>, <code>/_lingot/</code>, <code>/static/</code> and the pages) and <code>schedule</code>: no <code>load</code>, no form. <code>session.user_id</code> is <code>null</code> there.</li>
 <li>It may read a whole table without <code>scan</code>, and its <code>where</code> is optional. <code>lingot explain</code> and <code>lingot access</code> point it out. A view keeps <code>limit</code>, <code>page</code> or <code>returns one</code>.</li>
-<li><code>let n = update ...;</code> and <code>let n = delete ...;</code> return the number of rows touched, in any action.</li>
+<li><code>let n = update ...;</code> and <code>let n = delete ...;</code> return the number of rows touched, in any action. <code>let n = insert ...;</code> without <code>returning</code> returns the number of rows written: 0 when <code>on conflict do nothing</code> set the row aside.</li>
 </ul>
 
 <h2 id="clock">The clock</h2>

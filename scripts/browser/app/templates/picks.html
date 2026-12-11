@@ -1,0 +1,3 @@
+<h1>Picks</h1>
+{{#if request.error}}<div ui="toast error"><p>Refused: {{request.error}}.</p></div>{{/if}}
+<ul lingot-live class="flex flex-col gap-2">{{#each picks.rows as p}}{{> pick}}{{/each}}</ul>

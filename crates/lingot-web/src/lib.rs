@@ -250,8 +250,12 @@ pub fn storage_quota(program: &Program) -> lingot_store::objects::Quota {
     }
 }
 
+/// État des sources d'un dossier : date de modification la plus récente et
+/// nombre de fichiers.
+pub(crate) type Stamp = Option<(std::time::SystemTime, usize)>;
+
 /// Date de modification la plus récente des sources.
-fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
+pub(crate) fn stamp(app_dir: &Path) -> Stamp {
     let mut newest = std::time::UNIX_EPOCH;
     let mut count = 0;
     let mut visit = |dir: &Path| {
@@ -383,6 +387,10 @@ pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
 fn watch(app: Arc<App>, app_dir: PathBuf) {
     let spawned = std::thread::Builder::new().name("lingot-watch".into()).spawn(move || {
         let mut seen = stamp(&app_dir);
+        let told = |seen: Stamp| {
+            *app.dev_seen.lock().unwrap_or_else(|p| p.into_inner()) = Some((app_dir.clone(), seen));
+        };
+        told(seen);
         loop {
             std::thread::sleep(Duration::from_millis(300));
             // Le serveur s'arrête : plus de rechargement, la base va fermer.
@@ -422,6 +430,9 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
                 );
             }
             app.set_dev_error(error);
+            // Après le résultat : `pending` ne retombe qu'une fois la
+            // source relue, ou refusée et son erreur lisible.
+            told(seen);
         }
     });
     if spawned.is_err() {
@@ -1700,19 +1711,50 @@ const LOCK_CHECK: Duration = Duration::from_secs(10);
 /// Prend le verrou de service de la base ; tenu, un autre serveur la sert
 /// ou une passation est en cours.
 pub fn data_lock(program: &Program) -> Result<lingot_store::lock::ServeLock, String> {
+    data_lock_within(program, Duration::ZERO)
+}
+
+/// Attente d'une commande (`import`, `storage`) devant un verrou tenu par un
+/// serveur qui ne répond plus : il s'arrête (10 s au plus pour ses requêtes
+/// en cours, `LINGOT_STOP_SECONDS`) ou passe la main.
+pub const LOCK_PATIENCE: Duration = Duration::from_secs(12);
+
+/// Comme [`data_lock`], pour une commande lancée juste après l'arrêt du
+/// serveur (banc n° 2, 11 décembre 2026) : le verrou n'est lâché qu'à la fin
+/// du processus, quelques millisecondes à quelques secondes après le signal.
+/// Tant que le serveur qui le tient ne répond plus sur sa socket (il démarre,
+/// s'arrête ou passe la main), la commande attend, `patience` au plus ; s'il
+/// répond, il sert : refus immédiat.
+pub fn data_lock_within(program: &Program, patience: Duration) -> Result<lingot_store::lock::ServeLock, String> {
     let data = PathBuf::from(&program.config.data_path);
-    match lingot_store::lock::take(&data, true) {
-        Ok(Some(lock)) => Ok(lock),
-        Ok(None) => {
-            let socket = backup::socket_path(&program.config.data_path);
-            #[cfg(unix)]
-            let answering = std::os::unix::net::UnixStream::connect(&socket).is_ok();
-            #[cfg(not(unix))]
-            let answering = socket.exists();
-            let e = lingot_store::lock::busy(&data, answering);
-            Err(format!("error[{}]: {}\n  fix: {}", e.code, e.message, e.fix))
+    let until = std::time::Instant::now() + patience;
+    let mut said = false;
+    loop {
+        match lingot_store::lock::take(&data, true) {
+            Ok(Some(lock)) => return Ok(lock),
+            Ok(None) => {
+                let socket = backup::socket_path(&program.config.data_path);
+                #[cfg(unix)]
+                let answering = std::os::unix::net::UnixStream::connect(&socket).is_ok();
+                #[cfg(not(unix))]
+                let answering = socket.exists();
+                if !answering && std::time::Instant::now() < until {
+                    if !said {
+                        eprintln!(
+                            "lingot: `{}` is held by a server that is starting or stopping; waiting up to {} s",
+                            data.display(),
+                            patience.as_secs()
+                        );
+                        said = true;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                let e = lingot_store::lock::busy(&data, answering);
+                return Err(format!("error[{}]: {}\n  fix: {}", e.code, e.message, e.fix));
+            }
+            Err(e) => return Err(e.to_string()),
         }
-        Err(e) => Err(e.to_string()),
     }
 }
 

@@ -9,19 +9,19 @@
 //!   progressive).
 
 /// Script de la mise à jour en direct.
-pub const LIVE: &str = include_str!("../data/js/live.js");
+pub const LIVE: &str = include_str!(concat!(env!("OUT_DIR"), "/js/live.js"));
 
 /// Chargeur des modules client d'une application (10 décembre 2026) : servi
 /// aux pages qui portent un hôte `lingot-module`. Il importe le module de
 /// l'application et lui passe l'hôte, les données et l'interface `lingot`.
-pub const CLIENT: &str = include_str!("../data/js/client.js");
+pub const CLIENT: &str = include_str!(concat!(env!("OUT_DIR"), "/js/client.js"));
 
 /// Envoi direct d'un fichier au seau (refonte du stockage, 10 décembre
 /// 2026) : servi aux pages qui portent un formulaire à fichier, quand
 /// `[storage]` déclare un seau. Le fichier part vers le seau par une
 /// adresse signée ; le formulaire ne porte plus qu'un jeton. Sans ce
 /// module, ou si l'envoi direct échoue, le formulaire part comme avant.
-pub const UPLOAD: &str = include_str!("../data/js/upload.js");
+pub const UPLOAD: &str = include_str!(concat!(env!("OUT_DIR"), "/js/upload.js"));
 
 /// Une bibliothèque éprouvée embarquée telle que publiée (10 décembre
 /// 2026), servie avant le module qui l'emploie, aux seules pages qui ont ce
@@ -81,7 +81,7 @@ pub const MODULES: &[Module] = &[
             "ui-inputtext-lg",
             "ui-inputtext-fluid",
         ],
-        js: include_str!("../data/js/combobox.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/combobox.js")),
     },
     Module {
         // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
@@ -107,7 +107,7 @@ pub const MODULES: &[Module] = &[
             "ui-datepicker-footer",
             "ui-datepicker-today",
         ],
-        js: include_str!("../data/js/datepicker.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/datepicker.js")),
     },
     Module {
         // Tranche 4 (9 décembre 2026) : Échap cache l'infobulle montrée
@@ -115,7 +115,7 @@ pub const MODULES: &[Module] = &[
         name: "tooltip",
         class: "ui-tooltip",
         classes: &["ui-tooltip-off"],
-        js: include_str!("../data/js/tooltip.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/tooltip.js")),
     },
     Module {
         // Tranche 4 : une notification présente au chargement est annoncée
@@ -124,7 +124,7 @@ pub const MODULES: &[Module] = &[
         name: "toast",
         class: "ui-toast",
         classes: &["ui-toast-announce"],
-        js: include_str!("../data/js/toast.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/toast.js")),
     },
     Module {
         // Interface riche, tranche 1 (9 décembre 2026) : `ui="form"`, envoi
@@ -142,7 +142,7 @@ pub const MODULES: &[Module] = &[
             "ui-textarea",
             "ui-textarea-fluid",
         ],
-        js: include_str!("../data/js/form.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/form.js")),
     },
     Module {
         // Interface riche, tranche 2 (10 décembre 2026) : `ui="datatable
@@ -151,7 +151,7 @@ pub const MODULES: &[Module] = &[
         name: "datatable",
         class: "ui-datatable-editable",
         classes: &["ui-datatable-editing", "ui-form-status", "ui-form-alert"],
-        js: include_str!("../data/js/datatable.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/datatable.js")),
     },
     Module {
         // Interface riche, tranche 2 : `ui="textarea markdown"`, barre
@@ -167,7 +167,7 @@ pub const MODULES: &[Module] = &[
             "ui-icon",
             "ui-textarea",
         ],
-        js: include_str!("../data/js/markdown.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/markdown.js")),
     },
     Module {
         // Interface riche, tranche 3 (10 décembre 2026) : `ui="multiselect"`
@@ -194,7 +194,7 @@ pub const MODULES: &[Module] = &[
             "ui-variant-filled",
             "ui-invalid",
         ],
-        js: include_str!("../data/js/picker.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/picker.js")),
     },
     Module {
         // Carte (10 décembre 2026) : `ui="map"`, appuyé sur Leaflet
@@ -255,7 +255,7 @@ pub const MODULES: &[Module] = &[
             "leaflet-zoom-box",
             "leaflet-zoom-hide",
         ],
-        js: include_str!("../data/js/map.js"),
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/map.js")),
     },
 ];
 

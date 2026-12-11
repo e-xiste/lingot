@@ -39,6 +39,8 @@ pub enum Target {
     Health,
     /// Mode `dev` : état du dernier rechargement.
     DevStatus,
+    /// `POST /_lingot/dev/try/<action>` : essai d'une action, mode `dev`.
+    DevTry,
     /// File des appels sortants, pour l'opérateur : `GET /_lingot/jobs`.
     Jobs,
     /// L'opérateur clôt un travail par lots et les suivants de son
@@ -243,6 +245,12 @@ impl Router {
             Method::Get,
             false,
             Target::DevStatus,
+        );
+        r.add(
+            &[Some("_lingot"), Some("dev"), Some("try"), None],
+            Method::Post,
+            true,
+            Target::DevTry,
         );
         for (i, o) in p.config.oidc.iter().enumerate() {
             let base = [Some("_lingot"), Some("oidc"), Some(o.name.as_str())];

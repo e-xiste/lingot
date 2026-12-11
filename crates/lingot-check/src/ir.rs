@@ -1364,6 +1364,10 @@ pub enum CStmt {
         /// à jour.
         upsert: Option<Box<Upsert>>,
         let_param: Option<(usize, usize)>,
+        /// `let n = insert ...` sans `returning` : variable qui reçoit le
+        /// nombre de lignes écrites (0 quand `on conflict do nothing`
+        /// ignore la ligne).
+        count_param: Option<usize>,
     },
     /// `let nom = select <expr> from ...` : la requête rend une ligne au plus
     /// et une colonne ; sans ligne, la variable `param` vaut `null`.
@@ -1381,6 +1385,8 @@ pub enum CStmt {
         on_conflict_nothing: bool,
         upsert: Option<Box<Upsert>>,
         batch: Option<Batch>,
+        /// `let n = insert ... select ...` : le nombre de lignes écrites.
+        count_param: Option<usize>,
     },
     /// `let_param` : variable qui reçoit le nombre de lignes touchées.
     Update {

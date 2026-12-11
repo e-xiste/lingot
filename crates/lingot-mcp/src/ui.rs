@@ -204,7 +204,7 @@ pub fn classes() -> String {
         .collect();
     let variants: Vec<String> = utilities::VARIANTS.iter().map(|v| format!("`{v}:`")).collect();
     format!(
-        "# Classes Tailwind 4 de Lingot\n\nSous-ensemble fermé, noms et valeurs de Tailwind 4. `{{a,b}}-{{x,y}}` : chaque combinaison ; `a..b` : les entiers de a à b.\n\n{}\n\nVariantes, combinables : {} (`dark:` avec `[ui] dark = \"auto\"`). Ni `[valeur]`, ni `/opacité`, ni `!`, ni valeur négative (E0519). Une classe précise : outil `ui_class`.\n\n```\n{}```\n",
+        "# Classes Tailwind 4 de Lingot\n\nSous-ensemble fermé, noms et valeurs de Tailwind 4. `{{a,b}}-{{x,y}}` : chaque combinaison ; `a..b` : les entiers de a à b.\n\n{}\n\nVariantes, combinables : {} (`dark:` avec `[ui] dark = \"auto\"`). Ni `[valeur]`, ni `/opacité`, ni `!`, ni valeur négative (E0519). Une classe précise : outil `ui_class`. Une classe à toi : déclarée dans `static/*.css`, elle est admise.\n\n```\n{}```\n",
         tokens.join("\n"),
         variants.join(" "),
         utilities::families()
@@ -379,6 +379,34 @@ pub fn component_tool(names: &str) -> Result<String, String> {
         out.push(text);
     }
     Ok(out.join("\n"))
+}
+
+/// L'outil `ui_icon` (banc n° 2, 11 décembre 2026) : juge des noms d'icône
+/// comme `lingot check` (E0517), sans écrire de gabarit ni lire les deux
+/// recettes qui les listent.
+pub fn icon_tool(names: &str) -> Result<String, String> {
+    if names.len() > MAX_INPUT {
+        return Err(format!(
+            "`name` is {} bytes long; check at most {MAX_INPUT} bytes of names per call",
+            names.len()
+        ));
+    }
+    let unknown: Vec<String> = names
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|n| !n.is_empty() && lingot_ui::icons::get(n).is_none())
+        .map(|n| {
+            format!(
+                "{{\"icon\":{},\"fix\":{}}}",
+                json_str(&lingot_ui::shown(n)),
+                json_str(&lingot_ui::icons::suggest(n))
+            )
+        })
+        .collect();
+    Ok(if unknown.is_empty() {
+        "{\"ok\":true}".into()
+    } else {
+        format!("{{\"ok\":false,\"unknown\":[{}]}}", unknown.join(","))
+    })
 }
 
 /// Outil `ui_class` : le jugement de `lingot check` sur chaque classe.

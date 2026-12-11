@@ -48,12 +48,105 @@ pub fn class_verdict(class: &str, dark: bool) -> Result<(), (String, String)> {
     lingot_ui::utilities::check(class, dark)
 }
 
+/// Classes de l'application (11 décembre 2026, banc n° 2) : celles que
+/// déclare un sélecteur d'une feuille `static/*.css`. Une classe d'un
+/// gabarit qui n'est pas un utilitaire est admise si elle est ici ; une
+/// faute de frappe reste refusée (E0519), la classe voisine proposée.
+///
+/// Seuls les sélecteurs sont lus (le texte qui précède `{`), hors chaînes
+/// et commentaires : `url(a.png)` ou `1.5rem` dans une déclaration ne
+/// déclarent rien. Un nom commence par une lettre, `_` ou `-`.
+pub fn app_classes(statics: &[(String, Vec<u8>)]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (name, body) in statics {
+        if !name.ends_with(".css") {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(body) else { continue };
+        let css = lingot_ui::css::strip_comments(text);
+        let mut prelude = String::new();
+        let mut quote: Option<char> = None;
+        let mut prev = ' ';
+        for c in css.chars() {
+            if let Some(q) = quote {
+                if c == q && prev != '\\' {
+                    quote = None;
+                }
+            } else {
+                match c {
+                    '"' | '\'' => quote = Some(c),
+                    '{' => {
+                        selector_classes(&prelude, &mut out);
+                        prelude.clear();
+                    }
+                    ';' | '}' => prelude.clear(),
+                    _ => prelude.push(c),
+                }
+            }
+            prev = if prev == '\\' && c == '\\' { ' ' } else { c };
+        }
+    }
+    out
+}
+
+/// Les classes d'un sélecteur : `.nom`, où `nom` est `[A-Za-z_-][A-Za-z0-9_-]*`.
+fn selector_classes(selector: &str, out: &mut BTreeSet<String>) {
+    let b = selector.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'.'
+            && b.get(i + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'-'))
+        {
+            let start = i + 1;
+            i = start;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'-')) {
+                i += 1;
+            }
+            // `.a\:b` : un nom échappé n'est pas un nom simple.
+            if b.get(i) != Some(&b'\\') {
+                out.insert(selector[start..i].to_string());
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// La correction d'une classe refusée, complétée par la voie des classes
+/// de l'application quand le nom en a la forme.
+fn own_class_fix(class: &str, fix: String, app: &BTreeSet<String>) -> String {
+    let plain = class
+        .bytes()
+        .enumerate()
+        .all(|(i, c)| c.is_ascii_alphabetic() || matches!(c, b'_' | b'-') || i > 0 && c.is_ascii_digit());
+    if !plain || class.is_empty() || class.starts_with(lingot_ui::CLASS_PREFIX) {
+        return fix;
+    }
+    // Voisine : deux fautes au plus (une inversion en compte deux), et
+    // moins de la moitié des lettres.
+    let near = app
+        .iter()
+        .map(|n| (lingot_ui::components::distance(class, n), n))
+        .filter(|(d, n)| *d <= 2 && d * 2 < class.len().max(n.len()))
+        .min()
+        .map(|(_, n)| n);
+    match near {
+        Some(n) => format!("{fix}; or, for a class of the application: `static/*.css` declares `.{n}`, write `{n}`"),
+        None => format!(
+            "{fix}; or, for a class of your own, declare it in a stylesheet of the application: write `.{class} {{ ... }}` in `static/app.css` (linked by `<link rel=\"stylesheet\" href=\"/static/app.css\">`), and `class=\"{class}\"` is accepted"
+        ),
+    }
+}
+
 /// Classes, feuille, budgets. `templates` reçoit le lien de la feuille.
+/// `app` : les classes que déclarent les feuilles de `static/`.
 pub fn stylesheet(
     cfg: Option<&UiConfig>,
     templates: &mut HashMap<String, (Template, u32)>,
     files: &[String],
     toml_file: u32,
+    app: &BTreeSet<String>,
     errs: &mut Vec<Diagnostic>,
 ) -> Option<Stylesheet> {
     let file_of = |f: u32| files.get(f as usize).cloned().unwrap_or_default();
@@ -112,7 +205,15 @@ pub fn stylesheet(
                 Ok(()) => {
                     usage.utilities.insert(class.clone());
                 }
-                Err((msg, fix)) => errs.push(Diagnostic::new("E0519", &file, *sp, msg, fix)),
+                // Une classe de l'application : sa feuille la déclare.
+                Err(_) if app.contains(class) && !class.starts_with(lingot_ui::CLASS_PREFIX) => {}
+                Err((msg, fix)) => errs.push(Diagnostic::new(
+                    "E0519",
+                    &file,
+                    *sp,
+                    msg,
+                    own_class_fix(class, fix, app),
+                )),
             }
         }
     }
@@ -914,10 +1015,12 @@ pub fn filters_in_live_zones(
                             format!("`{n}` holds a Markdown field and is included inside a `lingot-live` zone"),
                             "a live zone is rewritten when its data changes, and the text being written would be lost: include the form outside the zone, or remove `markdown`",
                         ))
-                    } else if u.forms.iter().any(|x| x.enhanced) {
+                    } else if u.forms.iter().any(|x| x.enhanced && x.typed) {
                         Some((
-                            format!("`{n}` holds a `ui=\"form\"` and is included inside a `lingot-live` zone"),
-                            "a live zone is rewritten when its data changes, and the text being typed would be lost: include the form outside the zone; the zones of the page are refreshed after each sending anyway",
+                            format!(
+                                "`{n}` holds a `ui=\"form\"` and is included inside a `lingot-live` zone, with a field to fill"
+                            ),
+                            "a live zone is rewritten when its data changes, and the text being typed would be lost: include the form outside the zone; the zones of the page are refreshed after each sending anyway. Only a form of hidden fields and buttons (a like, a delete) stays in a zone",
                         ))
                     } else if !u.filters.is_empty() {
                         Some((

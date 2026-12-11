@@ -27,4 +27,4 @@ end;
 - Erreur : champ marqué, saisie gardée. Textes requis (E0518) : `offline`, `failed`, `expired` ; facultatifs : `gone` (404), `too-large` (413).
 - À la sortie d'un champ, le navigateur juge types et `check` d'un paramètre ; un `ui="error"` par champ.
 - `autosave` : après une seconde et à la sortie d'un champ ; `saving`, `saved` requis. Le `check ... status 409` compare la version à `:version` et l'`update` l'écrit (E0517). Action à version, `autosave` ou non : `conflict`, `kept` requis ; conflit ou retour arrière : version actuelle, saisie à côté.
-- Pas dans `lingot-live`, même inclus (E0517) : `modules-client`.
+- Dans `lingot-live` : seulement sans champ à saisir (champs cachés et boutons : aimer, suivre, cocher) ; les textes `data-form-*` sont alors facultatifs (recette `direct`). Avec un champ à saisir : hors de la zone, même inclus (E0517).

@@ -193,7 +193,10 @@ pub const GUIDES: &[Guide] = &[
             ),
         ],
         rules: &[
-            ("E0517", "hors `lingot-live`, même inclus"),
+            (
+                "E0517",
+                "avec un champ à saisir : hors `lingot-live`, même inclus ; sans champ (cachés, boutons) : admis dans la zone, textes `data-form-*` facultatifs",
+            ),
             (
                 "E0518",
                 "`autosave` : `-saving`, `-saved`, `-conflict`, `-kept` ; facultatifs : `-gone`, `-too-large`",

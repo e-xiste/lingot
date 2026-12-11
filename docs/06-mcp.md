@@ -79,6 +79,7 @@ Elle passe `lingot check` et tourne avec `lingot dev`. Elle reste volontairement
 | `lingot_access` | `path` | `{"entries": [...]}` : pour chaque vue et action, `{"name", "kind", "policy", "reads": [...], "writes": [...]}`, plus `scope` (vues), `routes`, `form` (actions) et `api` ; puis les éléments de `kind` `predicate`, `route` et `setting` (même tableau que `lingot access --json`) |
 | `lingot_dev` | `path`, `command` : `start`, `stop` ou `status` | `{"running": bool, "url": "...", "last_error": ...}` |
 | `ui_component` | `name` : un composant ou plusieurs séparés par des espaces | La fiche de chacun, en texte (celle de `lingot://ui/composants/{nom}`) ; un alias d'une autre bibliothèque (`modal`) mène au composant ; un nom inconnu : erreur avec le nom voisin |
+| `ui_icon` | `name` : un nom d'icône ou plusieurs séparés par des espaces | `{"ok": true}` ou `{"ok": false, "unknown": [{"icon", "fix"}]}`, le jugement de `lingot check` (E0517), avec le nom voisin (11 décembre 2026, banc n° 2) |
 | `ui_class` | `class` : une classe ou tout un attribut ; `dark` (vrai par défaut, `[ui] dark = "auto"`) | `{"ok": true}` ou `{"ok": false, "refused": [{"class", "message", "fix"}]}`, le jugement exact de `lingot check` (E0519) |
 
 Les outils appellent les mêmes fonctions que la ligne de commande. `lingot_check` répond en moins de 100 ms sur une application de la taille de la Todo : mesure-le.
@@ -86,6 +87,8 @@ Les outils appellent les mêmes fonctions que la ligne de commande. `lingot_chec
 `lingot_check` limite sa sortie aux 20 premières causes et indique le total des erreurs (`total`) et des causes (`causes`). Deux erreurs sont la même cause quand elles ont le même code, le même message et la même correction : elles ne diffèrent que par leur position (banc n° 1, 10 décembre 2026).
 
 Recettes ajoutées après le banc n° 1 (10 décembre 2026) : `gabarits` (partiel à argument, `{{date}}`, `{{links}}`, comparaisons d'ordre, onglet courant), `fonctions` (fonctions intégrées, type rendu, noms réservés), `mentions` (notifier les comptes nommés dans un tableau JSON), `fil` (fil d'actualité écrit à la publication, `columns`).
+
+Après le banc n° 2 (11 décembre 2026) : `lingot_check` rend `notes` (une ligne par vue qui lit une table sans le prédicat que les autres lui appliquent) ; `lingot_dev` décrit `pending` dans `/_lingot/dev/status` ; le cœur gagne un index par type d'application, dit de lancer `lingot_access` avant d'essayer et nomme `lingot try` ; les recettes `fil` (même prédicat pour tout ce qui dérive des messages), `exploitation` (format CSV par type, `lingot try`), `direct` (bouton d'action dans une zone) et `formulaire-direct` ont leur plafond relevé dans `resources::CAPS`, comme les fiches E0216, E0501, E0517, E0518 et celle du composant `form`. Chemin de démarrage : 20 264 octets pour un budget de 22 000.
 
 ## Journal d'usage
 

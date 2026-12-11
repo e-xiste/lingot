@@ -352,7 +352,7 @@ impl Routes {
                 .position(|&x| x == v)
                 .map_or(UNMATCHED, |k| self.refs + k),
             Some(Target::Health) => HEALTH,
-            Some(Target::DevStatus) => DEV,
+            Some(Target::DevStatus | Target::DevTry) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,
             Some(Target::Monitor | Target::MonitorRedeem | Target::MonitorJson | Target::MonitorLogs) => MONITOR,
             Some(Target::OidcStart(i)) => self.oidc + 2 * i,

@@ -123,12 +123,12 @@ API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), jeton
 
 ## Gabarits
 
-`{{chemin}}` (échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (`templates/_nom.html`).
+`{{chemin}}` (échappé), `{{#if cond}}...{{else if c}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (`templates/_nom.html`).
 
 - Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error`, `request.result.<nom>` (dernière action, lu 1 fois).
 - Vue `returns one` : `{{note.title}}`. Sinon : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin).
-- Conditions : un chemin (faux si `null`, `false`, `0`, vide), `== != < <= > >=` entre chemins ou littéraux, `and`, `or`, `not`. Sans `{{else if}}`.
-- Interdits : `<script>`, `on*`, `style=`. Un attribut d'URL commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}`, `{{#each}}` entourent des balises entières.
+- Conditions : un chemin (faux si `null`, `false`, `0`, vide), `== != < <= > >=` entre chemins ou littéraux, `and`, `or`, `not`.
+- Interdits : `<script>`, `on*`, `style=`. Un attribut d'URL commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}`, `{{#each}}` entourent des balises entières ; dans une balise, seul un attribut booléen : `<input type="checkbox" name="pinned" {{#if n.pinned}}checked{{/if}}>`.
 
 ```html
 <form lingot-action="create_note" lingot-then="/notebooks/{{notebook.id}}">
@@ -142,24 +142,33 @@ Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Ling
 
 ## Outils
 
-`lingot_check` après chaque changement : suis le `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert.
+`lingot_check` après chaque changement : suis le `fix`, ou lis `lingot://erreurs/<code>` ; ses `notes` nomment une vue qui lit une table sans le prédicat que les autres lui appliquent. **Avant d'essayer l'application, `lingot_access`** : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; une fuite se voit là, pas dans un navigateur. `lingot_explain` : plan d'une vue. `lingot_dev` sert ; `lingot try <app> <action> --as <email> nom=valeur` exécute une action sous sa règle (`recettes/exploitation`).
 
 ## Index : quoi lire, quand
 
 Application entière, tous fichiers : `lingot://exemples/notes`, avant ta première application.
+
+Par type d'application, les recettes à lire d'abord :
+
+- Réseau social, messagerie : `fil`, `mentions`, `direct`, `images`, `recherche`.
+- Outil interne, CRUD : `ecran-crud`, `tableau`, `partage`, `exports`.
+- Réservation, agenda : `creneaux`, `verifications`, `upsert`.
+- Site public, blog : `site`, `markdown`, `traductions`.
+- Tableau de bord : `agregats`, `modules-client`, `direct`.
+- API seule : `api`, `api-contrat`.
 
 Références, avant d'écrire la partie nommée :
 
 - `ref/donnees` : fichiers, historique, `function`, `columns`, défauts de paramètre.
 - `ref/vues` : dès qu'une vue joint, compte, trie ou imbrique ; performance.
 - `ref/expressions` : fonctions, calculs, dates et durées, texte.
-- `ref/actions` : `let`, `on conflict`, lignes comptées, `redirect`, codes, comptes.
+- `ref/actions` : `let`, `on conflict`, lignes comptées (`let n = insert`), `redirect`, codes, comptes.
 - `ref/acces` : dès qu'une action écrit pour un rôle ou pour d'autres comptes.
 - `ref/pages` : paramètres de requête, `load ... or`, `layout ... load`, `download`.
-- `ref/gabarits` : chemins `request.*`, interdits, formulaires.
+- `ref/gabarits` : chemins `request.*`, attribut conditionnel, classes à toi, interdits, formulaires.
 - `ref/api` : paramètres, réponses, erreurs, `returns`, `rows only`.
 
-Interface : `lingot://ui` (composants `ui="..."`, `[ui]`), puis l'outil `ui_component` ; `lingot://ui/classes` (Tailwind 4). `recettes/interface`, `recettes/interface-riche` (dialogue, menu, onglets), `recettes/ecran-crud` (écran complet), `recettes/tableau`, `recettes/tableau-editable`, `recettes/icones`, `recettes/icones-suite`, `recettes/selecteurs`, `recettes/markdown`, `recettes/carte`.
+Interface : `lingot://ui` (composants `ui="..."`, `[ui]`), puis les outils `ui_component`, `ui_class`, `ui_icon` (ce nom d'icône existe-t-il) ; `lingot://ui/classes` (Tailwind 4). `recettes/interface`, `recettes/interface-riche` (dialogue, menu, onglets), `recettes/ecran-crud` (écran complet), `recettes/tableau`, `recettes/tableau-editable`, `recettes/icones`, `recettes/icones-suite`, `recettes/selecteurs`, `recettes/markdown`, `recettes/carte`.
 
 Recettes, quand l'application a ce besoin :
 
@@ -169,7 +178,7 @@ Recettes, quand l'application a ce besoin :
 - Recherche : `recettes/recherche` (plein texte), `recettes/geo`.
 - Types : `recettes/decimaux`, `recettes/json`, `recettes/fonctions` (type rendu, noms pris), `recettes/historique`.
 - Écritures : `recettes/upsert`, `recettes/lots` (`in batches`), `recettes/flux` (`json_each`), `recettes/effets` (appel HTTP), `recettes/extensions`, `recettes/extensions-module` (Rust).
-- Gabarits : `recettes/formulaires` (erreur, saisie rendue), `recettes/gabarits` (partiel à argument, `{{date}}`, `{{links}}`), `recettes/gabarit-commun` (utilisateur courant), `recettes/formulaire-direct`, `recettes/direct` (`lingot-live`), `recettes/traductions`, `recettes/site` (site public, cache), `recettes/modules-client` (JavaScript).
+- Gabarits : `recettes/formulaires` (erreur, saisie rendue), `recettes/gabarits` (partiel à argument, `{{date}}`, `{{links}}`), `recettes/gabarit-commun` (utilisateur courant), `recettes/formulaire-direct`, `recettes/direct` (`lingot-live`, bouton d'action sans rechargement), `recettes/traductions`, `recettes/site` (site public, cache), `recettes/modules-client` (JavaScript).
 - Fichiers : `recettes/fichiers`, `recettes/images`, `recettes/stockage`, `recettes/exports` (CSV, impression).
 - API : `recettes/api`, `recettes/api-contrat`.
 - Exploiter : `recettes/exploitation` (servir, importer, essayer), `recettes/migrations`, `recettes/operateur` (règle `operator`, horloge, `schedule`), `recettes/production`, `recettes/supervision`.

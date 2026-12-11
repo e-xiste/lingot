@@ -8,7 +8,7 @@
 
 - `<svg ui="icon <nom> <options>">` vide. Options : `sharp` (angles vifs), `solid` (plein), `light` ou `bold` (pas avec `solid`), `small`/`large`/`xlarge`, `spin`. Taille du texte, couleur `text-*`.
 - Décorative (`aria-hidden`) ; `aria-label` la rend lue (`role="img"`). Un bouton ou lien qui n'a qu'une icône a un nom : infobulle, `<span class="sr-only">` ou `aria-label` (E0518).
-- Nom inconnu : E0517 propose le voisin. Pas de logos de marque.
+- Nom inconnu : E0517 propose le voisin ; l'outil `ui_icon` vérifie des noms avant de les écrire. Pas de logos de marque.
 
 Noms, `a(-b|-c)` = `a-b`, `a-c` ; `a(|-b)` = `a`, `a-b` ; suite dans `lingot://recettes/icones-suite` :
 
