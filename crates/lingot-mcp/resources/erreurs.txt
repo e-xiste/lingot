@@ -100,7 +100,7 @@ policy v: authenticated;
 view v(note_id id) as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
 policy v: authenticated;
 # E0204 Fonction ou prédicat inconnu, ou mauvais nombre d'arguments
-Fonctions : `now()`, `today()`, `date(ts)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : `||`. Liste : recette `fonctions`. `columns c(p, a)` : seule dans une projection, `select c(p, a), ...`, autant d'alias de la vue, sans `as`.
+Fonctions : `now()`, `today()`, `date(ts)`, `date_trunc('month', d)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : `||`. Liste : recette `fonctions`. `columns c(p, a)` : seule dans une projection, `select c(p, a), ...`, autant d'alias de la vue, sans `as`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and substr(n.title, 1, 1) = 'x' limit 10;
 policy v: authenticated;
@@ -191,8 +191,8 @@ policy a: authenticated;
 --- good lingot
 action a() as begin insert into notes (owner, title) values (session.user_id, 'Sans titre'); end;
 policy a: authenticated;
-# E0217 Appel `auth_*` ou `random_token()` mal placé
-Dans une action, sous ces formes : `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<compte>, :password);`, `auth_revoke_tokens(<compte>, <libellé>);`, `let token = random_token();`. Adresse et mot de passe : paramètres `text` de l'action, passés tels quels (ni `trim(...)`, ni littéral, ni variable `let`). Un seul `auth_signup` ou `auth_login` par action. Déconnexion, jetons d'API : actions intégrées.
+# E0217 Appel `auth_*`, `random_token()` ou `random_code(n)` mal placé
+Dans une action, sous ces formes : `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<compte>, :password);`, `auth_revoke_tokens(<compte>, <libellé>);`, `let token = random_token();`, `let code = random_code(6);` (4 à 12 chiffres, littéral). Adresse et mot de passe : paramètres `text` de l'action, passés tels quels (ni `trim(...)`, ni littéral, ni variable `let`). Un seul `auth_signup` ou `auth_login` par action. Déconnexion, jetons d'API : actions intégrées.
 --- bad lingot
 action enter(email text, password text) as begin let u = auth_login(lower(:email), :password); end;
 policy enter: public;
@@ -311,7 +311,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Compte : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Sinon : `policy a: is_admin() unscoped (notes);`. Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
+Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Rôle global prouvé (`can_manage(:id) or is_admin()`, `ref/acces`, recette `roles`) : il couvre toute écriture de qui le tient ; non prouvé, une seule erreur nomme l'action qui le laisse prendre et liste les écritures. Compte (`auth_set_password`) : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : écrit sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Sinon (stock, compteur, jeton) : `policy a: authenticated unscoped (notes);`, jamais par précaution (l'erreur donne la ligne à écrire). Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;
@@ -360,7 +360,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-`array(select ...)` : liée à la ligne par une égalité (ou une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Projection d'une vue seulement.
+`array(select ...)` : liée à la ligne par une égalité (ou une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Total par valeur d'un `generate_series` : jointure groupée (`left join ... group by g.value`, `ref/vues`). Projection d'une vue seulement.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;

@@ -94,8 +94,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ui/composants/inputotp",
-        1_100,
-        "rapport n° 65 : le code part par un formulaire d'action ; sans cette ligne un agent l'écrit dans un formulaire GET, et le code va dans l'adresse",
+        1_200,
+        "rapport n° 65 : le code part par un formulaire d'action ; sans cette ligne un agent l'écrit dans un formulaire GET, et le code va dans l'adresse. Banc n° 3 : la fiche nomme `random_code` et la recette des essais comptés, que l'agent a cherchés ailleurs",
     ),
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
@@ -130,6 +130,31 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "les champs d'un gabarit inclus et `form=` : rapport n° 62",
     ),
     (
+        "lingot://recettes/roles",
+        3_500,
+        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes",
+    ),
+    (
+        "lingot://recettes/code",
+        2_200,
+        "la table, les deux actions et la forme qui compte un échec sans `check` : banc n° 3",
+    ),
+    (
+        "lingot://erreurs/E0305",
+        1_500,
+        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3",
+    ),
+    (
+        "lingot://erreurs/E0404",
+        1_150,
+        "le total par valeur d'un `generate_series` : la jointure groupée, que l'agent du banc n° 3 a dû trouver seul",
+    ),
+    (
+        "lingot://erreurs/E0217",
+        1_100,
+        "`random_code(n)` et sa longueur littérale, à côté de `random_token()` : banc n° 3",
+    ),
+    (
         "lingot://recettes/upsert",
         2_100,
         "ce que compte `let n = insert ... do update` : rapport n° 62",
@@ -158,11 +183,6 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "lingot://erreurs/E0518",
         1_200,
         "la case écrite deux fois dans un `<label>` et les textes d'un formulaire à saisie",
-    ),
-    (
-        "lingot://erreurs/E0305",
-        1_200,
-        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62",
     ),
     (
         "lingot://erreurs/E0506",
@@ -387,6 +407,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "partage",
         "Table de membres, prédicats de lecture et d'écriture, règles",
         include_str!("../resources/recettes/partage.md"),
+    ),
+    (
+        "roles",
+        "Application à rôles (administrateur, personnel, client) : rôle global prouvé sans unscoped, invitation d'un tiers par jeton",
+        include_str!("../resources/recettes/roles.md"),
+    ),
+    (
+        "code",
+        "Code à usage unique : random_code(n), essais comptés sans check, expiration",
+        include_str!("../resources/recettes/code.md"),
     ),
     (
         "agregats",

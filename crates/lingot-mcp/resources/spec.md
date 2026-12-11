@@ -146,9 +146,9 @@ Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Ling
 
 ## Index : quoi lire, quand
 
-Application entière, tous fichiers : `lingot://exemples/notes`, avant ta première application.
+Application entière : `lingot://exemples/notes`, avant ta première application.
 
-Par type d'application, les recettes à lire d'abord :
+Par type d'application, à lire d'abord :
 
 - Réseau social, messagerie : `fil`, `mentions`, `direct`, `images`, `recherche`.
 - Outil interne, CRUD : `ecran-crud`, `tableau`, `partage`, `exports`.
@@ -157,7 +157,7 @@ Par type d'application, les recettes à lire d'abord :
 - Tableau de bord : `agregats`, `modules-client`, `direct`.
 - API seule : `api`, `api-contrat`.
 
-Références, avant d'écrire la partie nommée :
+Références, avant d'écrire la partie :
 
 - `ref/donnees` : fichiers, historique, `function`, `columns`, défauts de paramètre.
 - `ref/vues` : dès qu'une vue joint, compte, trie ou imbrique ; performance.
@@ -170,10 +170,10 @@ Références, avant d'écrire la partie nommée :
 
 Interface : `lingot://ui` (composants `ui="..."`, `[ui]`), puis les outils `ui_component`, `ui_class`, `ui_icon` (ce nom d'icône existe-t-il) ; `lingot://ui/classes` (Tailwind 4). `recettes/interface`, `recettes/interface-riche` (dialogue, menu, onglets), `recettes/ecran-crud` (écran complet), `recettes/tableau`, `recettes/tableau-editable`, `recettes/icones`, `recettes/icones-suite`, `recettes/selecteurs`, `recettes/markdown`, `recettes/carte`.
 
-Recettes, quand l'application a ce besoin :
+Recettes, selon le besoin :
 
-- Comptes : `recettes/auth`, `recettes/comptes` (profil, rôle), `recettes/mot-de-passe`, `recettes/oidc`.
-- Partage, rôles : `recettes/partage` ; notifier d'autres comptes : `recettes/mentions`.
+- Comptes : `recettes/auth`, `recettes/comptes` (profil, rôle), `recettes/mot-de-passe`, `recettes/code` (usage unique), `recettes/oidc`.
+- Partage : `recettes/partage` ; rôles : `recettes/roles` ; notifier d'autres comptes : `recettes/mentions`.
 - Listes : `recettes/pagination`, `recettes/listes` (`scan`, `contains`), `recettes/agregats`, `recettes/collections` (`array`), `recettes/fil` (fil d'actualité), `recettes/creneaux` (`generate_series`), `recettes/verifications` (`check` de vue).
 - Recherche : `recettes/recherche` (plein texte), `recettes/geo`.
 - Types : `recettes/decimaux`, `recettes/json`, `recettes/fonctions` (type rendu, noms pris), `recettes/historique`.

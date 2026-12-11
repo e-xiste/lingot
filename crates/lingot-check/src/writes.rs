@@ -46,9 +46,16 @@
 //!
 //! - `a and b` : un terme au moins le contrôle ;
 //! - `a or b` : chaque branche le contrôle. Une branche de rôle
-//!   (`... or is_admin()`) ne contrôle rien : rien ne distingue, à la
-//!   compilation, un administrateur de « quiconque a une commande ». Une
-//!   action d'administrateur porte la dérogation `unscoped` ;
+//!   (`... or is_admin()`) ne contrôle rien par elle-même : rien ne
+//!   distingue, dans sa forme, un administrateur de « quiconque a une
+//!   commande ». Elle contrôle tout, pour tout domaine sauf le mot de passe
+//!   d'un autre compte, quand son rôle est un **rôle global prouvé**
+//!   (banc n° 3, 12 décembre 2026 ; forme (G), `roles::Globals`) : la ligne
+//!   du rôle n'est attachée qu'au compte, une par compte (`unique` sur la
+//!   colonne de compte seule, une seule colonne de compte), la valeur exigée
+//!   n'est pas le défaut, et chaque action qui peut l'écrire, ou changer le
+//!   compte d'une ligne, exige elle-même ce rôle. Non prouvé : `unscoped`,
+//!   ou la correction que l'erreur nomme ;
 //! - `exists (...)` non nié : sa requête porte à son premier niveau une
 //!   égalité `colonne = :p` de domaine `D` autre que `auth_user`, sur une
 //!   étape reliée à une étape liée à l'utilisateur ;

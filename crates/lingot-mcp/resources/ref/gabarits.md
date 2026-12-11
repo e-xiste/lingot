@@ -5,6 +5,7 @@ Complète `lingot://spec` (syntaxe, chemins, conditions, un formulaire d'exemple
 ## Gabarits
 
 - `{{> nom p=ligne}}`, `{{date x}}`, `{{links x}}`, onglet courant : recette `gabarits`.
+- Texte saisi sur plusieurs lignes : `<p class="whitespace-pre-line">{{x}}</p>` garde ses sauts de ligne (`whitespace-pre-wrap` : ses espaces aussi) ; `{{links x tag='/t/'}}` seulement pour lier `#mot` ou `@nom`.
 - Autres chemins : `request.target`, `request.lang`, `request.theme`, `request.section`, `request.url`.
 - Un `array` : `{{#each n.keywords as k}}`.
 - `{{else if c}}` : dans un `{{#if}}`, autant qu'il faut, avant le `{{else}}` final ; pas dans un `{{#each}}`.
