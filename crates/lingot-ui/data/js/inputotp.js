@@ -9,9 +9,21 @@ const el = (tag, cls) => {
   return e;
 };
 const V = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-// Chiffres de pleine chasse (NFKC), arabes et persans en chiffres ASCII
-// (rapport n° 64, m11).
-const ascii = (t) => t.normalize("NFKC").replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (c) => c.charCodeAt() & 15);
+// Tout chiffre décimal devient un chiffre ASCII (rapport n° 64, m11 ;
+// rapport n° 65, n10) : pleine chasse, arabe, persan, dévanagari... Dans
+// chaque écriture les dix chiffres se suivent : le rang d'un chiffre dans
+// sa suite est sa valeur. Une lettre de pleine chasse devient sa lettre ;
+// une fraction (« ½ ») n'est pas un chiffre.
+const ND = /\p{Nd}/u;
+const ascii = (t) =>
+  t.replace(/./gsu, (c) => {
+    const k = c.normalize("NFKC");
+    if (/^[0-9a-z]$/i.test(k)) return k;
+    let d = 0;
+    if (ND.test(c)) while (ND.test(String.fromCodePoint(c.codePointAt() - d - 1))) d++;
+    else return c;
+    return d % 10;
+  });
 function enhance(input) {
   const n = input.maxLength;
   if (input.dataset.lingotOtp || !(n > 0)) return;
@@ -27,12 +39,14 @@ function enhance(input) {
   }
   const text = c.contains("ui-inputotp-text");
   // Un message entier (« Votre code 2026 : 123456 », rapport n° 64, m13) :
-  // la suite d'exactement `n` chiffres est le code ; sinon, les chiffres
-  // dans l'ordre (« 123 456 », « 123-456 »).
+  // la suite d'exactement `n` chiffres est le code ; avec des lettres, le
+  // mot de `n` caractères, tirets retirés (« Code: AB12-CD34 », rapport
+  // n° 65, n10). Sinon, les caractères dans l'ordre (« 123 456 »).
   const exact = new RegExp("(?<!\\d)\\d{" + n + "}(?!\\d)");
+  const word = (t) => (t.match(/[0-9a-z]+(-[0-9a-z]+)*/gi) || []).map((w) => w.replace(/-/g, "")).find((w) => w.length === n);
   const clean = (t) => {
     t = ascii(t + "");
-    return ((!text && t.match(exact)) || [t.replace(text ? /[^0-9a-z]/gi : /\D/g, "")])[0].slice(0, n);
+    return ((text ? word(t) : (t.match(exact) || [])[0]) || t.replace(text ? /[^0-9a-z]/gi : /\D/g, "")).slice(0, n);
   };
   const get = () => V.get.call(input);
   const all = () => get() && !input.selectionStart && input.selectionEnd === get().length;

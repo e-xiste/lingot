@@ -20,7 +20,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::compile::policy_params;
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
-use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
+use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_api_text, param_from_json, param_from_text};
 use lingot_exec::{
     AuthInput, Caller, Exec, ExecError, Slots, ViewCall, auth, check_policy, run_view, run_view_first,
     run_view_sharing, run_view_sized,
@@ -6791,7 +6791,7 @@ impl App {
             let Some(raw) = pct_decode(&segs[si], false) else {
                 return bad("bad_path");
             };
-            match param_from_text(&defs[*pi], Some(&raw), &live.enums, false) {
+            match param_from_api_text(&defs[*pi], Some(&raw), &live.enums) {
                 Ok(v) => params[*pi] = Some(v),
                 Err(b) => fault = fault.or(Some(b)),
             }
@@ -6871,7 +6871,7 @@ impl App {
                     }
                     Some(pi) if !taken[pi] => {
                         taken[pi] = true;
-                        match param_from_text(&defs[pi], Some(v), &live.enums, false) {
+                        match param_from_api_text(&defs[pi], Some(v), &live.enums) {
                             Ok(val) => params[pi] = Some(val),
                             Err(b) => fault = fault.or(Some(b)),
                         }
@@ -6881,7 +6881,7 @@ impl App {
             }
             for (pi, def) in defs.iter().enumerate() {
                 if !taken[pi] {
-                    match param_from_text(def, None, &live.enums, false) {
+                    match param_from_api_text(def, None, &live.enums) {
                         Ok(v) => params[pi] = Some(v),
                         Err(b) => fault = fault.or(Some(b)),
                     }

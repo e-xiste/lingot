@@ -1020,6 +1020,8 @@ pub fn check(src: &SourceSet) -> Checked {
     let mut c = Compiler {
         files: &files,
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
+        page_routes: link_routes(&decls).into_iter().filter(|r| r.1).map(|r| r.0).collect(),
+        step_links: (0, false),
         lang_codes: match &config {
             Some(cfg) if cfg.lang_path => cfg.languages.clone(),
             _ => Vec::new(),

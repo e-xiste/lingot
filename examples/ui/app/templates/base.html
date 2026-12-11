@@ -8,20 +8,23 @@
 </head>
 <body class="bg-surface-50 dark:bg-surface-950">
   <!-- Sous 1024 px, les liens sont dans le tiroir ; au-delà, sans icône,
-       pour tenir dans la largeur du contenu avec les quatre thèmes. -->
+       pour tenir dans la largeur du contenu avec les quatre thèmes. Le lien
+       de la page servie porte `aria-current="page"` (rapport n° 65). Sous
+       640 px, l'icône du titre, la cloche et le chevron du compte s'effacent : le titre se lit
+       en entier à 320 px. -->
   <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
-    <div class="mx-auto flex max-w-5xl items-center gap-1 px-3 py-3 sm:gap-3 sm:px-4">
+    <div class="mx-auto flex max-w-5xl items-center gap-1 px-2 py-3 sm:gap-3 sm:px-4">
       <button ui="button text secondary" class="lg:hidden" commandfor="nav" command="show-modal"><svg ui="icon bars"></svg><span ui="tooltip bottom">Menu</span></button>
-      <a class="flex min-w-0 items-center gap-2 text-lg font-bold text-primary-600 no-underline dark:text-primary-400" href="/"><svg ui="icon objects-column large" class="shrink-0"></svg> <span class="truncate">Components</span></a>
+      <a class="flex min-w-0 items-center gap-2 text-base font-bold text-primary-600 sm:text-lg no-underline dark:text-primary-400" href="/"><svg ui="icon objects-column large" class="hidden shrink-0 sm:block"></svg> <span class="truncate">Components</span></a>
       <nav class="ml-auto hidden items-center lg:flex">
-        <a ui="button text secondary small" href="/">Overview</a>
-        <a ui="button text secondary small" href="/countries">Data</a>
-        <a ui="button text secondary small" href="/navigation">Navigation</a>
-        <a ui="button text secondary small" href="/layout">Layout</a>
-        <a ui="button text secondary small" href="/booking">Dates</a>
-        <a ui="button text secondary small" href="/drafts">Forms</a>
-        <a ui="button text secondary small" href="/map">Map</a>
-        <a ui="button text secondary small" href="/settings">Settings</a>
+        {{#if request.path == '/'}}<a ui="button text secondary small" class="font-bold" href="/" aria-current="page">Overview</a>{{else}}<a ui="button text secondary small" href="/">Overview</a>{{/if}}
+        {{#if request.path == '/countries'}}<a ui="button text secondary small" class="font-bold" href="/countries" aria-current="page">Data</a>{{else}}<a ui="button text secondary small" href="/countries">Data</a>{{/if}}
+        {{#if request.path == '/navigation'}}<a ui="button text secondary small" class="font-bold" href="/navigation" aria-current="page">Navigation</a>{{else}}<a ui="button text secondary small" href="/navigation">Navigation</a>{{/if}}
+        {{#if request.path == '/layout'}}<a ui="button text secondary small" class="font-bold" href="/layout" aria-current="page">Layout</a>{{else}}<a ui="button text secondary small" href="/layout">Layout</a>{{/if}}
+        {{#if request.path == '/booking'}}<a ui="button text secondary small" class="font-bold" href="/booking" aria-current="page">Dates</a>{{else}}<a ui="button text secondary small" href="/booking">Dates</a>{{/if}}
+        {{#if request.path == '/drafts'}}<a ui="button text secondary small" class="font-bold" href="/drafts" aria-current="page">Forms</a>{{else}}<a ui="button text secondary small" href="/drafts">Forms</a>{{/if}}
+        {{#if request.path == '/map'}}<a ui="button text secondary small" class="font-bold" href="/map" aria-current="page">Map</a>{{else}}<a ui="button text secondary small" href="/map">Map</a>{{/if}}
+        {{#if request.path == '/settings'}}<a ui="button text secondary small" class="font-bold" href="/settings" aria-current="page">Settings</a>{{else}}<a ui="button text secondary small" href="/settings">Settings</a>{{/if}}
       </nav>
       <button ui="button text secondary" class="ml-auto lg:ml-0" popovertarget="theme"><svg ui="icon palette"></svg><span class="sr-only">Theme</span><span ui="tooltip bottom">Theme: {{request.theme}}</span></button>
       <div ui="menu end" id="theme">
@@ -31,8 +34,8 @@
         <a href="/_lingot/theme/material?then={{request.target}}">Material</a>
         <a href="/_lingot/theme/nora?then={{request.target}}">Nora</a>
       </div>
-      <a ui="button text secondary" href="/settings"><svg ui="icon bell"></svg><span ui="tooltip bottom">Notifications</span></a>
-      <button ui="button text secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small"></svg><span class="sr-only">Account</span></button>
+      <a ui="button text secondary" class="hidden sm:inline-flex" href="/settings"><svg ui="icon bell"></svg><span ui="tooltip bottom">Notifications</span></a>
+      <button ui="button text secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small" class="hidden sm:block"></svg><span class="sr-only">Account</span></button>
       <div ui="menu end" id="account">
         <p>Ada Lovelace</p>
         <a href="/settings"><svg ui="icon user"></svg> Profile</a>
@@ -45,14 +48,14 @@
   <dialog ui="drawer" id="nav" aria-label="Navigation">
     <h2>Components</h2>
     <nav class="flex flex-col gap-1">
-      <a ui="button text secondary" class="justify-start" href="/"><svg ui="icon home"></svg> Overview</a>
-      <a ui="button text secondary" class="justify-start" href="/countries"><svg ui="icon table"></svg> Data</a>
-      <a ui="button text secondary" class="justify-start" href="/navigation"><svg ui="icon compass"></svg> Navigation</a>
-      <a ui="button text secondary" class="justify-start" href="/layout"><svg ui="icon th-large"></svg> Layout</a>
-      <a ui="button text secondary" class="justify-start" href="/booking"><svg ui="icon calendar"></svg> Dates</a>
-      <a ui="button text secondary" class="justify-start" href="/drafts"><svg ui="icon pencil"></svg> Forms</a>
-      <a ui="button text secondary" class="justify-start" href="/map"><svg ui="icon map"></svg> Map</a>
-      <a ui="button text secondary" class="justify-start" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>
+      {{#if request.path == '/'}}<a ui="button text secondary" class="justify-start font-bold" href="/" aria-current="page"><svg ui="icon home"></svg> Overview</a>{{else}}<a ui="button text secondary" class="justify-start" href="/"><svg ui="icon home"></svg> Overview</a>{{/if}}
+      {{#if request.path == '/countries'}}<a ui="button text secondary" class="justify-start font-bold" href="/countries" aria-current="page"><svg ui="icon table"></svg> Data</a>{{else}}<a ui="button text secondary" class="justify-start" href="/countries"><svg ui="icon table"></svg> Data</a>{{/if}}
+      {{#if request.path == '/navigation'}}<a ui="button text secondary" class="justify-start font-bold" href="/navigation" aria-current="page"><svg ui="icon compass"></svg> Navigation</a>{{else}}<a ui="button text secondary" class="justify-start" href="/navigation"><svg ui="icon compass"></svg> Navigation</a>{{/if}}
+      {{#if request.path == '/layout'}}<a ui="button text secondary" class="justify-start font-bold" href="/layout" aria-current="page"><svg ui="icon th-large"></svg> Layout</a>{{else}}<a ui="button text secondary" class="justify-start" href="/layout"><svg ui="icon th-large"></svg> Layout</a>{{/if}}
+      {{#if request.path == '/booking'}}<a ui="button text secondary" class="justify-start font-bold" href="/booking" aria-current="page"><svg ui="icon calendar"></svg> Dates</a>{{else}}<a ui="button text secondary" class="justify-start" href="/booking"><svg ui="icon calendar"></svg> Dates</a>{{/if}}
+      {{#if request.path == '/drafts'}}<a ui="button text secondary" class="justify-start font-bold" href="/drafts" aria-current="page"><svg ui="icon pencil"></svg> Forms</a>{{else}}<a ui="button text secondary" class="justify-start" href="/drafts"><svg ui="icon pencil"></svg> Forms</a>{{/if}}
+      {{#if request.path == '/map'}}<a ui="button text secondary" class="justify-start font-bold" href="/map" aria-current="page"><svg ui="icon map"></svg> Map</a>{{else}}<a ui="button text secondary" class="justify-start" href="/map"><svg ui="icon map"></svg> Map</a>{{/if}}
+      {{#if request.path == '/settings'}}<a ui="button text secondary" class="justify-start font-bold" href="/settings" aria-current="page"><svg ui="icon sliders-h"></svg> Settings</a>{{else}}<a ui="button text secondary" class="justify-start" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>{{/if}}
     </nav>
     <footer><button ui="button outlined secondary fluid" commandfor="nav" command="close"><svg ui="icon times"></svg> Close</button></footer>
   </dialog>

@@ -21,7 +21,11 @@ const COMPONENT_GZIP_MAX: usize = 1_200;
 /// `scheduler` (12 décembre 2026) : trois vues, une grille au quart d'heure,
 /// des événements côte à côte, six couleurs et le repli en liste sous
 /// 40 rem, sans une ligne de JavaScript. Mesuré à 2 000 octets.
-const HEAVY: [(&str, usize); 2] = [("button", 3_400), ("scheduler", 2_100)];
+///
+/// Rapport n° 65 (12 décembre 2026), changement délibéré : 2 100 → 2 150.
+/// « +N » se lit en entier dans un couloir de 19 px (35 octets), après
+/// 17 octets gagnés sur les sélecteurs de l'en-tête. Mesuré à 2 116.
+const HEAVY: [(&str, usize); 2] = [("button", 3_400), ("scheduler", 2_150)];
 
 fn weigh(u: &Usage) -> (usize, usize) {
     let cfg = Config {

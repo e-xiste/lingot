@@ -237,11 +237,13 @@
 }
 
 /* Note en étoiles. À choisir : un `<fieldset>` de boutons radio, chaque
-   libellé dessine son étoile ; celles d'avant le choix sont pleines. */
+   libellé dessine son étoile ; celles d'avant le choix sont pleines. Une
+   étoile vide est un contour, une étoile pleine un aplat : la forme les
+   distingue, pas la seule teinte (rapport n° 65). */
 .ui-rating {
     --ui-star: 1.375rem;
-    /* Une étoile vide se voit : 3:1 au moins sur le fond (rapport n° 64). */
-    --ui-star-off: color-mix(in srgb, dt('rating.icon.color') 80%, transparent);
+    --ui-star-off: dt('rating.icon.color');
+    --ui-star-on: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
@@ -280,7 +282,7 @@
     width: var(--ui-star);
     height: var(--ui-star);
     background: var(--ui-star-off);
-    clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+    clip-path: polygon(evenodd, 50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%, 50% 0, 50% 25%, 55.5% 42.5%, 74% 42.5%, 59% 53.5%, 64.5% 70.5%, 50% 60%, 35.5% 70.5%, 41% 53.5%, 26% 42.5%, 44.5% 42.5%, 50% 25%);
     transition: background dt('rating.transition.duration');
 }
 
@@ -294,19 +296,17 @@
     cursor: inherit;
 }
 
-.ui-rating > label:has(~ label > input:checked)::before,
-.ui-rating > label:has(> input:checked)::before {
+/* Choisies, ou sous le pointeur : l'aperçu du choix l'emporte. */
+.ui-rating:not(:has(> label:hover > input:enabled)) > label:has(~ label > input:checked)::before,
+.ui-rating:not(:has(> label:hover > input:enabled)) > label:has(> input:checked)::before {
     background: dt('rating.icon.active.color');
-}
-
-/* Au survol, l'aperçu du choix. */
-.ui-rating:has(> label:hover > input:enabled) > label::before {
-    background: var(--ui-star-off);
+    clip-path: var(--ui-star-on);
 }
 
 .ui-rating > label:has(~ label:hover > input:enabled)::before,
 .ui-rating > label:hover:has(> input:enabled)::before {
     background: dt('rating.icon.hover.color');
+    clip-path: var(--ui-star-on);
 }
 
 .ui-rating > label:has(> input:focus-visible) {
@@ -319,24 +319,39 @@
     opacity: dt('disabled.opacity');
 }
 
-/* À lire : cinq étoiles découpées dans un seul élément, remplies jusqu'à
-   la note (`data-stars`, en demi-étoiles, posé par Lingot). */
+/* À lire : cinq contours, et cinq étoiles pleines montrées jusqu'à la note
+   (`data-stars`, en demi-étoiles, posé par Lingot). */
 .ui-rating-read {
+    position: relative;
     display: inline-block;
     width: calc(var(--ui-star) * 5);
     height: var(--ui-star);
     vertical-align: middle;
-    background: linear-gradient(to right, dt('rating.icon.active.color') var(--ui-r, 0%), var(--ui-star-off) 0);
-    clip-path: polygon(10% 0, 11.98% 35%, 18.64% 35%, 13.24% 57%, 15.22% 91%, 10% 70%, 4.78% 91%, 6.76% 57%, 1.36% 35%, 8.02% 35%, 10% 0, 30% 0, 31.98% 35%, 38.64% 35%, 33.24% 57%, 35.22% 91%, 30% 70%, 24.78% 91%, 26.76% 57%, 21.36% 35%, 28.02% 35%, 30% 0, 50% 0, 51.98% 35%, 58.64% 35%, 53.24% 57%, 55.22% 91%, 50% 70%, 44.78% 91%, 46.76% 57%, 41.36% 35%, 48.02% 35%, 50% 0, 70% 0, 71.98% 35%, 78.64% 35%, 73.24% 57%, 75.22% 91%, 70% 70%, 64.78% 91%, 66.76% 57%, 61.36% 35%, 68.02% 35%, 70% 0, 90% 0, 91.98% 35%, 98.64% 35%, 93.24% 57%, 95.22% 91%, 90% 70%, 84.78% 91%, 86.76% 57%, 81.36% 35%, 88.02% 35%, 90% 0);
 }
 
-.ui-rating-read:dir(rtl) {
-    background: linear-gradient(to left, dt('rating.icon.active.color') var(--ui-r, 0%), var(--ui-star-off) 0);
+.ui-rating-read::before,
+.ui-rating-read::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--ui-star-off);
+    clip-path: polygon(evenodd, 10% 0, 12% 35%, 20% 35%, 14% 57%, 16% 91%, 10% 70%, 4% 91%, 6% 57%, 0 35%, 8% 35%, 10% 0, 10% 25%, 11% 42.5%, 15% 42.5%, 12% 53.5%, 13% 70.5%, 10% 60%, 7% 70.5%, 8% 53.5%, 5% 42.5%, 9% 42.5%, 10% 25%, 10% 0, 30% 0, 32% 35%, 40% 35%, 34% 57%, 36% 91%, 30% 70%, 24% 91%, 26% 57%, 20% 35%, 28% 35%, 30% 0, 30% 25%, 31% 42.5%, 35% 42.5%, 32% 53.5%, 33% 70.5%, 30% 60%, 27% 70.5%, 28% 53.5%, 25% 42.5%, 29% 42.5%, 30% 25%, 30% 0, 50% 0, 52% 35%, 60% 35%, 54% 57%, 56% 91%, 50% 70%, 44% 91%, 46% 57%, 40% 35%, 48% 35%, 50% 0, 50% 25%, 51% 42.5%, 55% 42.5%, 52% 53.5%, 53% 70.5%, 50% 60%, 47% 70.5%, 48% 53.5%, 45% 42.5%, 49% 42.5%, 50% 25%, 50% 0, 70% 0, 72% 35%, 80% 35%, 74% 57%, 76% 91%, 70% 70%, 64% 91%, 66% 57%, 60% 35%, 68% 35%, 70% 0, 70% 25%, 71% 42.5%, 75% 42.5%, 72% 53.5%, 73% 70.5%, 70% 60%, 67% 70.5%, 68% 53.5%, 65% 42.5%, 69% 42.5%, 70% 25%, 70% 0, 90% 0, 92% 35%, 100% 35%, 94% 57%, 96% 91%, 90% 70%, 84% 91%, 86% 57%, 80% 35%, 88% 35%, 90% 0, 90% 25%, 91% 42.5%, 95% 42.5%, 92% 53.5%, 93% 70.5%, 90% 60%, 87% 70.5%, 88% 53.5%, 85% 42.5%, 89% 42.5%, 90% 25%, 90% 0);
 }
 
-/* Sans note (`null`) : estompée, pour ne pas se lire comme un zéro. */
-.ui-rating-read[data-stars=''] {
-    opacity: 0.4;
+.ui-rating-read::after {
+    background: linear-gradient(to right, dt('rating.icon.active.color') var(--ui-r, 0%), transparent 0);
+    clip-path: polygon(10% 0, 12% 35%, 20% 35%, 14% 57%, 16% 91%, 10% 70%, 4% 91%, 6% 57%, 0 35%, 8% 35%, 10% 0, 30% 0, 32% 35%, 40% 35%, 34% 57%, 36% 91%, 30% 70%, 24% 91%, 26% 57%, 20% 35%, 28% 35%, 30% 0, 50% 0, 52% 35%, 60% 35%, 54% 57%, 56% 91%, 50% 70%, 44% 91%, 46% 57%, 40% 35%, 48% 35%, 50% 0, 70% 0, 72% 35%, 80% 35%, 74% 57%, 76% 91%, 70% 70%, 64% 91%, 66% 57%, 60% 35%, 68% 35%, 70% 0, 90% 0, 92% 35%, 100% 35%, 94% 57%, 96% 91%, 90% 70%, 84% 91%, 86% 57%, 80% 35%, 88% 35%, 90% 0);
+}
+
+.ui-rating-read:dir(rtl)::after {
+    background: linear-gradient(to left, dt('rating.icon.active.color') var(--ui-r, 0%), transparent 0);
+}
+
+/* Sans note (`null`) : des contours barrés d'un trait, pour ne pas se lire
+   comme un zéro, sans rien perdre du contraste. */
+.ui-rating-read[data-stars='']::after {
+    background: linear-gradient(var(--ui-star-off), var(--ui-star-off)) center / 100% 2px no-repeat;
+    clip-path: none;
 }
 
 .ui-rating-read[data-stars='1'] {
@@ -539,8 +554,7 @@
     gap: 0.25rem;
 }
 
-.ui-scheduler-nav > a,
-.ui-scheduler-views > a {
+.ui-scheduler-header a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -555,14 +569,12 @@
     text-decoration: none;
 }
 
-.ui-scheduler-nav > a:hover,
-.ui-scheduler-views > a:hover,
+.ui-scheduler-header a:hover,
 .ui-scheduler-date > a:hover {
     background: dt('scheduler.more.hover.background');
 }
 
-.ui-scheduler-nav > a:focus-visible,
-.ui-scheduler-views > a:focus-visible,
+.ui-scheduler-header a:focus-visible,
 .ui-scheduler-date > a:focus-visible {
     outline: 2px solid dt('togglebutton.focus.ring.color');
     outline-offset: 1px;
@@ -657,10 +669,6 @@
     display: block;
     border-radius: dt('form.field.border.radius');
     color: inherit;
-    text-decoration: none;
-}
-
-.ui-scheduler-date abbr {
     text-decoration: none;
 }
 
@@ -811,11 +819,23 @@
 /* Plus de quatre de front : trois couloirs, et « +N » vers le jour à la
    place des autres (écrits, montrés dans la liste d'un écran étroit). */
 .ui-scheduler-more {
+    z-index: 1;
     display: grid;
     grid-column: 4;
-    place-items: center;
+    place-items: center end;
+    padding: 0;
+    overflow: visible;
     border: 0 none;
     background: dt('scheduler.more.hover.background');
+}
+
+/* « +N » se lit en entier, sur une ligne : dans un couloir trop étroit,
+   il déborde sur le voisin plutôt que de se couper (rapport n° 65, n2). */
+.ui-scheduler-more > a {
+    min-width: 100%;
+    background: inherit;
+    text-align: center;
+    white-space: nowrap;
 }
 
 /* Tout l'événement est le lien. */

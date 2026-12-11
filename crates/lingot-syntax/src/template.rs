@@ -89,6 +89,22 @@ pub enum Fmt {
         tag: Option<String>,
         mention: Option<String>,
     },
+    /// `value="{{x}}"` d'un `<input type="datetime-local">`, `"date"` ou
+    /// `"time"` (rapport n° 65, N4) : un `timestamp` s'y écrit sous la forme
+    /// que le champ lit, dans le fuseau de l'application. Posé par
+    /// l'analyseur, jamais écrit par l'auteur.
+    Input(InputKind),
+}
+
+/// Le champ d'une valeur `Fmt::Input`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    /// `AAAA-MM-JJTHH:MM`.
+    DateTime,
+    /// `AAAA-MM-JJ`.
+    Date,
+    /// `HH:MM`.
+    Time,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +204,11 @@ pub enum TNode {
     /// Fin d'un `ui="steps"` que Lingot marque (rapport n° 64, M3) : parmi
     /// ses liens vers l'adresse servie, un seul devient l'étape courante.
     StepsEnd,
+    /// Juste avant `StepsEnd` : la position de ces étapes, pour le
+    /// vérificateur, qui connaît les pages (rapport n° 65, n8).
+    StepsAt {
+        span: Span,
+    },
     /// Tranche 6 (12 décembre 2026) : la valeur de `data-stars` d'une note
     /// lue (`<span ui="rating" data-rating="{{x}}">`), en demi-étoiles de 0
     /// à 10, d'après un `int` ou un `decimal`.
@@ -364,6 +385,9 @@ pub struct LooseField {
     /// Un champ à remplir (ni caché, ni bouton).
     pub typed: bool,
     pub span: Span,
+    /// `ui="password"` ou `ui="inputotp"` (rapport n° 65, n11) : un secret
+    /// ne part que par un formulaire d'action.
+    pub secret: Option<&'static str>,
 }
 
 /// Ce qu'un `ui="form"` qui vient de recevoir un champ à remplir enfreint :
@@ -1190,10 +1214,12 @@ struct Current {
     /// Tranche 6 : liens d'un `ui="steps"`, que Lingot marque quand leur
     /// `href` est la page servie.
     links: usize,
-    /// Rapport n° 64 : ses `<li>`, et l'adresse littérale de chaque lien
-    /// que Lingot marque (`None` : elle porte une valeur de la page).
-    items: usize,
+    /// Rapport n° 64 : l'adresse littérale de chaque lien que Lingot
+    /// marque (`None` : elle porte une valeur de la page).
     hrefs: Vec<Option<String>>,
+    /// Rapport n° 65 : le texte d'une adresse qui ne lit que des
+    /// paramètres de la page (`/t?view={{params.view}}`).
+    dyn_hrefs: Vec<String>,
     /// Rang de sa balise dans les nœuds (`usize::MAX` : pas encore posé).
     at: usize,
 }
@@ -1869,6 +1895,7 @@ impl<'a> P<'a> {
                                     .map(|e| format!("`<{e}>`"))
                             }),
                             Fmt::Date(_) => in_field,
+                            Fmt::Input(_) => None,
                         };
                         if let Some(what) = refused {
                             let name = if matches!(kind, Fmt::Date(_)) { "date" } else { "links" };
@@ -2544,6 +2571,7 @@ impl<'a> P<'a> {
         // champ (décodé, en minuscules) : texte en dur si c'est un bouton.
         let mut input_value: Option<(String, Span)> = None;
         let mut input_type: Option<String> = None;
+        let mut value_at: Option<usize> = None;
         // `ui="..."` : (valeur littérale, position).
         let mut ui_attr: Option<(String, Span)> = None;
         // Rang, dans `parts`, du début de l'attribut `class`.
@@ -3021,7 +3049,7 @@ impl<'a> P<'a> {
                 continue;
             }
             // Rapport n° 64, m4 : une faute de frappe n'est pas sans effet.
-            if attr.starts_with("data-scheduler-") {
+            if attr.starts_with("data-scheduler") {
                 return self.fail(
                     "E0548",
                     attr_span,
@@ -3453,6 +3481,12 @@ impl<'a> P<'a> {
                 if name == "a" && attr == "href" {
                     tab_href = Some(value.clone());
                 }
+                if name == "input"
+                    && attr == "value"
+                    && matches!(value.as_slice(), [TNode::Out { ctx: EscCtx::Attr, .. }])
+                {
+                    value_at = Some(parts.len());
+                }
                 parts.extend(value);
                 parts.push(TNode::Text(quote.to_string()));
             } else {
@@ -3582,6 +3616,24 @@ impl<'a> P<'a> {
             if !page {
                 parts.remove(i);
             }
+        }
+        // Rapport n° 65, N4 : la valeur d'un champ de date ou d'heure
+        // s'écrit sous la forme que ce champ lit ; le vérificateur, qui
+        // connaît le type de la valeur, en décide.
+        let field_kind = match input_type.as_deref() {
+            Some("datetime-local") => Some(InputKind::DateTime),
+            Some("date") => Some(InputKind::Date),
+            Some("time") => Some(InputKind::Time),
+            _ => None,
+        };
+        if let (Some(kind), Some(i)) = (field_kind, value_at)
+            && let Some(TNode::Out { path, span, .. }) = parts.get(i).cloned()
+        {
+            parts[i] = TNode::Fmt {
+                path,
+                kind: Fmt::Input(kind),
+                span,
+            };
         }
         if name == "input" && input_type.as_deref() == Some("image") && !seen_attrs.iter().any(|s| s == "alt") {
             self.seo.images.push((vec!["alt"], tag_span));
@@ -4051,6 +4103,7 @@ impl<'a> P<'a> {
                             field,
                             typed: fillable,
                             span: sp,
+                            secret: None,
                         },
                     ));
                 }
@@ -4062,6 +4115,10 @@ impl<'a> P<'a> {
                         field,
                         typed: fillable,
                         span: tag_span,
+                        secret: ui
+                            .as_ref()
+                            .map(|(e, _)| e.component)
+                            .filter(|c| matches!(*c, "password" | "inputotp")),
                     });
                 }
             }
@@ -4267,9 +4324,6 @@ impl<'a> P<'a> {
                     ));
                 }
             }
-            if c.comp == "steps" && name == "li" && c.nest == 0 {
-                c.items += 1;
-            }
             if c.elem == name && !void {
                 c.nest += 1;
             }
@@ -4285,6 +4339,19 @@ impl<'a> P<'a> {
                 && !matches!(parts.last(), Some(TNode::Text(t)) if t == " /")
                 && let Some(href) = tab_href.take()
             {
+                if href.len() > 1 || matches!(href.first(), Some(TNode::Out { .. })) {
+                    let key: Option<String> = href
+                        .iter()
+                        .map(|n| match n {
+                            TNode::Text(t) => Some(t.clone()),
+                            TNode::Out { path, .. } if path.first().is_some_and(|p| p == "params") => {
+                                Some(format!("{{{{{}}}}}", path.join(".")))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    c.dyn_hrefs.extend(key);
+                }
                 c.hrefs.push(match href.as_slice() {
                     [] => Some(String::new()),
                     [TNode::Text(t)] => Some(decode_attr(t).unwrap_or_else(|| t.clone())),
@@ -5145,8 +5212,8 @@ impl<'a> P<'a> {
                     depth: self.depth,
                     ol: false,
                     links: 0,
-                    items: 0,
                     hrefs: Vec::new(),
+                    dyn_hrefs: Vec::new(),
                     at: usize::MAX,
                 });
                 Ok(None)
@@ -5385,8 +5452,8 @@ impl<'a> P<'a> {
                 span: sp,
                 ol,
                 links,
-                items,
                 hrefs,
+                dyn_hrefs,
                 at: opened,
                 depth,
                 ..
@@ -5405,18 +5472,29 @@ impl<'a> P<'a> {
                 const OWN: &str = "or mark the current step yourself, `<li aria-current=\"step\">`";
                 let local = |h: &str| h.starts_with('/') && !h.starts_with("//");
                 let page = |h: &str| h.split('#').next().unwrap_or("").to_string();
-                let twice = hrefs.iter().flatten().enumerate().find_map(|(i, h)| {
-                    let same = |o: &String| local(h) && page(o) == page(h);
-                    hrefs.iter().flatten().take(i).any(same).then(|| page(h))
-                });
-                let fault = if links < items {
-                    Some((
-                        format!("{links} of the {items} steps is a link, and none is marked as the current one"),
-                        format!(
-                            "make each step a link to its page, `<li><a href=\"/cart\">Cart</a></li>`: Lingot marks the one of the page served; {OWN}"
-                        ),
-                    ))
-                } else if hrefs.iter().all(|h| h.as_deref().is_some_and(|h| !local(h))) {
+                // Rapport n° 65, n8 : deux écritures d'une même adresse
+                // (ordre des paramètres, `%20` et `+`, `%61` et `a`, `&`
+                // final) sont une adresse.
+                let lit: Vec<(&String, String)> = hrefs
+                    .iter()
+                    .flatten()
+                    .filter(|h| local(h))
+                    .map(|h| (h, step_address(h)))
+                    .collect();
+                let twice = lit
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, (h, k))| lit[..i].iter().any(|(_, o)| o == k).then(|| page(h)))
+                    .or_else(|| {
+                        let d = &dyn_hrefs;
+                        d.iter()
+                            .enumerate()
+                            .find_map(|(i, h)| d[..i].contains(h).then(|| h.clone()))
+                    });
+                // Rapport n° 65, N1 : des étapes à venir sans lien sont
+                // admises ; seul ce qui ne peut marquer aucune étape est
+                // refusé.
+                let fault = if hrefs.iter().all(|h| h.as_deref().is_some_and(|h| !local(h))) {
                     Some((
                         "no step links to a page of the application".to_string(),
                         format!(
@@ -5434,6 +5512,7 @@ impl<'a> P<'a> {
                 if let Some((msg, fix)) = fault {
                     return self.fail("E0517", sp, msg, fix);
                 }
+                out.push(TNode::StepsAt { span: sp });
                 out.push(TNode::StepsEnd);
             }
             if comp == "breadcrumb" && !ol {
@@ -6498,6 +6577,18 @@ impl<'a> P<'a> {
                     }
                     self.boxes[k].labels += 1;
                 }
+                // Rapport n° 65, n11 : le nom d'un compteur, puis sa valeur.
+                "profile" if matches!(name, "dt" | "dd") && level != b.level + 2 => {
+                    if name == "dd" && b.li_children == 0 {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            "a `<dd>` before its `<dt>` in a counter of a `ui=\"profile\"`",
+                            "write the name of the counter, then its value: `<dl><div><dt>Posts</dt><dd>128</dd></div></dl>`; the sheet shows the value above its name",
+                        );
+                    }
+                    self.boxes[k].li_children = usize::from(name == "dt");
+                }
                 "profile" if matches!(name, "dt" | "dd") && level == b.level + 2 => {
                     return self.fail(
                         "E0517",
@@ -6746,6 +6837,13 @@ impl<'a> P<'a> {
                 } else {
                     "a `ui=\"profile\"` without an avatar".to_string()
                 },
+                PROFILE_FIX.to_string(),
+            )),
+            // Rapport n° 65, n11 : chaque texte d'un profil est dans l'une
+            // de ses parties.
+            "profile" if b.stray => Some((
+                "E0517",
+                "a text outside the parts of a `ui=\"profile\"`".to_string(),
                 PROFILE_FIX.to_string(),
             )),
             "selectbutton" if b.fields == 0 => Some((
@@ -7062,7 +7160,7 @@ impl<'a> P<'a> {
         let mut take = |a: &str| t6.iter().position(|x| x.0 == a).map(|k| t6.remove(k));
         let all = lingot_ui::components::SCHEDULER_LABELS;
         let fix = format!(
-            "give the agenda its texts, in the language of the page, separated by `|`: `data-scheduler-labels=\"{}\"` (previous and next period, today, the three views, and what an empty period says; an eighth one, optional, is shown when the view returned as many rows as its `limit`: `|Some events are not shown`)",
+            "give the agenda its texts, in the language of the page, separated by `|`: `data-scheduler-labels=\"{}\"` (previous and next period, today, the three views, and what an empty period says; an eighth one, optional, is shown when the view returned as many rows as its `limit`: `|Some events are not shown`; a ninth one, optional, names the `+N` link of a crowded day after its number: `|more`)",
             all.join("|")
         );
         let labels = match take("data-scheduler-labels") {
@@ -7071,8 +7169,10 @@ impl<'a> P<'a> {
                 [TNode::Text(t)] => {
                     // Un huitième texte, facultatif : ce que dit l'agenda
                     // quand la vue a rendu autant de lignes que sa borne.
+                    // Un neuvième : ce que dit « +N » après son nombre
+                    // (rapport n° 65, n3).
                     let n = t.split('|').count();
-                    if n != all.len() && n != all.len() + 1 {
+                    if !(all.len()..=all.len() + 2).contains(&n) {
                         return self.fail(
                             "E0518",
                             at,
@@ -8602,6 +8702,53 @@ fn joined_text(nodes: &[TNode]) -> bool {
 }
 
 /// Retire les marques d'étape courante que Lingot a posées sur les liens.
+/// L'adresse d'une étape, sous une seule écriture : sans fragment,
+/// paramètres décodés (`%20` et `+` : une espace) et triés (rapport n° 65,
+/// n8).
+fn step_address(href: &str) -> String {
+    fn dec(s: &str, plus: bool) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            let hex = (b[i] == b'%')
+                .then(|| b.get(i + 1..i + 3))
+                .flatten()
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
+            match (b[i], hex) {
+                (_, Some(c)) => {
+                    out.push(c);
+                    i += 2;
+                }
+                (b'+', _) if plus => out.push(b' '),
+                (c, _) => out.push(c),
+            }
+            i += 1;
+        }
+        String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+    }
+    let href = href.split('#').next().unwrap_or("");
+    let (path, query) = href.split_once('?').unwrap_or((href, ""));
+    let mut pairs: Vec<(String, String)> = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (dec(k, true), dec(v, true))
+        })
+        .collect();
+    pairs.sort();
+    let mut out = dec(path, false);
+    for (k, v) in pairs {
+        out.push('\u{0}');
+        out.push_str(&k);
+        out.push('\u{1}');
+        out.push_str(&v);
+    }
+    out
+}
+
 fn strip_step_marks(nodes: &mut [TNode]) {
     for n in nodes {
         match n {
@@ -8638,6 +8785,7 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::HeadLinks
             | TNode::Current { .. }
             | TNode::StepsEnd
+            | TNode::StepsAt { .. }
             | TNode::Stars { .. }
             | TNode::Viewport
             | TNode::Head { .. }

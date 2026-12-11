@@ -254,7 +254,10 @@ fn each_of_the_five_weighs_what_the_decision_says() {
     for (name, uses, max) in [
         ("password", &T6[0..1], 700),
         ("inputotp", &T6[1..2], 600),
-        ("rating", &T6[2..4], 700),
+        // Rapport n° 65 (12 décembre 2026), changement délibéré : 700
+        // avant. Le contour de l'étoile vide est un second tracé, à choisir
+        // comme à lire.
+        ("rating", &T6[2..4], 950),
         ("scheduler", &T6[4..5], 2_100),
         ("profile", &T6[5..6], 500),
     ] {
@@ -267,7 +270,11 @@ fn each_of_the_five_weighs_what_the_decision_says() {
             .map_or(0, |m| lingot_ui::gzip::gzip(m.js.as_bytes()).len());
         eprintln!("{name}: {cost} B gzip of CSS, {js} B gzip of JavaScript");
         assert!(cost <= max, "{name}: {cost} B gzip of CSS, over {max}");
-        assert!(js <= 1_300, "{name}: {js} B gzip of JavaScript");
+        // Rapport n° 65 (12 décembre 2026), changement délibéré : 1 300
+        // avant. La jauge d'un mot de passe ne compte plus les suites
+        // (`1234`, `abcd`, une rangée de clavier), le code lit les chiffres
+        // de toute écriture.
+        assert!(js <= 1_450, "{name}: {js} B gzip of JavaScript");
     }
 }
 
@@ -280,6 +287,9 @@ fn the_five_components_weigh_little_in_every_theme() {
         let all = sheet(&u, theme);
         let (raw, zipped) = (all.len() - base.len(), gz(&all) - gz(&base));
         eprintln!("{theme}: +{raw} B, +{zipped} B gzip");
-        assert!(zipped < 3_600, "{theme}: +{zipped} B gzip");
+        // Rapport n° 65 (12 décembre 2026), changement délibéré : 3 600
+        // avant. Une étoile vide est un contour, tracé en plus de l'étoile
+        // pleine : la forme distingue une note, pas la seule teinte.
+        assert!(zipped < 3_800, "{theme}: +{zipped} B gzip");
     }
 }

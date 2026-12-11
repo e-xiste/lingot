@@ -4,7 +4,7 @@
 
 pub use lingot_store::{ColType, FileKind, FileValue, Schema, Value};
 pub use lingot_syntax::ast::{ArithOp, CmpOp, Method};
-pub use lingot_syntax::template::EscCtx;
+pub use lingot_syntax::template::{EscCtx, InputKind};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -2016,6 +2016,10 @@ pub enum FmtOp {
         tag: Option<String>,
         mention: Option<String>,
     },
+    /// Un `timestamp` dans la valeur d'un champ `datetime-local`, `date` ou
+    /// `time` : l'heure du fuseau de l'application, sous la forme que le
+    /// champ lit (rapport n° 65, N4).
+    Input(InputKind),
 }
 
 /// Un agenda compilé (`ui="scheduler"`, tranche 6) : le serveur écrit son

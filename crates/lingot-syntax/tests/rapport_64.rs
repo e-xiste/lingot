@@ -202,12 +202,12 @@ fn steps_have_one_candidate_per_address() {
         "E0517",
         "two steps link to `/order?step=1`",
     );
-    // Une étape sans lien parmi des liens : elle ne serait jamais courante.
-    refused(
-        r#"<ol ui="steps"><li><a href="/cart">Cart</a></li><li>Pay</li><li>Done</li></ol>"#,
-        "E0517",
-        "1 of the 3 steps is a link, and none is marked as the current one",
-    );
+    // Rapport n° 65, N1 (changement délibéré du 12 décembre 2026) : une
+    // étape sans lien parmi des liens était refusée (« 1 of the 3 steps is
+    // a link »). C'est la forme d'un parcours dont les étapes à venir ne
+    // sont pas encore atteignables : elle est admise, et la page servie
+    // marque son lien.
+    ok(r#"<ol ui="steps"><li><a href="/cart">Cart</a></li><li>Pay</li><li>Done</li></ol>"#);
     // Aucun lien vers une page de l'application.
     refused(
         r#"<ol ui="steps"><li><a href="https://example.com/a">Cart</a></li><li><a href="https://example.com/b">Pay</a></li></ol>"#,
