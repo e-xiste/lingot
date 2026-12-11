@@ -3288,6 +3288,39 @@ lingot_kit::export! {
 
 - Hors de cette tranche : appel d'une fonction d'extension dans l'expression d'une vue (par ligne) ; la voie est de calculer à l'écriture et de ranger le résultat, ou `download ... through` pour un document. Proposition chiffrée dans `docs/08-decisions.md` (11 décembre 2026).
 
+### Après le contre-essai n° 63 (12 décembre 2026)
+
+Rapport : `essais/rapport-testeur-63.md`. Ce qui change dans le contrat ; la décision est dans `docs/08-decisions.md`.
+
+**Un fichier en cours de rangement.** Qu'il vienne d'un formulaire ou d'un module, un fichier compte dans `max_bytes` et dans `max_account_bytes` dès qu'il est admis, avant son premier octet écrit, et jusqu'à ce que sa transaction l'attache ou le refuse. Deux rangements en cours du même compte qui dépasseraient ensemble son quota : le second reçoit `quota_exceeded` sans rien écrire. Un seul rangement en cours est toujours admis et laissé au jugement de la transaction (un fichier qui en remplace un autre rend d'abord la place de l'ancien). Une requête abandonnée pendant le rangement (connexion coupée, délai) ne laisse rien : l'objet est retiré dès que son écriture finit, sauf si une ligne le référence déjà. L'arrêt ordinaire du serveur (SIGTERM) attend au plus 5 s que les rangements en cours soient attachés ou retirés. Un arrêt brutal (SIGKILL, panne) peut laisser un objet sans ligne : `lingot storage <app>` le compte (`N object(s) in the store attached to no row, B bytes`), le ramasse-miettes le retire après une heure.
+
+`lingot storage <app>` ne crée plus de base : sans fichier de données au chemin `[data] path` lu depuis le dossier courant, la commande répond `error[no_data_file]` et nomme le dossier où elle a cherché.
+
+**Débit : deux comptes par appelant.** Chaque appelant a par minute :
+
+- un compte **total** de `budgets_per_minute` × `fuel` unités (inchangé) ;
+- un compte **de transaction** de `budgets_per_minute` × 100 000 000 unités, où ne s'inscrit que le carburant dépensé dans la transaction, fil d'écriture tenu. Ni `fuel` ni `transaction_fuel` ne le relèvent : relever `fuel` pour lire un gros fichier avant la transaction ne donne pas plus de temps du fil d'écriture. Par défaut : 3 milliards d'unités, environ 2,2 s du fil d'écriture par minute et par appelant sur la machine de mesure.
+
+L'un ou l'autre épuisé : `extension_rate_limited` (429). `budgets_per_minute` relève les deux. `lingot access` écrit les deux comptes.
+
+**`too_costly` nomme sa borne.** La réponse d'une action garde son code seul ; la sortie d'erreur du serveur porte une ligne `lingot: action <a>: extension function <f> (ext/<m>): too_costly: ...` qui nomme la borne passée, sa valeur, la clé `[extensions]` à relever et son plafond (`fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`). `lingot try` renvoie à cette ligne. Une route `download ... through` écrit la même phrase dans sa réponse. Un résultat `json` plus large que `json_bytes` est `too_costly` (c'était `extension_failed` entre une et quatre fois la borne) ; plus de 32 niveaux d'imbrication reste `extension_failed` : ce n'est pas une borne relevable. Une valeur de plus d'1 Mio (1 048 576 octets) n'entre pas dans une colonne `text` : `too_costly`, avec la colonne nommée au journal ; `text_bytes` relevé sert à lire ou découper un texte large, pas à le ranger tel quel (un contenu large est un `file`).
+
+**Nom d'un fichier produit.** La ligne de nom se lit jusqu'à 4 096 octets (1 024 avant) ; le nom est ensuite nettoyé et réduit comme celui d'un fichier envoyé. Le kit garde les 255 derniers caractères d'un nom plus long (l'extension reste).
+
+**`download ... through` : l'appelant est jugé avant la lecture.** Dans l'ordre : compte exigé par la règle (renvoi à `login_page`), part et débit de l'appelant (`extension_rate_limited`), puis seulement lecture de la vue, appel, réponse. La mémoire que tiennent ensemble les exports en cours (document JSON, puis fichier rendu) est bornée par le budget des envois du serveur (256 Mio, ou le quart de la mémoire du conteneur) : au-delà `503 busy`, `Retry-After: 5`. Un export seul passe toujours, jusqu'à deux fois `file_bytes`. `HEAD`, `If-None-Match` et `Range` relisent la vue et rappellent le module : le fichier n'existe pas avant l'appel, donc rien ne se valide sans lui. Une vue lourde demandée souvent se range par une action et se sert par un `download` ordinaire.
+
+**`lingot.toml`.** Un nombre s'écrit avec des `_` entre chiffres (`fuel = 1_000_000_000`). `lingot check` note (sans refuser) des bornes `[extensions]` qui se contredisent : `file_bytes`, `text_bytes` ou `json_bytes` au-dessus de `memory_bytes` ; `file_bytes` au-dessus de `[uploads] max_file_bytes` pour une fonction qui reçoit un fichier, ou au-dessus d'un quota `[storage]` pour une fonction qui en rend un.
+
+**`lingot ext`.** `lingot ext build` impose le dossier de sortie (`--target-dir target`) : `CARGO_TARGET_DIR` et `build.target-dir` ne le déplacent plus. `lingot ext new` et `build` refusent un lien symbolique à la place de `ext-src`, `ext-src/<module>` ou `ext` ; un lien posé à `ext/<module>.wasm.part` est remplacé, sa cible n'est pas écrite. Une sortie fermée n'interrompt plus la commande après la copie. `cargo` exécute le `build.rs` et les macros des dépendances du module sur la machine, hors du bac à sable : c'est le module construit qui est borné, pas sa construction. La macro `export!` ne pose `no_mangle` que pour la cible `wasm32` : une fonction nommée `read`, `write`, `malloc` se teste en natif.
+
+**Kit.** `csv::Writer` met entre guillemets une cellule qui contient `,` ou `;`, quel que soit le séparateur choisi (un tableur réglé sur l'autre ne la découpe plus). `json::parse` refuse `\u+041` (quatre chiffres hexadécimaux exigés).
+
+**E0551.** Pour une fonction que le module n'exporte pas, la correction donne d'abord la forme du kit (`fn f(doc: file) -> file;` dans la liste `export!`), puis la convention nue.
+
+**Note sur une vue sans le prédicat des autres.** Une garde écrite dans la condition d'un `left join` ne garde que l'alias joint : `from posts p left join posts q on q.id = p.id and can_see(q.author_id, q.private)` reçoit la note pour `p`. `unguarded (T)` déclaré sur une vue qui garde déjà chacune de ses lectures de `T` reçoit une note (`remove T from unguarded`) : laissée là, la déclaration ferait taire la note le jour où la garde disparaît.
+
+**`lingot try`.** Sans réponse sur la boucle locale, le message nomme l'adresse appelée et le cas d'un serveur lancé avec `--host=<adresse>` ; quand un serveur répond sans la route d'essai, il nomme les cas possibles (`lingot serve`, autre programme, conteneur ou relais) et la commande à lancer dans le conteneur.
+
 ## Banc n° 1 : ajouts (10 décembre 2026)
 
 Un agent neuf a écrit un réseau social avec la seule documentation MCP. Ses frictions ont donné les ajouts suivants ; la décision est dans `docs/08-decisions.md`.

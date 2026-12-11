@@ -4657,3 +4657,99 @@ Plafonds MCP déclarés (`resources::CAPS`, chacun avec sa raison) : recettes `e
 - Le kit est en Rust ; les autres langages écrivent la convention nue.
 
 **Face à l'objectif.** Rapidité : un agent écrit des fonctions Rust ordinaires et une liste `export!` ; il n'apprend plus la convention d'appel ni n'écrit d'`unsafe`, et `lingot ext new` lui donne un module qui compile avant qu'il ait écrit une ligne. Un import de fichier et un export tiennent en une recette. Coût : la colle disparaît (158 lignes et 10 `unsafe` → 124 et aucun pour les mêmes fonctions) ; trois commandes au lieu d'un `Cargo.toml`, d'une cible et d'une copie à connaître ; une borne trop juste se relève par une ligne de `lingot.toml` au lieu de bloquer. Défavorable : deux recettes de plus à lire pour qui écrit un module (5,4 Ko), et le cœur de la documentation est à 2 octets de son plafond. Performance : inchangée pour une application sans module et pour les écritures ordinaires pendant un appel lourd (mesuré) ; un fichier lu ou produit ne retient jamais le fil d'écriture. Défavorable : l'interpréteur lit 10 000 lignes en 157 ms, et une application qui relève `transaction_fuel` allonge l'attente de ses propres écritures (plafonné à dix budgets). Capacité : un agent n'est plus bloqué par un fichier en entrée ou en sortie, par un document de plus de 64 Kio, ni par un calcul de plus d'un budget ; l'export d'une vue par du code métier existe. Il reste bloqué pour un calcul par ligne dans une vue : la voie de sortie (calculer à l'écriture) est écrite, et la forme générale est une question posée au porteur du projet, parce qu'elle change le coût des lectures.
+
+## Contre-essai n° 63 : fichier en cours de rangement, temps du fil d'écriture, export par un module, kit (12 décembre 2026)
+
+Rapport : `essais/rapport-testeur-63.md` (un grave, quatre moyens, quatorze mineurs, sur la tranche 2 du point d'extension). Chaque constat corrigé a un essai qui échoue sur le binaire d'avant (`essais/bin/lingot-1306354`) et passe après : `crates/lingot-cli/tests/rapport_63.rs` joue le vrai binaire (`LINGOT_BIN_UNDER_TEST` le rejoue sur un autre : 16 échecs sur 17 avant, 17 réussites après ; le dix-septième, les recettes recopiées, dépend du texte des recettes et non du binaire, et l'essai de l'action planifiée n'échoue avant que par la ligne de `lingot storage` qui manquait). Les outils du testeur ont été rejoués avant et après sur le binaire `release`.
+
+### G1. Une requête coupée laissait son fichier dans le magasin, hors quota
+
+Un fichier, produit par un module ou envoyé par un formulaire, est rangé sur un fil bloquant avant la transaction qui l'attache. La requête abandonnée à cet instant (connexion fermée) lâchait sa tâche ; le fil finissait d'écrire, et plus rien ne tenait l'objet. Rien ne le comptait : ni le quota du compte, ni celui de l'application, ni `lingot storage`. Rejoué (`a5_orphelins_quota.py`, 10 s, un compte sous 5 Mo de quota) : 1 910 objets et 3 824 Mo de plus sur le disque.
+
+- **La garde suit le fil qui écrit.** `Kept` (`crates/lingot-web/src/placing.rs`) est créée sur le fil bloquant, avant le premier octet, et rendue par lui. Lâchée sans avoir été attachée, elle retire l'objet (sur un fil bloquant : le retrait parle au disque ou au seau). Une tâche abandonnée ne peut donc plus perdre un objet : il n'existe jamais sans garde.
+- **L'écriture d'une action qui tient des fichiers est détachée de la requête.** Le fil d'écriture exécute une transaction déjà en file même si le demandeur a disparu ; la garde lâchée par la requête retirait alors un objet que la transaction allait référencer (défaut plus ancien que le rapport, vu en écrivant la correction). La tâche détachée attend la validation, puis rend les gardes.
+- **Un fichier compte dès qu'il est admis.** `Inflight::reserve` additionne les octets en cours à ceux que la base compte, pour le compte et pour l'application ; au-delà : `quota_exceeded`, rien n'est écrit. Un seul rangement en cours par compte est toujours admis et laissé à la transaction : remplacer un fichier rend d'abord la place de l'ancien, ce que seule la transaction sait.
+- **L'arrêt ordinaire attend les rangements en cours**, 5 s au plus, base ouverte. Trouvé par l'essai : un SIGTERM pendant un rangement laissait jusqu'à trois objets, les fils bloquants étant abandonnés par `shutdown_background`.
+- **`lingot storage` dit ce que le magasin porte** : `N object(s) in the store attached to no row, B bytes`, lu dans le magasin et non déduit de la base. `gc` le redit pour ce qu'il garde. Sans fichier de données, la commande refuse (`no_data_file`) au lieu de créer une base vide et de répondre « 0 » (m2).
+- Un arrêt brutal (SIGKILL) entre le rangement et la transaction laisse l'objet : rien ne s'exécute. Il est compté par `lingot storage`, gardé une heure par `gc` (un envoi en cours pourrait le référencer), puis retiré. Essai : `g1_an_object_left_by_a_killed_server_is_counted_then_collected`.
+- *Écarté* : finir chaque rangement dans une tâche détachée qui nettoie. La garde suffit et ne garde pas en vie le travail d'une requête partie.
+
+Rejoué : `a5` passe de +1 910 objets et +3 824 Mo à +0 ; `a7_envoi_coupe.py` (envois coupés, avec et sans module) de 29 orphelins à 0. Mécanisme : `placing::tests::r63_a_request_dropped_while_its_file_is_written_leaves_no_object` (un magasin lent, la tâche abandonnée pendant l'écriture), et trois essais des quotas en cours.
+
+### M1. Relever `fuel` multipliait le temps du fil d'écriture par appelant
+
+Le compte d'un appelant valait `budgets_per_minute × fuel`, alors qu'un appel dans la transaction ne coûte que `transaction_fuel` : avec `fuel` à un milliard (le repère de la recette pour lire un gros CSV), un compte tenait le fil d'écriture dix fois plus longtemps.
+
+- Deux comptes par appelant et par minute : le total (`budgets_per_minute × fuel`, inchangé) et celui de la transaction (`budgets_per_minute × 100 000 000`), où ne s'inscrit que le carburant dépensé fil d'écriture tenu. Ni `fuel` ni `transaction_fuel` ne relèvent le second ; `budgets_per_minute` relève les deux. Par défaut : 3 milliards d'unités, environ 2,2 s du fil d'écriture par minute et par appelant.
+- `lingot access` écrit les deux comptes et le temps estimé.
+- *Écarté* : mesurer le temps réel du fil. Le carburant est déterministe, déjà compté, et l'essai ne dépend pas de la machine.
+
+Rejoué (`b2_debit.py`, 10 s, quatre comptes qui écrivent, un compte qui boucle dans la transaction) :
+
+| `[extensions]` | avant | après |
+|---|---|---|
+| défaut | 353 écritures/s, 30 appels puis 429 | 268 écritures/s, 30 appels puis 429 |
+| `fuel = 1e9` | 47 écritures/s, 124 appels, aucun 429 | 210 écritures/s, 30 appels puis 429 |
+| `fuel = 1e10`, `transaction_fuel = 1e9` | 6 écritures/s, médiane 712 ms, aucun 429 | 187 écritures/s, médiane 15,6 ms, 3 appels puis 429 |
+
+Le débit sans attaque varie de 230 à 500 écritures/s d'une exécution à l'autre sur cette machine (état du disque) : les colonnes se lisent en ordre de grandeur. Au plafond, un appel dure encore 0,7 s (c'est `transaction_fuel` déclaré) ; trois par minute et par compte.
+
+### M2. `download ... through` lisait la vue et bâtissait le document avant la porte
+
+- Ordre : compte exigé par la règle, part et débit de l'appelant, puis lecture, appel, réponse. Un compte limité reçoit 429 sans rien lire.
+- La mémoire des exports en cours est comptée (`extgate::Memory`) : le document réserve par quarts de `file_bytes` à mesure qu'il grandit, le fichier rendu reste compté jusqu'au dernier octet envoyé. Budget : celui des envois (256 Mio, ou le quart de la mémoire du conteneur) ; au-delà `503 busy`, `Retry-After: 5`. Un export seul passe toujours.
+- Double copie : le document n'est plus rendu compact puis recopié ; la fonction le reçoit tel qu'il est écrit (`call_json`), et le fichier rendu part sans copie (`Bytes::from_owner`).
+
+Rejoué (`c1_through_mem.py 300`, 18 Mo de lignes, 48 requêtes d'un compte) : mémoire au plus haut 2 012 Mo → 186 Mo ; compte déjà limité, 48 requêtes : 0,7 s et 1 699 Mo → 0,0 s et rien de lu ; au repos ensuite 1 201 Mo → 81 Mo. Rejoué à 300 notes et non à 1 000 comme le rapport, pour ne pas occuper 5 Go sur le binaire d'avant.
+
+### M3. `export!` posait `no_mangle` en natif
+
+Une fonction nommée `read`, `write`, `malloc`, `memcpy` remplaçait celle de la libc dans le binaire de `cargo test`, qui s'arrêtait sur un signal. L'attribut n'est posé que pour `wasm32` (`cfg_attr`). Essai du kit : `functions_named_like_the_c_library_run_natively`.
+
+### M4. `lingot ext build` échouait sous `CARGO_TARGET_DIR`
+
+La commande passe `--target-dir target` à cargo : ni la variable ni `build.target-dir` ne déplacent la sortie. Quand le fichier construit manque quand même, le message parle du nom du paquet seulement si c'est la cause.
+
+### Mineurs
+
+- **m1.** La ligne de nom d'un fichier produit se lit jusqu'à 4 096 octets (1 024) ; le kit garde les 255 derniers caractères d'un nom plus long.
+- **m2.** Voir G1.
+- **m3, non corrigé, écrit.** `HEAD`, `If-None-Match` et `Range` d'une route `through` relisent la vue et rappellent le module. Le fichier n'existe pas avant l'appel : valider sans appeler demanderait de le ranger, donc un cache à invalider à chaque écriture de la vue. La voie est dite dans la recette et la spécification : ranger par une action, servir par un `download` ordinaire. La porte est jugée avant (M2).
+- **m4.** Un `json` plus large que `json_bytes` : `too_costly` (c'était `extension_failed` entre une et quatre fois la borne). Plus de 32 niveaux reste `extension_failed`, par choix : ce n'est pas une borne relevable, et le nombre est maintenant écrit dans la recette du kit.
+- **m5.** `too_costly` nomme la borne, sa valeur, la clé à relever et son plafond : sur la sortie d'erreur du serveur pour une action (la réponse d'une application ne décrit pas sa configuration à ses visiteurs), dans la réponse pour une route `through`, et `lingot try` renvoie à la ligne du journal.
+- **m6.** Une valeur de plus d'1 Mio n'entre pas dans une colonne `text` (`too_costly`, colonne nommée au journal). `text_bytes` jusqu'à 64 Mio reste utile pour un texte lu ou découpé.
+- **m7.** `lingot check` note les bornes qui se contredisent ; un nombre de `lingot.toml` prend des `_`.
+- **m8.** `lingot ext` refuse un lien à la place de `ext-src`, `ext-src/<module>`, `ext` ; un lien à `ext/<module>.wasm.part` est remplacé, sa cible intacte.
+- **m9, non corrigé, écrit.** `lingot ext build` lance `cargo`, qui exécute `build.rs` et macros des dépendances. Le bac à sable borne le module construit, pas sa construction ; l'interdire retirerait toute crate à macro. La recette du kit et la page des commandes le disent.
+- **m10.** `csv::Writer` met entre guillemets une cellule qui contient `,` ou `;` ; `json::parse` refuse `\u+041`.
+- **m11.** `lingot ext build` n'écrit plus sur une sortie fermée par `println!` : code 0, plus de SIGABRT.
+- **m12.** `lingot try` nomme l'adresse appelée et les cas `--host`, conteneur, relais.
+- **m13.** La note voit la garde écrite du seul côté joint d'un `left join`. `unguarded (T)` sans besoin reçoit une note, pas un refus : la source reste juste, et un refus casserait une application qui compilait.
+- **m14.** Le module de la recette `extensions-kit` écrit `import_report` et le titre ; un essai recopie les trois recettes, construit le module, importe un CSV et relit l'export. E0551 donne la forme du kit avant la convention nue.
+
+### Ce que le rapport n'avait pas testé
+
+- Action planifiée et suite d'effet qui produisent un fichier : `a_scheduled_action_and_an_effect_follow_up_store_the_file_they_produce` (deux objets attachés, rien d'autre dans le magasin).
+- Arrêt brutal entre rangement et transaction : voir G1.
+- `caller_share_percent` et `caller_waiting` aux extrêmes : `r63_the_smallest_share_and_queue_admit_one_request_per_caller`, `r63_the_largest_share_lets_one_caller_hold_every_place_and_no_more` (à 100 %, un appelant tient tous les fils de calcul : c'est ce que la clé déclare ; les autres attendent sans refus, le compte de la minute le borne toujours, et la file du fil d'écriture ne s'élargit pas).
+- `memory_bytes` : un appel qui occupe 64 Mio sous 32 répond `too_costly` et nomme la clé (`m5_...`). Non joué : 1 Gio occupé sur tous les cœurs à la fois.
+
+### Essais modifiés (règle changée à dessein)
+
+- `crates/lingot-exec/tests/extension_bounds.rs`, `every_way_to_fail_is_refused_and_undone` : le cas « résultat `json` de plus de 65 536 octets ». Avant : `extension_failed`. Après : `too_costly` (m4).
+- `crates/lingot-exec/tests/extension_files.rs`, `a_json_result_is_bounded_by_default` : même cas, 87 Kio. Avant : `extension_failed`. Après : `too_costly`.
+
+Le kit de l'exemple (`examples/extension/app/ext-src/tarifs/kit/`) est recopié du dépôt et son module reconstruit (`ext/tarifs.wasm`, `ext/modules.lock`).
+
+Plafonds MCP relevés (`resources::CAPS`, avec leur raison) : recettes `extensions` 2 700 → 2 900, `extensions-kit` 2 900 → 3 300, `extensions-fichiers` 2 900 → 3 400, `stockage` 2 000 → 2 200. Le cœur ne change pas (11 998 octets).
+
+### Limites qui restent
+
+- Un arrêt brutal laisse un objet une heure ; un rangement de plus de 5 s en cours à l'arrêt ordinaire aussi.
+- Un seul rangement en cours par compte passe la réservation sans être compté contre son quota : la transaction le refuse, mais ses octets ont été écrits puis retirés.
+- Le compte de transaction est en carburant, pas en temps : une machine plus lente tient le fil plus longtemps pour le même compte.
+- Sous `503 busy`, un export large attend que d'autres finissent ; il n'y a pas de file.
+- m3 et m9 ci-dessus.
+- Non rejoué : G1 et M2 avec `file_bytes` à 256 Mio ; l'outil du seau du testeur (`a6_seau.py`), couvert par les essais sur seau du dépôt.
+
+**Face à l'objectif.** Rapidité : un agent lit dans le journal quelle borne a cédé et quelle clé relever, au lieu d'essayer six clés ; les recettes recopiées compilent et importent les titres ; `cargo test` marche quel que soit le nom de la fonction ; `lingot ext build` marche sur un poste qui règle `CARGO_TARGET_DIR`. Coût : rien de plus à écrire dans une application ; quatre recettes grossissent de 140 à 590 octets, payés par qui écrit un module. Défavorable : une application qui comptait sur `fuel` pour donner du temps au fil d'écriture doit maintenant relever `budgets_per_minute`, et un `text` de plus d'1 Mio ne se range plus dans une colonne (il se range comme `file`). Performance : un compte ne peut plus remplir le disque hors quota (3,8 Go en 10 s → 0), ni tenir le fil d'écriture au-delà d'environ 2,2 s par minute quelles que soient les bornes (6 écritures/s → 187 au plafond), ni faire tenir 2 Go de documents par 48 exports (→ 186 Mo). Prix : une réservation et une garde par fichier rangé (un verrou court), et une action qui tient un fichier écrit par une tâche détachée. Capacité : rien n'est retiré. Chaque borne nouvelle a sa voie : `budgets_per_minute` pour le compte de transaction, `file` pour un texte large, un nouvel essai après `503 busy`. `unguarded` superflu reste admis, avec une note.

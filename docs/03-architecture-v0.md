@@ -223,6 +223,17 @@ Chaque réponse HTML porte `Content-Security-Policy: default-src 'self'; frame-a
 
 Pas de TLS dans le v0 : le serveur écoute en HTTP. La compression des réponses est facultative ; si elle est ajoutée, elle est consignée, car elle pèse sur les mesures.
 
+### Rangement d'un fichier, débit des extensions (12 décembre 2026)
+
+Après le contre-essai n° 63 (`docs/08-decisions.md`).
+
+- **Garde d'un rangement** (`lingot-web/src/placing.rs`). Un fichier (reçu ou produit par un module) est rangé sur un fil bloquant. La garde `Kept` est créée sur ce fil avant le premier octet : elle porte la place tenue dans le magasin (`Hold`) et la part de quota réservée (`Reservation`, `lingot-store/src/objects.rs`). Une tâche `tokio` abandonnée ne peut pas rendre ce qu'un fil bloquant écrit encore ; c'est donc le fil qui rend la garde, et son `Drop` retire l'objet sans référence, sur un fil bloquant (un retrait parle au disque ou au seau). Les gardes d'une action (`Placed`) sont rendues à sa fin.
+- **Écriture détachée.** Quand une action tient des fichiers, son écriture part dans une tâche détachée de la requête : le fil d'écriture exécute une transaction en file même si le demandeur a disparu, et la garde ne doit pas retirer un objet que cette transaction va référencer. La tâche rend les gardes après la validation.
+- **Quotas.** `Inflight::reserve` additionne les octets en cours à ceux que la base compte ; la transaction rejuge (`Quota`) avec la vérité de la base.
+- **Arrêt.** Après la fermeture des connexions, le processus attend au plus 5 s que `Inflight::in_flight()` retombe à zéro, base encore ouverte.
+- **Deux comptes de carburant** (`lingot-web/src/extgate.rs`). `Entry.spent` (tout appel) et `Entry.tx_spent` (appels faits dans la transaction), bornés par `budgets_per_minute × fuel` et par `budgets_per_minute × 100 000 000` (`lingot_check::ir::ext_tx_fuel_per_minute`).
+- **Mémoire des exports** (`extgate::Memory`). Une route `download ... through` entre dans la porte, puis réserve la mémoire de son document par quarts de `file_bytes` à mesure qu'il grandit, sur le même fil bloquant que la lecture et l'appel ; le fichier rendu reste compté jusqu'au dernier octet de la réponse (`Bytes::from_owner`).
+
 ## Import
 
 `lingot import <app> --dir <dossier>` lit un fichier `<table>.csv` par table, avec en-tête. Les `id` sont fournis par le fichier et les compteurs sont ajustés. `auth_user.csv` porte `id,email,password` en clair : les mots de passe sont hachés à l'import, en parallèle. L'import écrit par lots et construit les index à la fin.

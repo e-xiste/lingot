@@ -218,7 +218,8 @@ memory_bytes = 33554432  # mémoire d'un appel (plafond 1 Gio)
 json_bytes = 2097152     # résultat json (défaut 65 536, plafond 16 Mio)
 file_bytes = 2097152     # fichier en argument ou en résultat (plafond 256 Mio)
 ```
-<p>Aussi : <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. Repère mesuré : lire un CSV de 10 000 lignes coûte 157 ms et 900 millions d'unités.</p>
+<p>Aussi : <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. Un nombre s'écrit avec des <code>_</code> (<code>fuel = 2_000_000_000</code>). Repère mesuré : lire un CSV de 10 000 lignes coûte 157 ms et 900 millions d'unités.</p>
+<p>Une borne passée répond <code>too_costly</code> ; la sortie du serveur nomme la borne, sa valeur, la clé à relever et son plafond, et la réponse d'un <code>download ... through</code> porte la même phrase. <code>lingot check</code> note des bornes qui se contredisent (<code>file_bytes</code> au-dessus de <code>memory_bytes</code>, d'un quota ou de la taille d'un envoi). Relever <code>fuel</code> ne donne pas plus de temps du fil d'écriture : le carburant dépensé dans la transaction a son compte par appelant, de <code>budgets_per_minute</code> fois 100 millions d'unités par minute. Un fichier en cours de rangement compte dans les quotas dès qu'il est admis, et une requête coupée ne laisse aucun objet. Un <code>download ... through</code> juge le débit de l'appelant avant de lire la vue ; la mémoire des exports en cours est bornée (<code>503 busy</code> au-delà).</p>
 
 <h3 id="extensions-kit">Écrire le module : le kit</h3>
 ```sh
