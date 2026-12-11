@@ -23,6 +23,7 @@ policy rename_notebook: owns(:notebook_id);
 - `bool` : `<input type="checkbox" name="pinned">` (absent = `false`) ou un champ caché `value="true"`.
 - Énumération : `<select name="role"><option value="reader">Lecture</option></select>` ; présélection : `{{#if m.role == 'reader'}}<option value="reader" selected>...</option>{{else}}...{{/if}}`.
 - Champ vide : `null` si le défaut est `null`, chaîne vide pour un `text` obligatoire.
+- Un champ d'un `{{> inclus}}` écrit dans le formulaire, ou lié par `form="id"` au `<form id>` du même gabarit, est un champ du formulaire (mêmes contrôles).
 
 Résultat d'une action, lu une fois par la page suivante (noms du `return ... as nom`) :
 

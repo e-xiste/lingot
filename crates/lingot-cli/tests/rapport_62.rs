@@ -324,17 +324,16 @@ fn m2_the_try_route_wants_a_loopback_host_and_no_relay() {
     let port = app.port;
     let post = |host: &str, headers: &str| http_to(local(), port, "POST", path, host, headers, "n=7").unwrap();
     // Les trois noms de la boucle locale, avec ou sans port.
-    let mut n = 0;
-    for host in [
+    let hosts = [
         format!("localhost:{port}"),
         format!("127.0.0.1:{port}"),
         format!("[::1]:{port}"),
         "LOCALHOST".to_string(),
         "127.0.0.1".to_string(),
-    ] {
+    ];
+    for (n, host) in hosts.iter().enumerate() {
         let body = format!("n={n}");
-        n += 1;
-        let r = http_to(local(), port, "POST", path, &host, TRY, &body).unwrap();
+        let r = http_to(local(), port, "POST", path, host, TRY, &body).unwrap();
         assert_eq!((r.0, r.1.contains("\"added\":1")), (200, true), "{host}: {}", r.1);
     }
     // Un autre nom : un tunnel, un mandataire, ou un domaine résolu ici.
@@ -508,4 +507,266 @@ fn m11_a_lock_held_by_a_command_is_not_called_a_server() {
         text(&o)
     );
     assert!(!text(&o).contains("held by a server that is"), "{}", text(&o));
+}
+
+// --- Chemins de `lingot try` que le rapport n'avait pas joués (section 10) ---
+
+/// `{hook}` : le port du service qu'appelle l'effet.
+const PATHS: &str = "
+table items (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, n int not null, unique (owner, n));
+table copies (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, n int not null, unique (owner, n));
+table pings (id id primary key, n int not null, status int not null, unique (n));
+table notes (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, body text not null, doc file);
+table memos (id id primary key, body text not null);
+action enroll(email text, password text) as begin let uid = auth_signup(:email, :password); end;
+policy enroll: public;
+action fill(base int) as begin insert into items (n) select :base + g.value from generate_series(1, 1000) g; end;
+policy fill: authenticated;
+action copy() as begin
+  insert into copies (n) select i.n from items i where i.owner = session.user_id on conflict do nothing in batches;
+end;
+policy copy: authenticated;
+action copied() as begin let c = select count(*) from copies c where c.owner = session.user_id; return :c as c; end;
+policy copied: authenticated;
+effect hook(n int) as
+  post \"http://127.0.0.1:{hook}/hook\"
+  json (n => :n)
+  retry 1
+  then pinged(n => :n, status => response.status)
+  else pinged(n => :n, status => response.status);
+action pinged(n int, status int) as begin insert into pings (n, status) values (:n, :status); end;
+policy pinged: operator;
+action ping(n int) as begin perform hook(n => :n); end;
+policy ping: authenticated;
+action pings(n int) as begin let s = select p.status from pings p where p.n = :n; return :s as status; end;
+policy pings: authenticated;
+action note(body text, doc file = null) as begin
+  let id = insert into notes (body, doc) values (:body, :doc) returning id;
+  return :id as id;
+end;
+policy note: authenticated;
+action need(doc file) as begin insert into notes (body, doc) values ('f', :doc); end;
+policy need: authenticated;
+action memo(body text) as begin insert into memos (body) values (:body); end;
+policy memo: public;
+action memo_len(id id) as begin
+  let l = select length(m.body) from memos m where m.id = :id;
+  return :l as len;
+end;
+policy memo_len: public;
+page \"/login\" () render \"login.html\";
+";
+
+const PATHS_PAGE: &str = "<!doctype html><html lang=\"en\"><head><title>t</title></head><body><h1>t</h1>\n<form lingot-action=\"memo\"><input name=\"body\"><button>ok</button></form>\n</body></html>\n";
+
+fn paths_app(name: &str, hook: u16) -> App {
+    let app = write_app(name, &PATHS.replace("{hook}", &hook.to_string()));
+    std::fs::create_dir_all(app.dir.join("app/templates")).unwrap();
+    std::fs::write(app.dir.join("app/templates/login.html"), PATHS_PAGE).unwrap();
+    app
+}
+
+fn try_as(app: &App, args: &[&str]) -> String {
+    let mut all = vec!["try", "app"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["--as", "a@example.org"]);
+    text(&lingot(app, &all)).trim().to_string()
+}
+
+/// Rejoue `probe` jusqu'à ce qu'il rende `want`, trente secondes au plus.
+fn until(want: &str, mut probe: impl FnMut() -> String) {
+    let began = Instant::now();
+    loop {
+        let got = probe();
+        if got.contains(want) {
+            return;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30), "never `{want}`: {got}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn try_runs_an_action_in_batches_to_its_end() {
+    let app = paths_app("batches", 9);
+    let _dev = Server::start(&app, "dev");
+    enroll(&app);
+    for base in ["base=0", "base=1000", "base=2000"] {
+        assert!(try_as(&app, &["fill", base]).starts_with("{\"ok\":true"));
+    }
+    // Les 1 000 premières lignes dans l'action, le reste par lots, sous le
+    // compte que l'essai a joué.
+    assert!(try_as(&app, &["copy"]).starts_with("{\"ok\":true"));
+    until("\"c\":3000", || try_as(&app, &["copied"]));
+}
+
+#[test]
+fn try_runs_an_action_whose_effect_calls_out() {
+    // Le service appelé : il répond 200 et rend ce qu'il a reçu.
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hook = service.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for mut s in service.incoming().flatten() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Jusqu'à la fin du corps JSON (un objet plat).
+            while !got.ends_with(b"}") {
+                match s.read(&mut buf) {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            let _ = tx.send(String::from_utf8_lossy(&got).into_owned());
+        }
+    });
+    let app = paths_app("effect", hook);
+    let _dev = Server::start(&app, "dev");
+    enroll(&app);
+    assert!(try_as(&app, &["ping", "n=7"]).starts_with("{\"ok\":true"));
+    let got = rx.recv_timeout(Duration::from_secs(30)).expect("the effect was sent");
+    assert!(got.starts_with("POST /hook ") && got.contains("\"n\":7"), "{got}");
+    // La suite de l'effet (`then`, action `operator`) a écrit sa ligne.
+    until("\"status\":200", || try_as(&app, &["pings", "n=7"]));
+}
+
+#[test]
+fn try_says_what_it_does_with_a_file_parameter() {
+    let app = paths_app("file", 9);
+    let _dev = Server::start(&app, "dev");
+    enroll(&app);
+    // Facultatif et absent : `null`, l'action s'exécute.
+    assert!(try_as(&app, &["note", "body=x"]).starts_with("{\"ok\":true,\"status\":200,\"returns\":{\"id\":"));
+    // Donné, ou exigé : refusé avant toute exécution, avec la voie.
+    for args in [
+        &["note", "body=y", "doc=abc"][..],
+        &["need"][..],
+        &["need", "doc=abc"][..],
+    ] {
+        let out = try_as(&app, args);
+        assert!(
+            out.contains("\"status\":400,\"code\":\"file_param\"") && out.contains("form in a browser"),
+            "{args:?}: {out}"
+        );
+    }
+}
+
+/// Une requête écrite à la main ; rend la réponse entière.
+fn raw(port: u16, request: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(request.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Poste `body` à l'action `memo` par son formulaire ; rend la réponse.
+fn post_memo_form(port: u16, body: &str) -> String {
+    let page = raw(
+        port,
+        &format!("GET /login HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n\r\n"),
+    );
+    let anon = page
+        .lines()
+        .find_map(|l| l.strip_prefix("set-cookie: lingot_anon="))
+        .unwrap_or_else(|| panic!("{page}"))
+        .split(';')
+        .next()
+        .unwrap();
+    let csrf = page
+        .split("name=\"_csrf\" value=\"")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{page}"))
+        .split('"')
+        .next()
+        .unwrap();
+    let form = format!("_csrf={csrf}&_back=%2Flogin&{body}");
+    raw(
+        port,
+        &format!(
+            "POST /_action/memo HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\ncookie: lingot_anon={anon}\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: {}\r\n\r\n{form}",
+            form.len()
+        ),
+    )
+}
+
+#[test]
+fn try_binds_a_field_as_the_form_does() {
+    let app = paths_app("bind", 9);
+    let _dev = Server::start(&app, "dev");
+    let try_memo = |body: &str| http(app.port, "POST", "/_lingot/dev/try/memo", TRY, body).unwrap();
+    let len = |id: u32| text(&lingot(&app, &["try", "app", "memo_len", &format!("id={id}")]));
+    // Un octet nul dans un `text` (section 10 du rapport) : les deux chemins
+    // lisent le champ par la même fonction et rendent le même verdict.
+    let (status, body) = try_memo("body=a%00b");
+    let form = post_memo_form(app.port, "body=a%00b");
+    let form_refused = form.contains("x-lingot-error: invalid_param") || form.starts_with("HTTP/1.1 4");
+    assert_eq!(status != 200, form_refused, "try: {status} {body}\nform: {form}");
+    if status == 200 {
+        // Admis par les deux : la même valeur est écrite.
+        assert!(len(1).contains("\"len\":3"), "{}", len(1));
+        assert!(len(2).contains("\"len\":3"), "{}", len(2));
+    }
+    // Un champ que l'action n'a pas : refusé par les deux, rien n'est écrit.
+    let (status, body) = try_memo("body=x&extra=1");
+    assert_eq!((status, body.contains("unknown_param")), (400, true), "{body}");
+    let form = post_memo_form(app.port, "body=x&extra=1");
+    assert!(form.contains("x-lingot-error: invalid_param"), "{form}");
+    // Un texte vide pour un `text` exigé : les deux l'écrivent vide.
+    let (status, _) = try_memo("body=");
+    let form = post_memo_form(app.port, "body=");
+    assert_eq!((status, form.starts_with("HTTP/1.1 303")), (200, true), "{form}");
+    assert!(!form.contains("x-lingot-error"), "{form}");
+}
+
+#[test]
+fn try_runs_an_action_that_calls_an_extension() {
+    // L'exemple du point d'extension, copié : son module WebAssembly et
+    // l'empreinte enregistrée.
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/extension/app");
+    let port = free_port();
+    let dir = std::env::temp_dir().join(format!("lingot-cli-r62-{}-ext", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("app/ext")).unwrap();
+    std::fs::create_dir_all(dir.join("app/templates")).unwrap();
+    for sub in ["ext", "templates"] {
+        for f in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
+            std::fs::copy(f.path(), dir.join("app").join(sub).join(f.file_name())).unwrap();
+        }
+    }
+    let toml = std::fs::read_to_string(from.join("lingot.toml")).unwrap();
+    assert!(toml.contains("port = 8100"), "{toml}");
+    std::fs::write(
+        dir.join("app/lingot.toml"),
+        toml.replace("port = 8100", &format!("port = {port}")),
+    )
+    .unwrap();
+    let source = std::fs::read_to_string(from.join("app.lingot")).unwrap();
+    std::fs::write(
+        dir.join("app/app.lingot"),
+        format!("{source}\naction enroll(email text, password text) as begin let uid = auth_signup(:email, :password); end;\npolicy enroll: public;\n"),
+    )
+    .unwrap();
+    let app = App { dir, port };
+    let _dev = Server::start(&app, "dev");
+    enroll(&app);
+    // Le module calcule dans l'action, sous le compte joué.
+    assert_eq!(
+        try_as(&app, &["try_stress", "kind=0"]),
+        "{\"ok\":true,\"status\":200,\"returns\":{\"done\":0}}"
+    );
+    let out = try_as(&app, &["quote_stay", "listing_id=1", "nights=2", "guests=2"]);
+    assert!(
+        out.starts_with("{\"ok\":true,\"status\":200,\"returns\":{\"id\":1,\"total_cents\":"),
+        "{out}"
+    );
+    // Le `check` qui suit l'appel du module répond par son code.
+    let out = try_as(&app, &["import_feed", "csv=garbage"]);
+    assert!(
+        out.starts_with("{\"ok\":false,\"status\":400,\"code\":\"bad_feed\""),
+        "{out}"
+    );
 }

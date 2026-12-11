@@ -1137,6 +1137,17 @@ pub fn check(src: &SourceSet) -> Checked {
         ui::inline_styles(&templates, &files, &mut c.errs);
         ui::filters_in_live_zones(&d.pages, &templates, &files, &mut c.errs);
     }
+    // Rapport n° 62, m5 à m7 : feuilles de l'application liées par chaque
+    // page, leur poids, les classes de Lingot qu'elles redéfinissent.
+    let app_css = ui::app_sheets(
+        &d.pages,
+        &templates,
+        &files,
+        config.as_ref().and_then(|cfg| cfg.ui.as_ref()),
+        &src.statics,
+        stylesheet.as_ref(),
+        &mut c.errs,
+    );
     // Rapport n° 57, M2 : `{{markdown}}` apporté par une inclusion.
     ui::markdown_in_text_includes(&d.pages, &templates, &files, &mut c.errs);
     ui::map_search_params(&d.pages, &templates, &files, &mut c.errs);
@@ -1244,6 +1255,7 @@ pub fn check(src: &SourceSet) -> Checked {
             externs,
             authority,
             unguarded,
+            app_css,
             downloads,
             i18n,
             multi_params: pickers.multi,

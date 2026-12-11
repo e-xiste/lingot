@@ -641,7 +641,7 @@ impl Ports {
     /// par `net.core.somaxconn`) : pendant une passation (mise à jour sans
     /// coupure), les connexions y attendent le nouveau processus.
     pub fn bind(host: std::net::IpAddr, port: u16, redirect: Option<u16>) -> Result<Ports, String> {
-        let main = Ports::bind_one(host, port).map_err(|e| format!("cannot listen on {host}, port {port}: {e}"))?;
+        let main = Ports::bind_one(host, port).map_err(|e| format!("cannot listen on port {port} of {host}: {e}"))?;
         let redirect = match redirect {
             Some(p) => Some(
                 Ports::bind_one(host, p)

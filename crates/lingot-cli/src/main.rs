@@ -292,6 +292,30 @@ fn main() -> ExitCode {
                         client_text.push_str(&format!("\nnote: {}", report::unguarded_note(u)));
                     }
                 }
+                // Rapport n° 62, m6 et m7 : le poids des feuilles de
+                // l'application liées par la page qui en lie le plus, et
+                // les classes de Lingot qu'une feuille redéfinit.
+                if let Some((page, bytes, gzip)) = &p.app_css.heaviest_page {
+                    sheet_json.push_str(&format!(
+                        ",\"app_css_bytes\":{bytes},\"app_css_gzip_bytes\":{gzip},\"app_css_page\":{}",
+                        lingot_syntax::diag::json_str(page)
+                    ));
+                    sheet_text.push_str(&format!(
+                        ", application stylesheets at most {bytes} B ({gzip} B gzip) on \"{page}\""
+                    ));
+                }
+                if !p.app_css.notes.is_empty() {
+                    let each: Vec<String> = p
+                        .app_css
+                        .notes
+                        .iter()
+                        .map(|n| lingot_syntax::diag::json_str(n))
+                        .collect();
+                    sheet_json.push_str(&format!(",\"css_notes\":[{}]", each.join(",")));
+                    for n in &p.app_css.notes {
+                        client_text.push_str(&format!("\nnote: {n}"));
+                    }
+                }
                 let sheet_text = sheet_text + &client_text;
                 // Modules d'extension : leur empreinte est enregistrée,
                 // `lingot serve` ne sert que ceux-là (E0554).

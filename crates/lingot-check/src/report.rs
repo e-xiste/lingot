@@ -1936,6 +1936,14 @@ pub fn access_json(p: &Program) -> String {
             json_list(&l.pages)
         ));
     }
+    // Rapport n° 62, m6 : les feuilles de l'application et leur poids.
+    for (name, bytes, gzip) in &p.app_css.sheets {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"stylesheet\",\"file\":{},\"bytes\":{bytes},\"gzip_bytes\":{gzip}}}",
+            json_str(name),
+            json_str(&format!("static/{name}"))
+        ));
+    }
     for s in settings(p) {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"setting\",\"value\":{},\"default\":{}}}",
@@ -2510,6 +2518,23 @@ pub fn access_text(p: &Program) -> String {
         }
     }
     out.push_str(&client_text(p));
+    // Rapport n° 62, m6 et m7 : les feuilles de l'application, leur poids
+    // (compté dans le budget de la page qui les lie), ce qu'elles
+    // redéfinissent.
+    if !p.app_css.sheets.is_empty() {
+        out.push_str("stylesheets (of the application: read each file of `static/`)\n");
+        for (name, bytes, gzip) in &p.app_css.sheets {
+            out.push_str(&format!("  static/{name}  {bytes} B ({gzip} B gzip)\n"));
+        }
+        if let Some((page, bytes, gzip)) = &p.app_css.heaviest_page {
+            out.push_str(&format!(
+                "  heaviest page: \"{page}\" links {bytes} B ({gzip} B gzip) of them\n"
+            ));
+        }
+        for n in &p.app_css.notes {
+            out.push_str(&format!("  note: {n}\n"));
+        }
+    }
     out
 }
 

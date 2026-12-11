@@ -391,6 +391,13 @@ pub fn icon_tool(names: &str) -> Result<String, String> {
             names.len()
         ));
     }
+    // Rapport n° 62, m12 : aucun nom, rien n'est jugé ; `{"ok":true}` le
+    // laissait croire.
+    if names.split(|c: char| c.is_whitespace() || c == ',').all(str::is_empty) {
+        return Err(
+            "`name` holds no icon name; write one or several separated by spaces: `heart trash comment`".into(),
+        );
+    }
     let unknown: Vec<String> = names
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|n| !n.is_empty() && lingot_ui::icons::get(n).is_none())
@@ -418,6 +425,11 @@ pub fn class_tool(classes: &str, dark: bool) -> Result<String, String> {
             "`class` is {} bytes long; judge at most {MAX_INPUT} bytes of classes per call",
             classes.len()
         ));
+    }
+    if classes.trim().is_empty() {
+        return Err(
+            "`class` holds no class; write one or a whole `class` attribute: `flex gap-4 md:grid-cols-2`".into(),
+        );
     }
     let refused: Vec<String> = classes
         .split_ascii_whitespace()

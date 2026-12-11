@@ -533,3 +533,177 @@ fn m4_the_declaration_is_checked() {
         r.errors
     );
 }
+
+// --- m5 à m7 ----------------------------------------------------------------
+
+fn styled(class: &str, css: &[(&str, &str)]) -> SourceSet {
+    app_with(SOURCE, &format!("<p class=\"{class}\">x</p>"), &[], css)
+}
+
+#[test]
+fn m5_a_class_only_cited_by_a_stylesheet_is_not_declared() {
+    for css in [
+        "a:not(.ghost) { color: red; }",
+        "li:has(.ghost) { color: red; }",
+        "a[href$=\".ghost\"] { color: red; }",
+        "a[href$=.ghost] { color: red; }",
+        "@supports selector(.ghost) { a { color: red; } }",
+        ".ghost {}",
+        ".ghost { }",
+        ".ghost { color }",
+        ".ghost { : red; }",
+        "p::after { content: \".ghost { color: red }\"; }",
+    ] {
+        let r = check(&styled("ghost", &[("app.css", css)]));
+        assert!(
+            r.errors
+                .iter()
+                .any(|e| e.code == "E0519" && e.message.contains("ghost")),
+            "{css}: {:#?}",
+            r.errors
+        );
+    }
+    // Ce qui déclare : une règle avec une déclaration, seule, dans une
+    // règle `@`, enfermée dans une autre, ou à côté d'une classe citée.
+    for css in [
+        ".ghost { color: red }",
+        ".ghost{--gap:1px}",
+        "@media (min-width: 40rem) { .ghost { color: red; } }",
+        ".card { .ghost { color: red; } }",
+        ".ghost { .inner { color: red; } }",
+        "p.ghost:not(.other) > a { color: red; }",
+        "@layer app { @media print { .ghost { display: none; } } }",
+    ] {
+        ok(&styled("ghost", &[("app.css", css)]));
+    }
+}
+
+#[test]
+fn m5_a_class_wants_a_stylesheet_its_page_links() {
+    // `base.html` lie `app.css`, pas `other.css`.
+    let src = styled(
+        "chart",
+        &[
+            ("app.css", ".x { color: red; }"),
+            ("other.css", ".chart { color: red; }"),
+        ],
+    );
+    let fix = refused(
+        &src,
+        "E0519",
+        "class `chart` is declared by `static/other.css`, which page \"/login\" does not link",
+    );
+    assert!(
+        fix.contains("<link rel=\"stylesheet\" href=\"/static/other.css\">") && fix.contains("templates/base.html"),
+        "{fix}"
+    );
+    assert!(fix.contains("`static/app.css`"), "{fix}");
+    // Déclarée par la feuille liée : admise.
+    ok(&styled(
+        "chart",
+        &[
+            ("app.css", ".chart { color: red; }"),
+            ("other.css", ".chart { color: blue; }"),
+        ],
+    ));
+}
+
+#[test]
+fn m6_the_stylesheets_of_the_application_are_weighed() {
+    let small = ".chart { color: red; }";
+    let p = check(&styled("chart", &[("app.css", small)]))
+        .program
+        .expect("a program");
+    assert_eq!(p.app_css.sheets.len(), 1);
+    assert_eq!(p.app_css.sheets[0].0, "app.css");
+    assert_eq!(p.app_css.sheets[0].1, small.len());
+    assert_eq!(
+        p.app_css.heaviest_page.as_ref().map(|h| (h.0.as_str(), h.1)),
+        Some(("/login", small.len()))
+    );
+    let text = lingot_check::report::access_text(&p);
+    assert!(text.contains(&format!("static/app.css  {} B", small.len())), "{text}");
+    assert!(lingot_check::report::access_json(&p).contains("\"kind\":\"stylesheet\",\"file\":\"static/app.css\""));
+    // Une feuille lourde compte dans le budget de la page qui la lie.
+    let mut big = String::from(small);
+    for i in 0..12_000 {
+        big.push_str(&format!(".c{i}{{color:red;margin:{i}px}}\n"));
+    }
+    let fix = refused(&styled("chart", &[("app.css", &big)]), "E0521", "page \"/login\" loads");
+    assert!(
+        fix.contains("`static/app.css`") && fix.contains("[ui] max_css_bytes = "),
+        "{fix}"
+    );
+    // Le plafond se relève par déclaration.
+    let mut src = styled("chart", &[("app.css", &big)]);
+    src.toml = Some(format!("{TOML}max_css_bytes = 1000000\nmax_css_gzip_bytes = 1000000\n"));
+    ok(&src);
+}
+
+#[test]
+fn m7_a_stylesheet_that_redefines_a_class_of_lingot_is_noted() {
+    let p = check(&styled(
+        "chart flex",
+        &[(
+            "app.css",
+            ".chart { color: red; } .flex { display: block; } .ui-button { color: red; }",
+        )],
+    ))
+    .program
+    .expect("a program");
+    assert_eq!(p.app_css.notes.len(), 1, "{:#?}", p.app_css.notes);
+    let note = &p.app_css.notes[0];
+    assert!(
+        note.starts_with("`static/app.css` redefines `.flex` (a utility Lingot also generates) and `.ui-button` (a class of the components)"),
+        "{note}"
+    );
+    assert!(lingot_check::report::access_text(&p).contains(&format!("note: {note}")));
+    // Rien pour une feuille qui ne déclare que ses classes.
+    let p = check(&styled("chart", &[("app.css", ".chart { color: red; }")]))
+        .program
+        .expect("a program");
+    assert_eq!(p.app_css.notes, Vec::<String>::new());
+}
+
+// --- m8 ---------------------------------------------------------------------
+
+/// `{{#if}}` suivi de `n` `{{else if}}`, sur un entier de la vue.
+fn chain(n: usize) -> String {
+    let mut t = String::from("{{#each picks.rows as p}}<p>{{#if p.id == 0}}a");
+    for i in 1..=n {
+        t.push_str(&format!("{{{{else if p.id == {i}}}}}b"));
+    }
+    t.push_str("{{else}}z{{/if}}</p>{{/each}}");
+    t
+}
+
+#[test]
+fn m8_a_flat_chain_of_else_if_is_not_a_nesting() {
+    // 31 branches passaient, 32 étaient refusées comme une imbrication.
+    for n in [31, 32, 48, 64] {
+        ok(&app(&chain(n), &[]));
+    }
+    // Au-delà, le message parle de la chaîne et la correction s'y applique.
+    let fix = refused(&app(&chain(65), &[]), "E0106", "more than 64 `{{else if}}` branches");
+    assert!(fix.contains("case when"), "{fix}");
+    // L'imbrication garde sa borne et son message, chaînes comprises : 32
+    // niveaux de blocs, chacun sous deux `{{else if}}`.
+    let nested = |levels: usize| {
+        let mut t = String::from("{{#each picks.rows as p}}");
+        for _ in 1..levels {
+            t.push_str("{{#if p.id == 0}}a{{else if p.id == 1}}b{{else if p.id == 2}}");
+        }
+        t.push('x');
+        for _ in 1..levels {
+            t.push_str("{{/if}}");
+        }
+        t.push_str("{{/each}}");
+        format!("<p>{t}</p>")
+    };
+    ok(&app(&nested(21), &[]));
+    refused(
+        &app(&nested(40), &[]),
+        "E0106",
+        "blocks nested more than 32 levels deep",
+    );
+}

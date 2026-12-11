@@ -1044,6 +1044,8 @@ struct P<'a> {
     /// `else` qui s'ouvre ne contient qu'un `{{#if c}}`, fermé par le même
     /// `{{/if}}`.
     else_if: Option<(TExpr, Span)>,
+    /// Branches `{{else if}}` ouvertes (voir `MAX_ELSE_IF`).
+    links: usize,
     /// Squelette ouvert : son élément (rapport n° 48, B6).
     skeleton: Option<String>,
     /// Rapport n° 49, B1 : éléments ouverts qui portent un `id` littéral
@@ -1238,6 +1240,9 @@ const BOOL_ATTRS: &[(&str, &[&str])] = &[
 const BOOL_ATTR_FIX: &str = "inside a tag, `{{#if <condition>}}checked{{/if}}` sets one boolean attribute alone, `checked`, `selected`, `disabled`, `required` or `readonly`: `<input type=\"checkbox\" name=\"done\" {{#if row.done}}checked{{/if}}>`; for a valued attribute interpolate the value (`aria-pressed=\"{{row.liked}}\"`); for anything else wrap whole elements in `{{#if}}`";
 
 const MAX_BLOCK_DEPTH: usize = 32;
+/// Branches `{{else if}}` ouvertes à la fois (rapport n° 62, m8) : une
+/// chaîne à plat n'est pas une imbrication, elle a sa propre borne.
+const MAX_ELSE_IF: usize = 64;
 const MAX_COND_TOKENS: usize = 200;
 
 /// Fin d'une suite de nœuds.
@@ -1372,6 +1377,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         cell_form: None,
         form_due: None,
         else_if: None,
+        links: 0,
         skeleton: None,
         id_open: Vec::new(),
         plain_labelled: Vec::new(),
@@ -1538,6 +1544,23 @@ impl<'a> P<'a> {
 
     /// Lit des nœuds jusqu'à la fin, un `{{else}}` ou une fermeture de bloc.
     fn nodes(&mut self) -> TResult<(Vec<TNode>, Stop)> {
+        // Rapport n° 62, m8 : la branche d'un `{{else if}}` continue son
+        // `{{#if}}`, elle n'imbrique rien.
+        if let Some((_, span)) = &self.else_if {
+            let span = *span;
+            self.links += 1;
+            if self.links > MAX_ELSE_IF {
+                return self.fail(
+                    "E0106",
+                    span,
+                    format!("more than {MAX_ELSE_IF} `{{{{else if}}}}` branches are open at once"),
+                    "choose the value in the view and print it (a column `case when ... then ... end`), or move part of the branches to a partial and include it with `{{> name}}`",
+                );
+            }
+            let r = self.nodes_inner();
+            self.links -= 1;
+            return r;
+        }
         self.depth += 1;
         if self.depth > MAX_BLOCK_DEPTH {
             let span = self.span();

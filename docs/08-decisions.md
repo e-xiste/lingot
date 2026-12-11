@@ -4417,7 +4417,7 @@ C'était le point 12 du banc n° 1, « proposé, non fait ». Le second agent a 
 
 ### 2. `let n = insert ...;` : fait
 
-Sans `returning`, `let n = insert ...` donne le nombre de lignes écrites : 0 quand `on conflict do nothing` a écarté la ligne, 1 pour une ligne créée ou mise à jour, le nombre de lignes d'un `insert ... select`. C'est la forme que l'agent a écrite d'abord, par analogie avec `let n = update`. Refusé avec `in batches` (E0216, dont la correction nomme la forme). *Écarté* : garder le refus avec un meilleur message ; il aurait laissé le `select count(*)` d'avant l'`insert`, une lecture de plus par action.
+Sans `returning`, `let n = insert ...` donne le nombre de lignes écrites : 0 quand `on conflict do nothing` a écarté la ligne, 1 pour une ligne créée ou mise à jour, le nombre de lignes d'un `insert ... select`. C'est la forme que l'agent a écrite d'abord, par analogie avec `let n = update`. Refusé avec `in batches` (E0901, dont la correction nomme la forme ; cette ligne disait E0216, corrigé le 11 décembre 2026, rapport n° 62, m12). *Écarté* : garder le refus avec un meilleur message ; il aurait laissé le `select count(*)` d'avant l'`insert`, une lecture de plus par action.
 
 ### 3. Gabarits : fait
 
