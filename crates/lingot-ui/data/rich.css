@@ -173,9 +173,14 @@ nav.ui-tabs > a {
     margin: dt('tabs.tab.margin');
 }
 
+/* Banc n° 3 : dans une rangée `flex`, la barre de liens garde la largeur
+   de ses liens. `container-type: inline-size` (posé plus bas pour le
+   panneau des `<details>`) lui donnerait une largeur propre de 0. */
 nav.ui-tabs {
     display: flex;
     overflow-x: auto;
+    container-type: normal;
+    inline-size: auto;
     border-style: solid;
     border-width: dt('tabs.tablist.border.width');
     border-color: dt('tabs.tablist.border.color');
@@ -197,6 +202,10 @@ nav.ui-tabs-fluid > a {
         grid-template-columns: repeat(16, max-content) 1fr;
         overflow-x: auto;
         container-type: inline-size;
+        /* Sa largeur propre est nulle (conteneur de taille) : enfant d'une
+           rangée `flex`, il prend la place qui reste au lieu de
+           s'effondrer (banc n° 3). */
+        inline-size: 100%;
     }
 
     .ui-tabs > details {

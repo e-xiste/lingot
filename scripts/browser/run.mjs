@@ -429,6 +429,30 @@ await test("M7 the desktop tab bar has no scrollbar", async () => {
   ok(w[0] <= w[1], `tabs ${w[0]}px wide in a box of ${w[1]}px`);
 });
 
+// ---- Banc n° 3 : onglets enfants d'une rangée `flex` ----
+await test("B3 tabs inside a flex row keep a width", async () => {
+  await page.goto(base + "/row");
+  await page.settle();
+  const v = await page.eval(`(() => {
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    const links = [...document.querySelectorAll('#nav-tabs a')].map((a) => a.getBoundingClientRect());
+    return {
+      nav: Math.round(box('nav-tabs').width),
+      links: Math.round(links.reduce((n, r) => n + r.width, 0)),
+      seen: links.every((r) => r.width > 20 && r.height > 10),
+      div: Math.round(box('div-tabs').width),
+      panel: Math.round(box('rp1').width),
+      row: Math.round(box('row-div').width),
+      page: [document.documentElement.scrollWidth, innerWidth],
+    };
+  })()`);
+  ok(v.seen, "each link of the nav is visible");
+  ok(v.nav >= v.links && v.nav > 100, `nav ${v.nav}px wide for ${v.links}px of links`);
+  ok(v.div > 200 && v.div < v.row, `tabs of details ${v.div}px wide in a row of ${v.row}px`);
+  ok(v.panel > 100, `panel ${v.panel}px wide`);
+  ok(v.page[0] <= v.page[1], `page ${v.page[0]}px wider than the window ${v.page[1]}px`);
+});
+
 // ---- B10 : focus des onglets ----
 await test("B10 a focused tab has a 2 px ring, like the fields", async () => {
   await home();

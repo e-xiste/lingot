@@ -4029,15 +4029,38 @@ impl App {
             Err(_) if anon => return self.login_redirect(live),
             Err(resp) => return resp,
         };
-        let args = match dl
-            .args
-            .iter()
-            .zip(&view.params)
-            .map(|(a, def)| arg_value(a, def, &params, client.user))
-            .collect::<Result<Vec<Value>, ExecError>>()
-        {
-            Ok(args) => args,
-            Err(e) => return view_page(&e, view),
+        // `from a(...) or b(...)` : le premier téléchargement dont la règle
+        // de la vue admet l'appelant ; si aucune ne l'admet, le dernier
+        // répond son refus.
+        let mut chosen = None;
+        for j in std::iter::once(idx).chain(dl.alts.iter().copied()) {
+            let (d, v) = (&program.downloads[j], &program.views[program.downloads[j].view]);
+            let args = match d
+                .args
+                .iter()
+                .zip(&v.params)
+                .map(|(a, def)| arg_value(a, def, &params, client.user))
+                .collect::<Result<Vec<Value>, ExecError>>()
+            {
+                Ok(args) => args,
+                Err(e) => return view_page(&e, v),
+            };
+            let last = dl.alts.last().is_none_or(|l| *l == j);
+            if !last {
+                match lingot_exec::eval::view_admits(&program.schema, &r, v, &args, client.user, now) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => return view_page(&e, v),
+                }
+            }
+            chosen = Some((j, d, v, args));
+            break;
+        }
+        let Some((idx, dl, view, args)) = chosen else {
+            return internal(
+                error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                &"a download without a view",
+            );
         };
         if dl.csv.is_some() {
             drop(r);

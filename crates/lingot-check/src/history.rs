@@ -100,7 +100,7 @@ pub(crate) fn rule(schema: &Schema, view: &View, trust: &Trust) -> Option<(Strin
     }
     if policy_controls(schema, &view.policy, p, trust)
         .iter()
-        .any(|c| c.domain == base)
+        .any(|c| c.covers(base))
     {
         return None;
     }
@@ -138,7 +138,7 @@ pub(crate) fn tokens(schema: &Schema, actions: &[Option<Action>]) -> Vec<(usize,
                 found
             };
             match st {
-                CStmt::LetToken { param } => tainted.push(*param),
+                CStmt::LetToken { param } | CStmt::LetCode { param, .. } => tainted.push(*param),
                 CStmt::Let { param, expr } if hit(expr, &tainted) => tainted.push(*param),
                 CStmt::InsertValues {
                     table, values, upsert, ..

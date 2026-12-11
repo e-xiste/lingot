@@ -46,9 +46,16 @@
 //!
 //! - `a and b` : un terme au moins le contrôle ;
 //! - `a or b` : chaque branche le contrôle. Une branche de rôle
-//!   (`... or is_admin()`) ne contrôle rien : rien ne distingue, à la
-//!   compilation, un administrateur de « quiconque a une commande ». Une
-//!   action d'administrateur porte la dérogation `unscoped` ;
+//!   (`... or is_admin()`) ne contrôle rien par elle-même : rien ne
+//!   distingue, dans sa forme, un administrateur de « quiconque a une
+//!   commande ». Elle contrôle tout, pour tout domaine sauf le mot de passe
+//!   d'un autre compte, quand son rôle est un **rôle global prouvé**
+//!   (banc n° 3, 12 décembre 2026 ; forme (G), `roles::Globals`) : la ligne
+//!   du rôle n'est attachée qu'au compte, une par compte (`unique` sur la
+//!   colonne de compte seule, une seule colonne de compte), la valeur exigée
+//!   n'est pas le défaut, et chaque action qui peut l'écrire, ou changer le
+//!   compte d'une ligne, exige elle-même ce rôle. Non prouvé : `unscoped`,
+//!   ou la correction que l'erreur nomme ;
 //! - `exists (...)` non nié : sa requête porte à son premier niveau une
 //!   égalité `colonne = :p` de domaine `D` autre que `auth_user`, sur une
 //!   étape reliée à une étape liée à l'utilisateur ;
@@ -115,6 +122,25 @@ pub(crate) struct Control {
     pub domain: usize,
     table: usize,
     col: usize,
+}
+
+/// Domaine d'un contrôle par rôle global prouvé : toute table.
+const ANY: usize = usize::MAX;
+
+impl Control {
+    /// Le contrôle vaut-il pour une ligne de `d` ? Un rôle global prouvé
+    /// vaut pour toute table.
+    pub(crate) fn covers(&self, d: usize) -> bool {
+        self.domain == d || self.domain == ANY
+    }
+
+    fn any() -> Control {
+        Control {
+            domain: ANY,
+            table: 0,
+            col: 0,
+        }
+    }
 }
 
 /// Pourquoi une écriture n'est pas couverte : de quoi écrire la correction.
@@ -481,30 +507,34 @@ pub(crate) fn grow(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, mut
     reached
 }
 
+/// Profondeur de substitution des `or` d'un `exists` (`or_variants`).
+const OR_DEPTH: u8 = 4;
+
 /// Colonnes par lesquelles la règle `e` contrôle le paramètre `p` : vide si
-/// elle ne le contrôle pas.
-fn controls(schema: &Schema, e: &CExpr, p: usize, trust: &Trust) -> Vec<Control> {
+/// elle ne le contrôle pas. Une règle (ou une branche) qui exige un rôle
+/// global prouvé contrôle tout (`Control::any`).
+fn controls(schema: &Schema, e: &CExpr, p: usize, trust: &Trust, depth: u8) -> Vec<Control> {
+    if global(schema, e, trust, depth) {
+        return vec![Control::any()];
+    }
     let is_p = |x: &CExpr| matches!(x, CExpr::Param(i) if *i == p);
     match e {
-        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p, trust)).collect(),
-        CExpr::Or(v) => {
-            let mut all: Option<Vec<Control>> = None;
-            for branch in v {
-                let c = controls(schema, branch, p, trust);
-                if c.is_empty() {
-                    return Vec::new();
-                }
-                all = Some(match all {
-                    None => c,
-                    Some(prev) => prev
-                        .into_iter()
-                        .filter(|x| c.iter().any(|y| y.domain == x.domain))
-                        .collect(),
-                });
-            }
-            all.unwrap_or_default()
-        }
+        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p, trust, depth)).collect(),
+        CExpr::Or(v) => meet_branches(v.iter().map(|b| controls(schema, b, p, trust, depth))),
         CExpr::Exists { query, negated: false } => {
+            // `exists (... and (lien or rôle global))` : chaque branche qui
+            // n'est pas le rôle doit contrôler `:p`.
+            if depth < OR_DEPTH
+                && let Some(variants) = or_variants(schema, query, trust, depth)
+            {
+                return meet_branches(variants.into_iter().map(|q| {
+                    let e = CExpr::Exists {
+                        query: Box::new(q),
+                        negated: false,
+                    };
+                    controls(schema, &e, p, trust, depth + 1)
+                }));
+            }
             let eqs = top_eqs(query);
             let reached = reach(schema, query, &eqs, trust, &[]);
             // `colonne = :p` sur une étape atteinte, la colonne étant de
@@ -537,9 +567,162 @@ fn controls(schema: &Schema, e: &CExpr, p: usize, trust: &Trust) -> Vec<Control>
     }
 }
 
+/// `a or b` : chaque branche contrôle. Une branche de rôle global prouvé
+/// contrôle tout ; les autres doivent s'accorder sur un domaine.
+fn meet_branches(branches: impl Iterator<Item = Vec<Control>>) -> Vec<Control> {
+    let mut all: Option<Vec<Control>> = None;
+    let mut wild = false;
+    for c in branches {
+        if c.is_empty() {
+            return Vec::new();
+        }
+        if c.iter().any(|x| x.domain == ANY) {
+            wild = true;
+            continue;
+        }
+        all = Some(match all {
+            None => c,
+            Some(prev) => prev
+                .into_iter()
+                .filter(|x| c.iter().any(|y| y.domain == x.domain))
+                .collect(),
+        });
+    }
+    match all {
+        Some(v) => v,
+        None if wild => vec![Control::any()],
+        None => Vec::new(),
+    }
+}
+
+/// La règle `e` exige-t-elle, de quiconque la passe, un rôle global prouvé
+/// (`roles::Globals`) ? `a and b` : un terme ; `a or b` : chaque branche ;
+/// `exists` : sa requête l'exige au premier niveau, ou dans chaque branche
+/// d'un `or` de premier niveau.
+pub(crate) fn global(schema: &Schema, e: &CExpr, trust: &Trust, depth: u8) -> bool {
+    if trust.global.is_empty() {
+        return false;
+    }
+    if trust.global.proves(schema, e) {
+        return true;
+    }
+    match e {
+        CExpr::And(v) => v.iter().any(|x| global(schema, x, trust, depth)),
+        CExpr::Or(v) => !v.is_empty() && v.iter().all(|x| global(schema, x, trust, depth)),
+        CExpr::Exists { query, negated: false } if depth < OR_DEPTH => {
+            or_variants(schema, query, trust, depth).is_some_and(|v| v.is_empty())
+        }
+        _ => false,
+    }
+}
+
+/// Le premier terme `a or b` de premier niveau de la requête dont une
+/// branche exige un rôle global prouvé : la requête, une fois par branche
+/// qui ne l'exige pas, ce terme remplacé par la branche (`exists (q and (a
+/// or r))` vaut `exists (q and a) or (r and exists (q))`). Vide : toutes
+/// l'exigent. `None` : aucun terme de ce genre. La condition `on` d'un
+/// `left join` n'est pas lue (`top_terms`).
+fn or_variants(schema: &Schema, q: &Query, trust: &Trust, depth: u8) -> Option<Vec<Query>> {
+    if trust.global.is_empty() {
+        return None;
+    }
+    let is_global = |x: &CExpr| global(schema, x, trust, depth + 1);
+    // Emplacement du terme : (0, i) `pre[i]`, (1 + 2k, i) `steps[k].on[i]`,
+    // (2 + 2k, i) `steps[k].post[i]`.
+    let mut lists: Vec<(usize, &Vec<CExpr>)> = vec![(0, &q.pre)];
+    for (k, s) in q.steps.iter().enumerate() {
+        if !s.left {
+            lists.push((1 + 2 * k, &s.on));
+        }
+        lists.push((2 + 2 * k, &s.post));
+    }
+    for (place, list) in lists {
+        for (i, x) in list.iter().enumerate() {
+            let Some(alts) = split_or(x, &is_global) else { continue };
+            return Some(
+                alts.into_iter()
+                    .map(|alt| {
+                        let mut v = q.clone();
+                        let target = match place {
+                            0 => &mut v.pre,
+                            n if n % 2 == 1 => &mut v.steps[(n - 1) / 2].on,
+                            n => &mut v.steps[(n - 2) / 2].post,
+                        };
+                        target[i] = alt;
+                        v
+                    })
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+/// `x`, une fois par branche sans rôle global de son premier `or` de
+/// premier niveau qui en porte une ; `None` s'il n'en a pas.
+fn split_or(x: &CExpr, is_global: &dyn Fn(&CExpr) -> bool) -> Option<Vec<CExpr>> {
+    match x {
+        CExpr::Or(v) if v.iter().any(is_global) => Some(v.iter().filter(|b| !is_global(b)).cloned().collect()),
+        CExpr::And(v) => v.iter().enumerate().find_map(|(i, t)| {
+            split_or(t, is_global).map(|alts| {
+                alts.into_iter()
+                    .map(|alt| {
+                        let mut w = v.clone();
+                        w[i] = alt;
+                        CExpr::And(w)
+                    })
+                    .collect()
+            })
+        }),
+        _ => None,
+    }
+}
+
+/// Les rôles globaux prouvés qu'une règle exige, dans l'une de ses branches
+/// au moins, lisibles (`profiles.role = 'admin'`) : pour `lingot access`.
+pub(crate) fn global_roles(schema: &Schema, policy: &Policy, trust: &Trust) -> Vec<String> {
+    fn go(schema: &Schema, e: &CExpr, trust: &Trust, out: &mut Vec<String>) {
+        if let Some(s) = trust.global.shown(schema, e) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+            return;
+        }
+        match e {
+            CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| go(schema, x, trust, out)),
+            CExpr::Exists { query, negated: false } => {
+                top_terms(query).into_iter().for_each(|x| go(schema, x, trust, out))
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Policy::Expr(e) = policy
+        && !trust.global.is_empty()
+    {
+        go(schema, e, trust, &mut out);
+    }
+    out
+}
+
+/// Une branche de la règle exige un rôle global qui n'est pas prouvé :
+/// (épreuve, pourquoi, correction). Voir `roles::Globals::unproven`.
+pub(crate) fn policy_unproven(schema: &Schema, policy: &Policy, trust: &Trust) -> Option<(String, String, String)> {
+    match policy {
+        Policy::Expr(e) => trust.global.unproven(schema, e),
+        _ => None,
+    }
+}
+
+/// La règle exige-t-elle un rôle global prouvé ? Toute écriture de l'action
+/// est alors couverte.
+pub(crate) fn policy_global(schema: &Schema, policy: &Policy, trust: &Trust) -> bool {
+    matches!(policy, Policy::Expr(e) if global(schema, e, trust, 0))
+}
+
 pub(crate) fn policy_controls(schema: &Schema, policy: &Policy, p: usize, trust: &Trust) -> Vec<Control> {
     match policy {
-        Policy::Expr(e) => controls(schema, e, p, trust),
+        Policy::Expr(e) => controls(schema, e, p, trust, 0),
         _ => Vec::new(),
     }
 }
@@ -573,6 +756,10 @@ pub fn write_covered(
     q: &Query,
     trust: &Trust,
 ) -> Result<(), Uncovered> {
+    // (G) : la règle exige un rôle global prouvé.
+    if policy_global(schema, policy, trust) {
+        return Ok(());
+    }
     let slot = q.steps[0].slot;
     let eqs = top_eqs(q);
     // (A) : la ligne écrite porte elle-même `compte = session.user_id`.
@@ -616,7 +803,7 @@ fn param_covers(
     }
     // (C)
     let ctl = policy_controls(schema, policy, *p, trust);
-    if ctl.iter().any(|c| c.domain == d) {
+    if ctl.iter().any(|c| c.covers(d)) {
         return true;
     }
     if *p < nparams {
@@ -663,6 +850,9 @@ pub fn upsert_covered(
     q: Option<&Query>,
     trust: &Trust,
 ) -> Result<(), Uncovered> {
+    if policy_global(schema, policy, trust) {
+        return Ok(());
+    }
     let mut why = Uncovered::default();
     for &(col, value) in key {
         let Some(rhs) = value else { continue };
@@ -866,11 +1056,8 @@ pub fn fix(
         ),
     });
     ways.push(format!(
-        "if this write is not tied to the user (shared rows such as a stock or a counter, a token, or an administrator's action), say so: `policy {action}: {};` (the exemption is listed by `lingot access`; a role such as `... or is_admin()` never covers a write by itself)",
+        "if this write is not tied to the user (a stock, a counter, a token), say so: `policy {action}: {};` (listed by `lingot access`; an administrator's action needs none: a proven global role covers it, `lingot://recettes/roles`)",
         unscoped_with(schema, rule, unscoped, table)
     ));
-    format!(
-        "{}. Only a first-level `column = value` equality counts: not `is not null`, `<>`, `or`, a computed value or a value read by `let ... = select`",
-        ways.join("; ")
-    )
+    format!("{}. Accepted forms: `lingot://erreurs/E0305`", ways.join("; "))
 }

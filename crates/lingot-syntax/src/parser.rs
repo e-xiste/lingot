@@ -1542,6 +1542,13 @@ impl<'a> Parser<'a> {
         self.expect_kw("from", fix)?;
         let view = self.ident("a view name")?;
         let args = self.named_args(fix)?;
+        // `from a(...) or b(...)` : la première vue dont la règle admet
+        // l'appelant répond.
+        let mut alts = Vec::new();
+        while self.eat_kw("or") {
+            let v = self.ident("a view name")?;
+            alts.push((v, self.named_args(fix)?));
+        }
         // `as image` ou `as csv` : les deux options, lues sans réserver les
         // mots `image` et `csv`.
         let (mut image, mut csv) = (false, false);
@@ -1567,6 +1574,7 @@ impl<'a> Parser<'a> {
             params,
             view,
             args,
+            alts,
             image,
             csv,
             through,

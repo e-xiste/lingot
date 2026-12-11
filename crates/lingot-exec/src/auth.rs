@@ -550,6 +550,22 @@ pub fn random_token() -> String {
     b64_encode(&random_bytes::<32>())
 }
 
+/// Code à `digits` chiffres décimaux pour la source (`random_code(n)`),
+/// zéros de tête gardés. Même source d'aléa que `random_token()` ; chaque
+/// chiffre est uniforme : un octet de 250 à 255 est rejeté, sans quoi 0 à 5
+/// sortiraient plus souvent.
+pub fn random_code(digits: u8) -> String {
+    let mut out = String::with_capacity(digits as usize);
+    while out.len() < digits as usize {
+        for b in random_bytes::<32>() {
+            if b < 250 && out.len() < digits as usize {
+                out.push(char::from(b'0' + b % 10));
+            }
+        }
+    }
+    out
+}
+
 /// Crée un jeton d'API et le rend. Il n'est montré qu'ici : seule son
 /// empreinte SHA-256 est stockée.
 pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecError> {
@@ -683,6 +699,28 @@ pub fn token_user(r: &impl Reader, token: &str) -> Result<Option<u64>, ExecError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Banc n° 3 : `n` chiffres, zéros de tête gardés, chaque chiffre
+    /// présent à chaque rang et à peu près aussi souvent que les autres.
+    #[test]
+    fn random_code_has_its_length_and_every_digit() {
+        for n in [4u8, 6, 12] {
+            let c = random_code(n);
+            assert!(c.len() == n as usize && c.bytes().all(|b| b.is_ascii_digit()), "{c}");
+        }
+        let mut seen = [[0u32; 10]; 6];
+        for _ in 0..6000 {
+            for (i, b) in random_code(6).bytes().enumerate() {
+                seen[i][(b - b'0') as usize] += 1;
+            }
+        }
+        // 600 attendus par case ; l'écart type est 23 : 400 à 800 est à
+        // plus de huit écarts.
+        for (i, row) in seen.iter().enumerate() {
+            assert!(row.iter().all(|&k| (400..800).contains(&k)), "rank {i}: {row:?}");
+        }
+        assert_ne!(random_code(12), random_code(12));
+    }
 
     #[test]
     fn base64_round_trip_and_canonical() {

@@ -31,7 +31,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0214", "invalid aggregate or grouping"),
     ("E0215", "invalid default value"),
     ("E0216", "invalid write statement"),
-    ("E0217", "invalid `auth_*` call or `random_token()`"),
+    ("E0217", "invalid `auth_*` call, `random_token()` or `random_code(n)`"),
     ("E0218", "password read outside an `auth_*` call"),
     ("E0219", "invalid use of a `file`"),
     ("E0220", "invalid dotted alias (`as object.key`)"),

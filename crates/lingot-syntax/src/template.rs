@@ -4297,7 +4297,14 @@ impl<'a> P<'a> {
                     fault = Some((
                         format!("`aria-current` inside `{{{{#if}}}}` or `{{{{#each}}}}` in {what}"),
                         format!(
-                            "write `aria-current=\"{want}\"` on one element, outside `{{{{#if}}}}` and `{{{{#each}}}}`: the current element is always marked, once"
+                            "write `aria-current=\"{want}\"` on one element, outside `{{{{#if}}}}` and `{{{{#each}}}}`: the current element is always marked, once{}",
+                            // Banc n° 3 : l'étape tenue par une colonne, sur
+                            // une seule adresse, s'écrit par liste entière.
+                            if c.comp == "steps" {
+                                "; when a value decides the step on one page, write one whole list per step, each in its branch: `{{#if x.step == 1}}<ol ui=\"steps\">...</ol>{{else if x.step == 2}}<ol ui=\"steps\">...</ol>{{/if}}`"
+                            } else {
+                                ""
+                            }
                         ),
                     ));
                 } else if v.as_deref() != Some(want) {
@@ -8573,6 +8580,19 @@ impl<'a> P<'a> {
                     p.split('.').map(String::from).collect(),
                     Fmt::Links { tag, mention },
                 ))
+            } else if ok {
+                // Banc n° 3 : sans préfixe, l'auteur veut le plus souvent
+                // garder les sauts de ligne d'un texte.
+                fail(
+                    self,
+                    format!(
+                        "malformed `{{{{links {}}}}}`: neither `tag=` nor `mention=`, so there is nothing to link",
+                        crate::diag::clip(rest.trim())
+                    ),
+                    &format!(
+                        "to show a text with its line breaks, write `<p class=\"whitespace-pre-line\">{{{{{p}}}}}</p>` (escaped as always; `whitespace-pre-wrap` also keeps runs of spaces); `{{{{links}}}}` is for `#word` and `@name`: {usage}"
+                    ),
+                )
             } else {
                 fail(
                     self,

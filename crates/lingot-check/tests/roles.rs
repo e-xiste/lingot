@@ -149,9 +149,13 @@ fn the_base_compiles_and_lists_its_role_columns() {
 fn a_member_who_promotes_herself_is_refused_and_the_fix_compiles() {
     let errs = refused(SET_MY_ROLE, "set_my_role");
     // Chaque règle qui éprouve le rôle : `share`, `unshare`, `add_entry`,
-    // `members_of`.
-    assert_eq!(errs.len(), 4, "{errs:#?}");
+    // `members_of`. Une seule erreur pour cette cause, qui les nomme (banc
+    // n° 3, 12 décembre 2026 ; il y en avait quatre, une par règle).
+    assert_eq!(errs.len(), 1, "{errs:#?}");
     let e = errs.iter().find(|e| e.message.contains("view `members_of`")).unwrap();
+    for unit in ["action `share`", "action `unshare`", "action `add_entry`"] {
+        assert!(e.message.contains(unit), "{unit}\n{e:?}");
+    }
     for part in [
         "the policy `owns(:list_id)` of view `members_of` tests the role in `members.role` (`members.role = 'owner'`), which a user may write without holding a role that grants as much, so the test proves nothing",
         "action `set_my_role` (app.lingot:",

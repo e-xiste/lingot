@@ -1492,7 +1492,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 }
                 CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
                 CStmt::Let { expr, .. } => expr_tables(expr, &mut reads),
-                CStmt::LetToken { .. } => {}
+                CStmt::LetToken { .. } | CStmt::LetCode { .. } => {}
                 CStmt::LetExtern { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 CStmt::Perform { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 // Les comptes vivent dans `auth_user` (table 0).
@@ -2532,6 +2532,14 @@ pub fn access_text(p: &Program) -> String {
         }
     }
     out.push_str(&authority_text(&p.authority));
+    // Rôles globaux prouvés (12 décembre 2026) : ils couvrent toute écriture
+    // des actions qui les exigent.
+    for (role, actions) in &p.global_roles {
+        out.push_str(&format!(
+            "  global role proven: {role} (no action lets a user reach it without holding it; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row these actions name: {}\n",
+            actions.join(", ")
+        ));
+    }
     let routes = routes(p);
     out.push_str("routes\n");
     let width = routes
@@ -3009,6 +3017,7 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::DayLocal | UnOp::FromLocal, a) => self.expr(a, params),
             CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Extract(part), a) => format!("extract({} from {})", part.name(), self.expr(a, params)),
+            CExpr::Unary(UnOp::Trunc(u), a) => format!("date_trunc('{}', {})", u.name(), self.expr(a, params)),
             CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Trim, a) => format!("trim({})", self.expr(a, params)),
             // La conversion en texte ne s'écrit pas dans la source ; un calcul
@@ -3573,6 +3582,7 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                 ex.sub(expr, &names, 1);
             }
             CStmt::LetToken { param } => ex.line(0, format!("Let {} = random_token()", let_name(*param))),
+            CStmt::LetCode { param, digits } => ex.line(0, format!("Let {} = random_code({digits})", let_name(*param))),
             CStmt::LetExtern {
                 param,
                 func,
@@ -3717,14 +3727,17 @@ pub fn extension_notes(p: &Program) -> Vec<String> {
 /// `unguarded (T)` déclaré sur une vue qui garde chacune de ses lectures
 /// de `T` (rapport n° 63, m13) : une ligne par déclaration.
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
-    p.unguarded_unneeded
+    let mut out: Vec<String> = p.role_notes.clone();
+    out.extend(
+        p.unguarded_unneeded
         .iter()
         .map(|(view, table)| {
             format!(
                 "view `{view}` declares `unguarded ({table})`, but each of its reads of `{table}` is guarded (by the predicate other views apply, or by `= session.user_id`): remove `{table}` from `unguarded`; left there, it would silence the note the day the guard is removed"
             )
-        })
-        .collect()
+        }),
+    );
+    out
 }
 
 pub fn unguarded_note(u: &Unguarded) -> String {

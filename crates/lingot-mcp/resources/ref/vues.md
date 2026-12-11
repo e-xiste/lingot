@@ -13,7 +13,7 @@ Complète `lingot://spec` (deux vues d'exemple, forme, `from`, `where`, filtre o
 - `from` : une table avec alias (ou une suite, plus bas). Jointure avec un paramètre : `on s.id = :service_id` ; le `on` d'un `left join` porte ensuite des inégalités.
 - `[not] exists (select 1 ...)` : imbricables.
 - `is [not] null` filtre après l'index.
-- Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses. Plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists`, `array` : par `g.value`, recette `creneaux`.
+- Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses. Plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists`, `array` : par `g.value`, recette `creneaux`. Total par valeur : pas `(select count(*) ...)` (E0404), mais `from generate_series(0, 6) g left join t x on x.owner = session.user_id and x.at >= today() + g.value + interval '0 seconds' and x.at < today() + g.value + interval '1 day' group by g.value` avec `count(x.id)` (0 sans ligne).
 - Parcours déclaré : une vue sans égalité sur sa première table finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. Recette `listes`.
 
 ## Agrégats et tri

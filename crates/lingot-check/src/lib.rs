@@ -373,7 +373,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 32] = [
+const BUILTIN_FUNCS: [&str; 34] = [
     "round",
     "matches",
     "within",
@@ -405,6 +405,8 @@ const BUILTIN_FUNCS: [&str; 32] = [
     "min",
     "max",
     "random_token",
+    "random_code",
+    "date_trunc",
     "secret",
 ];
 
@@ -1052,6 +1054,9 @@ pub fn check(src: &SourceSet) -> Checked {
         json_id_at: Vec::new(),
         insert_target: None,
         authority: Vec::new(),
+        global_roles: Vec::new(),
+        role_misses: Vec::new(),
+        role_notes: Vec::new(),
         history_from: false,
         search_view: false,
         search_here: false,
@@ -1189,6 +1194,13 @@ pub fn check(src: &SourceSet) -> Checked {
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let authority = std::mem::take(&mut c.authority);
+    let global_roles = std::mem::take(&mut c.global_roles);
+    let mut role_notes: Vec<String> = Vec::new();
+    for n in std::mem::take(&mut c.role_notes) {
+        if !role_notes.contains(&n) {
+            role_notes.push(n);
+        }
+    }
     let (unguarded, unguarded_unneeded) = columns::unguarded(&decls);
     let i18n = match std::mem::take(&mut c.messages) {
         i18n::Keys::Ready(i) => Some(i),
@@ -1257,6 +1269,8 @@ pub fn check(src: &SourceSet) -> Checked {
             effects,
             externs,
             authority,
+            global_roles,
+            role_notes,
             unguarded,
             unguarded_unneeded,
             app_css,
@@ -2181,7 +2195,18 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             })
         })
         .collect();
-    let trust = authority::compute(&c.schema, &sites, c.files);
+    let globals = {
+        let policies: Vec<&Policy> = views
+            .iter()
+            .flatten()
+            .map(|v| &v.policy)
+            .chain(sites.iter().map(|s| &s.action.policy))
+            .collect();
+        roles::globals(&c.schema, &policies, &sites)
+    };
+    // Les rôles globaux prouvés (`roles::Globals`) précèdent les colonnes de
+    // confiance, qui en dépendent.
+    let trust = authority::compute(&c.schema, &sites, c.files, globals);
     // Une vue d'historique : sa règle contrôle la ligne qu'elle lit
     // (`history.rs`).
     for (k, v) in views.iter_mut().enumerate() {
@@ -2311,10 +2336,17 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         .filter(|(_, (_, v))| v.is_some())
         .map(|(k, (a, _))| (k, a.name.span))
         .collect();
+    // Banc n° 3 : une erreur par cause. Les unités refusées pour la même
+    // écriture de rôle (même correction) sont listées dans la première.
+    let mut causes: Vec<(Span, String, String, Vec<String>)> = Vec::new();
+    let mut cause = |span: Span, msg: String, fix: String, unit: String| match causes.iter_mut().find(|x| x.2 == fix) {
+        Some(x) => x.3.push(unit),
+        None => causes.push((span, msg, fix, Vec::new())),
+    };
     for (k, span) in view_at {
-        let Some((r, d)) = refused.next() else { continue };
-        for (msg, fix) in [r, d].into_iter().filter(|r| !r.0.is_empty()) {
-            c.err("E0305", span, msg, fix);
+        let Some((r, dr)) = refused.next() else { continue };
+        for (msg, fix) in [r, dr].into_iter().filter(|r| !r.0.is_empty()) {
+            cause(span, msg, fix, format!("view `{}`", d.views[k].name.name));
             views[k] = None;
         }
     }
@@ -2322,10 +2354,69 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         let Some((_, a, _)) = pending.iter().find(|p| p.0 == i) else {
             continue;
         };
-        let Some((r, d)) = refused.next() else { continue };
-        for (msg, fix) in [r, d].into_iter().filter(|r| !r.0.is_empty()) {
-            c.err("E0305", a.name.span, msg, fix);
+        let Some((r, dr)) = refused.next() else { continue };
+        for (msg, fix) in [r, dr].into_iter().filter(|r| !r.0.is_empty()) {
+            cause(a.name.span, msg, fix, format!("action `{}`", a.name.name));
             actions[i] = None;
+        }
+    }
+    for (span, msg, fix, others) in causes {
+        let msg = if others.is_empty() {
+            msg
+        } else {
+            format!(
+                "{msg}. One cause, one correction: it also refuses the policy of {}",
+                others.join(", of ")
+            )
+        };
+        c.err("E0305", span, msg, fix);
+    }
+    // Les écritures qu'un rôle global non prouvé aurait couvertes : une
+    // erreur par rôle et par raison, avec la liste des places.
+    let mut misses = std::mem::take(&mut c.role_misses);
+    while !misses.is_empty() {
+        let first = misses.remove(0);
+        let mut places = vec![first.place.clone()];
+        misses.retain(|m| {
+            let same = m.role == first.role && m.why == first.why;
+            if same && !places.contains(&m.place) {
+                places.push(m.place.clone());
+            }
+            !same
+        });
+        c.err(
+            "E0305",
+            first.span,
+            format!(
+                "{} write(s) are not covered: their policy counts on the global role `{}`, which is not proven: {}. Not covered: {}",
+                places.len(),
+                first.role,
+                first.why,
+                places.join("; ")
+            ),
+            format!(
+                "{}: the role is then proven and covers each write as written; or add `unscoped (<table written>)` to the policy of an action whose author answers for it. Detail: `lingot://erreurs/E0305`, recipe `lingot://recettes/roles`",
+                first.fix
+            ),
+        );
+    }
+    // Rôles globaux prouvés : qui les exige pour écrire (`lingot access`).
+    for act in actions.iter().flatten() {
+        let writes = act.stmts.iter().any(|st| {
+            matches!(
+                st,
+                CStmt::Update { .. } | CStmt::Delete { .. } | CStmt::InsertValues { .. } | CStmt::InsertSelect { .. }
+            )
+        });
+        if !writes {
+            continue;
+        }
+        for role in writes::global_roles(&c.schema, &act.policy, &trust) {
+            match c.global_roles.iter_mut().find(|g| g.0 == role) {
+                Some(g) if g.1.contains(&act.name) => {}
+                Some(g) => g.1.push(act.name.clone()),
+                None => c.global_roles.push((role, vec![act.name.clone()])),
+            }
         }
     }
     c.authority = trust.columns(&c.schema);
@@ -3412,6 +3503,25 @@ fn check_writes(
                 a.name.name,
                 writes::detail(&c.schema, table, &why, &all_params)
             );
+            // Banc n° 3 : la règle compte sur un rôle global qui n'est pas
+            // prouvé. Une erreur par cause, rendue après toutes les actions.
+            if let Some((role, why, fix)) = writes::policy_unproven(&c.schema, &act.policy, trust) {
+                let place = format!(
+                    "action `{}` ({}:{}) {verb} `{tn}`",
+                    a.name.name,
+                    c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
+                    a.name.span.line
+                );
+                c.role_misses.push(compile::RoleMiss {
+                    role,
+                    why,
+                    fix,
+                    span: a.name.span,
+                    place,
+                });
+                covered = false;
+                continue;
+            }
             let fix = writes::fix(&c.schema, &a.name.name, rule_text, unscoped, table, &why, &all_params);
             c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
             covered = false;
@@ -3656,6 +3766,25 @@ fn check_writes(
         {
             continue;
         }
+        if let Some((role, why, fix)) = writes::policy_unproven(&c.schema, &act.policy, trust) {
+            let place = format!(
+                "action `{}` ({}:{}) puts a row into `{}` of a row of `{}` it names",
+                a.name.name,
+                c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
+                a.name.span.line,
+                c.schema.tables[dep.table].name,
+                c.schema.tables[d].name
+            );
+            c.role_misses.push(compile::RoleMiss {
+                role,
+                why,
+                fix,
+                span: a.name.span,
+                place,
+            });
+            covered = false;
+            continue;
+        }
         let (msg, fix) = deposit_error(c, &a.name.name, act, rule_text, d, &dep, g, trust);
         c.err("E0305", a.name.span, msg, fix);
         covered = false;
@@ -3663,17 +3792,44 @@ fn check_writes(
     if act.policy != Policy::Operator {
         // Pas de dérogation de précaution : chacune répond à une écriture
         // que la règle ne couvre pas.
-        for (e, used) in exempt.iter().zip(used) {
+        // Banc n° 3 : le message dit quoi écrire, mot pour mot ; le détail
+        // des cas qui demandent la dérogation est dans `lingot://ref/acces`.
+        let kept: Vec<&str> = exempt
+            .iter()
+            .zip(&used)
+            .filter(|(_, u)| **u)
+            .map(|(e, _)| c.schema.tables[e.0].name.as_str())
+            .collect();
+        let line = if kept.is_empty() {
+            format!("policy {}: {rule_text};", a.name.name)
+        } else {
+            format!("policy {}: {rule_text} unscoped ({});", a.name.name, kept.join(", "))
+        };
+        let by_role = writes::policy_global(&c.schema, &act.policy, trust)
+            || !writes::global_roles(&c.schema, &act.policy, trust).is_empty();
+        for (e, used) in exempt.iter().zip(&used) {
             if !used {
                 let tn = c.schema.tables[e.0].name.clone();
+                // Rendue inutile par un rôle global prouvé : une note. Une
+                // application écrite avant le 12 décembre 2026 compile sans
+                // changement ; la dérogation reste listée par `lingot access`.
+                if by_role {
+                    c.role_notes.push(format!(
+                        "action `{}` declares `unscoped ({tn})`, but a proven global role now covers its writes on `{tn}`: write `{line}`; left there, the exemption stays listed under `review first` by `lingot access`",
+                        a.name.name
+                    ));
+                    continue;
+                }
                 c.err(
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, no `json_each` feed that reads rows of `{tn}` not tied to the user, and no `insert` or `update` that puts a value of `{tn}` its policy does not control into a column that a view or a policy keeps behind its rule",
+                        "`unscoped` names `{tn}`, but the policy of action `{}` already covers every write it makes on `{tn}`: there is nothing to exempt",
                         a.name.name
                     ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, for a shared table read by a feed, or for rows any user may put or move into a container kept behind a rule; an `insert` or `update` whose values the policy controls is never refused",
+                    format!(
+                        "remove it from `unscoped`: write `{line}` (an exemption only answers a write the policy leaves uncontrolled; cases: `lingot://ref/acces`)"
+                    ),
                 );
                 covered = false;
             }

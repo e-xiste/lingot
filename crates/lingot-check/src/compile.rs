@@ -224,6 +224,16 @@ pub struct Compiler<'a> {
     /// Colonnes de confiance de l'application (`authority.rs`), calculées
     /// une fois toutes les actions compilées.
     pub authority: Vec<crate::ir::AuthorityCol>,
+    /// Rôles globaux prouvés et les actions dont ils couvrent les écritures
+    /// (`roles::Globals`), pour `lingot access`.
+    pub global_roles: Vec<(String, Vec<String>)>,
+    /// Écritures qu'un rôle global non prouvé aurait couvertes (banc n° 3) :
+    /// une seule E0305 par cause. (rôle, pourquoi, correction, position,
+    /// place touchée, table à déroger).
+    pub role_misses: Vec<RoleMiss>,
+    /// `unscoped` qu'un rôle global prouvé rend inutile : une note de
+    /// `lingot check`, pas une erreur (les applications d'avant compilent).
+    pub role_notes: Vec<String>,
     /// La prochaine requête planifiée est celle d'une vue : sa première
     /// table peut être un historique, `from history(t) h`. Consommé à
     /// l'entrée de `select` : jamais hérité par une jointure ou une
@@ -2138,6 +2148,46 @@ impl<'a> Compiler<'a> {
                     nullable: t.nullable,
                 })
             }
+            "date_trunc" => {
+                let sig = "date_trunc('month', date)";
+                if !arity(self, 2, sig) {
+                    return None;
+                }
+                let unit_of = match &args[0].kind {
+                    ExprKind::Str(u) => match u.as_str() {
+                        "week" => Some(Trunc::Week),
+                        "month" => Some(Trunc::Month),
+                        "year" => Some(Trunc::Year),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(to) = unit_of else {
+                    self.err(
+                        "E0204",
+                        args[0].span,
+                        "the first argument of `date_trunc` is one of the literals 'week', 'month', 'year'",
+                        "write `date_trunc('month', :day)`: the first day of that month, a `date` (`'week'`: its Monday); the day itself needs no call, and an hour is bounded by `interval`",
+                    );
+                    return None;
+                };
+                let t = self.expr(unit, scopes, penv, &args[1], Some(ColType::Date), aggs)?;
+                // Un instant : son jour local d'abord.
+                let (e, ok) = match t.ty {
+                    Some(ColType::Date) => (t.e, true),
+                    Some(ColType::Timestamp) => (CExpr::Unary(UnOp::DateOf, Box::new(t.e)), true),
+                    _ => (t.e, false),
+                };
+                if !ok || matches!(e, CExpr::Const(Value::Null)) {
+                    self.mismatch(args[1].span, "second argument of `date_trunc`", ColType::Date, t.ty);
+                    return None;
+                }
+                Some(Typed {
+                    e: CExpr::Unary(UnOp::Trunc(to), Box::new(e)),
+                    ty: Some(ColType::Date),
+                    nullable: t.nullable,
+                })
+            }
             "lpad" => {
                 let sig = "lpad(value, n, 'c')";
                 if !arity(self, 3, sig) {
@@ -2406,6 +2456,15 @@ impl<'a> Compiler<'a> {
                     e.span,
                     "`random_token()` is only allowed as the whole value of a `let` in an action",
                     "write `let token = random_token();` as a statement of an action, then use `:token`; it is refused in views, conditions, defaults and inside other expressions",
+                );
+                None
+            }
+            "random_code" => {
+                self.err(
+                    "E0217",
+                    e.span,
+                    "`random_code(n)` is only allowed as the whole value of a `let` in an action",
+                    "write `let code = random_code(6);` as a statement of an action, then use `:code`; it is refused in views, conditions, defaults and inside other expressions",
                 );
                 None
             }
@@ -4406,12 +4465,31 @@ impl<'a> Compiler<'a> {
             d.iter().any(|x| outer.contains(x))
         });
         if !correlated {
-            self.err(
-                "E0404",
-                sub.span,
-                "`(select ...)` is not correlated with the outer row by an equality",
-                fix,
-            );
+            // Banc n° 3 : un total par valeur d'une suite n'a pas d'égalité
+            // à écrire ; la forme admise est la jointure groupée.
+            let series = scopes
+                .iter()
+                .flat_map(|s| &s.aliases)
+                .find(|a| a.series && !a.each)
+                .map(|a| a.name.clone());
+            match series {
+                Some(g) => self.err(
+                    "E0404",
+                    sub.span,
+                    format!(
+                        "`(select ...)` is not correlated with the outer row by an equality: a value of `generate_series` (`{g}.value`) is compared by inequalities, which bound nothing"
+                    ),
+                    format!(
+                        "for a total per value of the series, join and group: `select {g}.value, count(x.id) as n from generate_series(0, 6) {g} left join t x on x.owner = session.user_id and x.at >= today() + {g}.value + interval '0 seconds' and x.at < today() + {g}.value + interval '1 day' group by {g}.value order by {g}.value limit 7`: the `on` carries one equality that bounds `t` (an account, a parameter), then the inequalities on `{g}.value`; `count(x.id)` gives 0 for a value without row"
+                    ),
+                ),
+                None => self.err(
+                    "E0404",
+                    sub.span,
+                    "`(select ...)` is not correlated with the outer row by an equality",
+                    fix,
+                ),
+            }
             return None;
         }
         let (ty, nullable) = p.cols.first().copied()?;
@@ -5000,6 +5078,26 @@ impl<'a> Compiler<'a> {
                 }
                 let param = self.declare_let(unit, name, ColType::Text, false)?;
                 return Some(CStmt::LetToken { param });
+            }
+            if f == "random_code" {
+                let digits = match (args.as_slice(), *star || filter.is_some()) {
+                    ([a], false) => match &a.kind {
+                        ExprKind::Int(n) if (4..=12).contains(n) => Some(*n as u8),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(digits) = digits else {
+                    self.err(
+                        "E0204",
+                        expr.span,
+                        "`random_code` takes one argument: the number of digits, a literal from 4 to 12",
+                        "write `let code = random_code(6);`: a text of 6 decimal digits, leading zeros kept",
+                    );
+                    return None;
+                };
+                let param = self.declare_let(unit, name, ColType::Text, false)?;
+                return Some(CStmt::LetCode { param, digits });
             }
             if let Some(func) = self.externs.get(f).cloned() {
                 return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), nparams, codes);
@@ -7226,4 +7324,13 @@ fn json_id_joins(on: &Expr, alias: &str, each: &str, out: &mut Vec<Span>) {
         }
         _ => {}
     }
+}
+
+/// Une écriture qu'un rôle global non prouvé aurait couverte.
+pub struct RoleMiss {
+    pub role: String,
+    pub why: String,
+    pub fix: String,
+    pub span: lingot_syntax::Span,
+    pub place: String,
 }

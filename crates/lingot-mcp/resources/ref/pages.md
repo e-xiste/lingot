@@ -10,3 +10,4 @@ Complète `lingot://spec` (deux pages d'exemple, `load`, accès). Ce qu'un gabar
 - Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 - `cache interval '1 hour'`, `public/`, langue dans le chemin, `{{#head}}`, `{{#code}}`, `404.html`, gabarit par langue : recette `site`.
 - Fichier servi : `download`, `ref/donnees`. CSV d'une vue de liste : `download "/e.csv" () from v() as csv;` ; impression : recette `exports`.
+- `download "/e.csv" () from toutes() or miennes() as csv;` : comme `load ... or`, la première vue dont la règle admet l'appelant répond, sinon le dernier refus ; chaque vue avec ses arguments, toutes de la même sorte (`as csv`, `as image`, `through f` ou fichier).

@@ -911,6 +911,25 @@ pub enum RoundOp {
     Div { shift: i8, to: u8 },
 }
 
+/// Unité de `date_trunc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trunc {
+    /// Le lundi de la semaine.
+    Week,
+    Month,
+    Year,
+}
+
+impl Trunc {
+    pub fn name(self) -> &'static str {
+        match self {
+            Trunc::Week => "week",
+            Trunc::Month => "month",
+            Trunc::Year => "year",
+        }
+    }
+}
+
 /// Champ lu par `extract`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -966,6 +985,10 @@ pub enum UnOp {
     DateOf,
     /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.
     Extract(Part),
+    /// `date_trunc('week' | 'month' | 'year', date)` : le premier jour de la
+    /// semaine (lundi), du mois ou de l'année de cette date (12 décembre
+    /// 2026, banc n° 3).
+    Trunc(Trunc),
     /// `upper(text)`.
     Upper,
     /// `trim(text)` : sans les espaces blancs de début et de fin.
@@ -1497,6 +1520,12 @@ pub enum CStmt {
     LetToken {
         param: usize,
     },
+    /// `let nom = random_code(n);` : `n` chiffres décimaux tirés de la même
+    /// source d'aléa, chacun uniforme (12 décembre 2026, banc n° 3).
+    LetCode {
+        param: usize,
+        digits: u8,
+    },
     /// `let uid = auth_signup(:email, :password);` : crée le compte dans la
     /// transaction ; `param` reçoit son `id`. Le hachage arrive tout fait.
     Signup {
@@ -1836,6 +1865,13 @@ pub struct Download {
     pub view: usize,
     /// Un argument par paramètre de la vue.
     pub args: Vec<ArgSrc>,
+    /// `from a(...) or b(...)` : rangs, dans `Program::downloads`, des
+    /// téléchargements des vues suivantes (même chemin, mêmes paramètres).
+    /// Le premier dont la règle de la vue admet l'appelant répond.
+    pub alts: Vec<usize>,
+    /// Ce téléchargement est l'une des vues suivantes d'un `or` : il n'a
+    /// pas de route à lui, celui qui le cite dans `alts` y mène.
+    pub alt: bool,
     /// `as image` : servie `inline` (`<img src>`), pour les seuls types
     /// d'image reconnus au contenu ; tout autre fichier répond 404.
     pub image: bool,
@@ -2241,6 +2277,12 @@ pub struct Program {
     /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
     /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
     pub authority: Vec<AuthorityCol>,
+    /// Rôles globaux prouvés (12 décembre 2026) : (épreuve, actions dont
+    /// une branche de la règle l'exige et dont elle couvre les écritures).
+    pub global_roles: Vec<(String, Vec<String>)>,
+    /// Notes de `lingot check` : `unscoped` qu'un rôle global prouvé rend
+    /// inutile.
+    pub role_notes: Vec<String>,
     /// Vues qui lisent une table sans le prédicat que la plupart des autres
     /// lui appliquent (banc n° 1), pour `lingot access`.
     pub unguarded: Vec<Unguarded>,

@@ -168,14 +168,17 @@ policy grant: exists (select 1 from lists x where x.id = :list_id and x.owner = 
 fn a_role_given_by_an_editor_is_refused_and_both_fixes_compile() {
     let plain = base("", UNIQUE);
     let errs = refused_in(&plain, INVITE, "invite");
-    // `share`, `unshare`, `add_entry`, `invite` éprouvent le rôle.
-    assert_eq!(errs.len(), 4, "{errs:#?}");
-    let e = errs
-        .iter()
-        .find(|e| e.message.contains("of action `add_entry`"))
-        .unwrap();
+    // `share`, `unshare`, `add_entry`, `invite` éprouvent le rôle : une
+    // seule erreur pour cette cause, qui les nomme (banc n° 3, 12 décembre
+    // 2026 ; il y en avait quatre, une par règle).
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    let e = &errs[0];
+    for unit in ["`share`", "`unshare`", "`add_entry`", "`invite`"] {
+        assert!(e.message.contains(unit), "{unit}\n{e:?}");
+    }
     for part in [
-        "the policy `is_editor(:list_id)` of action `add_entry` tests the role in `members.role` (`members.role in ('editor', 'owner')`)",
+        "tests the role in `members.role` (",
+        "One cause, one correction: it also refuses the policy of action `",
         "writes `:role` (any of `'reader'` or `'editor'`) into `members.role` under its policy `is_editor(:list_id)`, whose required role ('editor', 'owner') is itself given by members",
         "a column `references members(id) on delete cascade` filled with that row",
         "when the giver is removed or demoted, the role given stays",

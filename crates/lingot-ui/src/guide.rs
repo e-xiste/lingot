@@ -461,6 +461,10 @@ pub const GUIDES: &[Guide] = &[
                 "E0517",
                 "étapes en liens d'adresses distinctes (`/cart`, `/pay` ou `/order?step=1`, `/order?step=2`), celles à venir en texte : Lingot marque le lien de la page servie, par son chemin puis ses paramètres ; un seul, rien à écrire ; un lien au moins mène à une page déclarée",
             ),
+            (
+                "",
+                "étape tenue par une colonne, une seule adresse : un `<ol>` entier par étape, chacun dans sa branche `{{#if x.step == 1}} ... {{else if x.step == 2}}`, `aria-current=\"step\"` écrit en dur ; pas d'`aria-current` conditionnel",
+            ),
         ],
         example: "<ol ui=\"steps\">\n  <li>Account</li>\n  <li aria-current=\"step\">Profile</li>\n  <li>Done</li>\n</ol>",
     },
@@ -753,6 +757,10 @@ pub const GUIDES: &[Guide] = &[
             (
                 "",
                 "option `text` : lettres aussi ; secret : hors `request.input`, vide après une erreur",
+            ),
+            (
+                "",
+                "tirer le code : `let code = random_code(6);` ; essais comptés, expiration : `lingot://recettes/code`",
             ),
         ],
         example: "<form lingot-action=\"confirm\">\n  <label ui=\"label\">Code <input ui=\"inputotp\" name=\"code\" maxlength=\"6\" required></label>\n  <button ui=\"button\">Confirm</button>\n</form>",

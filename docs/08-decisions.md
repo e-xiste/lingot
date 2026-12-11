@@ -4899,3 +4899,87 @@ Octets compressés, avant → après. CSS d'un composant sur une page qui a déj
 - X19 mesure le contraste d'une étoile par la couleur de son tracé, pas pixel par pixel ; la différence de forme est prouvée par trois captures distinctes.
 
 **Face à l'objectif.** Rapidité : un parcours s'écrit de nouveau une fois, dans un gabarit partagé, sans condition par page ; un formulaire de modification d'une date s'écrit `value="{{e.at}}"` et fonctionne, là où l'agent devait découvrir dans un navigateur que le champ restait vide. Cinq formes fausses de plus sont trouvées par `lingot check`. Coût : rien à apprendre pour N4 (le type du champ décide), une ligne par fiche pour le reste, cœur MCP inchangé ; un seul plafond de fiche relevé de 100 octets. Performance : défavorable, de peu. La note coûte 263 octets compressés de plus, l'agenda 21, les deux modules 120 chacun, sur les seules pages qui les emploient ; aucune requête de plus, aucun script de plus. C'est le prix d'une note lisible sans la couleur et d'un « +N » lisible. Capacité : une règle qui en retirait une est levée (N1), une route d'API retrouve son contrat strict (N3). Deux refus nouveaux (mot de passe ou code hors d'un formulaire d'action) ne ferment rien : le champ natif sans `ui` reste libre.
+
+## Banc n° 3 : rôle global prouvé, une erreur par cause, code à usage unique, dates, onglets (12 décembre 2026)
+
+Rapport : `essais/banc-3/rapport.md` et son journal. Un agent neuf a écrit une application de cabinet à trois rôles (administrateur, praticien, client) avec la seule documentation MCP : 14 minutes, 127 Ko lus, 15 `lingot check` dont 6 en échec, 17 erreurs dont 10 E0305, et 9 actions sur 19 portant `unscoped`. Essais : `crates/lingot-check/tests/banc_3.rs` (22), `crates/lingot-web/tests/banc_3.rs` (4), `crates/lingot-mcp/tests/banc_3.rs` (2), `crates/lingot-syntax/tests/banc_3.rs` (2), un essai d'unité dans `lingot-exec`, et « B3 tabs inside a flex row keep a width » dans `scripts/browser/run.mjs`.
+
+### 1. Rôle global prouvé (E0305, forme G)
+
+Constat : `... or is_admin()` ne couvrait rien, donc chaque action d'administrateur portait `unscoped`. Une dérogation que tout le monde écrit ne dit plus rien au relecteur, et `lingot access` listait neuf actions sous « à relire d'abord ».
+
+Décision : une règle ou une branche qui exige un rôle global **prouvé** couvre toutes les écritures de l'action. La preuve est statique et tient en quatre conditions (`roles::Globals`, calculé avant les tables d'autorité) : la ligne du rôle n'est attachée qu'au compte ; la table a une seule colonne de compte, `unique` à elle seule ; les valeurs exigées sont finies et ne contiennent pas le défaut ; chaque écriture qui peut mettre une de ces valeurs dans la colonne, et chaque changement du compte d'une ligne, est faite par une action qui exige elle-même ce rôle. Ni `unscoped`, ni ligne fondatrice, ni action lancée par le code n'en dispensent. Détail : `docs/02-langage-v0.md`, « Banc n° 3 ».
+
+Pourquoi c'est sûr : l'ensemble des titulaires ne peut grandir que par un titulaire (ou par l'opérateur, ou par `lingot import`, qui ne sont pas des utilisateurs). Un compte sans le rôle ne passe donc jamais la branche, et les autres branches gardent la règle de toujours. La règle est toujours jugée à l'exécution : la preuve ne retire aucun contrôle, elle dit seulement que ce contrôle suffit. Choix stricts, en cas de doute :
+
+- un rôle par conteneur (`members.role` lié à un carnet) n'est jamais global : il reste sous les règles du 7 décembre ;
+- une table de rôle à deux colonnes de compte, ou sans `unique` sur le compte seul (une table de données qui porte aussi un rôle), ne prouve rien ;
+- le mot de passe et les jetons d'un autre compte ne sont pas couverts : `unscoped (auth_user)` reste exigé, même pour un administrateur ;
+- la règle « rôle donné » du 7 décembre est gardée telle quelle : l'action qui donne le rôle déclare `unscoped (profiles)`.
+
+Mesure sur une copie de l'application du banc (hors dépôt) : **10 `unscoped` avant, 2 après**, sans autre changement que le retrait des dérogations. Les deux qui restent sont l'inscription d'un client par jeton d'invitation (`register`, `public`) et une action du client dont la preuve passe par `clients.user_id`, colonne que cette inscription écrit sous dérogation. `lingot access` écrit `global role proven: profiles.role = 'admin'` et les dix actions couvertes.
+
+Écarté : prouver l'invitation par jeton (« le jeton est une capacité »). Il faudrait prouver que le jeton est tiré par `random_token()`, écrit par une action elle-même couverte, jamais lu par une vue et consommé une fois : quatre conditions nouvelles pour deux dérogations, et une erreur de raisonnement y ouvrirait la ligne d'un autre. À décider avec le porteur du projet ; proposition dans le journal de bord.
+
+### 2. Une erreur par cause, dérogation dite mot pour mot
+
+- Un rôle non prouvé dont dépendent N écritures donne une E0305 (le rôle, l'action qui le laisse prendre, la correction, la liste des écritures), non N erreurs longues.
+- Les refus d'un même rôle testé qui partagent leur correction sont une erreur qui nomme les autres unités.
+- Le `fix` d'E0305 renvoie à `lingot://erreurs/E0305` pour la liste des formes.
+- Dérogation de précaution : toujours refusée, et le `fix` donne la ligne `policy` entière à écrire.
+- Dérogation qu'un rôle prouvé a rendue inutile : **note** de `lingot check`, pas erreur. Une erreur aurait cassé toute application écrite avant ce jour, dont `reference/reservations` (intouchée : elle compile, avec ses notes).
+
+### 3. Compter un échec
+
+Vérifié d'abord : une action peut déjà écrire puis dire l'échec, sans `check`. Elle lit si le code est bon dans un `let`, écrit le compteur sous `and :good = 0`, agit sous `and :good = 1` et rend une redirection par `case`. Prouvé de bout en bout (`a_failed_code_is_counted_and_the_code_dies_after_three_tries`). Donc : une recette (`lingot://recettes/code`), citée par la fiche `inputotp`, et aucune construction. Écarté : `check ... keep` (un refus qui garde les écritures faites). Il toucherait tous les appelants d'une transaction (formulaire, API, `then`, `schedule`) pour un cas qui s'écrit déjà.
+
+### 4. `random_code(n)`
+
+`let code = random_code(6);` : `n` chiffres, `n` littéral de 4 à 12, même générateur que `random_token()`, tirage par rejet (un octet de 250 à 255 est écarté) pour que chaque chiffre soit uniforme. Mêmes limites de placement et d'historique que le jeton.
+
+### 5. `download ... from a() or b()`
+
+Comme `load ... or` : deux à quatre vues distinctes (E0607), la première dont la règle admet l'appelant répond. Chaque vue suivante est compilée comme un téléchargement entier, sans route à elle.
+
+### 6. Dates
+
+`date_trunc('week' | 'month' | 'year', x)` rend une `date` (lundi, premier du mois, premier de l'année), utilisable comme borne d'index. Pas d'intervalle d'un mois : le mois suivant s'écrit `date_trunc('month', date_trunc('month', :d) + 31)`, donné par la référence. Écarté : une expression nommée locale à une vue. Elle n'est pas petite (portée, types, plans, rapport d'accès) ; notée au journal.
+
+### 7. Corrections proposées
+
+E0404 pour un total par valeur de `generate_series` nomme la jointure groupée. E0120 pour `{{links x}}` sans préfixe dit comment rendre un texte de plusieurs lignes (`whitespace-pre-line`, maintenant dans `ref/gabarits`).
+
+### 8. Onglets dans une rangée `flex`
+
+Cause : `.ui-tabs { container-type: inline-size }`, posé pour le panneau des `<details>`, donne une largeur propre nulle à un enfant de rangée `flex`. La feuille est corrigée plutôt que d'avertir : la barre de liens `<nav>` n'est plus un conteneur de taille ; la forme à panneaux prend `inline-size: 100%`. Essai dans Chrome : avant, 0 px pour 267 px de liens. Poids : 56 octets de feuille de plus sur une page à onglets, 14 compressés (vitrine 123 337 → 123 393, 19 858 → 19 872 ; démo `notes` 48 393 → 48 449 ; `reservations` 57 481 → 57 537 ; `fil`, sans onglets, inchangée).
+
+### 9. Recette « application à rôles »
+
+`lingot://recettes/roles` : schéma, prédicats, vues, actions des trois rôles, puis l'invitation d'un tiers par jeton (`auth_signup` ouvre la session de qui l'appelle : le personnel ne crée pas le compte de son client). Elle compile telle quelle (essai) et prouve son rôle.
+
+### 10. Étape courante sur une seule adresse
+
+L'auteur a écrit trois `<ol ui="steps">` parce que son parcours tient sur une adresse (`/`) et qu'une colonne décide de l'étape : Lingot marque l'étape par le lien de la page servie, et il n'y a pas de lien ici. Trois listes entières, chacune dans sa branche, sont la forme voulue ; la fiche ne la disait pas. Elle la dit, et l'erreur E0517 d'un `aria-current` sous condition la nomme. Pas d'attribut conditionnel non booléen : il ne servirait que ce cas.
+
+### Essais modifiés (règle changée à dessein)
+
+- `crates/lingot-check/tests/given.rs` et `crates/lingot-check/tests/roles.rs` : quatre erreurs E0305 de même cause deviennent une ; les essais vérifient en plus que l'erreur unique nomme chaque unité.
+- `crates/lingot-web/tests/roles.rs`, `a_reader_cannot_make_herself_owner_and_the_owner_promotes` : l'erreur attendue portait sur `unshare` ; elle porte sur la première unité refusée (`share`) et nomme `unshare` parmi les autres, une erreur au lieu de quatre.
+- `crates/lingot-mcp/tests/mcp.rs` : 68 ressources fixes → 70 (recettes `roles` et `code`).
+- `crates/lingot-mcp/src/resources.rs`, `CAPS` : recette `roles` 3 500, recette `code` 2 200, fiche d'erreur E0305 1 200 → 1 500, E0404 1 150, E0217 1 100, fiche `inputotp` 1 100 → 1 200, chacune avec sa raison.
+- Aucun essai de `acceptance/`, `reference/`, `poc/`, `examples/notes/` n'est touché.
+
+### Poids de la documentation MCP
+
+Cœur `lingot://spec` : 11 998 octets sur 12 000, inchangé (les deux recettes entrent dans l'index contre quatre formules raccourcies). Chemin de démarrage : 20 894 sur 22 000. Références : `acces` 2 247 → 3 915, `actions` 2 466 → 2 747, `expressions` 1 978 → 2 331, `pages` 1 154 → 1 424, `vues` 4 097 → 4 385, `gabarits` 2 825 → 3 038. Recettes nouvelles : `roles` 3 459, `code` 2 158.
+
+### Limites qui restent
+
+- L'invitation par jeton garde ses deux dérogations (ci-dessus).
+- `lingot access --json` n'a pas de clé pour le rôle global prouvé ; le texte le dit.
+- Une application qui garde une dérogation devenue inutile reçoit une note à chaque `lingot check`, pas une erreur.
+- Le premier jour du mois suivant s'écrit en deux `date_trunc`.
+
+Aucune dépendance nouvelle, aucun `unsafe`.
+
+**Face à l'objectif.** Rapidité : l'agent d'une application à rôles écrit `policy a: can_manage(:id);` et s'arrête là ; dix des dix-sept erreurs du banc étaient des E0305, et celles qui restent arrivent une par cause, avec la ligne à écrire. Compter un essai, tirer un code, borner un mois, joindre deux exports : une ligne chacun, au lieu d'un contournement cherché dans quatre recettes. Coût : moins d'allers-retours avec `lingot check`, et une recette de bout en bout à lire au lieu de quatre ; en contrepartie la documentation grossit d'environ 9 000 octets hors du cœur, lus seulement par qui en a besoin, et le cœur ne bouge pas. Performance : rien à l'exécution pour la preuve (elle est faite à la compilation, la règle était déjà jugée) ; `download ... or` juge une règle de plus dans le pire cas ; la feuille de style gagne deux déclarations. Capacité : rien n'est retiré. Une application qui compilait compile, `unscoped` reste la voie de sortie pour tout ce que la preuve ne couvre pas, et le refus qui demeure (mot de passe d'un autre compte, jeton) garde la sienne. Le point défavorable : la règle E0305 a une forme de plus à comprendre pour qui relit le compilateur, et une preuve fausse ouvrirait une écriture ; d'où les quatre conditions strictes, les essais de refus (rôle qu'on se donne, compte déplacé, défaut, deux colonnes de compte) et le mot de passe laissé hors de la preuve.

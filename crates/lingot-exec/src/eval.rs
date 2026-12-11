@@ -4,7 +4,9 @@
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
-use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, pow10, round_div, write_text};
+use lingot_store::value::{
+    DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, days_from_civil, pow10, round_div, write_text,
+};
 use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -392,6 +394,20 @@ fn unary(op: UnOp, v: Value, tz: Option<&Tz>) -> Result<Value, ExecError> {
             })
         }
         (UnOp::Extract(part), Value::Date(d)) => Value::Int(day_part(part, i64::from(d))),
+        // Premier jour de la semaine (lundi), du mois ou de l'année.
+        (UnOp::Trunc(to), Value::Date(d)) => {
+            let days = i64::from(d);
+            let first = match to {
+                // 1970-01-01 est un jeudi : lundi = 0 pour `(days + 3) % 7`.
+                Trunc::Week => days - (days + 3).rem_euclid(7),
+                Trunc::Month => {
+                    let (y, m, _) = civil_from_days(days);
+                    days_from_civil(y, m, 1)
+                }
+                Trunc::Year => days_from_civil(civil_from_days(days).0, 1, 1),
+            };
+            Value::Date(first as _)
+        }
         // Décimaux : changement d'échelle, exact vers plus de décimales,
         // arrondi (moitié loin de zéro) vers moins.
         (UnOp::Scale(k), Value::Int(n)) => Value::Int(n.checked_mul(pow10(k)).ok_or_else(overflow)?),
@@ -2140,6 +2156,26 @@ pub fn run_view_first<R: Reader>(
         }
     }
     last
+}
+
+/// `download ... from a(...) or b(...)` : la règle de la vue admet-elle
+/// l'appelant ? Un refus (401, 403, 404) fait essayer la vue suivante ;
+/// une règle qui n'a pas pu être jugée est une erreur définitive.
+pub fn view_admits<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    user: Option<u64>,
+    now: i64,
+) -> Result<bool, ExecError> {
+    let ex = Exec::new(schema, r, params, user, now);
+    let mut s = Slots::new(view.nslots);
+    match check_policy(&ex, &view.policy, &mut s) {
+        Ok(()) => Ok(true),
+        Err(ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// La suite d'une vue dont la règle a admis l'appelant : conditions
