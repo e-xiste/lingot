@@ -71,6 +71,11 @@ dark = "auto"
 <tr><th><code>meter</code></th><td><code>meter</code></td><td><code>small</code> <code>large</code></td></tr>
 <tr><th><code>skeleton</code></th><td>empty <code>div</code>, <code>span</code></td><td><code>circle</code> <code>text</code></td></tr>
 <tr><th><code>sidenav</code></th><td><code>nav</code></td><td>none</td></tr>
+<tr><th><code>password</code></th><td><code>input type="password"</code></td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>fluid</code>; <code>meter</code></td></tr>
+<tr><th><code>inputotp</code></th><td><code>input</code> with <code>maxlength</code> from 4 to 8</td><td><code>small</code> <code>large</code>; <code>filled</code>; <code>text</code></td></tr>
+<tr><th><code>rating</code></th><td><code>fieldset</code> of radio buttons (to choose), empty <code>span</code> (to read)</td><td><code>small</code> <code>large</code></td></tr>
+<tr><th><code>scheduler</code></th><td><code>div</code>, <code>section</code></td><td><code>week</code> <code>day</code> <code>month</code>; <code>sunday</code></td></tr>
+<tr><th><code>profile</code></th><td><code>header</code>, <code>section</code>, <code>div</code></td><td><code>center</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -256,7 +261,7 @@ dark = "auto"
 <progress ui="progress" id="upload" max="100" value="62">62 %</progress>
 {{/code}}
 <ul>
-<li><strong>Breadcrumb</strong>: a named <code>&lt;nav&gt;</code> holding an <code>&lt;ol&gt;</code> whose last <code>&lt;li&gt;</code> carries <code>aria-current="page"</code>. <strong>Steps</strong>: an <code>&lt;ol&gt;</code>, the current step <code>aria-current="step"</code>, the earlier ones marked done; option <code>vertical</code>. <strong>Side navigation</strong>: a named <code>&lt;nav ui="sidenav"&gt;</code> of links, with <code>&lt;p&gt;</code> headings and <code>&lt;hr&gt;</code>.</li>
+<li><strong>Breadcrumb</strong>: a named <code>&lt;nav&gt;</code> holding an <code>&lt;ol&gt;</code> whose last <code>&lt;li&gt;</code> carries <code>aria-current="page"</code>. <strong>Steps</strong>: an <code>&lt;ol&gt;</code>, the current step <code>aria-current="step"</code>, the earlier ones marked done; option <code>vertical</code>. When the steps are links and none is marked, Lingot sets <code>aria-current="step"</code> on the link whose <code>href</code> is the path of the served page. <strong>Side navigation</strong>: a named <code>&lt;nav ui="sidenav"&gt;</code> of links, with <code>&lt;p&gt;</code> headings and <code>&lt;hr&gt;</code>.</li>
 <li><code>aria-current</code> is written once, outside any block, with the right value (E0517). In <code>&lt;nav ui="tabs"&gt;</code> it may be left out: Lingot sets it on the link whose <code>href</code>, even interpolated, is the path of the page. A navigation without a name, or with an empty one (blanks, <code>&amp;nbsp;</code>, a zero-width character, hidden text, <code>aria-labelledby</code> toward an empty element): E0518. An include <code>&#123;&#123;&gt; name&#125;&#125;</code> inside steps, a side navigation, a breadcrumb, a paginator, a skeleton or a sortable header: E0517; the structure is judged in the template where the component is written.</li>
 <li><strong>Progress and meter</strong>: native <code>&lt;progress&gt;</code> and <code>&lt;meter&gt;</code>, with a label (E0518). Without <code>value</code>, the bar is animated. <strong>Skeleton</strong>: empty, without <code>tabindex</code>, <code>role</code> or <code>aria-*</code> (E0517), hidden from screen readers by Lingot. <strong>Empty state</strong>: <code>ui="empty"</code>, in the <code>&#123;&#123;else&#125;&#125;</code> of an <code>&#123;&#123;#each&#125;&#125;</code> or outside a loop, never in its body, where it would repeat on every row (E0517).</li>
 </ul>
@@ -298,6 +303,38 @@ dark = "auto"
 <li><strong>Choices</strong>: <code>selectbutton</code> (a <code>&lt;fieldset&gt;</code> of <code>&lt;label&gt;</code>s, each a radio button or a check box without <code>ui</code>) and <code>togglebutton</code> (a <code>&lt;label&gt;</code> and its check box): the native fields keep their keyboard and their submission. <code>buttongroup</code> joins buttons under a name (E0518), <code>role="group"</code> set; <code>chip</code> and <code>overlaybadge</code> complete <code>tag</code> and <code>badge</code>.</li>
 <li><strong>Since counter-test no. 60.</strong> A choice of <code>selectbutton</code> or <code>togglebutton</code>, a <code>&lt;legend&gt;</code>, the header of a <code>panel</code>, a <code>&lt;summary&gt;</code> and a <code>scrolltop</code> link have a name (E0518); a written <code>role</code> on a native component is refused (E0517); a very long word is broken instead of widening the page at 360 px; keyboard focus is visible in the four themes.</li>
 <li><strong>Stacked table</strong>: the <code>stack</code> option of <code>datatable</code> turns each row into a card under 40rem; each <code>&lt;td&gt;</code> carries <code>data-label</code> (E0518), read by the CSS (<code>content: attr(data-label) / ''</code>, with no extra text for screen readers, which keep the table). <code>stack</code> and <code>editable</code> exclude each other (E0517).</li>
+</ul>
+
+<h2 id="account">Account, rating and agenda</h2>
+<p>Batch 6 (12 December 2026): password, one-time code, star rating, agenda and profile banner. Example:</p>
+{{#code html}}
+<label ui="label">New password <input ui="password meter" type="password" name="password" autocomplete="new-password" data-password-labels="Show password|Weak|Medium|Strong"></label>
+<label ui="label">Code <input ui="inputotp" name="code" maxlength="6"></label>
+<span ui="rating" aria-label="{{p.score}} out of 5" data-rating="{{p.score}}"></span>
+<fieldset ui="rating">
+  <legend>Your rating</legend>
+  <label><input type="radio" name="score" value="1"> 1 star</label>
+  <label><input type="radio" name="score" value="2"> 2 stars</label>
+  <label><input type="radio" name="score" value="3"> 3 stars</label>
+</fieldset>
+<div ui="scheduler" lang="en" aria-label="Agenda" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Previous|Next|Today|Day|Week|Month|No event">
+  {{#each meetings.rows as m}}
+  <a href="/meetings/{{m.id}}" data-start="{{m.starts_at}}" data-end="{{m.ends_at}}" data-category="{{m.kind}}">{{m.title}}</a>
+  {{/each}}
+</div>
+{{/code}}
+{{#code lingot}}
+page "/agenda" (day date = null, view text = null)
+  load meetings = agenda(day => :day)
+  render "agenda.html" layout "base.html";
+{{/code}}
+<ul>
+<li><strong>Password</strong>: <code>autocomplete="current-password"</code> or <code>"new-password"</code> is required (E0517), for password managers. The module adds the button that shows or hides (<code>aria-pressed</code>, named by the first text of <code>data-password-labels</code>, E0518), and with <code>meter</code>, kept for a new password, a bar announced by <code>role="status"</code>: weak, medium (two families of characters and 6 characters), strong (three families and 8 characters). The bar informs; it does not replace the <code>check</code> of the action. The field is masked again when sent; in <code>ui="form"</code>, its error message is placed as for any field.</li>
+<li><strong>One-time code</strong>: a single <code>&lt;input&gt;</code>, so a single value is sent. Lingot sets <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> and <code>pattern="[0-9]*"</code> (with <code>text</code>: letters and digits, in capitals). The module draws <code>maxlength</code> boxes over the field and drops what is not expected, in a pasted code too. Without it, the native field.</li>
+<li><strong>Rating</strong>, with no script. To read: <code>data-rating</code> from 0 to 5 by halves, or an <code>int</code> or <code>decimal</code> value that the server rounds to the half star and clamps; <code>aria-label</code> required (E0518), <code>role="img"</code> set. To choose: a <code>&lt;fieldset&gt;</code>, its legend, 2 to 10 radio buttons of one name, with values 1, 2, 3… in order, each with its text.</li>
+<li><strong>Agenda</strong>, with no script: the server writes the header (previous and next period, today, day, week, month: links that change the two page parameters named by <code>data-scheduler-date</code> and <code>data-scheduler-view</code>, and keep the others), one column per day and each event at its place, to the quarter hour. The grid shows 8 am to 6 pm and widens to the events of the period. Overlapping events sit side by side, up to four abreast; an event that crosses midnight is cut per day; a whole day (a start of type <code>date</code>, or midnight to midnight) goes to the top row. Without <code>data-end</code>, an event lasts one hour. The color follows <code>data-category</code>: the rank of the value of an <code>enum</code>, or a hash of the text, over six colors. Under 40rem wide, the week and the month are a list per day. Hours are those of <code>[server] timezone</code>; days, months and the time format follow <code>lang</code> on the element, or the language of the request with <code>[i18n]</code>. The view bounds its own rows around the requested day (<code>coalesce(:day, today())</code>): the agenda only draws the period shown. Any gap in shape or type: E0548.</li>
+<li><strong>Profile banner</strong>: an optional cover <code>&lt;img&gt;</code> first, a single <code>ui="avatar"</code>, a <code>&lt;div&gt;</code> with the heading, a <code>&lt;div&gt;</code> of actions, a <code>&lt;dl&gt;</code> of counters (E0517 otherwise).</li>
+<li>Outside these components, <code>data-start</code>, <code>data-end</code>, <code>data-category</code> and <code>data-rating</code> stay attributes of the application, written as they are.</li>
 </ul>
 
 <h2 id="datatable">Table, sorting and pagination</h2>
@@ -422,6 +459,8 @@ end;
 <tr><th><code>datatable</code></th><td><code>datatable editable</code></td><td class="n">6,980</td><td class="n">2,566</td><td>one form and its button per cell</td></tr>
 <tr><th><code>markdown</code></th><td><code>textarea markdown</code></td><td class="n">6,962</td><td class="n">2,936</td><td>ordinary <code>&lt;textarea&gt;</code>, without toolbar or preview</td></tr>
 <tr><th><code>picker</code></th><td><code>multiselect</code>, <code>reference</code></td><td class="n">13,829</td><td class="n">4,434</td><td>native <code>&lt;select&gt;</code>, multiple or with the options of the page</td></tr>
+<tr><th><code>password</code></th><td><code>password</code></td><td class="n">3,650</td><td class="n">1,070</td><td>native password field, without button or bar</td></tr>
+<tr><th><code>inputotp</code></th><td><code>inputotp</code></td><td class="n">2,633</td><td class="n">857</td><td>native field, set for a code</td></tr>
 </tbody>
 </table>
 </div>
@@ -537,6 +576,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <tr><th>E0521</th><td>A stylesheet (per theme) or the JavaScript of a page over its budget.</td></tr>
 <tr><th>E0524</th><td>A <code>ui="reference &lt;view&gt;"</code> field whose view does not exist, does not search by <code>matches</code> with one <code>text</code>, does not select <code>id</code> then <code>label</code> (never <code>null</code>), has no <code>limit</code> (50 at most) or is <code>operator</code>; an action parameter that is not an <code>id</code>; an action that does not read the view again for the <code>id</code> it receives.</td></tr>
 <tr><th>E0522</th><td>A table, sortable header or paginator not tied to a load of the page that allows it.</td></tr>
+<tr><th>E0548</th><td>An agenda (<code>ui="scheduler"</code>) holding anything but the loop of its events and their link, a <code>data-start</code> that is neither a <code>timestamp</code> nor a <code>date</code>, a day or a view that is not a parameter of the page, a missing or unknown language.</td></tr>
 </tbody>
 </table>
 </div>
@@ -562,4 +602,4 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <li>The theme a visitor chooses goes through a cookie, not the address: a shared page opens in the recipient's theme.</li>
 <li>No brand logos among the icons; no computed class; gzip only, no Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#layout">Layout and choices</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#client-modules">Client modules: the application's JavaScript</a></li><li><a href="#map">Map</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#layout">Layout and choices</a></li><li><a href="#account">Account, rating and agenda</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#client-modules">Client modules: the application's JavaScript</a></li><li><a href="#map">Map</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>

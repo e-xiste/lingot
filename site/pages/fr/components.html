@@ -21,6 +21,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Onglets</a></li><li><a href="#tabs-nav">Onglets de liens</a></li><li><a href="#accordion">Accordéon</a></li><li><a href="#breadcrumb">Fil d'Ariane</a></li><li><a href="#steps">Étapes</a></li><li><a href="#sidenav">Menu latéral</a></li></ul></li>
 <li><a href="#data">Données</a><ul><li><a href="#datatable">Tableau, tri, pages</a></li><li><a href="#datatable-editable">Tableau éditable</a></li><li><a href="#empty">État vide</a></li><li><a href="#skeleton">Squelette</a></li><li><a href="#card">Carte</a></li></ul></li>
 <li><a href="#layout">Mise en page et choix</a><ul><li><a href="#divider">Séparateur</a></li><li><a href="#fieldset">Groupe de champs</a></li><li><a href="#panel">Panneau</a></li><li><a href="#chip">Pastille</a></li><li><a href="#inputgroup">Champ composé</a></li><li><a href="#floatlabel">Libellé flottant</a></li><li><a href="#slider">Curseur, heure</a></li><li><a href="#selectbutton">Boutons à choix</a></li><li><a href="#listbox">Liste ouverte</a></li><li><a href="#timeline">Chronologie</a></li><li><a href="#toolbar">Barre d'outils</a></li><li><a href="#scrollpanel">Zone défilante</a></li><li><a href="#carousel">Carrousel</a></li><li><a href="#tree">Arbre</a></li><li><a href="#datatable-stack">Tableau empilé</a></li></ul></li>
+<li><a href="#account">Compte, note, agenda</a><ul><li><a href="#password">Mot de passe</a></li><li><a href="#inputotp">Code à usage unique</a></li><li><a href="#rating">Note</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#profile">Bannière de profil</a></li></ul></li>
 <li><a href="#icons">Icônes</a></li>
 <li><a href="#themes">Thèmes</a></li>
 <li><a href="#weight">Poids</a></li>
@@ -453,6 +454,61 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><b>Élément</b> un <code>&lt;div&gt;</code> nommé (E0518) qui contient la liste des lieux : chaque <code>&lt;a href data-lat data-lon&gt;</code> est un marqueur. Options <code>small</code>, <code>large</code>, <code>search</code>.</li>
 <li><b>Module</b> Leaflet 1.9.4, embarqué, servi aux seules pages à carte (147 552 octets, 42 456 compressés). Sans lui : la liste des lieux et leurs liens.</li>
 <li><b>Vérifié</b> la source de tuiles déclarée dans <code>[map]</code> (E0545), un lieu au moins et la forme de la carte (E0546), le budget de la page (E0521). Détails : <a href="/docs/interface/#map">documentation</a> ; en action sur la page <code>/map</code> de la vitrine.</li>
+</ul>
+
+<h2 id="account">Compte, note et agenda</h2>
+<p>Cinq composants ajoutés le 12 décembre 2026. L'agenda et la bannière de profil n'ont aucun script ; le mot de passe et le code restent des champs natifs sans le leur.</p>
+
+<h3 id="password">Mot de passe <code>password</code> <span class="js">Module JS</span></h3>
+<p>Le module ajoute un bouton qui affiche ou masque le texte, et avec <code>meter</code> une jauge qui dit la force pendant la saisie. Montré ici sans lui : le champ natif.</p>
+{{demo password}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="password"&gt;</code>, avec un libellé. <code>autocomplete</code> dit de quel mot de passe il s'agit, <code>current-password</code> ou <code>new-password</code> : les gestionnaires de mots de passe le remplissent ou en proposent un.</li>
+<li><b>Options</b> <code>meter</code> (nouveau mot de passe seulement), <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code>.</li>
+<li><b>Textes</b> <code>data-password-labels</code> : le nom du bouton, et avec <code>meter</code> les trois niveaux (<code>Show password|Weak|Medium|Strong</code>). Un message convient : <code>{{t 'clé'}}</code>.</li>
+<li><b>Vérifié</b> <code>autocomplete</code> absent ou autre, <code>meter</code> sur un mot de passe courant : E0517 ; textes absents ou mal comptés : E0518.</li>
+<li><b>Accessibilité</b> le bouton est un <code>&lt;button type="button"&gt;</code> avec <code>aria-pressed</code> ; la force est annoncée dans un <code>role="status"</code> ; le champ est masqué de nouveau à l'envoi du formulaire.</li>
+<li><b>Module</b> 1 070 octets compressés, sur les seules pages qui ont un mot de passe.</li>
+</ul>
+
+<h3 id="inputotp">Code à usage unique <code>inputotp</code> <span class="js">Module JS</span></h3>
+<p>Un seul champ est envoyé. Le module le dessine en une case par caractère, accepte un code collé et retire ce qui n'est pas un chiffre. Montré ici sans lui : le champ natif, déjà réglé pour un code.</p>
+{{demo inputotp}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input&gt;</code> avec un libellé et <code>maxlength</code> de 4 à 8, le nombre de cases. Lingot pose <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> et <code>pattern</code> : le téléphone propose le code reçu par SMS.</li>
+<li><b>Options</b> <code>text</code> (lettres et chiffres), <code>small</code> ou <code>large</code>, <code>filled</code>.</li>
+<li><b>Vérifié</b> <code>maxlength</code> absent ou hors bornes : E0517 ; pas de libellé : E0518.</li>
+<li><b>Module</b> 857 octets compressés.</li>
+</ul>
+
+<h3 id="rating">Note <code>rating</code></h3>
+<p>Aucun script. À lire : une image nommée par son texte, remplie à la demi-étoile. À choisir : des boutons radio natifs, donc les flèches, Espace et un formulaire sans JavaScript fonctionnent.</p>
+{{demo rating}}
+<ul class="facts">
+<li><b>À lire</b> un <code>&lt;span&gt;</code> vide avec <code>aria-label</code> et <code>data-rating</code> : un nombre de 0 à 5 par demi, ou une valeur de la page (<code>int</code> ou <code>decimal</code>), arrondie à la demi-étoile par le serveur. Lingot pose <code>role="img"</code>.</li>
+<li><b>À choisir</b> un <code>&lt;fieldset&gt;</code>, sa <code>&lt;legend&gt;</code>, puis 2 à 10 <code>&lt;label&gt;</code>, chacun un bouton radio du même <code>name</code>, de <code>value</code> 1, 2, 3… et son texte (lu par les lecteurs d'écran, non affiché).</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>.</li>
+<li><b>Vérifié</b> valeurs dans le désordre, autre champ, <code>role</code> écrit, note qui n'est pas un nombre : E0517 ; pas de légende, pas de nom, étoile sans texte : E0518.</li>
+</ul>
+
+<h3 id="scheduler">Agenda <code>scheduler</code></h3>
+<p>Dessiné par le serveur à partir des lignes d'une vue, sans script : le jour et la vue sont dans l'adresse, et chaque flèche est un lien. Les événements qui se chevauchent sont côte à côte ; celui qui dure des jours entiers va dans la ligne du haut. Sous 40rem de large, la semaine et le mois deviennent une liste par jour. Les heures sont celles du fuseau de l'application (<code>[server] timezone</code>). Dans ce catalogue statique les liens restent sur la page ; ils fonctionnent dans la <a href="https://ui.lingot.run/booking">vitrine</a>.</p>
+{{demo scheduler}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;div&gt;</code> ou une <code>&lt;section&gt;</code> nommé, qui contient un <code>{{#each}}</code> d'un seul lien : <code>&lt;a href data-start data-end data-category&gt;</code>. <code>data-start</code> est un <code>timestamp</code>, ou une <code>date</code> pour un jour entier ; <code>data-end</code> et <code>data-category</code> (un texte ou un <code>enum</code>, pour la couleur) sont facultatifs.</li>
+<li><b>Options</b> la première vue, <code>week</code> (par défaut), <code>day</code> ou <code>month</code> ; <code>sunday</code> commence la semaine le dimanche.</li>
+<li><b>Page</b> <code>data-scheduler-date</code> et <code>data-scheduler-view</code> nomment deux paramètres de la page, une <code>date</code> et un <code>text</code> : les liens de l'en-tête les changent et gardent les autres.</li>
+<li><b>Textes</b> <code>data-scheduler-labels</code>, sept textes : <code>Previous|Next|Today|Day|Week|Month|No event</code>. Jours, mois et heures suivent <code>lang</code>, ou la langue de la requête avec <code>[i18n]</code>.</li>
+<li><b>Vérifié</b> la forme de l'agenda, les types des valeurs et des paramètres, la langue : E0548 ; pas de nom ou pas de textes : E0518.</li>
+<li><b>Poids</b> 1 953 octets de CSS compressés, sur les seules pages qui ont un agenda ; aucun JavaScript.</li>
+</ul>
+
+<h3 id="profile">Bannière de profil <code>profile</code></h3>
+{{demo profile}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;header&gt;</code>, <code>&lt;section&gt;</code> ou <code>&lt;div&gt;</code> : une <code>&lt;img&gt;</code> de couverture facultative en premier, un <code>ui="avatar"</code>, un <code>&lt;div&gt;</code> avec le titre, un <code>&lt;div&gt;</code> d'actions, une <code>&lt;dl&gt;</code> de compteurs. Avec une couverture, l'avatar chevauche son bord inférieur.</li>
+<li><b>Options</b> <code>center</code>.</li>
+<li><b>Vérifié</b> pas d'avatar ou deux, pas de titre, couverture qui n'est pas en premier, autre élément : E0517.</li>
 </ul>
 
 <h2 id="icons">Icônes</h2>

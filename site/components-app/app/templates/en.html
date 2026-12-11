@@ -600,6 +600,64 @@
 </nav>
 </section>
 
+<section id="demo-password">
+<form lingot-action="choose_password" class="flex max-w-sm flex-col gap-3">
+  <label ui="label">New password <input ui="password meter fluid" type="password" name="password" autocomplete="new-password" data-password-labels="Show password|Weak|Medium|Strong"></label>
+  <div><button ui="button">Save</button></div>
+</form>
+</section>
+
+<section id="demo-inputotp">
+<form lingot-action="confirm_code" class="flex flex-col gap-3">
+  <label ui="label">Code sent to your phone <input ui="inputotp" name="code" maxlength="6"></label>
+  <div><button ui="button">Confirm</button></div>
+</form>
+</section>
+
+<section id="demo-rating">
+<div class="flex flex-col gap-4">
+  <p class="flex flex-wrap items-center gap-3"><span ui="rating large" aria-label="4.5 out of 5" data-rating="4.5"></span> <strong>4.5</strong> <span ui="rating" aria-label="3 out of 5" data-rating="3"></span> <span ui="rating small" aria-label="1.5 out of 5" data-rating="1.5"></span></p>
+  <form lingot-action="rate" class="flex flex-col gap-3">
+    <fieldset ui="rating">
+      <legend>Your rating</legend>
+      <label><input type="radio" name="score" value="1"> 1 star</label>
+      <label><input type="radio" name="score" value="2"> 2 stars</label>
+      <label><input type="radio" name="score" value="3"> 3 stars</label>
+      <label><input type="radio" name="score" value="4" checked> 4 stars</label>
+      <label><input type="radio" name="score" value="5"> 5 stars</label>
+    </fieldset>
+    <div><button ui="button outlined">Send</button></div>
+  </form>
+</div>
+</section>
+
+<section id="demo-scheduler">
+<div ui="scheduler" lang="en" aria-label="Team agenda" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Previous|Next|Today|Day|Week|Month|No event in this period">
+  {{#each meetings.rows as m}}
+  <a href="#demo-scheduler" data-start="{{m.starts_at}}" data-end="{{m.ends_at}}" data-category="{{m.kind}}">{{m.title}}</a>
+  {{/each}}
+</div>
+</section>
+
+<section id="demo-profile">
+<header ui="profile">
+  <span ui="avatar circle" aria-hidden="true">Ada</span>
+  <div>
+    <h4>Ada Lovelace</h4>
+    <p>Mathematician, London</p>
+  </div>
+  <div>
+    <a ui="button" href="#demo-profile">Follow</a>
+    <a ui="button outlined secondary" href="#demo-profile">Message</a>
+  </div>
+  <dl>
+    <div><dt>Notes</dt><dd>128</dd></div>
+    <div><dt>Followers</dt><dd>2,048</dd></div>
+    <div><dt>Following</dt><dd>64</dd></div>
+  </dl>
+</header>
+</section>
+
 <section id="demo-datatable-stack">
 <table ui="datatable stack striped">
   <caption class="sr-only">Languages; on a narrow screen each row becomes a card</caption>

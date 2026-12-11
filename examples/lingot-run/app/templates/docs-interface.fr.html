@@ -71,6 +71,11 @@ dark = "auto"
 <tr><th><code>meter</code></th><td><code>meter</code></td><td><code>small</code> <code>large</code></td></tr>
 <tr><th><code>skeleton</code></th><td><code>div</code>, <code>span</code> vides</td><td><code>circle</code> <code>text</code></td></tr>
 <tr><th><code>sidenav</code></th><td><code>nav</code></td><td>aucune</td></tr>
+<tr><th><code>password</code></th><td><code>input type="password"</code></td><td><code>small</code> <code>large</code> ; <code>filled</code> ; <code>fluid</code> ; <code>meter</code></td></tr>
+<tr><th><code>inputotp</code></th><td><code>input</code> à <code>maxlength</code> de 4 à 8</td><td><code>small</code> <code>large</code> ; <code>filled</code> ; <code>text</code></td></tr>
+<tr><th><code>rating</code></th><td><code>fieldset</code> de boutons radio (à choisir), <code>span</code> vide (à lire)</td><td><code>small</code> <code>large</code></td></tr>
+<tr><th><code>scheduler</code></th><td><code>div</code>, <code>section</code></td><td><code>week</code> <code>day</code> <code>month</code> ; <code>sunday</code></td></tr>
+<tr><th><code>profile</code></th><td><code>header</code>, <code>section</code>, <code>div</code></td><td><code>center</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -256,7 +261,7 @@ dark = "auto"
 <progress ui="progress" id="upload" max="100" value="62">62 %</progress>
 {{/code}}
 <ul>
-<li><strong>Fil d'Ariane</strong> : un <code>&lt;nav&gt;</code> nommé d'un <code>&lt;ol&gt;</code> dont le dernier <code>&lt;li&gt;</code> porte <code>aria-current="page"</code>. <strong>Étapes</strong> : un <code>&lt;ol&gt;</code>, l'étape courante <code>aria-current="step"</code>, celles d'avant marquées faites ; option <code>vertical</code>. <strong>Menu latéral</strong> : un <code>&lt;nav ui="sidenav"&gt;</code> nommé de liens, avec des titres <code>&lt;p&gt;</code> et des <code>&lt;hr&gt;</code>.</li>
+<li><strong>Fil d'Ariane</strong> : un <code>&lt;nav&gt;</code> nommé d'un <code>&lt;ol&gt;</code> dont le dernier <code>&lt;li&gt;</code> porte <code>aria-current="page"</code>. <strong>Étapes</strong> : un <code>&lt;ol&gt;</code>, l'étape courante <code>aria-current="step"</code>, celles d'avant marquées faites ; option <code>vertical</code>. Quand les étapes sont des liens et qu'aucune n'est marquée, Lingot pose <code>aria-current="step"</code> sur le lien dont le <code>href</code> est le chemin de la page servie. <strong>Menu latéral</strong> : un <code>&lt;nav ui="sidenav"&gt;</code> nommé de liens, avec des titres <code>&lt;p&gt;</code> et des <code>&lt;hr&gt;</code>.</li>
 <li><code>aria-current</code> s'écrit une fois, hors bloc, avec la bonne valeur (E0517). Dans <code>&lt;nav ui="tabs"&gt;</code>, il peut s'omettre : Lingot le pose sur le lien dont le <code>href</code>, même interpolé, est le chemin de la page. Une navigation sans nom, ou au nom vide (espaces, <code>&amp;nbsp;</code>, caractère sans largeur, texte caché, <code>aria-labelledby</code> vers un élément vide) : E0518. Une inclusion <code>&#123;&#123;&gt; nom&#125;&#125;</code> dans des étapes, un menu latéral, un fil d'Ariane, une pagination, un squelette ou un en-tête triable : E0517 ; la structure se juge dans le gabarit où le composant est écrit.</li>
 <li><strong>Progression et jauge</strong> : <code>&lt;progress&gt;</code> et <code>&lt;meter&gt;</code> natifs, avec un libellé (E0518). Sans <code>value</code>, la barre est animée. <strong>Squelette</strong> : vide, sans <code>tabindex</code>, <code>role</code> ni <code>aria-*</code> (E0517), caché aux lecteurs d'écran par Lingot. <strong>État vide</strong> : <code>ui="empty"</code>, dans le <code>&#123;&#123;else&#125;&#125;</code> d'un <code>&#123;&#123;#each&#125;&#125;</code> ou hors boucle, jamais dans son corps, où il se répéterait à chaque ligne (E0517).</li>
 </ul>
@@ -298,6 +303,38 @@ dark = "auto"
 <li><strong>Choix</strong> : <code>selectbutton</code> (un <code>&lt;fieldset&gt;</code> de <code>&lt;label&gt;</code>, chacun un bouton radio ou une case sans <code>ui</code>) et <code>togglebutton</code> (un <code>&lt;label&gt;</code> et sa case) : les champs natifs gardent leur clavier et leur envoi. <code>buttongroup</code> joint des boutons sous un nom (E0518), <code>role="group"</code> posé ; <code>chip</code> et <code>overlaybadge</code> complètent <code>tag</code> et <code>badge</code>.</li>
 <li><strong>Depuis le contre-test n° 60.</strong> Un choix de <code>selectbutton</code> ou de <code>togglebutton</code>, une <code>&lt;legend&gt;</code>, l'en-tête d'un <code>panel</code>, un <code>&lt;summary&gt;</code> et un lien <code>scrolltop</code> ont un nom (E0518) ; un <code>role</code> écrit sur un composant natif est refusé (E0517) ; un mot très long est coupé au lieu d'élargir la page à 360 px ; le focus au clavier se voit dans les quatre thèmes.</li>
 <li><strong>Tableau empilé</strong> : l'option <code>stack</code> de <code>datatable</code> fait de chaque ligne une carte sous 40rem ; chaque <code>&lt;td&gt;</code> porte <code>data-label</code> (E0518), lu par le CSS (<code>content: attr(data-label) / ''</code>, sans texte de plus pour les lecteurs d'écran, qui gardent le tableau). <code>stack</code> et <code>editable</code> s'excluent (E0517).</li>
+</ul>
+
+<h2 id="account">Compte, note et agenda</h2>
+<p>Tranche 6 (12 décembre 2026) : mot de passe, code à usage unique, note en étoiles, agenda et bannière de profil. Exemple :</p>
+{{#code html}}
+<label ui="label">New password <input ui="password meter" type="password" name="password" autocomplete="new-password" data-password-labels="Show password|Weak|Medium|Strong"></label>
+<label ui="label">Code <input ui="inputotp" name="code" maxlength="6"></label>
+<span ui="rating" aria-label="{{p.score}} out of 5" data-rating="{{p.score}}"></span>
+<fieldset ui="rating">
+  <legend>Your rating</legend>
+  <label><input type="radio" name="score" value="1"> 1 star</label>
+  <label><input type="radio" name="score" value="2"> 2 stars</label>
+  <label><input type="radio" name="score" value="3"> 3 stars</label>
+</fieldset>
+<div ui="scheduler" lang="en" aria-label="Agenda" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Previous|Next|Today|Day|Week|Month|No event">
+  {{#each meetings.rows as m}}
+  <a href="/meetings/{{m.id}}" data-start="{{m.starts_at}}" data-end="{{m.ends_at}}" data-category="{{m.kind}}">{{m.title}}</a>
+  {{/each}}
+</div>
+{{/code}}
+{{#code lingot}}
+page "/agenda" (day date = null, view text = null)
+  load meetings = agenda(day => :day)
+  render "agenda.html" layout "base.html";
+{{/code}}
+<ul>
+<li><strong>Mot de passe</strong> : <code>autocomplete="current-password"</code> ou <code>"new-password"</code> est exigé (E0517), pour les gestionnaires de mots de passe. Le module ajoute le bouton qui affiche ou masque (<code>aria-pressed</code>, nommé par le premier texte de <code>data-password-labels</code>, E0518), et avec <code>meter</code>, réservé à un nouveau mot de passe, une jauge annoncée par <code>role="status"</code> : faible, moyen (deux familles de caractères et 6 caractères), fort (trois familles et 8 caractères). La jauge informe, elle ne remplace pas le <code>check</code> de l'action. Le champ redevient masqué à l'envoi ; dans <code>ui="form"</code>, son message d'erreur se place comme pour tout champ.</li>
+<li><strong>Code à usage unique</strong> : un seul <code>&lt;input&gt;</code>, donc une seule valeur envoyée. Lingot pose <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> et <code>pattern="[0-9]*"</code> (avec <code>text</code> : lettres et chiffres, en capitales). Le module dessine <code>maxlength</code> cases au-dessus du champ, retire ce qui n'est pas attendu, y compris dans un code collé. Sans lui, le champ natif.</li>
+<li><strong>Note</strong>, sans script. À lire : <code>data-rating</code> de 0 à 5 par demi, ou une valeur <code>int</code> ou <code>decimal</code> que le serveur arrondit à la demi-étoile et borne ; <code>aria-label</code> exigé (E0518), <code>role="img"</code> posé. À choisir : un <code>&lt;fieldset&gt;</code>, sa légende, de 2 à 10 boutons radio du même nom, de valeurs 1, 2, 3… dans l'ordre, chacun avec son texte.</li>
+<li><strong>Agenda</strong>, sans script : le serveur écrit l'en-tête (période d'avant et d'après, aujourd'hui, jour, semaine, mois : des liens qui changent les deux paramètres de la page nommés par <code>data-scheduler-date</code> et <code>data-scheduler-view</code>, et gardent les autres), une colonne par jour et chaque événement à sa place, au quart d'heure. La grille montre de 8 h à 18 h et s'élargit aux événements de la période. Les événements qui se chevauchent sont côte à côte, jusqu'à quatre de front ; un événement qui passe minuit est coupé par jour ; un jour entier (début de type <code>date</code>, ou de minuit à minuit) va dans la ligne du haut. Sans <code>data-end</code>, un événement dure une heure. La couleur suit <code>data-category</code> : le rang de la valeur d'un <code>enum</code>, ou une empreinte du texte, sur six couleurs. Sous 40rem de large, la semaine et le mois sont une liste par jour. Les heures sont celles de <code>[server] timezone</code> ; les jours, les mois et le format de l'heure suivent <code>lang</code> sur l'élément, ou la langue de la requête avec <code>[i18n]</code>. La vue borne elle-même ses lignes autour du jour demandé (<code>coalesce(:day, today())</code>) : l'agenda ne dessine que la période montrée. Tout écart de forme ou de type : E0548.</li>
+<li><strong>Bannière de profil</strong> : une <code>&lt;img&gt;</code> de couverture facultative en premier, un seul <code>ui="avatar"</code>, un <code>&lt;div&gt;</code> avec le titre, un <code>&lt;div&gt;</code> d'actions, une <code>&lt;dl&gt;</code> de compteurs (E0517 sinon).</li>
+<li>Hors de ces composants, <code>data-start</code>, <code>data-end</code>, <code>data-category</code> et <code>data-rating</code> restent des attributs de l'application, écrits tels quels.</li>
 </ul>
 
 <h2 id="datatable">Tableau, tri et pagination</h2>
@@ -422,6 +459,8 @@ end;
 <tr><th><code>datatable</code></th><td><code>datatable editable</code></td><td class="n">6 980</td><td class="n">2 566</td><td>un formulaire et son bouton par cellule</td></tr>
 <tr><th><code>markdown</code></th><td><code>textarea markdown</code></td><td class="n">6 962</td><td class="n">2 936</td><td><code>&lt;textarea&gt;</code> ordinaire, sans barre ni aperçu</td></tr>
 <tr><th><code>picker</code></th><td><code>multiselect</code>, <code>reference</code></td><td class="n">13 829</td><td class="n">4 434</td><td><code>&lt;select&gt;</code> natif, multiple ou aux options de la page</td></tr>
+<tr><th><code>password</code></th><td><code>password</code></td><td class="n">3 650</td><td class="n">1 070</td><td>champ de mot de passe natif, sans bouton ni jauge</td></tr>
+<tr><th><code>inputotp</code></th><td><code>inputotp</code></td><td class="n">2 633</td><td class="n">857</td><td>champ natif, réglé pour un code</td></tr>
 </tbody>
 </table>
 </div>
@@ -537,6 +576,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <tr><th>E0521</th><td>Une feuille (par thème) ou le JavaScript d'une page au-delà du budget.</td></tr>
 <tr><th>E0524</th><td>Un champ <code>ui="reference &lt;vue&gt;"</code> dont la vue n'existe pas, ne cherche pas par <code>matches</code> avec un seul <code>text</code>, ne sélectionne pas <code>id</code> puis <code>label</code> (jamais <code>null</code>), n'a pas <code>limit</code> (50 au plus) ou est <code>operator</code> ; un paramètre d'action qui n'est pas un <code>id</code> ; une action qui ne relit pas la vue pour l'<code>id</code> reçu.</td></tr>
 <tr><th>E0522</th><td>Un tableau, un en-tête triable ou une pagination sans lien avec un chargement de la page qui le permet.</td></tr>
+<tr><th>E0548</th><td>Un agenda (<code>ui="scheduler"</code>) qui contient autre chose que la boucle de ses événements et leur lien, un <code>data-start</code> qui n'est ni un <code>timestamp</code> ni une <code>date</code>, un jour ou une vue qui n'est pas un paramètre de la page, une langue absente ou inconnue.</td></tr>
 </tbody>
 </table>
 </div>
@@ -562,4 +602,4 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <li>Le thème choisi par le visiteur passe par un cookie, pas par l'adresse : une page partagée s'ouvre dans le thème du destinataire.</li>
 <li>Pas de logos de marque parmi les icônes ; pas de classe calculée ; gzip seul, sans Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Page suivante : Accès et comptes</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#ui">La section [ui]</a></li><li><a href="#components">Les composants</a></li><li><a href="#forms">Champs et messages</a></li><li><a href="#live-forms">Formulaires sans rechargement</a></li><li><a href="#editable-table">Tableau éditable</a></li><li><a href="#markdown">Texte mis en forme : Markdown restreint</a></li><li><a href="#classes">Classes : Tailwind 4</a></li><li><a href="#overlays">Dialogues, menus, onglets, infobulles</a></li><li><a href="#navigation">Navigation et progression</a></li><li><a href="#layout">Mise en page et choix</a></li><li><a href="#datatable">Tableau, tri et pagination</a></li><li><a href="#pickers">Sélecteurs : choix multiple et référence</a></li><li><a href="#calendar">Liste filtrée et calendrier</a></li><li><a href="#modules">Modules JavaScript</a></li><li><a href="#client-modules">Modules client : le JavaScript de l'application</a></li><li><a href="#map">Carte</a></li><li><a href="#icons">Icônes</a></li><li><a href="#themes">Thèmes</a></li><li><a href="#checks">Ce que Lingot vérifie</a></li><li><a href="#stylesheet">La feuille de style</a></li><li><a href="#limits">Limites connues</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Page suivante : Accès et comptes</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#ui">La section [ui]</a></li><li><a href="#components">Les composants</a></li><li><a href="#forms">Champs et messages</a></li><li><a href="#live-forms">Formulaires sans rechargement</a></li><li><a href="#editable-table">Tableau éditable</a></li><li><a href="#markdown">Texte mis en forme : Markdown restreint</a></li><li><a href="#classes">Classes : Tailwind 4</a></li><li><a href="#overlays">Dialogues, menus, onglets, infobulles</a></li><li><a href="#navigation">Navigation et progression</a></li><li><a href="#layout">Mise en page et choix</a></li><li><a href="#account">Compte, note et agenda</a></li><li><a href="#datatable">Tableau, tri et pagination</a></li><li><a href="#pickers">Sélecteurs : choix multiple et référence</a></li><li><a href="#calendar">Liste filtrée et calendrier</a></li><li><a href="#modules">Modules JavaScript</a></li><li><a href="#client-modules">Modules client : le JavaScript de l'application</a></li><li><a href="#map">Carte</a></li><li><a href="#icons">Icônes</a></li><li><a href="#themes">Thèmes</a></li><li><a href="#checks">Ce que Lingot vérifie</a></li><li><a href="#stylesheet">La feuille de style</a></li><li><a href="#limits">Limites connues</a></li></ul></nav></div>
