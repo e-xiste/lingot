@@ -182,7 +182,18 @@ pub enum TNode {
     /// le chemin de la page servie.
     Current {
         href: Vec<TNode>,
+        /// Tranche 6 : un lien d'un `ui="steps"`, marqué `step`.
+        step: bool,
     },
+    /// Tranche 6 (12 décembre 2026) : la valeur de `data-stars` d'une note
+    /// lue (`<span ui="rating" data-rating="{{x}}">`), en demi-étoiles de 0
+    /// à 10, d'après un `int` ou un `decimal`.
+    Stars {
+        path: Vec<String>,
+        span: Span,
+    },
+    /// Tranche 6 : un agenda (`ui="scheduler"`), écrit au rendu.
+    Scheduler(Box<Scheduler>),
     /// Rapport n° 60, M5 : `<meta name="viewport">`, placé par le
     /// vérificateur avant `</head>` d'un gabarit qui n'écrit pas le sien ;
     /// omis pour une page dont le gabarit l'écrit (`{{#head}}`).
@@ -204,6 +215,35 @@ pub enum TNode {
         actions: Vec<String>,
         span: Span,
     },
+}
+
+/// Un agenda (`ui="scheduler"`, tranche 6) : sa balise, la liste de ses
+/// événements et ce que le serveur lit de chacun. Lingot écrit l'en-tête,
+/// les jours et la place des événements ; `body` est le lien d'un événement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scheduler {
+    /// La balise jusqu'à `class="ui-scheduler`, puis sa fin (`>` compris) :
+    /// la classe de la vue montrée s'écrit entre les deux.
+    pub open: Vec<TNode>,
+    pub rest: Vec<TNode>,
+    pub list: Vec<String>,
+    pub var: String,
+    pub body: Vec<TNode>,
+    /// `data-start`, `data-end`, `data-category` du lien.
+    pub start: (Vec<String>, Span),
+    pub end: Option<(Vec<String>, Span)>,
+    pub category: Option<(Vec<String>, Span)>,
+    /// `data-scheduler-date` et `data-scheduler-view` : des paramètres de
+    /// la page.
+    pub date: Option<(Vec<String>, Span)>,
+    pub view: Option<(Vec<String>, Span)>,
+    /// `data-scheduler-labels` : un texte littéral ou un message.
+    pub labels: Vec<TNode>,
+    /// La vue écrite dans `ui` (`week` par défaut), `sunday`, et `lang`.
+    pub default_view: &'static str,
+    pub sunday: bool,
+    pub lang: Option<String>,
+    pub span: Span,
 }
 
 /// Un hôte `lingot-module` d'un gabarit (10 décembre 2026), jugé par le
@@ -1068,6 +1108,8 @@ struct P<'a> {
     /// Composants qui marquent l'élément courant (`breadcrumb`, `steps`) :
     /// (composant, élément, ouverts dedans, `aria-current` vu, position).
     currents: Vec<Current>,
+    /// Tranche 6 : l'agenda ouvert.
+    sched: Option<Sched>,
     /// Tranche 5 (10 décembre 2026) : composants qui contiennent d'autres
     /// éléments (groupes, libellés flottants...), du plus extérieur au plus
     /// intérieur.
@@ -1139,7 +1181,58 @@ struct Current {
     depth: usize,
     /// Un `<ol>` vu (fil d'Ariane).
     ol: bool,
+    /// Tranche 6 : liens d'un `ui="steps"`, que Lingot marque quand leur
+    /// `href` est la page servie.
+    links: usize,
+    /// Rang de sa balise dans les nœuds (`usize::MAX` : pas encore posé).
+    at: usize,
 }
+
+/// Un `ui="scheduler"` ouvert (tranche 6).
+#[derive(Clone, Debug)]
+struct Sched {
+    span: Span,
+    /// Rang de sa balise dans les nœuds, et sa fin.
+    at: usize,
+    tag_end: usize,
+    /// `open_elems.len()` à son ouverture, lui compris.
+    level: usize,
+    depth: usize,
+    each: usize,
+    date: Option<(Vec<String>, Span)>,
+    view: Option<(Vec<String>, Span)>,
+    labels: Vec<TNode>,
+    default_view: &'static str,
+    sunday: bool,
+    lang: Option<String>,
+    /// Le lien d'un événement : début, fin, catégorie.
+    #[allow(clippy::type_complexity)]
+    event: Option<(
+        (Vec<String>, Span),
+        Option<(Vec<String>, Span)>,
+        Option<(Vec<String>, Span)>,
+    )>,
+}
+
+/// Un chemin lu sur un agenda (`{{params.day}}`, `{{m.starts_at}}`), s'il est écrit.
+type SchedPath = Option<(Vec<String>, Span)>;
+
+/// Attributs que Lingot lit sans les réécrire (tranche 6).
+const T6_ATTRS: &[&str] = &[
+    "data-scheduler-date",
+    "data-scheduler-view",
+    "data-scheduler-labels",
+    "data-start",
+    "data-end",
+    "data-category",
+    "data-rating",
+];
+
+const SCHED_FIX: &str = "write the agenda as one loop over its events, each a link: `<div ui=\"scheduler\" aria-label=\"Team agenda\" data-scheduler-date=\"{{params.day}}\" data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\">{{#each meetings.rows as m}}<a href=\"/meetings/{{m.id}}\" data-start=\"{{m.starts_at}}\" data-end=\"{{m.ends_at}}\">{{m.title}}</a>{{/each}}</div>`; Lingot writes the header, the days and the place of each event";
+
+const RATING_FIX: &str = "write one `<label>` per star, in order, each holding a plain radio button of the same `name` whose `value` is its rank, then its text: `<fieldset ui=\"rating\"><legend>Your rating</legend><label><input type=\"radio\" name=\"score\" value=\"1\"> 1 star</label><label><input type=\"radio\" name=\"score\" value=\"2\"> 2 stars</label>...</fieldset>`; the sheet draws the stars, the text is what a screen reader says";
+
+const PROFILE_FIX: &str = "write, in this order, an optional cover `<img>`, the avatar, a `<div>` with the name in a heading, then, if wanted, a `<div>` of actions and a `<dl>` of counters: `<header ui=\"profile\"><img src=\"/cover.jpg\" alt=\"\"><span ui=\"avatar\">AL</span><div><h1>Ada Lovelace</h1><p>Mathematician</p></div><div><a ui=\"button\" href=\"/follow\">Follow</a></div><dl><div><dt>Posts</dt><dd>128</dd></div></dl></header>`";
 
 /// Un `<div ui="tabs">` (ou `<nav ui="tabs">`) ouvert : ses enfants directs
 /// sont des `<details>` de même `name` (des liens pour un `<nav>`).
@@ -1366,6 +1459,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         sort_th: None,
         pager: None,
         currents: Vec::new(),
+        sched: None,
         boxes: Vec::new(),
         scrolltop: false,
         stack_tables: Vec::new(),
@@ -2364,6 +2458,11 @@ impl<'a> P<'a> {
                     self.live = None;
                 }
             }
+            if self.sched.as_ref().is_some_and(|s| self.open_elems.len() < s.level)
+                && let Some(s) = self.sched.take()
+            {
+                self.sched_close(s, out)?;
+            }
             if name == "div"
                 && let Some((sp, open, places)) = &mut self.map
             {
@@ -2466,6 +2565,9 @@ impl<'a> P<'a> {
         // littérale), `data-map-view` (valeur littérale), `data-lat` et
         // `data-lon` d'un lieu.
         let mut map_labels: Option<(bool, Option<String>)> = None;
+        // Tranche 6 : `data-scheduler-*`, `data-start`, `data-end`,
+        // `data-category`, `data-rating` (nom, valeur, position).
+        let mut t6: Vec<(&'static str, Vec<TNode>, Span)> = Vec::new();
         let mut map_view: Option<(Option<String>, Span)> = None;
         let mut place: (Option<Span>, Option<Span>) = (None, None);
         // Rapport n° 60, m4 : une coordonnée fautive (attribut, pourquoi).
@@ -2899,6 +3001,11 @@ impl<'a> P<'a> {
                     );
                 }
                 ui_attr = Some((v, attr_span));
+                continue;
+            }
+            // Tranche 6 : attributs lus par Lingot, jamais réécrits.
+            if let Some(k) = T6_ATTRS.iter().position(|a| attr == *a) {
+                t6.push((T6_ATTRS[k], value.clone(), attr_span));
                 continue;
             }
             if attr == "id" {
@@ -3561,7 +3668,7 @@ impl<'a> P<'a> {
                 && !seen_attrs.iter().any(|a| a == "aria-current")
                 && let Some(href) = tab_href.take()
             {
-                parts.push(TNode::Current { href });
+                parts.push(TNode::Current { href, step: false });
             }
         }
         // Tranche 5 : enfants des composants qui en contiennent.
@@ -4081,6 +4188,7 @@ impl<'a> P<'a> {
         }
         let aria_label_seen = aria_label;
         let ui_component = ui.as_ref().map(|(e, _)| e.component);
+        let ui_classes: Vec<&'static str> = ui.as_ref().map(|(e, _)| e.classes.clone()).unwrap_or_default();
         // Tranche 3 : un `aria-current` marque l'élément courant d'un fil
         // d'Ariane ou d'étapes ; un élément de même nom s'ouvre dedans.
         if let Some(c) = self.currents.last_mut() {
@@ -4140,6 +4248,18 @@ impl<'a> P<'a> {
             if let Some((msg, fix)) = fault {
                 return self.fail("E0517", tag_span, msg, fix);
             }
+            // Tranche 6 : dans des étapes, un lien sans `aria-current` écrit
+            // est marqué par Lingot (`aria-current="step"`) quand son `href`
+            // est le chemin de la page servie.
+            if c.comp == "steps"
+                && name == "a"
+                && aria_current.is_none()
+                && !matches!(parts.last(), Some(TNode::Text(t)) if t == " /")
+                && let Some(href) = tab_href.take()
+            {
+                parts.push(TNode::Current { href, step: true });
+                c.links += 1;
+            }
         }
         if name == "table"
             && !void
@@ -4167,6 +4287,11 @@ impl<'a> P<'a> {
             void,
             tag_span,
         )?;
+        if let Some(c) = self.currents.last_mut()
+            && c.at == usize::MAX
+        {
+            c.at = entry_len;
+        }
         let is_page_link = matches!(list_tag, Some(ListTag::PageLink(..)));
         let labelledby_seen = labelledby.is_some();
         let labelledby_value = labelledby.clone();
@@ -4364,6 +4489,73 @@ impl<'a> P<'a> {
             }
             self.scrolltop = true;
         }
+        // Tranche 6 (12 décembre 2026).
+        self.t6_rules(
+            ui_component,
+            &ui_classes,
+            &name,
+            &attr_vals,
+            aria_label_seen || labelledby_seen,
+            closed_here,
+            tag_span,
+        )?;
+        // Où un attribut s'ajoute à la balise : avant le ` /` d'une balise
+        // fermée sur place.
+        let tail = |parts: &[TNode]| {
+            if matches!(parts.last(), Some(TNode::Text(t)) if t == " /") {
+                parts.len() - 1
+            } else {
+                parts.len()
+            }
+        };
+        // Hors d'une note, `data-rating` est un attribut comme un autre.
+        let rated = t6
+            .iter()
+            .position(|a| a.0 == "data-rating" && ui_component == Some("rating"));
+        if let Some(k) = rated {
+            let (_, value, at) = t6.remove(k);
+            let node = self.rating_value(ui_component, &name, &value, at)?;
+            let end = tail(&parts);
+            parts.splice(
+                end..end,
+                [TNode::Text(" data-stars=\"".into()), node, TNode::Text("\"".into())],
+            );
+        } else if ui_component == Some("rating") && name != "fieldset" {
+            return self.fail(
+                "E0517",
+                tag_span,
+                "a read `ui=\"rating\"` without `data-rating`",
+                "write the rating to show, from 0 to 5: `<span ui=\"rating\" aria-label=\"4.5 out of 5\" data-rating=\"4.5\"></span>`, or a value of the page, `data-rating=\"{{p.score}}\"` (an `int` or a `decimal`); to let people choose, write a `<fieldset ui=\"rating\">` of radio buttons",
+            );
+        }
+        if ui_component == Some("scheduler") {
+            let lang = attr_vals.iter().find(|a| a.0 == "lang").and_then(|a| a.1.clone());
+            self.sched_open(
+                tag_span,
+                entry_len,
+                closed_here,
+                aria_label_seen || labelledby_seen,
+                &ui_classes,
+                &mut t6,
+                lang,
+            )?;
+        }
+        // Ce que l'agenda ne lit pas reste écrit : `data-start` sur une ligne
+        // de tableau est un attribut de l'application.
+        for (a, value, _) in self.sched_child(
+            &name,
+            closed_here,
+            seen_attrs.iter().any(|a| a == "href"),
+            seen_attrs.iter().any(|a| a == "class"),
+            tag_span,
+            t6,
+        )? {
+            let end = tail(&parts);
+            let mut own = vec![TNode::Text(format!(" {a}=\""))];
+            own.extend(value);
+            own.push(TNode::Text("\"".into()));
+            parts.splice(end..end, own);
+        }
         // Carte et module client (10 décembre 2026).
         self.place_rules(&name, place, seen_attrs.iter().any(|a| a == "href"), tag_span)?;
         if let Some((sp, msg)) = bad_coord {
@@ -4425,6 +4617,11 @@ impl<'a> P<'a> {
                 });
             }
             None => out.extend(merge_text(all)),
+        }
+        if let Some(s) = &mut self.sched
+            && s.span == tag_span
+        {
+            s.tag_end = out.len();
         }
         if name == "style" {
             self.styles.push(tag_span);
@@ -4914,6 +5111,8 @@ impl<'a> P<'a> {
                     span: sp,
                     depth: self.depth,
                     ol: false,
+                    links: 0,
+                    at: usize::MAX,
                 });
                 Ok(None)
             }
@@ -5150,11 +5349,19 @@ impl<'a> P<'a> {
                 seen,
                 span: sp,
                 ol,
+                links,
+                at: opened,
+                depth,
                 ..
             }) = self.currents.pop()
             else {
                 return Ok(None);
             };
+            // Tranche 6 : une étape courante écrite l'emporte ; les liens
+            // des autres étapes ne sont pas marqués.
+            if comp == "steps" && seen && links > 0 && depth == self.depth && opened <= out.len() {
+                strip_step_marks(&mut out[opened..]);
+            }
             if comp == "breadcrumb" && !ol {
                 return self.fail(
                     "E0517",
@@ -5163,11 +5370,12 @@ impl<'a> P<'a> {
                     "write its items in an `<ol>`: `<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\"><ol><li><a href=\"/\">Home</a></li><li><span aria-current=\"page\">Settings</span></li></ol></nav>`",
                 );
             }
-            if !seen && comp != "sidenav" {
+            // Tranche 6 : des étapes faites de liens sont marquées par Lingot.
+            if !seen && comp != "sidenav" && !(comp == "steps" && links > 0) {
                 let (what, fix) = if comp == "steps" {
                     (
                         "steps without a current step",
-                        "mark the current step, `<li aria-current=\"step\">`: the steps before it show as done, and a screen reader says which one is current",
+                        "mark the current step, `<li aria-current=\"step\">`: the steps before it show as done, and a screen reader says which one is current; when each step is a link to its page (`<li><a href=\"/cart\">Cart</a></li>`), Lingot marks the one of the page served",
                     )
                 } else {
                     (
@@ -5745,7 +5953,8 @@ impl<'a> P<'a> {
         }
         match (b.comp, name) {
             ("selectbutton", "label") => Some(("choice", "selectbutton")),
-            ("fieldset" | "selectbutton", "legend") => Some(("legend", b.comp)),
+            ("rating", "label") => Some(("choice", "rating")),
+            ("fieldset" | "selectbutton" | "rating", "legend") => Some(("legend", b.comp)),
             ("panel", "header") => Some(("header", "panel")),
             _ => None,
         }
@@ -5764,6 +5973,10 @@ impl<'a> P<'a> {
             Some(("choice", "togglebutton")) => (
                 format!("a `ui=\"togglebutton\"`{only}: it has no name"),
                 "write its text after the check box, `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`; beside an icon alone, add hidden text (`<span class=\"sr-only\">Bold</span>`) or `aria-label=\"Bold\"` on the `<input>`: the label is what a screen reader says for the button".to_string(),
+            ),
+            Some(("choice", "rating")) => (
+                format!("a star of a `ui=\"rating\"`{only}: it has no name"),
+                "write what the star means after its radio button, `<label><input type=\"radio\" name=\"score\" value=\"3\"> 3 stars</label>`: the sheet hides the text and draws the star, a screen reader says the text".to_string(),
             ),
             Some(("choice", _)) => (
                 format!("a choice of a `ui=\"selectbutton\"`{only}: it has no name"),
@@ -5816,7 +6029,7 @@ impl<'a> P<'a> {
             // Rapport n° 60, m19 : pas de rôle sans son clavier.
             let fake_role = match b.comp {
                 "tree" => get("role").map(|_| "role"),
-                "selectbutton" | "togglebutton" => ["role", "aria-pressed", "aria-checked"]
+                "selectbutton" | "togglebutton" | "rating" => ["role", "aria-pressed", "aria-checked"]
                     .into_iter()
                     .find(|a| get(a).is_some()),
                 _ => None,
@@ -6095,6 +6308,80 @@ impl<'a> P<'a> {
                 }
                 // Ce que la pastille recouvre : une icône, un avatar.
                 "overlaybadge" => self.boxes[k].icon = true,
+                // Tranche 6 : une note à choisir est faite de boutons radio,
+                // un par étoile, de valeurs 1, 2, 3...
+                "rating" if field => {
+                    let sure = self.depth == b.depth;
+                    let rank = (b.fields + 1).to_string();
+                    let msg = if comp.is_some() || name != "input" || input_type != Some("radio") {
+                        Some(format!(
+                            "a `<{name}>` that is not a plain radio button in a `ui=\"rating\"`"
+                        ))
+                    } else if get("name").is_none() {
+                        Some("a radio button without `name` in a `ui=\"rating\"`".to_string())
+                    } else if let Some(now) = lit_name(attrs)
+                        && let Some(before) = &b.radio_name
+                        && *before != now
+                    {
+                        Some(format!(
+                            "radio buttons named `{}` and `{}` in one `ui=\"rating\"`",
+                            lingot_ui::shown(before),
+                            lingot_ui::shown(&now)
+                        ))
+                    } else if sure
+                        && !b.loose
+                        && get("value").is_none_or(|x| x.1.as_deref().is_some_and(|v| v.trim() != rank))
+                    {
+                        Some(format!("star {rank} of a `ui=\"rating\"` has not `value=\"{rank}\"`"))
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = msg {
+                        return self.fail("E0517", at, msg, RATING_FIX);
+                    }
+                    if get("aria-label").is_some_and(|x| x.2)
+                        && let Some(i) = self.interactive.last_mut()
+                        && i.need.is_some_and(|n| n.0 == "choice")
+                    {
+                        i.labelled = true;
+                    }
+                    let bx = &mut self.boxes[k];
+                    if let Some(now) = lit_name(attrs) {
+                        bx.radio_name = Some(now);
+                    }
+                    bx.loose |= !sure;
+                    bx.fields += 1;
+                }
+                "rating" if direct && name == "label" => {
+                    self.boxes[k].labels += 1;
+                    self.boxes[k].loose |= self.depth != b.depth;
+                }
+                "rating" if direct => {
+                    return self.fail("E0517", at, format!("a `<{name}>` in a `ui=\"rating\"`"), RATING_FIX);
+                }
+                // Tranche 6 : bannière de profil.
+                "profile" if direct => {
+                    if comp == Some("avatar") {
+                        if b.icon {
+                            return self.fail("E0517", at, "a second avatar in a `ui=\"profile\"`", PROFILE_FIX);
+                        }
+                        self.boxes[k].icon = true;
+                    } else if name == "img" {
+                        if b.content {
+                            return self.fail(
+                                "E0517",
+                                at,
+                                "the cover of a `ui=\"profile\"` is not its first element",
+                                PROFILE_FIX,
+                            );
+                        }
+                    } else if !matches!(name, "div" | "dl") {
+                        return self.fail("E0517", at, format!("a `<{name}>` in a `ui=\"profile\"`"), PROFILE_FIX);
+                    }
+                }
+                "profile" if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+                    self.boxes[k].labels += 1;
+                }
                 _ => {}
             }
         }
@@ -6247,6 +6534,7 @@ impl<'a> P<'a> {
             }
             let first_due = match e.component {
                 "fieldset" | "selectbutton" => Some("legend"),
+                "rating" if name == "fieldset" => Some("legend"),
                 "panel" => Some("header"),
                 _ => None,
             };
@@ -6264,6 +6552,7 @@ impl<'a> P<'a> {
                         | "tree"
                         | "chip"
                         | "buttongroup"
+                        | "profile"
                 );
             if boxed && !void {
                 self.boxes.push(UiBox {
@@ -6306,7 +6595,7 @@ impl<'a> P<'a> {
     /// Tranche 5 : un composant qui contient d'autres éléments se ferme.
     fn box_closed(&mut self, b: UiBox) -> TResult<()> {
         let fault: Option<(&str, String, String)> = match b.comp {
-            "fieldset" | "selectbutton" if b.first_due.is_some() => Some((
+            "fieldset" | "selectbutton" | "rating" if b.first_due.is_some() => Some((
                 "E0518",
                 format!("a `<fieldset ui=\"{}\">` has no `<legend>`", b.comp),
                 "write its name first, `<legend>Contact</legend>`: a screen reader says it with each field of the group; `class=\"sr-only\"` hides it from the eye".to_string(),
@@ -6315,6 +6604,25 @@ impl<'a> P<'a> {
                 "E0517",
                 "a `ui=\"panel\"` has no `<header>`".to_string(),
                 "write its header first, `<header><h2>Notes</h2></header>`, then its content; for a plain surface, use `ui=\"card\"`".to_string(),
+            )),
+            "rating" if !b.loose && !(2..=10).contains(&b.fields) => Some((
+                "E0517",
+                format!("a `ui=\"rating\"` with {} stars", b.fields),
+                format!("a rating to choose has 2 to 10 stars. {}{}", RATING_FIX[..1].to_uppercase(), &RATING_FIX[1..]),
+            )),
+            "rating" if !b.loose && b.labels != b.fields => Some((
+                "E0517",
+                format!("a `ui=\"rating\"` with {} `<label>`s for {} radio buttons", b.labels, b.fields),
+                RATING_FIX.to_string(),
+            )),
+            "profile" if !b.icon || b.labels == 0 => Some((
+                "E0517",
+                if b.icon {
+                    "a `ui=\"profile\"` without a heading".to_string()
+                } else {
+                    "a `ui=\"profile\"` without an avatar".to_string()
+                },
+                PROFILE_FIX.to_string(),
             )),
             "selectbutton" if b.fields == 0 => Some((
                 "E0517",
@@ -6386,6 +6694,457 @@ impl<'a> P<'a> {
             Some((code, msg, fix)) => self.fail(code, b.span, msg, fix),
             None => Ok(()),
         }
+    }
+
+    /// Tranche 6 (12 décembre 2026) : ce qu'un mot de passe, un code et une
+    /// note lue portent.
+    #[allow(clippy::too_many_arguments)]
+    fn t6_rules(
+        &mut self,
+        comp: Option<&'static str>,
+        classes: &[&'static str],
+        name: &str,
+        attrs: &[(String, Option<String>, bool)],
+        named: bool,
+        closed: bool,
+        sp: Span,
+    ) -> TResult<()> {
+        let get = |a: &str| attrs.iter().find(|x| x.0 == a);
+        let lit = |a: &str| get(a).and_then(|x| x.1.clone());
+        match comp {
+            Some("password") => {
+                let kind =
+                    lit("autocomplete").and_then(|v| v.split_ascii_whitespace().last().map(str::to_ascii_lowercase));
+                let new = kind.as_deref() == Some("new-password");
+                if !new && kind.as_deref() != Some("current-password") {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a `ui=\"password\"` without `autocomplete=\"current-password\"` or `\"new-password\"`",
+                        "say which password it is, so that a password manager fills it or proposes one: `autocomplete=\"current-password\"` on a sign-in form, `autocomplete=\"new-password\"` where the password is chosen",
+                    );
+                }
+                let meter = classes.contains(&"ui-password-meter");
+                if meter && !new {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "`meter` on a password that is not chosen here",
+                        "the strength meter judges a new password: write `autocomplete=\"new-password\"`, or remove `meter`",
+                    );
+                }
+                let all = lingot_ui::components::PASSWORD_LABELS;
+                let want = if meter { all.len() } else { 1 };
+                let fix = format!(
+                    "give its texts, in the language of the page{}: `data-password-labels=\"{}\"` ({})",
+                    if meter { ", separated by `|`" } else { "" },
+                    all[..want].join("|"),
+                    if meter {
+                        "the name of the button that shows the password, then the three strengths"
+                    } else {
+                        "the name of the button that shows the password"
+                    }
+                );
+                match get("data-password-labels") {
+                    Some((_, Some(v), true)) => {
+                        let n = v.split('|').count();
+                        if n != want || v.split('|').any(blank_text) {
+                            return self.fail(
+                                "E0518",
+                                sp,
+                                format!("`data-password-labels` names {n} of the {want} texts of this password"),
+                                fix,
+                            );
+                        }
+                    }
+                    Some((_, None, true)) => {}
+                    _ => return self.fail("E0518", sp, "a `ui=\"password\"` has no texts", fix),
+                }
+            }
+            Some("inputotp") => {
+                let n = lit("maxlength").and_then(|v| v.trim().parse::<u32>().ok());
+                if !n.is_some_and(|n| (4..=8).contains(&n)) {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a `ui=\"inputotp\"` without `maxlength` from 4 to 8",
+                        "write the number of characters of the code, `maxlength=\"6\"`: Lingot draws one box per character, and the field sends the whole code in one parameter (of type `text`: a code may start with 0)",
+                    );
+                }
+            }
+            Some("rating") if name != "fieldset" => {
+                if !get("aria-label").is_some_and(|x| x.2) {
+                    return self.fail(
+                        "E0518",
+                        sp,
+                        "a read `ui=\"rating\"` has no name",
+                        "say the rating in words with `aria-label`, in the language of the page: `<span ui=\"rating\" aria-label=\"{{p.score}} out of 5\" data-rating=\"{{p.score}}\"></span>`; the stars are a drawing, a screen reader says the label",
+                    );
+                }
+                let rest = self.src[self.i..].trim_start();
+                let closes = rest
+                    .strip_prefix("</")
+                    .and_then(|r| r.get(..name.len()))
+                    .is_some_and(|r| r.eq_ignore_ascii_case(name));
+                if !closed && !closes {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a read `ui=\"rating\"` has content",
+                        "leave it empty, `<span ui=\"rating\" aria-label=\"4 out of 5\" data-rating=\"4\"></span>`: Lingot draws the stars; write the number or the count of reviews beside it",
+                    );
+                }
+            }
+            _ => {}
+        }
+        let _ = named;
+        Ok(())
+    }
+
+    /// `data-rating` d'une note lue : un nombre littéral de 0 à 5, par
+    /// demi-étoile, ou une valeur de la page.
+    fn rating_value(&mut self, comp: Option<&'static str>, name: &str, value: &[TNode], at: Span) -> TResult<TNode> {
+        if comp != Some("rating") || name == "fieldset" {
+            return self.fail(
+                "E0517",
+                at,
+                "`data-rating` outside a read `ui=\"rating\"`",
+                "Lingot reads `data-rating` on `<span ui=\"rating\">` only, to draw its stars: move the attribute there, or remove it; in a `<fieldset ui=\"rating\">`, the checked radio button is the rating",
+            );
+        }
+        match value {
+            [TNode::Text(t)] => {
+                let text = decode_attr(t).unwrap_or_else(|| t.clone());
+                let halves = text
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .map(|x| x * 2.0)
+                    .filter(|h| (0.0..=10.0).contains(h) && h.fract() == 0.0);
+                match halves {
+                    Some(h) => Ok(TNode::Text(format!("{h}"))),
+                    None => self.fail(
+                        "E0517",
+                        at,
+                        format!("`data-rating=\"{}\"` is not a rating", lingot_ui::shown(text.trim())),
+                        "write a number from 0 to 5, by halves: `data-rating=\"3.5\"`; or a value of the page, `data-rating=\"{{p.score}}\"`, rounded to the nearest half star",
+                    ),
+                }
+            }
+            [TNode::Out { path, span, .. }] => Ok(TNode::Stars {
+                path: path.clone(),
+                span: *span,
+            }),
+            [] => self.fail(
+                "E0517",
+                at,
+                "`data-rating=\"\"` is not a rating",
+                "write a number from 0 to 5, by halves: `data-rating=\"3.5\"`; or a value of the page, `data-rating=\"{{p.score}}\"`, rounded to the nearest half star",
+            ),
+            _ => self.fail(
+                "E0517",
+                at,
+                "`data-rating` mixes text and values",
+                "write one number, `data-rating=\"3.5\"`, or one value of the page, `data-rating=\"{{p.score}}\"` (an `int` or a `decimal`, from 0 to 5)",
+            ),
+        }
+    }
+
+    /// `ui="scheduler"` (tranche 6) s'ouvre : son nom, ses textes, les
+    /// paramètres de la page qui portent le jour et la vue.
+    #[allow(clippy::too_many_arguments)]
+    fn sched_open(
+        &mut self,
+        sp: Span,
+        at: usize,
+        closed: bool,
+        named: bool,
+        classes: &[&'static str],
+        t6: &mut Vec<(&'static str, Vec<TNode>, Span)>,
+        lang: Option<String>,
+    ) -> TResult<()> {
+        if self.sched.is_some() {
+            return self.fail(
+                "E0548",
+                sp,
+                "a `ui=\"scheduler\"` inside another",
+                "write the two agendas side by side, each with its events",
+            );
+        }
+        if closed {
+            return self.fail("E0548", sp, "an empty `ui=\"scheduler\"`", SCHED_FIX);
+        }
+        if !named {
+            return self.fail(
+                "E0518",
+                sp,
+                "a `ui=\"scheduler\"` has no name",
+                "name the agenda with `aria-label`, in the language of the page: `<div ui=\"scheduler\" aria-label=\"Team agenda\" ...>`; a screen reader announces it when the focus enters the agenda",
+            );
+        }
+        let mut take = |a: &str| t6.iter().position(|x| x.0 == a).map(|k| t6.remove(k));
+        let all = lingot_ui::components::SCHEDULER_LABELS;
+        let fix = format!(
+            "give the agenda its texts, in the language of the page, separated by `|`: `data-scheduler-labels=\"{}\"` (previous and next period, today, the three views, and what an empty period says)",
+            all.join("|")
+        );
+        let labels = match take("data-scheduler-labels") {
+            None => return self.fail("E0518", sp, "a `ui=\"scheduler\"` has no texts", fix),
+            Some((_, v, at)) => match v.as_slice() {
+                [TNode::Text(t)] => {
+                    let n = t.split('|').count();
+                    if n != all.len() || t.split('|').any(blank_text) {
+                        return self.fail(
+                            "E0518",
+                            at,
+                            format!(
+                                "`data-scheduler-labels` names {n} of the {} texts of an agenda",
+                                all.len()
+                            ),
+                            fix,
+                        );
+                    }
+                    v
+                }
+                [TNode::Msg { .. }] => v,
+                [] => return self.fail("E0518", at, "`data-scheduler-labels` is empty", fix),
+                _ => {
+                    return self.fail(
+                        "E0518",
+                        at,
+                        "`data-scheduler-labels` reads a value of the page",
+                        format!("{fix}; or one message, `data-scheduler-labels=\"{{{{t 'agenda.labels'}}}}\"`"),
+                    );
+                }
+            },
+        };
+        let mut param = |a: &'static str, example: &str| -> Result<SchedPath, (Span, String, String)> {
+            match take(a) {
+                None => Ok(None),
+                Some((_, v, at)) => match v.as_slice() {
+                    [TNode::Out { path, span, .. }] if path.len() == 2 && path[0] == "params" => {
+                        Ok(Some((path.clone(), *span)))
+                    }
+                    _ => Err((
+                        at,
+                        format!("`{a}` is not a parameter of the page"),
+                        format!(
+                            "name the parameter of the page that holds it, `{a}=\"{{{{params.{example}}}}}\"`: Lingot reads it, and writes the links that change it"
+                        ),
+                    )),
+                },
+            }
+        };
+        let date = param("data-scheduler-date", "day");
+        let view = param("data-scheduler-view", "view");
+        let (date, view) = match (date, view) {
+            (Ok(d), Ok(v)) => (d, v),
+            (Err(e), _) | (_, Err(e)) => return self.fail("E0548", e.0, e.1, e.2),
+        };
+        self.sched = Some(Sched {
+            span: sp,
+            at,
+            tag_end: at,
+            level: self.open_elems.len(),
+            depth: self.depth,
+            each: self.each_depth,
+            date,
+            view,
+            labels,
+            default_view: ["day", "month"]
+                .into_iter()
+                .find(|v| classes.contains(&format!("ui-scheduler-{v}").as_str()))
+                .unwrap_or("week"),
+            sunday: classes.contains(&"ui-scheduler-sunday"),
+            lang,
+            event: None,
+        });
+        Ok(())
+    }
+
+    /// Un élément s'ouvre : le lien d'un événement d'un agenda, ou un
+    /// attribut d'agenda hors de sa place.
+    fn sched_child(
+        &mut self,
+        name: &str,
+        closed: bool,
+        href: bool,
+        class: bool,
+        sp: Span,
+        t6: Vec<(&'static str, Vec<TNode>, Span)>,
+    ) -> TResult<Vec<(&'static str, Vec<TNode>, Span)>> {
+        if let Some((a, _, at)) = t6.iter().find(|a| a.0.starts_with("data-scheduler-")) {
+            return self.fail(
+                "E0548",
+                *at,
+                format!("`{a}` outside a `ui=\"scheduler\"`"),
+                format!("Lingot reads `{a}` on the element that carries `ui=\"scheduler\"` only: move the attribute there, or remove it"),
+            );
+        }
+        let Some(s) = self.sched.clone().filter(|s| s.span != sp) else {
+            return Ok(t6);
+        };
+        // `data-rating` n'est pas à l'agenda : il reste écrit.
+        let (own, t6): (Vec<_>, Vec<_>) = t6.into_iter().partition(|a| a.0 == "data-rating");
+        let direct = self.open_elems.len() + usize::from(closed) == s.level + 1;
+        if !direct {
+            if let Some((a, _, at)) = t6.first() {
+                return self.fail(
+                    "E0548",
+                    *at,
+                    format!("`{a}` inside the link of an event"),
+                    "write `data-start`, `data-end` and `data-category` on the link of the event itself",
+                );
+            }
+            return Ok(own);
+        }
+        let msg = if name != "a" || !href || closed {
+            Some(format!(
+                "a `<{name}>` in a `ui=\"scheduler\"` that is not the link of an event"
+            ))
+        } else if !t6.iter().any(|a| a.0 == "data-start") {
+            Some("the link of an event has no `data-start`".to_string())
+        } else if self.depth != s.depth + 1 || self.each_depth != s.each + 1 {
+            Some("the link of an event is not right inside the `{{#each}}` of its `ui=\"scheduler\"`".to_string())
+        } else if s.event.is_some() {
+            Some("a second link in the loop of a `ui=\"scheduler\"`".to_string())
+        } else if class {
+            Some("`class` on the link of an event: Lingot draws it".to_string())
+        } else {
+            None
+        };
+        if let Some(msg) = msg {
+            return self.fail("E0548", sp, msg, SCHED_FIX);
+        }
+        let one = |a: &str| -> Result<SchedPath, (Span, String)> {
+            match t6.iter().find(|x| x.0 == a) {
+                None => Ok(None),
+                Some((_, v, at)) => match v.as_slice() {
+                    [TNode::Out { path, span, .. }] => Ok(Some((path.clone(), *span))),
+                    _ => Err((*at, format!("`{a}` is not one value of the event"))),
+                },
+            }
+        };
+        let (start, end, category) = match (one("data-start"), one("data-end"), one("data-category")) {
+            (Ok(Some(a)), Ok(b), Ok(c)) => (a, b, c),
+            (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => {
+                return self.fail(
+                    "E0548",
+                    e.0,
+                    e.1,
+                    "write one value of the event in each: `data-start=\"{{m.starts_at}}\"` (a `timestamp`, or a `date` for a whole day), `data-end=\"{{m.ends_at}}\"`, `data-category=\"{{m.kind}}\"` (a text or an `enum`, for the color)",
+                );
+            }
+            _ => return Ok(own),
+        };
+        if let Some(s) = &mut self.sched {
+            s.event = Some((start, end, category));
+        }
+        Ok(own)
+    }
+
+    /// `ui="scheduler"` se ferme : sa balise, la boucle de ses événements
+    /// et leur lien deviennent un nœud que le serveur écrit.
+    fn sched_close(&mut self, s: Sched, out: &mut Vec<TNode>) -> TResult<()> {
+        if self.depth != s.depth || out.len() < s.tag_end || s.tag_end <= s.at {
+            return self.fail(
+                "E0548",
+                s.span,
+                "a `ui=\"scheduler\"` is closed in another block",
+                "open and close the agenda in the same block, outside `{{#if}}` and `{{#each}}` halves",
+            );
+        }
+        let mut tag = out.split_off(s.at);
+        let inner = tag.split_off(s.tag_end - s.at);
+        let mut each = None;
+        for n in inner {
+            match n {
+                TNode::Text(t) if t.trim().is_empty() => {}
+                TNode::Each {
+                    list, var, body, els, ..
+                } if each.is_none() => each = Some((list, var, body, els)),
+                _ => {
+                    return self.fail(
+                        "E0548",
+                        s.span,
+                        "a `ui=\"scheduler\"` holds something else than the loop of its events",
+                        SCHED_FIX,
+                    );
+                }
+            }
+        }
+        let (Some((list, var, mut body, els)), Some((start, end, category))) = (each, s.event) else {
+            return self.fail("E0548", s.span, "a `ui=\"scheduler\"` without events", SCHED_FIX);
+        };
+        if !els.is_empty() {
+            return self.fail(
+                "E0548",
+                s.span,
+                "`{{else}}` in the loop of a `ui=\"scheduler\"`",
+                "remove the `{{else}}` half: Lingot shows the period even when it holds no event, and says so with the last text of `data-scheduler-labels`",
+            );
+        }
+        fn plain(nodes: &[TNode]) -> bool {
+            nodes.iter().all(|n| match n {
+                TNode::Text(_)
+                | TNode::Out { .. }
+                | TNode::Fmt { .. }
+                | TNode::Msg { .. }
+                | TNode::LangPrefix { .. } => true,
+                TNode::If { then, els, .. } => plain(then) && plain(els),
+                _ => false,
+            })
+        }
+        if !plain(&body) {
+            return self.fail(
+                "E0548",
+                s.span,
+                "the link of an event holds more than text and values",
+                "keep in the link the title of the event: text, values, `{{date}}`, `{{t}}` and `{{#if}}`; no form, inclusion or loop",
+            );
+        }
+        if let Some(TNode::Text(t)) = body.first_mut() {
+            *t = t.trim_start().to_string();
+        }
+        if let Some(TNode::Text(t)) = body.last_mut() {
+            *t = t.trim_end().to_string();
+        }
+        let (mut open, mut rest) = (Vec::new(), Vec::new());
+        for n in tag {
+            let cut = match &n {
+                TNode::Text(t) if rest.is_empty() => ["week", "day", "month"].into_iter().find_map(|v| {
+                    let class = format!(" ui-scheduler-{v}");
+                    t.find(&class).map(|i| (i, class.len()))
+                }),
+                _ => None,
+            };
+            match (cut, n) {
+                (Some((i, len)), TNode::Text(t)) => {
+                    open.push(TNode::Text(t[..i].to_string()));
+                    rest.push(TNode::Text(t[i + len..].to_string()));
+                }
+                (_, n) if rest.is_empty() => open.push(n),
+                (_, n) => rest.push(n),
+            }
+        }
+        out.push(TNode::Scheduler(Box::new(Scheduler {
+            open,
+            rest,
+            list,
+            var,
+            body,
+            start,
+            end,
+            category,
+            date: s.date,
+            view: s.view,
+            labels: s.labels,
+            default_view: s.default_view,
+            sunday: s.sunday,
+            lang: s.lang,
+            span: s.span,
+        })));
+        Ok(())
     }
 
     /// Un lieu d'une carte : `<a href data-lat data-lon>` dans un
@@ -7628,6 +8387,24 @@ fn joined_text(nodes: &[TNode]) -> bool {
     text_outside_tags(&run)
 }
 
+/// Retire les marques d'étape courante que Lingot a posées sur les liens.
+fn strip_step_marks(nodes: &mut [TNode]) {
+    for n in nodes {
+        match n {
+            TNode::Current { href, step: true } => href.clear(),
+            TNode::If { then, els, .. } => {
+                strip_step_marks(then);
+                strip_step_marks(els);
+            }
+            TNode::Each { body, els, .. } => {
+                strip_step_marks(body);
+                strip_step_marks(els);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Les nœuds montrent-ils quelque chose à lire : un texte non blanc hors
 /// des balises et des commentaires, une sortie, un message, une inclusion
 /// (rapport n° 46, M2).
@@ -7639,12 +8416,14 @@ fn has_content(nodes: &[TNode]) -> bool {
             TNode::Each { body, els, .. } => has_content(body) || has_content(els),
             TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } | TNode::Fmt { .. } => true,
             TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
+            TNode::Scheduler(_) => true,
             TNode::Form { .. }
             | TNode::ListHref { .. }
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
             | TNode::HeadLinks
             | TNode::Current { .. }
+            | TNode::Stars { .. }
             | TNode::Viewport
             | TNode::Head { .. }
             | TNode::Module { .. } => false,

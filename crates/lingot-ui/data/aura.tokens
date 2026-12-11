@@ -1610,3 +1610,46 @@ c tree.node.toggle.button.color {text.muted.color}
 c carousel.indicator.focus.ring.color {focus.ring.color}
 l carousel.indicator.background {surface.200}
 d carousel.indicator.background {surface.700}
+c password.meter.background {content.border.color}
+c password.meter.border.radius {content.border.radius}
+l password.strength.weak.background {red.500}
+l password.strength.medium.background {amber.500}
+l password.strength.strong.background {green.500}
+d password.strength.weak.background {red.400}
+d password.strength.medium.background {amber.400}
+d password.strength.strong.background {green.400}
+c inputotp.gap 0.5rem
+c inputotp.input.width 2.5rem
+c inputotp.input.sm.width 2rem
+c inputotp.input.lg.width 3rem
+c rating.gap 0.25rem
+c rating.transition.duration {transition.duration}
+c rating.icon.color {text.muted.color}
+c rating.icon.hover.color {primary.color}
+c rating.icon.active.color {primary.color}
+c scheduler.background {content.background}
+c scheduler.border.color {content.border.color}
+c scheduler.border.radius {content.border.radius}
+c scheduler.color {content.color}
+c scheduler.header.gap 0.5rem
+c scheduler.title.font.size 1.125rem
+c scheduler.title.font.weight 600
+c scheduler.title.color {text.color}
+c scheduler.grid.border.color {content.border.color}
+c scheduler.grid.slot.border.color color-mix(in srgb, {content.border.color}, transparent 50%)
+c scheduler.day.number.font.size 0.8125rem
+c scheduler.day.number.color {text.color}
+c scheduler.today.font.weight 700
+c scheduler.event.border.width 3px
+c scheduler.event.border.radius 4px
+c scheduler.event.padding 0.125rem 0.375rem
+c scheduler.event.font.size 0.75rem
+c scheduler.event.font.weight 600
+c scheduler.event.hover.shadow 0 1px 3px rgba(0, 0, 0, 0.2)
+c scheduler.more.hover.background {content.hover.background}
+c scheduler.time.label.color {text.muted.color}
+c scheduler.time.label.font.size 0.6875rem
+c scheduler.column.header.color {text.muted.color}
+c scheduler.column.header.font.size 0.75rem
+c scheduler.column.header.number.font.size 1.25rem
+c scheduler.column.header.number.font.weight 500

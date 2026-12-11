@@ -437,23 +437,25 @@ td.ui-empty {
     outline-offset: dt('steps.item.link.focus.ring.offset');
 }
 
-.ui-steps > li[aria-current='step'] {
+/* L'étape courante : le `<li>`, ou l'élément qu'il contient (un lien que
+   Lingot marque, tranche 6). */
+.ui-steps > li:is([aria-current='step'], :has(> [aria-current='step'])) {
     color: dt('steps.item.label.active.color');
 }
 
-.ui-steps > li[aria-current='step']::before {
+.ui-steps > li:is([aria-current='step'], :has(> [aria-current='step']))::before {
     border-color: dt('primary.color');
     background: dt('steps.item.number.active.background');
     color: dt('steps.item.number.active.color');
 }
 
-.ui-steps > li:has(~ li[aria-current='step'])::before {
+.ui-steps > li:is(:has(~ li[aria-current='step']), :has(~ li > [aria-current='step']))::before {
     border-color: dt('primary.color');
     background: dt('primary.color');
     color: dt('primary.contrast.color');
 }
 
-.ui-steps > li:has(~ li[aria-current='step'])::after {
+.ui-steps > li:is(:has(~ li[aria-current='step']), :has(~ li > [aria-current='step']))::after {
     border-color: dt('primary.color');
 }
 
@@ -477,7 +479,7 @@ td.ui-empty {
     border-inline-start: 2px solid dt('steps.separator.background');
 }
 
-.ui-steps-vertical > li:has(~ li[aria-current='step'])::after {
+.ui-steps-vertical > li:is(:has(~ li[aria-current='step']), :has(~ li > [aria-current='step']))::after {
     border-color: dt('primary.color');
 }
 

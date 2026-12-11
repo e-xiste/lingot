@@ -806,6 +806,72 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "nested lists: a branch is a `<details>` whose `<summary>` names it, a leaf a link or a `<span>`; the current one `aria-current`",
     },
+    // Tranche 6 (12 décembre 2026) : mot de passe, code à usage unique,
+    // note en étoiles, agenda rendu par le serveur, bannière de profil.
+    Component {
+        name: "password",
+        elements: &["input"],
+        input_types: &["password"],
+        base: &["ui-inputtext", "ui-password"],
+        groups: &[
+            ("size", &[("small", "ui-inputtext-sm"), ("large", "ui-inputtext-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-inputtext-fluid")]),
+            ("meter", &[("meter", "ui-password-meter")]),
+        ],
+        control: true,
+        about: "password field with a show/hide button; `meter` adds a strength bar under a new password (the native field without JavaScript)",
+    },
+    Component {
+        name: "inputotp",
+        elements: &["input"],
+        input_types: &["", "text"],
+        base: &["ui-inputtext", "ui-inputotp"],
+        groups: &[
+            ("size", &[("small", "ui-inputtext-sm"), ("large", "ui-inputtext-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("text", &[("text", "ui-inputotp-text")]),
+        ],
+        control: true,
+        about: "one-time code: one field of `maxlength` digits (4 to 8) drawn as boxes; paste, SMS autofill and password managers work, one value is sent",
+    },
+    Component {
+        name: "rating",
+        elements: &["fieldset", "span", "div"],
+        input_types: &[],
+        base: &["ui-rating"],
+        groups: &[("size", &[("small", "ui-rating-sm"), ("large", "ui-rating-lg")])],
+        control: false,
+        about: "star rating. To read: an empty `<span data-rating=\"3.5\">`, shown to the half star. To choose: a `<fieldset>` of radio buttons, without JavaScript",
+    },
+    Component {
+        name: "scheduler",
+        elements: &["div", "section"],
+        input_types: &[],
+        base: &["ui-scheduler"],
+        groups: &[
+            (
+                "view",
+                &[
+                    ("week", "ui-scheduler-week"),
+                    ("day", "ui-scheduler-day"),
+                    ("month", "ui-scheduler-month"),
+                ],
+            ),
+            ("sunday", &[("sunday", "ui-scheduler-sunday")]),
+        ],
+        control: false,
+        about: "agenda drawn by the server from the events of a view: week (default), `day` or `month`, links to move, overlapping events side by side, a list on a phone, times in the time zone of the application; no JavaScript",
+    },
+    Component {
+        name: "profile",
+        elements: &["header", "section", "article", "div"],
+        input_types: &[],
+        base: &["ui-profile"],
+        groups: &[("align", &[("center", "ui-profile-center")])],
+        control: false,
+        about: "profile banner: a cover `<img>` if wanted, a `ui=\"avatar\"`, a `<div>` with the name (a heading) and a line of text, a `<div>` of actions, a `<dl>` of counters",
+    },
 ];
 
 /// Composants dont le premier mot après le nom est un argument : la colonne
@@ -841,6 +907,44 @@ pub const REFERENCE_LABELS: &[&str] = &["No match", "1 match", "# matches", "Sea
 /// Textes d'une carte (`data-map-labels`) : zoom avant, zoom arrière,
 /// fermer la bulle, et le nombre de lieux montrés (`#`).
 pub const MAP_LABELS: &[&str] = &["Zoom in", "Zoom out", "Close", "# places"];
+
+/// Textes d'un mot de passe (`data-password-labels`) : le nom du bouton qui
+/// le montre, puis, avec `meter`, les trois niveaux de force.
+pub const PASSWORD_LABELS: &[&str] = &["Show password", "Weak", "Medium", "Strong"];
+
+/// Textes d'un agenda (`data-scheduler-labels`) : période d'avant, d'après,
+/// aujourd'hui, les trois vues, et ce que dit une période sans événement.
+pub const SCHEDULER_LABELS: &[&str] = &["Previous", "Next", "Today", "Day", "Week", "Month", "No event"];
+
+/// Classes que Lingot écrit au rendu dans un agenda : la feuille les garde
+/// (les trois vues comprises, le visiteur passant de l'une à l'autre).
+pub const SCHEDULER_CLASSES: &[&str] = &[
+    "ui-scheduler-week",
+    "ui-scheduler-day",
+    "ui-scheduler-month",
+    "ui-scheduler-header",
+    "ui-scheduler-nav",
+    "ui-scheduler-title",
+    "ui-scheduler-views",
+    "ui-scheduler-grid",
+    "ui-scheduler-hours",
+    "ui-scheduler-col",
+    "ui-scheduler-today",
+    "ui-scheduler-out",
+    "ui-scheduler-date",
+    "ui-scheduler-allday",
+    "ui-scheduler-events",
+    "ui-scheduler-event",
+    "ui-scheduler-c1",
+    "ui-scheduler-c2",
+    "ui-scheduler-c3",
+    "ui-scheduler-c4",
+    "ui-scheduler-c5",
+    "ui-scheduler-c6",
+    "ui-scheduler-wide",
+    "ui-scheduler-short",
+    "ui-scheduler-empty",
+];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
 /// de Lingot.
@@ -941,6 +1045,26 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("slides", "carousel"),
     ("treeview", "tree"),
     ("events", "timeline"),
+    // Tranche 6 (12 décembre 2026).
+    ("inputpassword", "password"),
+    ("passwordinput", "password"),
+    ("otp", "inputotp"),
+    ("pincode", "inputotp"),
+    ("pin", "inputotp"),
+    ("verificationcode", "inputotp"),
+    ("stars", "rating"),
+    ("rate", "rating"),
+    ("starrating", "rating"),
+    ("agenda", "scheduler"),
+    ("fullcalendar", "scheduler"),
+    ("eventcalendar", "scheduler"),
+    ("schedule", "scheduler"),
+    ("planner", "scheduler"),
+    ("profilebanner", "profile"),
+    ("profileheader", "profile"),
+    ("userheader", "profile"),
+    ("cover", "profile"),
+    ("hero", "profile"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -1272,6 +1396,35 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         // rend pas focalisable une zone qui défile).
         "timeline" if has("layout") => attrs.push(("tabindex", "0")),
         "skeleton" => attrs.push(("aria-hidden", "true")),
+        // Tranche 6 (12 décembre 2026). Un code à usage unique : le clavier
+        // des chiffres, le remplissage par SMS, rien de corrigé ni de mis
+        // en majuscules.
+        "inputotp" => {
+            attrs.push(("autocomplete", "one-time-code"));
+            if has("text") {
+                attrs.push(("autocapitalize", "characters"));
+            } else {
+                attrs.push(("inputmode", "numeric"));
+                attrs.push(("pattern", "[0-9]*"));
+            }
+            attrs.push(("spellcheck", "false"));
+            attrs.push(("autocorrect", "off"));
+        }
+        // Une note à lire est une image nommée ; à choisir, un groupe de
+        // boutons radio.
+        "rating" if element != "fieldset" => {
+            classes.push("ui-rating-read");
+            attrs.push(("role", "img"));
+        }
+        "scheduler" => {
+            if !has("view") {
+                classes.insert(1, "ui-scheduler-week");
+            }
+            // Un `<div>` nommé par `aria-label` est un groupe.
+            if element == "div" {
+                attrs.push(("role", "group"));
+            }
+        }
         "toast" => {
             let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);
             if sev.is_none() {

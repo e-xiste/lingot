@@ -2655,6 +2655,192 @@ fn contains_content(nodes: &[TNode]) -> bool {
     })
 }
 
+/// Tranche 6 : un agenda. Sa liste est celle d'un `{{#each}}` ; `data-start`
+/// et `data-end` sont des `timestamp` ou des `date`, `data-category` un
+/// texte ou une énumération ; le jour montré est un paramètre `date` de la
+/// page, la vue un paramètre `text` (E0548).
+fn scheduler(
+    c: &mut Compiler,
+    env: &mut TEnv,
+    tpl: &Template,
+    s: &lingot_syntax::template::Scheduler,
+    content: Option<&Template>,
+) -> Option<Op> {
+    const TYPES_FIX: &str = "give `data-start` and `data-end` a `timestamp` (an event with hours) or a `date` (a whole day), and `data-category` a `text` or an `enum`: `data-start=\"{{m.starts_at}}\" data-end=\"{{m.ends_at}}\" data-category=\"{{m.kind}}\"`";
+    let mut ok = true;
+    if matches!(s.var.as_str(), "params" | "session" | "request") {
+        c.err(
+            "E0505",
+            s.span,
+            format!("loop variable `{}` is a reserved name", s.var),
+            "choose another name",
+        );
+        return None;
+    }
+    let open = compile_nodes(c, env, tpl, &s.open, content);
+    let rest = compile_nodes(c, env, tpl, &s.rest, content);
+    let labels = compile_nodes(c, env, tpl, &s.labels, content);
+    let param = |c: &mut Compiler, p: &Option<(Vec<String>, lingot_syntax::Span)>, want: ColType, what: &str| {
+        let (path, span) = p.as_ref()?;
+        match resolve(c, env, path, *span) {
+            Some(Resolved::Scalar(Src::Param(i), ty)) if ty == want => Some(Some((i, path[1].clone()))),
+            Some(_) => {
+                c.err(
+                    "E0548",
+                    *span,
+                    format!(
+                        "`{}` of an agenda is not a `{}` parameter of the page",
+                        path.join("."),
+                        if want == ColType::Date { "date" } else { "text" }
+                    ),
+                    format!(
+                        "declare it on the page, `page \"/agenda\" ({}) ...`: {what}",
+                        if want == ColType::Date {
+                            "day date = null"
+                        } else {
+                            "view text = 'week'"
+                        }
+                    ),
+                );
+                Some(None)
+            }
+            None => Some(None),
+        }
+    };
+    let date = param(
+        c,
+        &s.date,
+        ColType::Date,
+        "the day the agenda shows, today when it is null; the links of the agenda change it",
+    );
+    let view = param(
+        c,
+        &s.view,
+        ColType::Text,
+        "`day`, `week` or `month`; the links of the agenda change it",
+    );
+    ok &= !matches!(date, Some(None)) && !matches!(view, Some(None));
+    let codes = || {
+        crate::i18n::LOCALES
+            .iter()
+            .map(|l| format!("'{}'", l.code))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let locale = match s.lang.as_deref().map(str::trim) {
+        Some(code) => match crate::i18n::LOCALES.iter().position(|l| l.code == code) {
+            Some(i) => Some(i),
+            None => {
+                c.err(
+                    "E0548",
+                    s.span,
+                    format!("`lang=\"{code}\"` on an agenda names an unknown language"),
+                    format!(
+                        "name one of {}: the agenda writes its days, months and hours in it",
+                        codes()
+                    ),
+                );
+                ok = false;
+                None
+            }
+        },
+        None if matches!(c.messages, crate::i18n::Keys::Absent) => {
+            c.err(
+                "E0548",
+                s.span,
+                "a `ui=\"scheduler\"` has no language: the application declares no `[i18n]`",
+                format!(
+                    "write the language of its days, months and hours on it, `lang=\"en\"` (one of {}); with `[i18n]` in `lingot.toml`, the agenda follows the language of the request",
+                    codes()
+                ),
+            );
+            ok = false;
+            None
+        }
+        None => None,
+    };
+    let (src, fields) = match resolve(c, env, &s.list, s.span) {
+        Some(Resolved::List(src, fields)) => (src, fields),
+        Some(_) => {
+            let p = s.list.join(".");
+            c.err(
+                "E0505",
+                s.span,
+                format!("`{p}` is not a list of rows"),
+                "iterate over the rows of a view: `{{#each meetings.rows as m}}`",
+            );
+            return None;
+        }
+        None => return None,
+    };
+    let slot = env.nvars;
+    env.nvars += 1;
+    env.vars.push((s.var.clone(), fields, slot, false));
+    env.blocks += 1;
+    let body = compile_nodes(c, env, tpl, &s.body, content);
+    let value = |c: &mut Compiler, p: &(Vec<String>, lingot_syntax::Span), attr: &str, time: bool| match resolve(
+        c, env, &p.0, p.1,
+    ) {
+        Some(Resolved::Scalar(src, ty))
+            if if time {
+                matches!(ty, ColType::Timestamp | ColType::Date)
+            } else {
+                matches!(ty, ColType::Text | ColType::Enum(_))
+            } =>
+        {
+            Some((src, ty == ColType::Date))
+        }
+        Some(_) => {
+            c.err(
+                "E0548",
+                p.1,
+                format!(
+                    "`{attr}` reads `{}`, which is not {}",
+                    p.0.join("."),
+                    if time {
+                        "a `timestamp` nor a `date`"
+                    } else {
+                        "a `text` nor an `enum`"
+                    }
+                ),
+                TYPES_FIX,
+            );
+            None
+        }
+        None => None,
+    };
+    let start = value(c, &s.start, "data-start", true);
+    let end = s.end.as_ref().map(|p| value(c, p, "data-end", true));
+    let category = s.category.as_ref().map(|p| value(c, p, "data-category", false));
+    env.vars.pop();
+    env.blocks -= 1;
+    ok &= !matches!(end, Some(None)) && !matches!(category, Some(None));
+    let (Some(open), Some(rest), Some(labels), Some(body), Some(start), true) = (open, rest, labels, body, start, ok)
+    else {
+        return None;
+    };
+    Some(Op::Scheduler(Box::new(SchedulerOp {
+        open: merge_text(open),
+        rest: merge_text(rest),
+        src,
+        var: slot,
+        body: merge_text(body),
+        start,
+        end: end.flatten(),
+        category: category.flatten().map(|c| c.0),
+        date: date.flatten(),
+        view: view.flatten(),
+        labels,
+        default_view: match s.default_view {
+            "day" => 0,
+            "month" => 2,
+            _ => 1,
+        },
+        sunday: s.sunday,
+        locale,
+    })))
+}
+
 fn merge_text(ops: Vec<Op>) -> Vec<Op> {
     let mut out: Vec<Op> = Vec::new();
     for op in ops {
@@ -3695,8 +3881,27 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
-            TNode::Current { href } => match compile_nodes(c, env, tpl, href, content) {
-                Some(href) => out.push(Op::Current { href }),
+            TNode::Current { href, step } => match compile_nodes(c, env, tpl, href, content) {
+                Some(href) => out.push(Op::Current { href, step: *step }),
+                None => ok = false,
+            },
+            // Tranche 6 (12 décembre 2026) : la note lue et l'agenda.
+            TNode::Stars { path, span } => match resolve(c, env, path, *span) {
+                Some(Resolved::Scalar(src, ColType::Int)) => out.push(Op::Stars { src, scale: 0 }),
+                Some(Resolved::Scalar(src, ColType::Decimal(scale))) => out.push(Op::Stars { src, scale }),
+                Some(_) => {
+                    c.err(
+                        "E0517",
+                        *span,
+                        format!("`data-rating` reads `{}`, which is not a number", path.join(".")),
+                        "give the rating as an `int` or a `decimal` from 0 to 5, `data-rating=\"{{p.score}}\"`: Lingot rounds it to the nearest half star; an average is `avg(...)` rounded in the view, or a `decimal(1)` column",
+                    );
+                    ok = false;
+                }
+                None => ok = false,
+            },
+            TNode::Scheduler(s) => match scheduler(c, env, tpl, s, content) {
+                Some(op) => out.push(op),
                 None => ok = false,
             },
             // Rapport n° 60, M5 : sauf si le gabarit de la page écrit le sien.

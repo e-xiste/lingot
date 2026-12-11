@@ -455,8 +455,14 @@ pub const GUIDES: &[Guide] = &[
             "E0517",
             " aria-current=\"step\"",
         )],
-        rules: &[("E0517", "un `<li>` par étape, un lien ou un texte ; pas d'inclusion")],
-        example: "<ol ui=\"steps\">\n  <li><a href=\"/\">Account</a></li>\n  <li aria-current=\"step\">Profile</li>\n  <li>Done</li>\n</ol>",
+        rules: &[
+            ("E0517", "un `<li>` par étape, un lien ou un texte ; pas d'inclusion"),
+            (
+                "",
+                "étapes en liens (`<li><a href=\"/cart\">Cart</a></li>`) : Lingot marque celle de la page servie, rien à écrire",
+            ),
+        ],
+        example: "<ol ui=\"steps\">\n  <li>Account</li>\n  <li aria-current=\"step\">Profile</li>\n  <li>Done</li>\n</ol>",
     },
     Guide {
         name: "progress",
@@ -704,6 +710,112 @@ pub const GUIDES: &[Guide] = &[
             "branche : `<details>` ; feuille : `<a>` ou `<span>` ; l'actuelle `aria-current=\"page\"`",
         )],
         example: "<nav aria-label=\"Folders\">\n  <ul ui=\"tree\">\n    <li><details open><summary>Work</summary>\n      <ul><li><a href=\"/\" aria-current=\"page\">All</a></li><li><a href=\"/?q=pinned\">Pinned</a></li></ul>\n    </details></li>\n    <li><span>Archive</span></li>\n  </ul>\n</nav>",
+    },
+    // Tranche 6 (12 décembre 2026).
+    Guide {
+        name: "password",
+        required: &[
+            req(
+                "`autocomplete` : `current-password` ou `new-password`",
+                "E0517",
+                " autocomplete=\"current-password\"",
+            ),
+            req(
+                "`data-password-labels` : le nom du bouton",
+                "E0518",
+                " data-password-labels=\"Show password\"",
+            ),
+        ],
+        rules: &[(
+            "E0518",
+            "`meter` (avec `new-password`, E0517) : 4 textes, `Show password|Weak|Medium|Strong`",
+        )],
+        example: "<form lingot-action=\"auth_login\">\n  <label ui=\"label\">Email <input ui=\"input\" type=\"email\" name=\"email\"></label>\n  <label ui=\"label\">Password <input ui=\"password\" type=\"password\" name=\"password\" autocomplete=\"current-password\" data-password-labels=\"Show password\"></label>\n  <button ui=\"button\">Sign in</button>\n</form>",
+    },
+    Guide {
+        name: "inputotp",
+        required: &[req(
+            "`maxlength` de 4 à 8 : le nombre de cases",
+            "E0517",
+            " maxlength=\"6\"",
+        )],
+        rules: &[
+            (
+                "",
+                "un seul champ, un paramètre `text` (un code commence parfois par 0) ; l'action le juge : `check length(:code) = 6 and only(:code, '0123456789')`",
+            ),
+            ("", "option `text` : lettres aussi"),
+        ],
+        example: "<form lingot-action=\"confirm\">\n  <label ui=\"label\">Code <input ui=\"inputotp\" name=\"code\" maxlength=\"6\" required></label>\n  <button ui=\"button\">Confirm</button>\n</form>",
+    },
+    Guide {
+        name: "rating",
+        required: &[
+            req("à lire : `aria-label`", "E0518", " aria-label=\"3.5 out of 5\""),
+            req(
+                "à lire : `data-rating` (0 à 5 par demi, ou `{{x}}` `int`, `decimal`)",
+                "E0517",
+                " data-rating=\"3.5\"",
+            ),
+            req(
+                "à choisir : une `<legend>` en premier",
+                "E0518",
+                "<legend>Your rating</legend>",
+            ),
+        ],
+        rules: &[(
+            "E0517",
+            "à choisir : 2 à 10 `<label>`, chacun un `<input type=\"radio\">` sans `ui`, même `name`, `value` 1, 2, 3…, puis son texte (masqué, lu ; E0518)",
+        )],
+        example: "<span ui=\"rating\" aria-label=\"3.5 out of 5\" data-rating=\"3.5\"></span>\n<form lingot-action=\"rate\">\n  <fieldset ui=\"rating\">\n    <legend>Your rating</legend>\n    <label><input type=\"radio\" name=\"score\" value=\"1\"> 1 star</label>\n    <label><input type=\"radio\" name=\"score\" value=\"2\"> 2 stars</label>\n  </fieldset>\n  <button ui=\"button\">Rate</button>\n</form>",
+    },
+    Guide {
+        name: "scheduler",
+        required: &[
+            req("un nom (`aria-label`)", "E0518", " aria-label=\"Due dates\""),
+            req(
+                "`data-scheduler-labels` : 7 textes (ou un `{{t}}`)",
+                "E0518",
+                " data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\"",
+            ),
+            req(
+                "`data-start` sur le lien : `timestamp`, ou `date` (jour entier)",
+                "E0548",
+                " data-start=\"{{n.due}}\"",
+            ),
+            req("sans `[i18n]` : `lang`", "E0548", " lang=\"en\""),
+        ],
+        rules: &[
+            (
+                "E0548",
+                "contenu : un `{{#each}}` (sans `{{else}}`) d'un `<a href>` ; Lingot écrit en-tête, jours, heures, chevauchements",
+            ),
+            (
+                "E0548",
+                "lien : `data-end` (sinon 1 h), `data-category` (`text` ou `enum` : couleur)",
+            ),
+            (
+                "E0548",
+                "`data-scheduler-date=\"{{params.day}}\"` (`day date = null`, aujourd'hui) : liens avant, après ; `data-scheduler-view=\"{{params.view}}\"` (`text`) : liens jour, semaine, mois",
+            ),
+            (
+                "",
+                "la vue borne ses lignes autour de `coalesce(:day, today())` ; fuseau de l'application ; étroit : liste par jour",
+            ),
+        ],
+        example: "<div ui=\"scheduler month\" lang=\"en\" aria-label=\"Due dates\" data-scheduler-date=\"{{params.day}}\" data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\">\n  {{#each notes.rows as n}}<a href=\"/?q={{n.title}}\" data-start=\"{{n.due}}\" data-category=\"{{n.color}}\">{{n.title}}</a>{{/each}}\n</div>",
+    },
+    Guide {
+        name: "profile",
+        required: &[
+            req("un avatar", "E0517", "<span ui=\"avatar\">A</span>"),
+            req("un titre (`<h1>` à `<h6>`)", "E0517", "<h2>Ada Lovelace</h2>"),
+        ],
+        rules: &[(
+            "E0517",
+            "enfants, dans l'ordre : `<img>` de couverture (facultatif), avatar, `<div>` du titre, `<div>` d'actions, `<dl>` de compteurs (`<div><dt><dd>`)",
+        )],
+        example: "<header ui=\"profile\">\n  <img src=\"/static/ada.png\" alt=\"\" width=\"800\" height=\"200\">\n  <span ui=\"avatar\">A</span>\n  <div><h2>Ada Lovelace</h2><p>Mathematician</p></div>\n  <div><a ui=\"button\" href=\"/\">Follow</a></div>\n  <dl><div><dt>Notes</dt><dd>128</dd></div><div><dt>Pinned</dt><dd>12</dd></div></dl>\n</header>",
     },
 ];
 

@@ -336,6 +336,46 @@ impl Locale {
         }
     }
 
+    /// Tranche 6 (12 décembre 2026), pour l'agenda : le nom court d'un jour
+    /// de la semaine (0 : lundi), tiré de CLDR.
+    pub fn weekday(&self, day: usize) -> &'static str {
+        let names: [&str; 7] = match self.code {
+            "fr" => ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."],
+            "de" => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+            "es" => ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"],
+            "it" => ["lun", "mar", "mer", "gio", "ven", "sab", "dom"],
+            "pt" => ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."],
+            "nl" => ["ma", "di", "wo", "do", "vr", "za", "zo"],
+            "ja" => ["月", "火", "水", "木", "金", "土", "日"],
+            "zh" => ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+            "ko" => ["월", "화", "수", "목", "금", "토", "일"],
+            _ => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        };
+        names[day % 7]
+    }
+
+    /// Le mois et l'année d'un jour : « décembre 2026 ».
+    pub fn month_year(&self, days: i32, out: &mut String) {
+        let pat = match self.code {
+            "es" | "pt" => "{M} de {y}",
+            "ja" | "zh" => "{y}年{m}月",
+            "ko" => "{y}년 {m}월",
+            _ => "{M} {y}",
+        };
+        self.pattern(pat, i64::from(days) * 86_400, out);
+    }
+
+    /// Une heure du jour, en secondes depuis minuit, à la minute, comme
+    /// l'écrit [`Locale::datetime`] (12 heures en anglais).
+    pub fn time(&self, secs: i64, out: &mut String) {
+        let pat = match self.datetime.find('{').map(|_| self.datetime) {
+            Some(p) if p.contains("{a}") => "{h}:{mm} {a}",
+            Some(p) if p.contains("{HH}") => "{HH}:{mm}",
+            _ => "{H}:{mm}",
+        };
+        self.pattern(pat, secs.rem_euclid(86_400), out);
+    }
+
     /// Une date (jours depuis le 1970-01-01).
     pub fn date(&self, days: i32, out: &mut String) {
         self.pattern(self.date, i64::from(days) * 86_400, out);

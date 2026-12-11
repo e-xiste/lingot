@@ -70,6 +70,9 @@ const PICKER: &str = include_str!("../data/picker.css");
 const COMPOSITION: &str = include_str!("../data/composition.css");
 /// Carte (10 décembre 2026) : `ui="map"`, mise en page de Leaflet comprise.
 const MAP: &str = include_str!("../data/map.css");
+/// Tranche 6 (12 décembre 2026) : mot de passe, code à usage unique, note
+/// en étoiles, bannière de profil, agenda.
+const TRANCHE6: &str = include_str!("../data/tranche6.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -128,6 +131,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push('\n');
     src.push_str(COMPOSITION);
     src.push_str(MAP);
+    src.push('\n');
+    src.push_str(TRANCHE6);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 

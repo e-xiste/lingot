@@ -582,6 +582,10 @@ Une carte contient au moins un lieu, `<a href="..." data-lat="..." data-lon="...
 Un module est un seul fichier autonome : aucun `import ... from` ni `export ... from` d'un autre fichier (son adresse porte une empreinte qu'un chemin relatif ne suit pas, et la politique des pages bloque un autre hôte). L'erreur donne la ligne : colle dans le fichier le code importé (bibliothèque minifiée comprise), puis retire l'`import`. `eval`, `Function(...)` et `import()` ne sont pas refusés : le navigateur les bloque si le code y passe, et `lingot check` les signale par une `note` avec leur position.
 --- bad none
 --- good none
+# E0548 Agenda mal formé
+Un `ui="scheduler"` contient un seul `{{#each}}` (sans `{{else}}`) dont chaque ligne est un lien `<a href="..." data-start="{{m.starts_at}}">Titre</a>`, sans `class` ; Lingot écrit le reste. `data-start` et `data-end` lisent un `timestamp` ou une `date` (jour entier), `data-category` un `text` ou un `enum`. `data-scheduler-date="{{params.day}}"` nomme un paramètre `date` de la page, `data-scheduler-view="{{params.view}}"` un paramètre `text`. Sans `[i18n]`, l'agenda porte `lang="en"` (une langue de Lingot). Pas d'agenda dans un agenda. Fiche : outil `ui_component`, `scheduler`.
+--- bad none
+--- good none
 # E0550 Module d'extension absent, invalide ou non isolé
 `extern function f(...) returns <type> from "m.wasm";` nomme un fichier de `ext/`, à côté de `lingot.toml` : un nom simple (minuscules, chiffres, `_`, `-`, puis `.wasm`), jamais un chemin. Un vrai fichier (pas un lien), module WebAssembly valide de 16 Mio au plus, qui exporte sa mémoire sous le nom `memory`, déclare au plus 32 Mio et 4 tables de 65 536 éléments, n'importe rien (ni horloge, ni aléa, ni fichier, ni réseau : cible `wasm32-unknown-unknown`, sans `wasm-bindgen` ni WASI) et n'a pas de fonction de démarrage. Le construire et le copier : `lingot://recettes/extensions-module`.
 --- bad lingot

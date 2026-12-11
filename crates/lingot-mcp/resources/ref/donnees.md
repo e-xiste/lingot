@@ -5,6 +5,7 @@ Complète `lingot://spec` (lexique, types, une table et ses contraintes, `auth_u
 ## Types
 
 - `decimal(2)` : exact, recette `decimaux`. `json` : recette `json`.
+- `text` : 1 Mio au plus par colonne ; au-delà, l'écriture est refusée, code `too_costly`. Un contenu plus gros est un `file`.
 - Tri d'énumération : ordre déclaré. Énumération en paramètre : hors liste, 400.
 - Fichier (recettes `fichiers`, `stockage`) : type `file` (colonne, paramètre d'action, `<input type="file">`), lu par `f is [not] null`, `file_name(f)`, `file_size(f)`, `file_type(f)`, servi par `download "/f/{id}" (id id) from vue(id => :id);` ; `... as image;` l'affiche, `p file as image(1600)` la réduit (recette `images`).
 

@@ -82,6 +82,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "une application entière, tous fichiers",
     ),
     ("lingot://ui", 6_000, "une ligne par composant"),
+    (
+        "lingot://ui/composants/scheduler",
+        1_400,
+        "tranche 6 : quatre attributs lus par Lingot, les paramètres de la page et la forme de la vue ; sans eux un agent ne peut pas écrire l'agenda",
+    ),
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
     (
