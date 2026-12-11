@@ -50,7 +50,9 @@ const TOKENS = ['button', 'inputtext', 'textarea', 'select', 'checkbox', 'radiob
     'datatable', 'paginator', 'breadcrumb', 'steps', 'progressbar', 'skeleton', 'panelmenu', 'datepicker',
     // Tranche 5 (10 décembre 2026).
     'divider', 'fieldset', 'panel', 'chip', 'inputgroup', 'iconfield', 'floatlabel', 'iftalabel', 'slider', 'selectbutton',
-    'togglebutton', 'listbox', 'timeline', 'overlaybadge', 'scrollpanel', 'toolbar', 'tree', 'carousel'];
+    'togglebutton', 'listbox', 'timeline', 'overlaybadge', 'scrollpanel', 'toolbar', 'tree', 'carousel',
+    // Tranche 6 (12 décembre 2026).
+    'password', 'inputotp', 'rating', 'scheduler'];
 // CSS repris tel quel : la structure HTML de Lingot est celle d'ExhaustiveUI
 // (un seul élément). Les autres composants sont adaptés aux éléments natifs
 // dans crates/lingot-ui/data/native.css.

@@ -21,6 +21,7 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Tabs</a></li><li><a href="#tabs-nav">Link tabs</a></li><li><a href="#accordion">Accordion</a></li><li><a href="#breadcrumb">Breadcrumb</a></li><li><a href="#steps">Steps</a></li><li><a href="#sidenav">Side navigation</a></li></ul></li>
 <li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#datatable-editable">Editable table</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
 <li><a href="#layout">Layout and choices</a><ul><li><a href="#divider">Divider</a></li><li><a href="#fieldset">Fieldset</a></li><li><a href="#panel">Panel</a></li><li><a href="#chip">Chip</a></li><li><a href="#inputgroup">Input group</a></li><li><a href="#floatlabel">Floating label</a></li><li><a href="#slider">Slider, time</a></li><li><a href="#selectbutton">Choice buttons</a></li><li><a href="#listbox">Listbox</a></li><li><a href="#timeline">Timeline</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#scrollpanel">Scroll panel</a></li><li><a href="#carousel">Carousel</a></li><li><a href="#tree">Tree</a></li><li><a href="#datatable-stack">Stacked table</a></li></ul></li>
+<li><a href="#account">Account, rating, agenda</a><ul><li><a href="#password">Password</a></li><li><a href="#inputotp">One-time code</a></li><li><a href="#rating">Rating</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#profile">Profile banner</a></li></ul></li>
 <li><a href="#icons">Icons</a></li>
 <li><a href="#themes">Themes</a></li>
 <li><a href="#weight">Weight</a></li>
@@ -453,6 +454,61 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><b>Element</b> a named <code>&lt;div&gt;</code> (E0518) that holds the list of places: each <code>&lt;a href data-lat data-lon&gt;</code> is a marker. Options <code>small</code>, <code>large</code>, <code>search</code>.</li>
 <li><b>Module</b> Leaflet 1.9.4, embedded, served only to the pages that hold a map (147,552 bytes, 42,456 compressed). Without it: the list of places and their links.</li>
 <li><b>Checked</b> the tile source declared in <code>[map]</code> (E0545), at least one place and the shape of the map (E0546), the budget of the page (E0521). Details: <a href="/docs/interface/#map">documentation</a>; live on the <code>/map</code> page of the showcase.</li>
+</ul>
+
+<h2 id="account">Account, rating and agenda</h2>
+<p>Five components added on 12 December 2026. The agenda and the profile banner need no script; the password and the code keep working as native fields without theirs.</p>
+
+<h3 id="password">Password <code>password</code> <span class="js">JS module</span></h3>
+<p>The module adds a button that shows or hides the text, and with <code>meter</code> a bar that says the strength while typing. Shown here without it: the native field.</p>
+{{demo password}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;input type="password"&gt;</code>, with a label. <code>autocomplete</code> says which password it is, <code>current-password</code> or <code>new-password</code>, so password managers fill or suggest it.</li>
+<li><b>Options</b> <code>meter</code> (new password only), <code>small</code> or <code>large</code>, <code>filled</code>, <code>fluid</code>.</li>
+<li><b>Texts</b> <code>data-password-labels</code>: the name of the button, and with <code>meter</code> the three levels (<code>Show password|Weak|Medium|Strong</code>). A message works: <code>{{t 'key'}}</code>.</li>
+<li><b>Checked</b> missing or other <code>autocomplete</code>, <code>meter</code> on a current password: E0517; texts missing or miscounted: E0518.</li>
+<li><b>Accessibility</b> the button is a <code>&lt;button type="button"&gt;</code> with <code>aria-pressed</code>; the strength is announced in a <code>role="status"</code>; the field is masked again when its form is sent.</li>
+<li><b>Module</b> 1,070 bytes compressed, on the pages that hold a password only.</li>
+</ul>
+
+<h3 id="inputotp">One-time code <code>inputotp</code> <span class="js">JS module</span></h3>
+<p>One field is sent. The module draws it as one box per character, takes a pasted code and drops what is not a digit. Shown here without it: the native field, already set for a code.</p>
+{{demo inputotp}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;input&gt;</code> with a label and <code>maxlength</code> from 4 to 8, the number of boxes. Lingot sets <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> and <code>pattern</code>: the phone offers the code received by SMS.</li>
+<li><b>Options</b> <code>text</code> (letters and digits), <code>small</code> or <code>large</code>, <code>filled</code>.</li>
+<li><b>Checked</b> no <code>maxlength</code>, or one out of range: E0517; no label: E0518.</li>
+<li><b>Module</b> 857 bytes compressed.</li>
+</ul>
+
+<h3 id="rating">Rating <code>rating</code></h3>
+<p>No script. To read: an image named by its text, filled to the half star. To choose: native radio buttons, so the arrows, Space and a form without JavaScript all work.</p>
+{{demo rating}}
+<ul class="facts">
+<li><b>To read</b> an empty <code>&lt;span&gt;</code> with <code>aria-label</code> and <code>data-rating</code>: a number from 0 to 5 by halves, or a value of the page (<code>int</code> or <code>decimal</code>), rounded to the nearest half star by the server. Lingot sets <code>role="img"</code>.</li>
+<li><b>To choose</b> a <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code>, then 2 to 10 <code>&lt;label&gt;</code>s, each a radio button of the same <code>name</code> with <code>value</code> 1, 2, 3… and its text (read by screen readers, not shown).</li>
+<li><b>Options</b> <code>small</code> or <code>large</code>.</li>
+<li><b>Checked</b> values out of order, another field, a written <code>role</code>, a rating that is not a number: E0517; no legend, no name, a star without text: E0518.</li>
+</ul>
+
+<h3 id="scheduler">Agenda <code>scheduler</code></h3>
+<p>Drawn by the server from the rows of a view, with no script: the day and the view are in the address, and every arrow is a link. Events that overlap sit side by side; one that lasts whole days goes to the top row. Under 40rem wide, the week and the month become a list per day. Hours are those of the application's time zone (<code>[server] timezone</code>). In this static catalog the links stay on the page; they work in the <a href="https://ui.lingot.run/booking">showcase</a>.</p>
+{{demo scheduler}}
+<ul class="facts">
+<li><b>Element</b> a named <code>&lt;div&gt;</code> or <code>&lt;section&gt;</code> that holds one <code>{{#each}}</code> of one link: <code>&lt;a href data-start data-end data-category&gt;</code>. <code>data-start</code> is a <code>timestamp</code>, or a <code>date</code> for a whole day; <code>data-end</code> and <code>data-category</code> (a text or an <code>enum</code>, for the color) are optional.</li>
+<li><b>Options</b> the first view, <code>week</code> (default), <code>day</code> or <code>month</code>; <code>sunday</code> starts the week on Sunday.</li>
+<li><b>Page</b> <code>data-scheduler-date</code> and <code>data-scheduler-view</code> name two parameters of the page, a <code>date</code> and a <code>text</code>: the links of the header change them and keep the others.</li>
+<li><b>Texts</b> <code>data-scheduler-labels</code>, seven texts: <code>Previous|Next|Today|Day|Week|Month|No event</code>. Days, months and hours follow <code>lang</code>, or the language of the request with <code>[i18n]</code>.</li>
+<li><b>Checked</b> the shape of the agenda, the types of the values and of the parameters, the language: E0548; no name or no texts: E0518.</li>
+<li><b>Weight</b> 1,953 bytes of CSS compressed, on the pages that hold an agenda only; no JavaScript.</li>
+</ul>
+
+<h3 id="profile">Profile banner <code>profile</code></h3>
+{{demo profile}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;header&gt;</code>, <code>&lt;section&gt;</code> or <code>&lt;div&gt;</code>: an optional cover <code>&lt;img&gt;</code> first, one <code>ui="avatar"</code>, a <code>&lt;div&gt;</code> with the heading, a <code>&lt;div&gt;</code> of actions, a <code>&lt;dl&gt;</code> of counters. With a cover, the avatar sits across its lower edge.</li>
+<li><b>Options</b> <code>center</code>.</li>
+<li><b>Checked</b> no avatar or two, no heading, a cover that is not first, another element: E0517.</li>
 </ul>
 
 <h2 id="icons">Icons</h2>

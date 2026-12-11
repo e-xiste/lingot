@@ -17,7 +17,11 @@ const COMPONENT_GZIP_MAX: usize = 1_200;
 
 /// Les composants plus lourds, nommés un par un : en ajouter un est un choix
 /// qui se voit à la relecture.
-const HEAVY: [(&str, usize); 1] = [("button", 3_400)];
+///
+/// `scheduler` (12 décembre 2026) : trois vues, une grille au quart d'heure,
+/// des événements côte à côte, six couleurs et le repli en liste sous
+/// 40 rem, sans une ligne de JavaScript. Mesuré à 2 000 octets.
+const HEAVY: [(&str, usize); 2] = [("button", 3_400), ("scheduler", 2_100)];
 
 fn weigh(u: &Usage) -> (usize, usize) {
     let cfg = Config {
@@ -34,6 +38,12 @@ fn with(u: &mut Usage, c: &Component) {
     u.classes.extend(c.base.iter().map(|s| s.to_string()));
     for (_, opts) in c.groups {
         u.classes.extend(opts.iter().map(|o| o.1.to_string()));
+    }
+    // Tranche 6 (12 décembre 2026) : les classes que le serveur écrit dans
+    // un agenda comptent dans son poids, comme dans une vraie page.
+    if c.name == "scheduler" {
+        u.classes
+            .extend(lingot_ui::components::SCHEDULER_CLASSES.iter().map(|s| s.to_string()));
     }
 }
 

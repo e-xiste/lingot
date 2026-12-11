@@ -68,8 +68,18 @@ begin
   update notes set pinned = true where id = :id and owner = session.user_id;
 end;
 policy pin_note: authenticated;
+action confirm(code text) as
+begin
+  check length(:code) = 6 and only(:code, '0123456789') else 'bad_code';
+end;
+policy confirm: authenticated;
+action rate(score int) as
+begin
+  check :score between 1 and 5 else 'bad_score';
+end;
+policy rate: authenticated;
 page \"/login\" () render \"login.html\" layout \"base.html\";
-page \"/\" (q text = null, sort text = null, cursor text = null)
+page \"/\" (q text = null, sort text = null, cursor text = null, day date = null)
   load notes = notes_list(q => :q, sort => :sort, cursor => :cursor)
   render \"home.html\" layout \"base.html\";
 ";
@@ -79,7 +89,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null)
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` (budget de JavaScript monté pour la carte) et `[map]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` (budget de JavaScript monté pour la carte) et `[map]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)`, `confirm(code text)`, `rate(score int)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor, day date)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.

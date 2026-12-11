@@ -2018,6 +2018,35 @@ pub enum FmtOp {
     },
 }
 
+/// Un agenda compilé (`ui="scheduler"`, tranche 6) : le serveur écrit son
+/// en-tête, ses jours et la place de chaque événement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SchedulerOp {
+    /// La balise jusqu'à `class="ui-scheduler`, puis sa fin.
+    pub open: Vec<Op>,
+    pub rest: Vec<Op>,
+    /// Les événements, la variable de la boucle et le lien de chacun.
+    pub src: Src,
+    pub var: usize,
+    pub body: Vec<Op>,
+    /// Début et fin : la valeur, et si c'est une `date` (un jour entier).
+    pub start: (Src, bool),
+    pub end: Option<(Src, bool)>,
+    /// La catégorie (un texte ou une énumération), pour la couleur.
+    pub category: Option<Src>,
+    /// Paramètres de la page qui portent le jour et la vue : (rang, nom).
+    pub date: Option<(usize, String)>,
+    pub view: Option<(usize, String)>,
+    /// Les sept textes, séparés par `|`, échappés pour un attribut.
+    pub labels: Vec<Op>,
+    /// Vue par défaut : 0 jour, 1 semaine, 2 mois.
+    pub default_view: u8,
+    /// La semaine commence le dimanche.
+    pub sunday: bool,
+    /// Rang de la langue dans `i18n::LOCALES` ; `None` : celle de la requête.
+    pub locale: Option<usize>,
+}
+
 /// Instruction d'un gabarit compilé.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -2084,7 +2113,17 @@ pub enum Op {
     /// par `href` est le chemin de la page servie (banc n° 1).
     Current {
         href: Vec<Op>,
+        /// Tranche 6 : un lien d'un `ui="steps"`, marqué `step`.
+        step: bool,
     },
+    /// Tranche 6 (12 décembre 2026) : les demi-étoiles (0 à 10) d'une note
+    /// lue, d'après un `int` ou un `decimal` d'échelle `scale`.
+    Stars {
+        src: Src,
+        scale: u8,
+    },
+    /// Tranche 6 : un agenda, écrit au rendu.
+    Scheduler(Box<SchedulerOp>),
     /// Hôte d'un module client (10 décembre 2026) : écrit, à la fin de sa
     /// balise, `data-lingot-json` (le chargement, en JSON, comme le rend
     /// l'API) et `data-lingot-csrf` (si le module appelle des actions).

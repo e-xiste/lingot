@@ -1,10 +1,12 @@
 -- Une page de démonstrations par langue, et une page pour le champ refusé.
-page "/fr" (sort text = null, cursor text = null, limit int = null)
+page "/fr" (sort text = null, cursor text = null, limit int = null, day date = '2026-12-02', view text = null)
   load languages = languages_list(sort => :sort, cursor => :cursor, limit => :limit)
+  load meetings = agenda()
   render "fr.html" layout "base-fr.html";
 
-page "/en" (sort text = null, cursor text = null, limit int = null)
+page "/en" (sort text = null, cursor text = null, limit int = null, day date = '2026-12-02', view text = null)
   load languages = languages_list(sort => :sort, cursor => :cursor, limit => :limit)
+  load meetings = agenda()
   render "en.html" layout "base-en.html";
 
 page "/fr/erreur" ()

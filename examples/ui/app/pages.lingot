@@ -3,11 +3,15 @@
 page "/" (country text = null, plan text = null)
   render "home.html" layout "base.html";
 
+-- Tranche 6 : bannière de profil, mot de passe, code et avis.
 page "/settings" ()
+  load reviews = reviews_list()
   render "settings.html" layout "base.html";
 
 -- Tranche 3 : le sélecteur de date (`ui="input calendar"`), en GET.
-page "/booking" (arrival text = null, departure text = null)
+-- Tranche 6 : l'agenda ; le jour et la vue montrés sont dans l'URL.
+page "/booking" (arrival text = null, departure text = null, day date = null, view text = null)
+  load agenda = agenda()
   render "booking.html" layout "base.html";
 
 -- Tranche 3 : tableau de données, tri, filtre et pagination par l'URL.

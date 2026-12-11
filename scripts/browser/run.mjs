@@ -1165,7 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 K1 K2 F E R S L MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 K1 K2 F E R S L X MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -2477,6 +2477,235 @@ await test("L5 in the four themes, light and dark, the new components stay reada
     await page.goto(sc(`/_lingot/theme/aura?then=/`));
   }
   eq(low, [], "contrasts under 4.5");
+});
+
+// ---- X : composants, tranche 6 (12 décembre 2026) ----
+// Pages « Settings » (bannière de profil, mot de passe, code, note) et
+// « Dates » (agenda) de la vitrine, étapes de « Navigation ».
+const spaceKey = { code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32, text: " " };
+await test("X1 a password shows and hides with the keyboard, and its meter says the strength", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`!!document.querySelector(".ui-password-toggle")`, "the module drew the button");
+  const st = `(() => { const i = document.querySelector("input.ui-password"); const b = document.querySelector(".ui-password-toggle"); return [i.type, b.getAttribute("aria-pressed"), b.type, i.autocomplete]; })()`;
+  eq(await page.eval(st), ["password", "false", "button", "new-password"], "hidden at first, a button that submits nothing");
+  eq(await page.name(".ui-password-toggle"), { role: "button", name: "Show password" }, "the button is named");
+  eq((await page.name("input.ui-password")).name, "New password", "the bar is not in the name of the field");
+  await page.focus("input.ui-password");
+  await page.type("abc");
+  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-status").textContent, document.querySelector(".ui-password-status").getAttribute("role")]`), ["Weak", "Weak", "status"], "weak, said in a status");
+  await page.type("def1");
+  eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Medium", "two families and 6 characters");
+  await page.type("Z");
+  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-strength").classList.contains("ui-password-strong")]`), ["Strong", true], "three families and 8 characters");
+  await page.key("Tab");
+  eq(await page.eval(`document.activeElement.className`), "ui-password-toggle", "Tab reaches the button");
+  eq(await page.eval(`getComputedStyle(document.activeElement).outlineStyle`), "solid", "its focus shows");
+  await page.key("Enter");
+  eq(await page.eval(st), ["text", "true", "button", "new-password"], "Enter shows the password");
+  eq(await page.eval(`document.querySelector("input.ui-password").value`), "abcdef1Z", "the value is kept");
+  await page.key(" ", spaceKey);
+  eq((await page.eval(st))[0], "password", "Space hides it again");
+});
+await test("X2 a refused password keeps its button, shows its message and is hidden again", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`!!document.querySelector(".ui-password-toggle")`, "the module drew the button");
+  await page.focus("input.ui-password");
+  await page.type("abc");
+  await page.clickOn(".ui-password-toggle");
+  eq(await page.eval(`document.querySelector("input.ui-password").type`), "text", "shown");
+  await page.focus("input.ui-password");
+  await page.key("Enter");
+  await until(`document.querySelector("input.ui-password").getAttribute("aria-invalid") === "true"`, "the field is marked invalid");
+  const r = await page.eval(`(() => { const i = document.querySelector("input.ui-password"); const e = document.getElementById(i.getAttribute("aria-describedby")); return [i.type, document.querySelectorAll(".ui-password-toggle").length, document.querySelectorAll(".ui-password-wrap").length, e && e.textContent.trim(), e && e.checkVisibility()]; })()`);
+  eq(r, ["password", 1, 1, "8 characters at least.", true], "hidden again, one button, the message of the field");
+});
+await test("X3 a one-time code is one field drawn as boxes: typing, Backspace, paste, sending", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`document.querySelectorAll(".ui-inputotp-slot").length === 6`, "six boxes");
+  const i = `document.querySelector("input.ui-inputotp")`;
+  eq(await page.eval(`[${i}.getAttribute("autocomplete"), ${i}.inputMode, ${i}.maxLength, document.querySelectorAll("input.ui-inputotp").length, [...document.querySelectorAll(".ui-inputotp-slot")].every((s) => s.getAttribute("aria-hidden") === "true")]`), ["one-time-code", "numeric", 6, 1, true], "one field, set for a code; the boxes are a drawing");
+  eq((await page.name("input.ui-inputotp")).name, "Code sent to your phone", "named by its label");
+  const boxes = `[...document.querySelectorAll(".ui-inputotp-slot")].map((s) => s.textContent).join("|")`;
+  const active = `[...document.querySelectorAll(".ui-inputotp-slot")].findIndex((s) => s.classList.contains("ui-inputotp-active"))`;
+  await page.focus("input.ui-inputotp");
+  await page.settle();
+  eq(await page.eval(active), 0, "the first box is active");
+  eq(await page.eval(`getComputedStyle(document.querySelector(".ui-inputotp-wrap")).outlineStyle`), "solid", "the focus shows around the boxes");
+  await page.type("12a3");
+  eq(await page.eval(`[${i}.value, ${boxes}, ${active}]`), ["123", "1|2|3|||", 3], "digits only, one per box");
+  await page.key("Backspace");
+  eq(await page.eval(`[${i}.value, ${active}]`), ["12", 2], "Backspace removes the last one");
+  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text", " 987-654 "); ${i}.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["987654", "9|8|7|6|5|4"], "a pasted code loses its separators");
+  await page.key("Enter");
+  await until(`${i}.getAttribute("aria-invalid") === "true"`, "a wrong code is refused on its field");
+  eq(await page.eval(`[document.querySelectorAll(".ui-inputotp-wrap").length, document.querySelectorAll(".ui-inputotp-slot").length, getComputedStyle(document.querySelector(".ui-inputotp-slot")).borderColor !== getComputedStyle(document.querySelector("input[name=author]")).borderColor]`), [1, 6, true], "the boxes are drawn once and show the refusal");
+});
+await test("X4 a rating is chosen with the arrows and read as an image, to the half star", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  const on = `(() => { const act = getComputedStyle(document.querySelector(".ui-rating-read")).backgroundImage.match(/rgba?\\([^)]+\\)|oklch\\([^)]+\\)|color\\([^)]+\\)/)[0]; return [...document.querySelectorAll("fieldset.ui-rating > label")].filter((l) => getComputedStyle(l, "::before").backgroundColor === act).length; })()`;
+  eq(await page.eval(on), 0, "no star at first");
+  await page.focus("fieldset.ui-rating input[value='1']");
+  await page.key("ArrowRight");
+  await page.key("ArrowRight");
+  eq(await page.eval(`document.querySelector("fieldset.ui-rating input:checked").value`), "3", "the arrows move the choice");
+  await new Promise((r) => setTimeout(r, 400));
+  eq(await page.eval(on), 3, "three stars are filled");
+  eq(await page.eval(`getComputedStyle(document.querySelector("fieldset.ui-rating label:has(input:checked)")).outlineStyle`), "solid", "the focus shows on the star");
+  eq(await page.name("fieldset.ui-rating input[value='3']"), { role: "radio", name: "3 stars" }, "each star is a named radio button");
+  eq(await page.eval(`document.querySelector("fieldset.ui-rating legend").textContent`), "Your rating", "the group is named");
+  eq(await page.name("p > .ui-rating-read"), { role: "image", name: "4.5 out of 5" }, "a read rating is a named image");
+  eq(await page.eval(`[document.querySelector("p > .ui-rating-read").dataset.stars, getComputedStyle(document.querySelector("p > .ui-rating-read")).getPropertyValue("--ui-r").trim(), [...document.querySelectorAll("li .ui-rating-read")].map((s) => s.dataset.stars + ":" + s.getAttribute("aria-label")).join(" ")]`), ["9", "90%", "6:3 out of 5 8:4 out of 5 10:5 out of 5"], "half stars, from a literal and from the rows");
+});
+await test("X5 without JavaScript: the rating posts its radio button, the code and the password are native fields", async () => {
+  ok(shown, "showcase served");
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  try {
+    await page.goto(sc("/settings"));
+    const r = await page.eval(`[document.querySelectorAll(".ui-password-toggle, .ui-inputotp-slot").length, document.querySelector("input.ui-password").type, getComputedStyle(document.querySelector("input.ui-inputotp")).opacity, document.querySelector("input.ui-inputotp").offsetWidth > 100]`);
+    eq(r, [0, "password", "1", true], "plain fields, visible");
+    await page.eval(`document.querySelector("fieldset.ui-rating").scrollIntoView({ block: "center" })`);
+    await page.clickOn("fieldset.ui-rating label:nth-of-type(4)");
+    eq(await page.eval(`document.querySelector("fieldset.ui-rating input:checked").value`), "4", "a click on the fourth star checks its radio button");
+    await page.focus("input[name=author]");
+    await page.type("Ada");
+    const nav = page.once("Page.loadEventFired");
+    await page.key("Enter");
+    await nav;
+    const top = await page.eval(`(() => { const li = document.querySelector("ul[lingot-live] li"); return [li.querySelector("strong").textContent, li.querySelector(".ui-rating-read").dataset.stars]; })()`);
+    eq(top, ["Ada", "8"], "the review is added with 4 stars");
+  } finally {
+    await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  }
+});
+await test("X6 a profile banner: the avatar over the cover, the name, the actions and the counters", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  const r = await page.eval(`(() => { const p = document.querySelector(".ui-profile"); const c = p.querySelector(":scope > img").getBoundingClientRect(); const a = p.querySelector(":scope > .ui-avatar").getBoundingClientRect(); const pr = p.getBoundingClientRect();
+    return [Math.round(c.width) === Math.round(pr.width - 2), a.top < c.bottom && a.bottom > c.bottom, Math.round(a.width), p.querySelector("h2").textContent, p.querySelectorAll("dl > div").length, p.querySelectorAll(":scope > div a.ui-button").length]; })()`);
+  eq(r, [true, true, 96, "Ada Lovelace", 3, 2], "cover edge to edge, avatar across its lower edge");
+  await edge(360, 740, async () => {
+    await page.goto(sc("/settings"));
+    const m = await page.eval(`(() => { const p = document.querySelector(".ui-profile").getBoundingClientRect(); const b = [...document.querySelectorAll(".ui-profile a.ui-button, .ui-profile dd")].every((x) => { const r = x.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; }); return [document.documentElement.scrollWidth <= document.documentElement.clientWidth, b]; })()`);
+    eq(m, [true, true], "at 360 px nothing leaves the banner");
+  });
+});
+await test("X7 an agenda is drawn by the server: a week, today, links to move and to change the view", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/booking"));
+  const today = await page.eval(`new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" }).format(new Date())`);
+  const r = await page.eval(`(() => { const s = document.querySelector(".ui-scheduler"); const cur = s.querySelectorAll("[aria-current=date]");
+    return [s.className, s.getAttribute("role"), s.querySelectorAll(".ui-scheduler-col").length, cur.length, cur[0] && cur[0].querySelector("time").dateTime, s.querySelector(".ui-scheduler-views [aria-current]").textContent, getComputedStyle(s.querySelector(".ui-scheduler-grid")).display, [...document.scripts].some((x) => /scheduler/.test(x.src))]; })()`);
+  eq(r, ["ui-scheduler ui-scheduler-week", "group", 7, 1, today, "Week", "grid", false], "seven days, today marked, no script");
+  eq(await page.name(".ui-scheduler"), { role: "group", name: "Agenda" }, "the agenda is a named group");
+  eq(await page.name(".ui-scheduler-nav a[rel=next]"), { role: "link", name: "Next" }, "the arrows are named links");
+  const title = await page.eval(`document.querySelector(".ui-scheduler-title").textContent`);
+  await page.focus(".ui-scheduler-nav a:not([rel])");
+  await page.key("Tab");
+  eq(await page.eval(`[document.activeElement.rel, getComputedStyle(document.activeElement).outlineStyle]`), ["next", "solid"], "Tab goes from link to link of the header, and the focus shows");
+  let nav = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  await nav;
+  const next = await page.eval(`[document.querySelector(".ui-scheduler-title").textContent, new URLSearchParams(location.search).get("day"), document.querySelectorAll("[aria-current=date]").length]`);
+  ok(next[0] !== title && /^\d{4}-\d{2}-\d{2}$/.test(next[1]) && next[2] === 0, "Enter goes to the next week: " + next.join(" "));
+  nav = page.once("Page.loadEventFired");
+  await page.clickOn(".ui-scheduler-views a:nth-child(3)");
+  await nav;
+  const month = await page.eval(`(() => { const s = document.querySelector(".ui-scheduler"); return [s.classList.contains("ui-scheduler-month"), s.querySelectorAll(".ui-scheduler-col").length % 7, s.querySelectorAll(".ui-scheduler-hours").length, new URLSearchParams(location.search).get("day") === ${JSON.stringify(next[1])}]; })()`);
+  eq(month, [true, 0, 0, true], "the month keeps the day, in whole weeks");
+  nav = page.once("Page.loadEventFired");
+  await page.clickOn(".ui-scheduler-nav a:not([rel])");
+  await nav;
+  eq(await page.eval(`[new URLSearchParams(location.search).get("day"), new URLSearchParams(location.search).get("view"), document.querySelectorAll("[aria-current=date]").length]`), [null, "month", 1], "Today drops the day and keeps the view");
+});
+await test("X8 events that overlap sit side by side; an event is a link the keyboard reaches", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/booking?view=day"));
+  const box = (t) => `[...document.querySelectorAll(".ui-scheduler-events .ui-scheduler-event")].find((e) => e.textContent.includes(${JSON.stringify(t)})).getBoundingClientRect()`;
+  const r = await page.eval(`(() => { const a = ${box("Design review")}, b = ${box("Write the release notes")}, c = ${box("Lunch with Grace")}, d = ${box("Team stand-up")};
+    return [a.right <= b.left + 1, a.top < b.bottom && b.top < a.bottom, Math.round(b.top - a.top), Math.round(a.height), c.width > a.width * 1.8, d.bottom <= a.top + 1]; })()`);
+  eq(r, [true, true, 24, 72, true, true], "side by side, half an hour apart, an hour and a half tall; an event alone takes the width");
+  const link = `[...document.querySelectorAll(".ui-scheduler-event a")].find((a) => a.textContent === "Design review")`;
+  await page.eval(`${link}.focus()`);
+  await page.key("Tab", { modifiers: 8 });
+  await page.key("Tab");
+  eq(await page.eval(`[document.activeElement === ${link}, getComputedStyle(${link}.parentElement).outlineStyle, ${link}.parentElement.querySelector("time").textContent]`), [true, "solid", "10:00 AM – 11:30 AM"], "the focus shows on the event, which says its hours");
+  eq(await page.eval(`document.querySelector(".ui-scheduler-col .ui-scheduler-allday") !== null && [...document.querySelectorAll(".ui-scheduler-event")].every((e) => /ui-scheduler-c[1-6]/.test(e.className))`), true, "a color per category");
+});
+await test("X9 at 360 px the week and the month are lists per day, the day keeps its grid; nothing scrolls sideways", async () => {
+  ok(shown, "showcase served");
+  await edge(360, 740, async () => {
+    const seen = [];
+    for (const v of ["week", "month", "day"]) {
+      await page.goto(sc("/booking?view=" + v));
+      seen.push(await page.eval(`(() => { const s = document.querySelector(".ui-scheduler"); const h = s.querySelector(".ui-scheduler-hours"); const e = s.querySelector(".ui-scheduler-events .ui-scheduler-event");
+        return [getComputedStyle(s.querySelector(".ui-scheduler-grid")).display, h ? getComputedStyle(h).display : "none", e.getBoundingClientRect().width > 200, document.documentElement.scrollWidth <= document.documentElement.clientWidth].join(" "); })()`));
+    }
+    eq(seen, ["block none true true", "block none true true", "grid block true true"], "week, month, day");
+  });
+});
+await test("X10 in the four themes, light and dark, the new components stay readable", async () => {
+  ok(shown, "showcase served");
+  const low = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/settings`));
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        const t = `${theme}${dark ? " dark" : ""}`;
+        await page.goto(sc("/settings"));
+        await until(`document.querySelectorAll(".ui-inputotp-slot").length === 6 && !!document.querySelector(".ui-password-toggle")`, "modules in " + t);
+        await page.focus("input.ui-password");
+        await page.type("abcdef1Z");
+        await page.focus("input.ui-inputotp");
+        await page.type("42");
+        for (const [what, el] of [
+          ["profile name", `document.querySelector(".ui-profile h2")`],
+          ["profile line", `document.querySelector(".ui-profile p")`],
+          ["counter", `document.querySelector(".ui-profile dd")`],
+          ["counter name", `document.querySelector(".ui-profile dt")`],
+          ["password toggle", `document.querySelector(".ui-password-toggle")`],
+          ["strength", `document.querySelector(".ui-password-strength")`],
+          ["code digit", `document.querySelector(".ui-inputotp-slot")`],
+        ]) {
+          const r = await page.eval(ratioPainted(el));
+          if (r < 4.5) low.push(`${t} ${what} ${r}`);
+        }
+        await page.goto(sc("/booking"));
+        for (const [what, el] of [
+          ["agenda title", `document.querySelector(".ui-scheduler-title")`],
+          ["view link", `document.querySelector(".ui-scheduler-views a:not([aria-current])")`],
+          ["current view", `document.querySelector(".ui-scheduler-views a[aria-current]")`],
+          ["day name", `document.querySelector(".ui-scheduler-date abbr")`],
+          ["today", `document.querySelector(".ui-scheduler-today b")`],
+          ["hour", `document.querySelector(".ui-scheduler-hours li:nth-child(2)")`],
+          ...[1, 2, 3, 4].flatMap((c) => [
+            [`event c${c}`, `document.querySelector(".ui-scheduler-c${c} a")`],
+            [`event c${c} hours`, `document.querySelector(".ui-scheduler-c${c} time")`],
+          ]),
+        ]) {
+          const r = await page.eval(`${el} ? ${ratioPainted(el)} : 99`);
+          if (r < 4.5) low.push(`${t} ${what} ${r}`);
+        }
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "contrasts under 4.5");
+});
+await test("X11 steps: a written current step is the only one; steps made of links are marked by Lingot", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/navigation"));
+  const r = await page.eval(`(() => { const [a, links] = [document.querySelector(".ui-steps"), document.getElementById("link-steps")];
+    const cur = links.querySelector("[aria-current]"); const done = getComputedStyle(links.children[0], "::before").backgroundColor; const todo = getComputedStyle(links.children[2], "::before").backgroundColor;
+    return [a.querySelectorAll("[aria-current]").length, a.querySelector("[aria-current]").textContent.trim(), links.querySelectorAll("[aria-current]").length, cur.tagName, cur.getAttribute("aria-current"), cur.textContent, done !== todo]; })()`);
+  eq(r, [1, "Payment", 1, "A", "step", "Navigation", true], "one current step each; the steps before it show as done");
 });
 
 // ---- M, C : carte et modules client (10 décembre 2026) ----

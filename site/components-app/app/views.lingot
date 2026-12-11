@@ -54,3 +54,29 @@ begin
   insert into signups (email) values (:email);
 end;
 policy sign_up: public;
+
+-- Tranche 6 (12 décembre 2026) : l'agenda, et ce que reçoivent le mot de
+-- passe, le code et la note. Rien n'est rangé.
+view agenda() as
+  select m.id, m.title, m.title_fr, m.starts_at, m.ends_at, m.kind
+  from meetings m
+  order by m.starts_at, m.id limit 100 scan (meetings);
+policy agenda: public;
+
+action choose_password(password text) as
+begin
+  check length(:password) >= 8 else 'password_length';
+end;
+policy choose_password: public;
+
+action confirm_code(code text) as
+begin
+  check length(:code) = 6 and only(:code, '0123456789') else 'code_format';
+end;
+policy confirm_code: public;
+
+action rate(score int) as
+begin
+  check :score between 1 and 5 else 'score_range';
+end;
+policy rate: public;

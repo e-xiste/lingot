@@ -34,6 +34,24 @@ def prune(path):
         if key.startswith(("primary.", "surface.", "border.radius.")) or any(k == "p" for k, _ in defs):
             roots.add(key)
 
+    # Jetons propres à Lingot (`lingot.tokens`, `lingot-<préréglage>.tokens`,
+    # lus après le préréglage) : ils ne manquent pas, et ce qu'ils citent
+    # entre accolades reste (12 décembre 2026 : `map.tile.filter` n'existe
+    # que là).
+    own = set()
+    preset = os.path.basename(path).split(".")[0]
+    for extra in ("lingot.tokens", f"lingot-{preset}.tokens"):
+        extra = os.path.join(ROOT, extra)
+        if not os.path.exists(extra):
+            continue
+        for line in open(extra, encoding="utf-8").read().splitlines():
+            if line.startswith("#") or not line.strip():
+                continue
+            _, key, value = line.split(" ", 2)
+            own.add(key)
+            roots.update(re.findall(r"\{([^}]+)\}", value))
+    roots -= {r for r in roots if r in own and r not in tokens}
+
     keep = set()
     todo = list(roots)
     while todo:

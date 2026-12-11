@@ -620,6 +620,8 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0544", "", "<p lingot-module=\"chart\">x</p>", TOML),
         ("E0545", "", "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\"><a href=\"/\" data-lat=\"48.85\" data-lon=\"2.35\">Paris</a></div>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         ("E0546", "", "<div ui=\"map\" aria-label=\"Places\" data-map-labels=\"Zoom in|Zoom out|Close|# places\"><p>None</p></div>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        // Tranche 6 (12 décembre 2026) : un agenda sans la boucle de ses événements.
+        ("E0548", "", "<div ui=\"scheduler\" lang=\"en\" aria-label=\"Agenda\" data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\"></div>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",

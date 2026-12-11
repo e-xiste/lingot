@@ -28,3 +28,17 @@ table signups (
   id    id primary key,
   email text not null
 );
+
+-- Tranche 6 (12 décembre 2026) : les rendez-vous de l'agenda du catalogue,
+-- à dates fixes (la semaine du 30 novembre 2026) pour que le relevé ne
+-- change pas d'un jour à l'autre.
+enum meeting_kind ('meeting', 'focus', 'travel');
+
+table meetings (
+  id        id primary key,
+  title     text not null,
+  title_fr  text not null,
+  starts_at timestamp not null,
+  ends_at   timestamp not null,
+  kind      meeting_kind not null
+);

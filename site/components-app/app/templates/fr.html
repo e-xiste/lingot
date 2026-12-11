@@ -600,6 +600,64 @@
 </nav>
 </section>
 
+<section id="demo-password">
+<form lingot-action="choose_password" class="flex max-w-sm flex-col gap-3">
+  <label ui="label">Nouveau mot de passe <input ui="password meter fluid" type="password" name="password" autocomplete="new-password" data-password-labels="Afficher le mot de passe|Faible|Moyen|Fort"></label>
+  <div><button ui="button">Enregistrer</button></div>
+</form>
+</section>
+
+<section id="demo-inputotp">
+<form lingot-action="confirm_code" class="flex flex-col gap-3">
+  <label ui="label">Code reçu par SMS <input ui="inputotp" name="code" maxlength="6"></label>
+  <div><button ui="button">Confirmer</button></div>
+</form>
+</section>
+
+<section id="demo-rating">
+<div class="flex flex-col gap-4">
+  <p class="flex flex-wrap items-center gap-3"><span ui="rating large" aria-label="4,5 sur 5" data-rating="4.5"></span> <strong>4,5</strong> <span ui="rating" aria-label="3 sur 5" data-rating="3"></span> <span ui="rating small" aria-label="1,5 sur 5" data-rating="1.5"></span></p>
+  <form lingot-action="rate" class="flex flex-col gap-3">
+    <fieldset ui="rating">
+      <legend>Votre note</legend>
+      <label><input type="radio" name="score" value="1"> 1 étoile</label>
+      <label><input type="radio" name="score" value="2"> 2 étoiles</label>
+      <label><input type="radio" name="score" value="3"> 3 étoiles</label>
+      <label><input type="radio" name="score" value="4" checked> 4 étoiles</label>
+      <label><input type="radio" name="score" value="5"> 5 étoiles</label>
+    </fieldset>
+    <div><button ui="button outlined">Envoyer</button></div>
+  </form>
+</div>
+</section>
+
+<section id="demo-scheduler">
+<div ui="scheduler" lang="fr" aria-label="Agenda de l'équipe" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Précédent|Suivant|Aujourd'hui|Jour|Semaine|Mois|Aucun événement sur cette période">
+  {{#each meetings.rows as m}}
+  <a href="#demo-scheduler" data-start="{{m.starts_at}}" data-end="{{m.ends_at}}" data-category="{{m.kind}}">{{m.title_fr}}</a>
+  {{/each}}
+</div>
+</section>
+
+<section id="demo-profile">
+<header ui="profile">
+  <span ui="avatar circle" aria-hidden="true">Ada</span>
+  <div>
+    <h4>Ada Lovelace</h4>
+    <p>Mathématicienne, Londres</p>
+  </div>
+  <div>
+    <a ui="button" href="#demo-profile">Suivre</a>
+    <a ui="button outlined secondary" href="#demo-profile">Écrire</a>
+  </div>
+  <dl>
+    <div><dt>Notes</dt><dd>128</dd></div>
+    <div><dt>Abonnés</dt><dd>2 048</dd></div>
+    <div><dt>Abonnements</dt><dd>64</dd></div>
+  </dl>
+</header>
+</section>
+
 <section id="demo-datatable-stack">
 <table ui="datatable stack striped">
   <caption class="sr-only">Langages ; sur un écran étroit, chaque ligne devient une carte</caption>

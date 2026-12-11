@@ -1,4 +1,4 @@
-{{#head}}<title>Composants d&#x27;interface de Lingot : catalogue</title><meta name="description" content="Les composants d&#x27;interface de Lingot rendus pour de vrai : formulaires, boutons, messages, dialogues, menus, onglets, tableau triable, icônes et les quatre thèmes, avec leur gabarit, leurs options et ce que le compilateur vérifie."><meta property="og:title" content="Composants d&#x27;interface de Lingot : catalogue"><meta property="og:description" content="Les composants d&#x27;interface de Lingot rendus pour de vrai : formulaires, boutons, messages, dialogues, menus, onglets, tableau triable, icônes et les quatre thèmes, avec leur gabarit, leurs options et ce que le compilateur vérifie."><meta property="og:url" content="{{request.url}}"><link rel="stylesheet" href="/static/components.bb446df5e0.css">{{/head}}
+{{#head}}<title>Composants d&#x27;interface de Lingot : catalogue</title><meta name="description" content="Les composants d&#x27;interface de Lingot rendus pour de vrai : formulaires, boutons, messages, dialogues, menus, onglets, tableau triable, icônes et les quatre thèmes, avec leur gabarit, leurs options et ce que le compilateur vérifie."><meta property="og:title" content="Composants d&#x27;interface de Lingot : catalogue"><meta property="og:description" content="Les composants d&#x27;interface de Lingot rendus pour de vrai : formulaires, boutons, messages, dialogues, menus, onglets, tableau triable, icônes et les quatre thèmes, avec leur gabarit, leurs options et ce que le compilateur vérifie."><meta property="og:url" content="{{request.url}}"><link rel="stylesheet" href="/static/components.1bb4f37479.css">{{/head}}
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Composants</h1>
@@ -17,6 +17,7 @@
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Onglets</a></li><li><a href="#tabs-nav">Onglets de liens</a></li><li><a href="#accordion">Accordéon</a></li><li><a href="#breadcrumb">Fil d'Ariane</a></li><li><a href="#steps">Étapes</a></li><li><a href="#sidenav">Menu latéral</a></li></ul></li>
 <li><a href="#data">Données</a><ul><li><a href="#datatable">Tableau, tri, pages</a></li><li><a href="#datatable-editable">Tableau éditable</a></li><li><a href="#empty">État vide</a></li><li><a href="#skeleton">Squelette</a></li><li><a href="#card">Carte</a></li></ul></li>
 <li><a href="#layout">Mise en page et choix</a><ul><li><a href="#divider">Séparateur</a></li><li><a href="#fieldset">Groupe de champs</a></li><li><a href="#panel">Panneau</a></li><li><a href="#chip">Pastille</a></li><li><a href="#inputgroup">Champ composé</a></li><li><a href="#floatlabel">Libellé flottant</a></li><li><a href="#slider">Curseur, heure</a></li><li><a href="#selectbutton">Boutons à choix</a></li><li><a href="#listbox">Liste ouverte</a></li><li><a href="#timeline">Chronologie</a></li><li><a href="#toolbar">Barre d'outils</a></li><li><a href="#scrollpanel">Zone défilante</a></li><li><a href="#carousel">Carrousel</a></li><li><a href="#tree">Arbre</a></li><li><a href="#datatable-stack">Tableau empilé</a></li></ul></li>
+<li><a href="#account">Compte, note, agenda</a><ul><li><a href="#password">Mot de passe</a></li><li><a href="#inputotp">Code à usage unique</a></li><li><a href="#rating">Note</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#profile">Bannière de profil</a></li></ul></li>
 <li><a href="#icons">Icônes</a></li>
 <li><a href="#themes">Thèmes</a></li>
 <li><a href="#weight">Poids</a></li>
@@ -850,8 +851,9 @@ view languages_list() as
   scan (languages);
 policy languages_list: public;
 
-page "/en" (sort text = null, cursor text = null, limit int = null)
+page "/en" (sort text = null, cursor text = null, limit int = null, day date = '2026-12-02', view text = null)
   load languages = languages_list(sort => :sort, cursor => :cursor, limit => :limit)
+  load meetings = agenda()
   render "en.html" layout "base-en.html";
 {{/code}}
 <ul class="facts">
@@ -1229,7 +1231,7 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
   <li><time datetime="2026-12-02">2 décembre</time>Expédiée de Lyon</li>
   <li><time datetime="2026-12-04">4 décembre</time>Livrée</li>
 </ol>
-<ol class="ui-timeline ui-timeline-horizontal">
+<ol class="ui-timeline ui-timeline-horizontal" tabindex="0">
   <li><time>9:00</time>Commande passée</li>
   <li><time>12:30</time>Expédiée de Lyon</li>
   <li><time>18:00</time>Livrée</li>
@@ -1395,6 +1397,148 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <li><b>Élément</b> un <code>&lt;div&gt;</code> nommé (E0518) qui contient la liste des lieux : chaque <code>&lt;a href data-lat data-lon&gt;</code> est un marqueur. Options <code>small</code>, <code>large</code>, <code>search</code>.</li>
 <li><b>Module</b> Leaflet 1.9.4, embarqué, servi aux seules pages à carte (147 552 octets, 42 456 compressés). Sans lui : la liste des lieux et leurs liens.</li>
 <li><b>Vérifié</b> la source de tuiles déclarée dans <code>[map]</code> (E0545), un lieu au moins et la forme de la carte (E0546), le budget de la page (E0521). Détails : <a href="/docs/interface/#map">documentation</a> ; en action sur la page <code>/map</code> de la vitrine.</li>
+</ul>
+
+<h2 id="account">Compte, note et agenda</h2>
+<p>Cinq composants ajoutés le 12 décembre 2026. L'agenda et la bannière de profil n'ont aucun script ; le mot de passe et le code restent des champs natifs sans le leur.</p>
+
+<h3 id="password">Mot de passe <code>password</code> <span class="js">Module JS</span></h3>
+<p>Le module ajoute un bouton qui affiche ou masque le texte, et avec <code>meter</code> une jauge qui dit la force pendant la saisie. Montré ici sans lui : le champ natif.</p>
+<div class="lui demo" id="c-password"><form action="#c-password" class="flex max-w-sm flex-col gap-3">
+  <label class="ui-label">Nouveau mot de passe <input type="password" name="password" autocomplete="new-password" data-password-labels="Afficher le mot de passe|Faible|Moyen|Fort" class="ui-inputtext ui-password ui-password-meter ui-inputtext-fluid"></label>
+  <div><button class="ui-button">Enregistrer</button></div>
+</form></div>
+{{#code html}}
+<form lingot-action="choose_password" class="flex max-w-sm flex-col gap-3">
+  <label ui="label">Nouveau mot de passe <input ui="password meter fluid" type="password" name="password" autocomplete="new-password" data-password-labels="Afficher le mot de passe|Faible|Moyen|Fort"></label>
+  <div><button ui="button">Enregistrer</button></div>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="password"&gt;</code>, avec un libellé. <code>autocomplete</code> dit de quel mot de passe il s'agit, <code>current-password</code> ou <code>new-password</code> : les gestionnaires de mots de passe le remplissent ou en proposent un.</li>
+<li><b>Options</b> <code>meter</code> (nouveau mot de passe seulement), <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code>.</li>
+<li><b>Textes</b> <code>data-password-labels</code> : le nom du bouton, et avec <code>meter</code> les trois niveaux (<code>Show password|Weak|Medium|Strong</code>). Un message convient : <code>&#123;&#123;t 'clé'&#125;&#125;</code>.</li>
+<li><b>Vérifié</b> <code>autocomplete</code> absent ou autre, <code>meter</code> sur un mot de passe courant : E0517 ; textes absents ou mal comptés : E0518.</li>
+<li><b>Accessibilité</b> le bouton est un <code>&lt;button type="button"&gt;</code> avec <code>aria-pressed</code> ; la force est annoncée dans un <code>role="status"</code> ; le champ est masqué de nouveau à l'envoi du formulaire.</li>
+<li><b>Module</b> 1 070 octets compressés, sur les seules pages qui ont un mot de passe.</li>
+</ul>
+
+<h3 id="inputotp">Code à usage unique <code>inputotp</code> <span class="js">Module JS</span></h3>
+<p>Un seul champ est envoyé. Le module le dessine en une case par caractère, accepte un code collé et retire ce qui n'est pas un chiffre. Montré ici sans lui : le champ natif, déjà réglé pour un code.</p>
+<div class="lui demo" id="c-inputotp"><form action="#c-inputotp" class="flex flex-col gap-3">
+  <label class="ui-label">Code reçu par SMS <input name="code" maxlength="6" class="ui-inputtext ui-inputotp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" spellcheck="false" autocorrect="off"></label>
+  <div><button class="ui-button">Confirmer</button></div>
+</form></div>
+{{#code html}}
+<form lingot-action="confirm_code" class="flex flex-col gap-3">
+  <label ui="label">Code reçu par SMS <input ui="inputotp" name="code" maxlength="6"></label>
+  <div><button ui="button">Confirmer</button></div>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input&gt;</code> avec un libellé et <code>maxlength</code> de 4 à 8, le nombre de cases. Lingot pose <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> et <code>pattern</code> : le téléphone propose le code reçu par SMS.</li>
+<li><b>Options</b> <code>text</code> (lettres et chiffres), <code>small</code> ou <code>large</code>, <code>filled</code>.</li>
+<li><b>Vérifié</b> <code>maxlength</code> absent ou hors bornes : E0517 ; pas de libellé : E0518.</li>
+<li><b>Module</b> 857 octets compressés.</li>
+</ul>
+
+<h3 id="rating">Note <code>rating</code></h3>
+<p>Aucun script. À lire : une image nommée par son texte, remplie à la demi-étoile. À choisir : des boutons radio natifs, donc les flèches, Espace et un formulaire sans JavaScript fonctionnent.</p>
+<div class="lui demo" id="c-rating"><div class="flex flex-col gap-4">
+  <p class="flex flex-wrap items-center gap-3"><span aria-label="4,5 sur 5" class="ui-rating ui-rating-lg ui-rating-read" role="img" data-stars="9"></span> <strong>4,5</strong> <span aria-label="3 sur 5" class="ui-rating ui-rating-read" role="img" data-stars="6"></span> <span aria-label="1,5 sur 5" class="ui-rating ui-rating-sm ui-rating-read" role="img" data-stars="3"></span></p>
+  <form action="#c-rating" class="flex flex-col gap-3">
+    <fieldset class="ui-rating">
+      <legend>Votre note</legend>
+      <label><input type="radio" name="score" value="1"> 1 étoile</label>
+      <label><input type="radio" name="score" value="2"> 2 étoiles</label>
+      <label><input type="radio" name="score" value="3"> 3 étoiles</label>
+      <label><input type="radio" name="score" value="4" checked> 4 étoiles</label>
+      <label><input type="radio" name="score" value="5"> 5 étoiles</label>
+    </fieldset>
+    <div><button class="ui-button ui-button-outlined">Envoyer</button></div>
+  </form>
+</div></div>
+{{#code html}}
+<div class="flex flex-col gap-4">
+  <p class="flex flex-wrap items-center gap-3"><span ui="rating large" aria-label="4,5 sur 5" data-rating="4.5"></span> <strong>4,5</strong> <span ui="rating" aria-label="3 sur 5" data-rating="3"></span> <span ui="rating small" aria-label="1,5 sur 5" data-rating="1.5"></span></p>
+  <form lingot-action="rate" class="flex flex-col gap-3">
+    <fieldset ui="rating">
+      <legend>Votre note</legend>
+      <label><input type="radio" name="score" value="1"> 1 étoile</label>
+      <label><input type="radio" name="score" value="2"> 2 étoiles</label>
+      <label><input type="radio" name="score" value="3"> 3 étoiles</label>
+      <label><input type="radio" name="score" value="4" checked> 4 étoiles</label>
+      <label><input type="radio" name="score" value="5"> 5 étoiles</label>
+    </fieldset>
+    <div><button ui="button outlined">Envoyer</button></div>
+  </form>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>À lire</b> un <code>&lt;span&gt;</code> vide avec <code>aria-label</code> et <code>data-rating</code> : un nombre de 0 à 5 par demi, ou une valeur de la page (<code>int</code> ou <code>decimal</code>), arrondie à la demi-étoile par le serveur. Lingot pose <code>role="img"</code>.</li>
+<li><b>À choisir</b> un <code>&lt;fieldset&gt;</code>, sa <code>&lt;legend&gt;</code>, puis 2 à 10 <code>&lt;label&gt;</code>, chacun un bouton radio du même <code>name</code>, de <code>value</code> 1, 2, 3… et son texte (lu par les lecteurs d'écran, non affiché).</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>.</li>
+<li><b>Vérifié</b> valeurs dans le désordre, autre champ, <code>role</code> écrit, note qui n'est pas un nombre : E0517 ; pas de légende, pas de nom, étoile sans texte : E0518.</li>
+</ul>
+
+<h3 id="scheduler">Agenda <code>scheduler</code></h3>
+<p>Dessiné par le serveur à partir des lignes d'une vue, sans script : le jour et la vue sont dans l'adresse, et chaque flèche est un lien. Les événements qui se chevauchent sont côte à côte ; celui qui dure des jours entiers va dans la ligne du haut. Sous 40rem de large, la semaine et le mois deviennent une liste par jour. Les heures sont celles du fuseau de l'application (<code>[server] timezone</code>). Dans ce catalogue statique les liens restent sur la page ; ils fonctionnent dans la <a href="https://ui.lingot.run/booking">vitrine</a>.</p>
+<div class="lui demo" id="c-scheduler"><div lang="fr" aria-label="Agenda de l'équipe" class="ui-scheduler ui-scheduler-week" role="group"><div class="ui-scheduler-header"><div class="ui-scheduler-nav"><a rel="prev" href="#c-scheduler" aria-label="Précédent"></a><a href="#c-scheduler">Aujourd'hui</a><a rel="next" href="#c-scheduler" aria-label="Suivant"></a></div><h2 class="ui-scheduler-title">30 novembre 2026 – 6 décembre 2026</h2><div class="ui-scheduler-views"><a href="#c-scheduler">Jour</a><a href="#c-scheduler" aria-current="true">Semaine</a><a href="#c-scheduler">Mois</a></div></div><div class="ui-scheduler-grid"><ol class="ui-scheduler-hours" aria-hidden="true"><li>08:00</li><li>09:00</li><li>10:00</li><li>11:00</li><li>12:00</li><li>13:00</li><li>14:00</li><li>15:00</li><li>16:00</li><li>17:00</li></ol><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-11-30"><abbr>lun.</abbr> <b>30</b></time></a></h3><ul class="ui-scheduler-allday"></ul><ol class="ui-scheduler-events" data-cols="2"><li class="ui-scheduler-event ui-scheduler-c1 ui-scheduler-wide ui-scheduler-short" data-s="04" data-n="02"><time datetime="2026-11-30T09:00">09:00 – 09:30</time> <a href="#c-scheduler">Point d'équipe</a></li><li class="ui-scheduler-event ui-scheduler-c1" data-s="08" data-n="06"><time datetime="2026-11-30T10:00">10:00 – 11:30</time> <a href="#c-scheduler">Revue de conception</a></li><li class="ui-scheduler-event ui-scheduler-c2" data-s="10" data-n="06"><time datetime="2026-11-30T10:30">10:30 – 12:00</time> <a href="#c-scheduler">Notes de version</a></li></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-01"><abbr>mar.</abbr> <b>1</b></time></a></h3><ul class="ui-scheduler-allday"></ul><ol class="ui-scheduler-events"><li class="ui-scheduler-event ui-scheduler-c3" data-s="00" data-n="08"><time datetime="2026-12-01T08:00">08:00 – 10:00</time> <a href="#c-scheduler">Train pour Lyon</a></li><li class="ui-scheduler-event ui-scheduler-c1" data-s="20" data-n="12"><time datetime="2026-12-01T13:00">13:00 – 16:00</time> <a href="#c-scheduler">Atelier</a></li></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-02"><abbr>mer.</abbr> <b>2</b></time></a></h3><ul class="ui-scheduler-allday"></ul><ol class="ui-scheduler-events"><li class="ui-scheduler-event ui-scheduler-c2" data-s="04" data-n="12"><time datetime="2026-12-02T09:00">09:00 – 12:00</time> <a href="#c-scheduler">Travail au calme</a></li><li class="ui-scheduler-event ui-scheduler-c1" data-s="18" data-n="04"><time datetime="2026-12-02T12:30">12:30 – 13:30</time> <a href="#c-scheduler">Déjeuner avec Grace</a></li></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-03"><abbr>jeu.</abbr> <b>3</b></time></a></h3><ul class="ui-scheduler-allday"><li class="ui-scheduler-event ui-scheduler-c3"><a href="#c-scheduler">Conférence</a></li></ul><ol class="ui-scheduler-events"></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-04"><abbr>ven.</abbr> <b>4</b></time></a></h3><ul class="ui-scheduler-allday"><li class="ui-scheduler-event ui-scheduler-c3"><a href="#c-scheduler">Conférence</a></li></ul><ol class="ui-scheduler-events"><li class="ui-scheduler-event ui-scheduler-c1" data-s="28" data-n="04"><time datetime="2026-12-04T15:00">15:00 – 16:00</time> <a href="#c-scheduler">Rétrospective</a></li></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-05"><abbr>sam.</abbr> <b>5</b></time></a></h3><ul class="ui-scheduler-allday"></ul><ol class="ui-scheduler-events"></ol></div><div class="ui-scheduler-col"><h3 class="ui-scheduler-date"><a href="#c-scheduler"><time datetime="2026-12-06"><abbr>dim.</abbr> <b>6</b></time></a></h3><ul class="ui-scheduler-allday"></ul><ol class="ui-scheduler-events"></ol></div></div></div></div>
+{{#code html}}
+<div ui="scheduler" lang="fr" aria-label="Agenda de l'équipe" data-scheduler-date="{{params.day}}" data-scheduler-view="{{params.view}}" data-scheduler-labels="Précédent|Suivant|Aujourd'hui|Jour|Semaine|Mois|Aucun événement sur cette période">
+  {{#each meetings.rows as m}}
+  <a href="#c-scheduler" data-start="{{m.starts_at}}" data-end="{{m.ends_at}}" data-category="{{m.kind}}">{{m.title_fr}}</a>
+  {{/each}}
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;div&gt;</code> ou une <code>&lt;section&gt;</code> nommé, qui contient un <code>&#123;&#123;#each&#125;&#125;</code> d'un seul lien : <code>&lt;a href data-start data-end data-category&gt;</code>. <code>data-start</code> est un <code>timestamp</code>, ou une <code>date</code> pour un jour entier ; <code>data-end</code> et <code>data-category</code> (un texte ou un <code>enum</code>, pour la couleur) sont facultatifs.</li>
+<li><b>Options</b> la première vue, <code>week</code> (par défaut), <code>day</code> ou <code>month</code> ; <code>sunday</code> commence la semaine le dimanche.</li>
+<li><b>Page</b> <code>data-scheduler-date</code> et <code>data-scheduler-view</code> nomment deux paramètres de la page, une <code>date</code> et un <code>text</code> : les liens de l'en-tête les changent et gardent les autres.</li>
+<li><b>Textes</b> <code>data-scheduler-labels</code>, sept textes : <code>Previous|Next|Today|Day|Week|Month|No event</code>. Jours, mois et heures suivent <code>lang</code>, ou la langue de la requête avec <code>[i18n]</code>.</li>
+<li><b>Vérifié</b> la forme de l'agenda, les types des valeurs et des paramètres, la langue : E0548 ; pas de nom ou pas de textes : E0518.</li>
+<li><b>Poids</b> 1 953 octets de CSS compressés, sur les seules pages qui ont un agenda ; aucun JavaScript.</li>
+</ul>
+
+<h3 id="profile">Bannière de profil <code>profile</code></h3>
+<div class="lui demo" id="c-profile"><header class="ui-profile">
+  <span aria-hidden="true" class="ui-avatar ui-avatar-circle ui-avatar-letter">Ada</span>
+  <div>
+    <h4>Ada Lovelace</h4>
+    <p>Mathématicienne, Londres</p>
+  </div>
+  <div>
+    <a href="#c-profile" class="ui-button">Suivre</a>
+    <a href="#c-profile" class="ui-button ui-button-outlined ui-button-secondary">Écrire</a>
+  </div>
+  <dl>
+    <div><dt>Notes</dt><dd>128</dd></div>
+    <div><dt>Abonnés</dt><dd>2 048</dd></div>
+    <div><dt>Abonnements</dt><dd>64</dd></div>
+  </dl>
+</header></div>
+{{#code html}}
+<header ui="profile">
+  <span ui="avatar circle" aria-hidden="true">Ada</span>
+  <div>
+    <h4>Ada Lovelace</h4>
+    <p>Mathématicienne, Londres</p>
+  </div>
+  <div>
+    <a ui="button" href="#c-profile">Suivre</a>
+    <a ui="button outlined secondary" href="#c-profile">Écrire</a>
+  </div>
+  <dl>
+    <div><dt>Notes</dt><dd>128</dd></div>
+    <div><dt>Abonnés</dt><dd>2 048</dd></div>
+    <div><dt>Abonnements</dt><dd>64</dd></div>
+  </dl>
+</header>
+{{/code}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;header&gt;</code>, <code>&lt;section&gt;</code> ou <code>&lt;div&gt;</code> : une <code>&lt;img&gt;</code> de couverture facultative en premier, un <code>ui="avatar"</code>, un <code>&lt;div&gt;</code> avec le titre, un <code>&lt;div&gt;</code> d'actions, une <code>&lt;dl&gt;</code> de compteurs. Avec une couverture, l'avatar chevauche son bord inférieur.</li>
+<li><b>Options</b> <code>center</code>.</li>
+<li><b>Vérifié</b> pas d'avatar ou deux, pas de titre, couverture qui n'est pas en premier, autre élément : E0517.</li>
 </ul>
 
 <h2 id="icons">Icônes</h2>
@@ -1726,7 +1870,7 @@ dark = "auto"        # auto (selon le système), light ou dark
 <h2 id="weight">Poids</h2>
 <p>La feuille ne contient que les composants, les options et les utilitaires que les gabarits emploient. Elle est servie sous un nom à empreinte, gardée un an par le navigateur et compressée. Pour l'application qui produit cette page (tous les composants, quatre modules sur une même page), <code>lingot check</code> affiche :</p>
 {{#code text}}
-ok: 4 tables, 2 views, 5 actions, 4 pages, 0 API routes, stylesheet 87044 B (13985 B gzip), JavaScript at most 69609 B (25352 B gzip) on "/fr"
+ok: 5 tables, 3 views, 8 actions, 4 pages, 0 API routes, stylesheet 104804 B (16955 B gzip), JavaScript at most 67742 B (23086 B gzip) on "/fr"
 {{/code}}
 <p>Le budget par défaut est de 140 000 octets de CSS (20 000 compressés) et de 24 000 octets de JavaScript par page (8 000 compressés) ; au-delà, la vérification échoue (E0521). Cette application, qui met les quatre modules sur une page, relève <code>max_js_bytes</code>. La suite : la <a href="/docs/interface/">documentation des composants</a>.</p>
 </div>

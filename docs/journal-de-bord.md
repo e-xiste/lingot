@@ -1165,3 +1165,24 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 **Questions ouvertes.**
 - Le compte de transaction est fixé à 100 millions d'unités par budget. Faut-il une clé pour le relever sans relever aussi le compte total ? Aujourd'hui `budgets_per_minute` relève les deux.
 - m3 : ranger le fichier d'un `through` pour répondre aux requêtes conditionnelles demanderait un cache invalidé par les écritures de la vue. Non proposé tant qu'aucune application ne le demande.
+
+## Composants d'interface, tranche 6 : mot de passe, code, note, agenda, profil (12 décembre 2026)
+
+**Fait.** Cinq composants (`password`, `inputotp`, `rating`, `scheduler`, `profile`), chacun avec options vérifiées, fiche MCP, exemple qui passe `lingot check`, démonstration dans la vitrine (`/settings`, `/booking`) et sur le site (fr et en). `ui="steps"` : l'étape courante est posée par Lingot quand les étapes sont des liens. Référence `donnees` : la borne d'1 Mio d'un `text`. Décision : `docs/08-decisions.md`, même titre.
+
+- Analyse : `lingot-syntax/src/template.rs` (`TNode::Stars`, `TNode::Scheduler`, `TNode::Current { step }`), E0548.
+- Compilation : `lingot-check/src/pages.rs` (`Op::Stars`, `Op::Scheduler`), jours, mois et heures par langue dans `i18n.rs`.
+- Rendu : `lingot-web/src/render/scheduler.rs` (vues, liens de l'en-tête, couloirs, jours entiers, fuseau).
+- Feuille et modules : `lingot-ui/data/tranche6.css`, `data/js/password.js`, `data/js/inputotp.js`.
+
+**Écarts à la spécification.** Aucun retrait. Ajouts consignés dans `docs/02-langage-v0.md` : cinq lignes au tableau des composants, la section « Compte, note et agenda », E0548, la règle des étapes.
+
+**Mesures.** CSS compressé par composant : `password` 606, `inputotp` 461, `rating` 659, `scheduler` 1 953 (exception déclarée, plafond 1 200), `profile` 271. JavaScript compressé : `password` 1 070, `inputotp` 857, les trois autres zéro. Feuille de la vitrine : 16 489 → 19 446 octets compressés (Material 19 643, budget 20 000).
+
+**Essais.** `lingot-syntax/tests/ui_tranche6.rs` (9), `lingot-check/tests/ui_tranche6.rs` (6), `lingot-web/tests/ui_tranche6.rs` (5), onze essais dans Chrome (X1 à X11 : clavier, sans JavaScript, 360 px, quatre thèmes en clair et en sombre).
+
+**Questions ouvertes.**
+
+- La vitrine est à 357 octets du budget par défaut de sa feuille.
+- La carte en action dans le catalogue du site demande que le générateur porte un module et une source de tuiles : non fait.
+- Glisser-déposer et sélection de créneau dans l'agenda : à écrire en module client si une application le demande.

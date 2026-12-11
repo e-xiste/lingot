@@ -6,6 +6,8 @@ use lingot_check::ir::*;
 use lingot_store::value::write_text;
 use std::borrow::Cow;
 
+mod scheduler;
+
 /// Résultat d'un `load`.
 pub enum LoadData {
     One(Vec<Value>),
@@ -492,14 +494,30 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::HeadLinks => self.head_links(out),
-                Op::Current { href } => {
+                Op::Current { href, step } => {
                     let mut to = String::new();
                     self.ops(href, vars, forms, &mut to);
                     let path = to.split(['?', '#']).next().unwrap_or("");
                     if !path.is_empty() && path == self.bare_path() {
-                        out.push_str(" aria-current=\"page\"");
+                        out.push_str(if *step {
+                            " aria-current=\"step\""
+                        } else {
+                            " aria-current=\"page\""
+                        });
                     }
                 }
+                // Tranche 6 : la note lue, arrondie à la demi-étoile, de 0
+                // à 5 étoiles.
+                Op::Stars { src, scale } => {
+                    if let Value::Int(n) = &*self.value(src, vars) {
+                        let unit = 10i128.pow(u32::from(*scale));
+                        let halves = (i128::from(*n) * 4 + unit).div_euclid(unit * 2).clamp(0, 10);
+                        out.push_str(&halves.to_string());
+                    } else {
+                        out.push('0');
+                    }
+                }
+                Op::Scheduler(s) => self.scheduler(s, vars, forms, out),
                 // Hôte d'un module client : ses données, en JSON comme les
                 // rend l'API, échappées pour un attribut ; le jeton CSRF
                 // s'il appelle des actions.

@@ -455,6 +455,17 @@ pub fn stylesheet(
             if lingot_ui::components::component(u.component).is_some_and(|c| c.control) {
                 controls = true;
             }
+            // Tranche 6 : un mot de passe et un code sont des champs texte
+            // (la feuille d'ExhaustiveUI du champ) ; un agenda est écrit
+            // au rendu, avec ses propres classes.
+            if u.classes.contains(&"ui-inputtext") {
+                usage.components.insert("input".into());
+            }
+            if u.component == "scheduler" {
+                usage
+                    .classes
+                    .extend(lingot_ui::components::SCHEDULER_CLASSES.iter().map(|c| c.to_string()));
+            }
         }
         // `{{markdown x}}` (10 décembre 2026) : le style du texte rendu.
         if !t.markdown.is_empty() {

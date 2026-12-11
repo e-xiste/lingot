@@ -257,6 +257,39 @@ pub const MODULES: &[Module] = &[
         ],
         js: include_str!(concat!(env!("OUT_DIR"), "/js/map.js")),
     },
+    Module {
+        // Tranche 6 (12 décembre 2026) : `ui="password"`, bouton
+        // afficher/masquer et, avec `meter`, barre de force. Sans le
+        // module, le champ natif.
+        name: "password",
+        class: "ui-password",
+        classes: &[
+            "ui-password-wrap",
+            "ui-password-fluid",
+            "ui-password-toggle",
+            "ui-password-strength",
+            "ui-password-weak",
+            "ui-password-medium",
+            "ui-password-strong",
+            "ui-password-status",
+        ],
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/password.js")),
+    },
+    Module {
+        // Tranche 6 : `ui="inputotp"`, une case par caractère au-dessus
+        // d'un seul champ. Sans le module, ce champ, espacé.
+        name: "inputotp",
+        class: "ui-inputotp",
+        classes: &[
+            "ui-inputotp-wrap",
+            "ui-inputotp-slot",
+            "ui-inputotp-active",
+            "ui-inputotp-sm",
+            "ui-inputotp-lg",
+            "ui-inputotp-filled",
+        ],
+        js: include_str!(concat!(env!("OUT_DIR"), "/js/inputotp.js")),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
