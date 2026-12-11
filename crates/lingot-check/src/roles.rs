@@ -1212,6 +1212,319 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
     Roles { tests, bad }
 }
 
+/// **Rôle global prouvé** (12 décembre 2026, banc n° 3). Une règle (ou une
+/// branche d'un `or`) qui exige de son utilisateur un rôle global, par
+/// exemple `exists (select 1 from profiles p where p.user_id =
+/// session.user_id and p.role = 'admin')`, couvre toute écriture de
+/// l'action (`writes.rs`, (G)) quand **personne ne peut se donner ce rôle** :
+///
+/// 1. l'épreuve est globale : la ligne de rôle n'a d'autre attache que le
+///    compte (`Cluster::requires`, sans ancre), dans un `exists` ni groupé
+///    ni borné ;
+/// 2. la table de rôle n'a qu'une colonne de compte, celle que l'épreuve
+///    compare à `session.user_id`, et elle est `unique` à elle seule : une
+///    ligne par compte, le rôle est un attribut du compte (« a une commande
+///    payée » n'est pas un rôle) ;
+/// 3. l'ensemble `S` des valeurs acceptées est fini et ne contient pas le
+///    défaut de la colonne (le rôle d'un compte ordinaire) ;
+/// 4. chaque écriture de la colonne de rôle qui peut y mettre une valeur de
+///    `S` (un `insert`, un `update`, le `set` d'un `do update`), et chaque
+///    `update` de la colonne de compte, est faite par une action dont la
+///    règle exige elle-même un rôle global compris dans `S`. Ni la ligne
+///    créatrice, ni `unscoped`, ni une action lancée par le code n'en
+///    dispensent. L'opérateur appelé par son seul jeton, `lingot import` et
+///    le jeu de données restent hors du contrôle : ce sont eux qui nomment
+///    le premier administrateur.
+///
+/// Par récurrence, seul un compte qui passe l'épreuve en fait passer un
+/// autre : un compte sans le rôle n'atteint jamais la branche. Le calcul ne
+/// lit pas les colonnes de confiance (`authority.rs`), qui en dépendent.
+#[derive(Default, Debug)]
+pub struct Globals {
+    cols: Vec<GlobalCol>,
+}
+
+impl GlobalCol {
+    /// L'écriture ne met aucune valeur de `s`, ou son action exige un rôle
+    /// compris dans `s`.
+    fn harmless(&self, w: &(Option<Vec<Value>>, Option<Accept>, String), s: &[Value]) -> bool {
+        w.0.as_ref().is_some_and(|v| v.iter().all(|x| !s.contains(x)))
+            || matches!(&w.1, Some(Accept::Only(rs)) if rs.iter().all(|x| s.contains(x)))
+    }
+}
+
+#[derive(Debug)]
+struct GlobalCol {
+    table: usize,
+    col: usize,
+    /// Une seule colonne de compte dans la table.
+    sound: bool,
+    default: Option<Value>,
+    /// Chaque écriture : (valeurs possibles, `None` : toutes ; rôle global
+    /// qu'exige la règle de l'action ; nom de l'action).
+    writes: Vec<(Option<Vec<Value>>, Option<Accept>, String)>,
+}
+
+impl Globals {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.cols.is_empty()
+    }
+
+    /// `e` exige-t-elle un rôle global prouvé ?
+    pub(crate) fn proves(&self, schema: &Schema, e: &CExpr) -> bool {
+        self.proof(schema, e).is_some()
+    }
+
+    /// Le rôle global prouvé qu'exige `e` : (table, colonne, valeurs).
+    pub(crate) fn proof(&self, schema: &Schema, e: &CExpr) -> Option<(usize, usize, Vec<Value>)> {
+        self.cols.iter().filter(|g| g.sound).find_map(|g| {
+            let Some(Accept::Only(s)) = global_requires(schema, e, g.table, g.col) else {
+                return None;
+            };
+            if s.is_empty() || g.default.as_ref().is_some_and(|d| s.contains(d)) {
+                return None;
+            }
+            g.writes
+                .iter()
+                .all(|w| g.harmless(w, &s))
+                .then_some((g.table, g.col, s))
+        })
+    }
+
+    /// Une règle qui exige un rôle global **non prouvé**, dans l'une de ses
+    /// branches : (épreuve lisible, pourquoi, correction). Pour l'E0305
+    /// d'une écriture que ce rôle aurait couverte.
+    pub(crate) fn unproven(&self, schema: &Schema, e: &CExpr) -> Option<(String, String, String)> {
+        for g in &self.cols {
+            let Some(Accept::Only(s)) = global_requires(schema, e, g.table, g.col) else {
+                continue;
+            };
+            if s.is_empty() {
+                continue;
+            }
+            let tb = &schema.tables[g.table];
+            let (tn, cn, ty) = (&tb.name, &tb.cols[g.col].name, tb.cols[g.col].ty);
+            let test = show_test(
+                schema,
+                &Test {
+                    table: g.table,
+                    col: g.col,
+                    accept: Accept::Only(s.clone()),
+                },
+            );
+            if !g.sound {
+                return Some((
+                    test,
+                    format!(
+                        "table `{tn}` is not a table of one row per account (a single column that `references auth_user(id)`, `unique` by itself), so the test reads a row among others, not a role of the account"
+                    ),
+                    format!(
+                        "keep the role in a table of one row per account: a single `references auth_user(id)` column and `unique (<that column>)`"
+                    ),
+                ));
+            }
+            if let Some(d) = g.default.as_ref().filter(|d| s.contains(d)) {
+                return Some((
+                    test,
+                    format!("`{}` is the default of `{tn}.{cn}`, the role of every account", show(schema, ty, d)),
+                    format!("require a role that is not the default of `{tn}.{cn}`"),
+                ));
+            }
+            let free: Vec<&str> = g
+                .writes
+                .iter()
+                .filter(|w| !g.harmless(w, &s))
+                .map(|w| w.2.as_str())
+                .collect();
+            if let Some(first) = free.first() {
+                let mut names: Vec<String> = Vec::new();
+                for n in &free {
+                    let n = format!("`{n}`");
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+                return Some((
+                    test.clone(),
+                    format!(
+                        "action {} may write that role into `{tn}.{cn}` (or move the account of a row of `{tn}`) while its own policy does not require it, so a user could reach the role without holding it",
+                        names.join(", ")
+                    ),
+                    format!(
+                        "make the policy of action `{first}` require the role (`{test}`), or bound what it writes by a `check :p in (...)` that leaves the role out"
+                    ),
+                ));
+            }
+        }
+        match e {
+            CExpr::And(v) | CExpr::Or(v) => v.iter().find_map(|x| self.unproven(schema, x)),
+            CExpr::Exists { query, negated: false } => {
+                top_terms(query).into_iter().find_map(|x| self.unproven(schema, x))
+            }
+            _ => None,
+        }
+    }
+
+    /// Le rôle global prouvé d'une règle, lisible : `profiles.role = 'admin'`.
+    pub(crate) fn shown(&self, schema: &Schema, e: &CExpr) -> Option<String> {
+        let (table, col, s) = self.proof(schema, e)?;
+        Some(show_test(
+            schema,
+            &Test {
+                table,
+                col,
+                accept: Accept::Only(s),
+            },
+        ))
+    }
+}
+
+/// Un `exists` dont la présence d'une ligne ne prouve rien : groupé (un
+/// agrégat sans `group by` rend toujours une ligne), borné ou mené par une
+/// suite.
+fn loose(q: &Query) -> bool {
+    q.grouped
+        || !q.aggs.is_empty()
+        || q.limit.is_some()
+        || q.series.is_some()
+        || top_terms(q)
+            .iter()
+            .any(|t| matches!(t, CExpr::Exists { query, negated: false } if loose(query)))
+}
+
+/// Comme `requires` sans ancre, au plus strict : un `exists` groupé ou
+/// borné n'exige rien.
+fn global_requires(schema: &Schema, e: &CExpr, m: usize, r: usize) -> Option<Accept> {
+    match e {
+        CExpr::And(v) => v
+            .iter()
+            .filter_map(|x| global_requires(schema, x, m, r))
+            .reduce(Accept::meet),
+        CExpr::Or(v) => {
+            let mut acc: Option<Accept> = None;
+            for x in v {
+                let a = global_requires(schema, x, m, r)?;
+                acc = Some(match acc {
+                    None => a,
+                    Some(b) => b.join(a),
+                });
+            }
+            acc
+        }
+        CExpr::Exists { query, negated: false } if !loose(query) => cluster(query).requires(schema, m, r, None),
+        _ => None,
+    }
+}
+
+/// Les colonnes de rôle global de l'application et leurs écritures (voir
+/// `Globals`).
+pub fn globals(schema: &Schema, policies: &[&Policy], sites: &[Site]) -> Globals {
+    let mut tests: Vec<Test> = Vec::new();
+    for p in policies {
+        if let Policy::Expr(e) = p {
+            tests_of(schema, e, &mut tests, None);
+        }
+    }
+    let mut cols: Vec<GlobalCol> = Vec::new();
+    for t in &tests {
+        if cols.iter().any(|g| g.table == t.table && g.col == t.col) {
+            continue;
+        }
+        let (m, r) = (t.table, t.col);
+        let tb = &schema.tables[m];
+        let accounts: Vec<usize> = (1..tb.cols.len())
+            .filter(|c| id_domain(schema, m, *c) == Some(TABLE_AUTH_USER))
+            .collect();
+        let default = match &tb.cols[r].default {
+            DefaultKind::Const(v) if !v.is_null() => Some(v.clone()),
+            _ => None,
+        };
+        let mut writes = Vec::new();
+        for s in sites {
+            let act = s.action;
+            // L'opérateur, appelé par son seul jeton, écrit ce qu'il veut.
+            if act.policy == Policy::Operator && s.launches.is_empty() {
+                continue;
+            }
+            let req = match &act.policy {
+                Policy::Expr(e) => global_requires(schema, e, m, r),
+                _ => None,
+            };
+            for (k, st) in act.stmts.iter().enumerate() {
+                let values = |excluded| Values {
+                    schema,
+                    act,
+                    before: &act.stmts[..k],
+                    excluded,
+                };
+                match st {
+                    CStmt::InsertValues {
+                        table,
+                        values: vals,
+                        upsert,
+                        ..
+                    }
+                    | CStmt::InsertSelect {
+                        table,
+                        defaults: vals,
+                        upsert,
+                        ..
+                    } if *table == m => {
+                        let q = match st {
+                            CStmt::InsertSelect { query, .. } => Some(query),
+                            _ => None,
+                        };
+                        // Une colonne sans valeur reçoit son défaut, jugé
+                        // par la condition 3.
+                        match vals.get(r) {
+                            None => {}
+                            Some(InsertValue::Expr(_) | InsertValue::FromSelect(_)) => {
+                                let v = inserted(vals, q, r).and_then(|e| values(None).of(e));
+                                writes.push((v, req.clone(), act.name.clone()));
+                            }
+                            Some(_) => writes.push((None, req.clone(), act.name.clone())),
+                        }
+                        if let Some(u) = upsert {
+                            for (c, e) in &u.sets {
+                                if *c == r {
+                                    writes.push((values(Some((u.excluded, vals.as_slice(), q))).of(e), req.clone(), act.name.clone()));
+                                } else if accounts.contains(c) {
+                                    writes.push((None, req.clone(), act.name.clone()));
+                                }
+                            }
+                        }
+                    }
+                    CStmt::Update { table, sets, .. } if *table == m => {
+                        for (c, e) in sets {
+                            if *c == r {
+                                writes.push((values(None).of(e), req.clone(), act.name.clone()));
+                            } else if accounts.contains(c) {
+                                writes.push((None, req.clone(), act.name.clone()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cols.push(GlobalCol {
+            table: m,
+            col: r,
+            // Une seule colonne de compte, et une ligne par compte (`unique
+            // (compte)`) : le rôle est un attribut du compte, pas une ligne
+            // de données parmi d'autres.
+            sound: accounts.len() == 1
+                && tb
+                    .indexes
+                    .iter()
+                    .any(|ix| ix.unique && ix.cols.len() == 1 && ix.cols[0].col == accounts[0]),
+            default,
+            writes,
+        });
+    }
+    Globals { cols }
+}
+
 /// Les droits d'un ensemble de valeurs : les épreuves de `M.r` qui en
 /// acceptent une (toutes pour une valeur quelconque).
 fn rights(tests: &[&Test], vals: &Option<Vec<Value>>) -> Vec<usize> {

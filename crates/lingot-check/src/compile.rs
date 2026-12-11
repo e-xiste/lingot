@@ -224,6 +224,16 @@ pub struct Compiler<'a> {
     /// Colonnes de confiance de l'application (`authority.rs`), calculées
     /// une fois toutes les actions compilées.
     pub authority: Vec<crate::ir::AuthorityCol>,
+    /// Rôles globaux prouvés et les actions dont ils couvrent les écritures
+    /// (`roles::Globals`), pour `lingot access`.
+    pub global_roles: Vec<(String, Vec<String>)>,
+    /// Écritures qu'un rôle global non prouvé aurait couvertes (banc n° 3) :
+    /// une seule E0305 par cause. (rôle, pourquoi, correction, position,
+    /// place touchée, table à déroger).
+    pub role_misses: Vec<RoleMiss>,
+    /// `unscoped` qu'un rôle global prouvé rend inutile : une note de
+    /// `lingot check`, pas une erreur (les applications d'avant compilent).
+    pub role_notes: Vec<String>,
     /// La prochaine requête planifiée est celle d'une vue : sa première
     /// table peut être un historique, `from history(t) h`. Consommé à
     /// l'entrée de `select` : jamais hérité par une jointure ou une
@@ -7226,4 +7236,13 @@ fn json_id_joins(on: &Expr, alias: &str, each: &str, out: &mut Vec<Span>) {
         }
         _ => {}
     }
+}
+
+/// Une écriture qu'un rôle global non prouvé aurait couverte.
+pub struct RoleMiss {
+    pub role: String,
+    pub why: String,
+    pub fix: String,
+    pub span: lingot_syntax::Span,
+    pub place: String,
 }

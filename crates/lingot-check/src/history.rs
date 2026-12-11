@@ -100,7 +100,7 @@ pub(crate) fn rule(schema: &Schema, view: &View, trust: &Trust) -> Option<(Strin
     }
     if policy_controls(schema, &view.policy, p, trust)
         .iter()
-        .any(|c| c.domain == base)
+        .any(|c| c.covers(base))
     {
         return None;
     }

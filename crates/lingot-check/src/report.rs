@@ -2532,6 +2532,14 @@ pub fn access_text(p: &Program) -> String {
         }
     }
     out.push_str(&authority_text(&p.authority));
+    // Rôles globaux prouvés (12 décembre 2026) : ils couvrent toute écriture
+    // des actions qui les exigent.
+    for (role, actions) in &p.global_roles {
+        out.push_str(&format!(
+            "  global role proven: {role} (no action lets a user reach it without holding it; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row these actions name: {}\n",
+            actions.join(", ")
+        ));
+    }
     let routes = routes(p);
     out.push_str("routes\n");
     let width = routes
@@ -3717,14 +3725,17 @@ pub fn extension_notes(p: &Program) -> Vec<String> {
 /// `unguarded (T)` déclaré sur une vue qui garde chacune de ses lectures
 /// de `T` (rapport n° 63, m13) : une ligne par déclaration.
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
-    p.unguarded_unneeded
+    let mut out: Vec<String> = p.role_notes.clone();
+    out.extend(
+        p.unguarded_unneeded
         .iter()
         .map(|(view, table)| {
             format!(
                 "view `{view}` declares `unguarded ({table})`, but each of its reads of `{table}` is guarded (by the predicate other views apply, or by `= session.user_id`): remove `{table}` from `unguarded`; left there, it would silence the note the day the guard is removed"
             )
-        })
-        .collect()
+        }),
+    );
+    out
 }
 
 pub fn unguarded_note(u: &Unguarded) -> String {

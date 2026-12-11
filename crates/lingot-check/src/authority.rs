@@ -93,11 +93,13 @@
 //! admise sans condition : on n'y affirme rien d'une autre ligne.
 
 use crate::ir::*;
+use crate::roles::Globals;
 use crate::writes::{created, domain, grow, policy_controls, reach, top_eqs};
 use lingot_store::schema::{DefaultKind, TABLE_AUTH_USER};
 use lingot_syntax::Span;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Une écriture qui écarte une colonne, lisible.
 struct Bad {
@@ -142,6 +144,9 @@ pub struct Trust {
     /// domaine, profondeur) → (sûr, colonnes écartées consultées). Vidé à
     /// chaque tour du point fixe : le suivi reste linéaire.
     memo: Memo,
+    /// Rôles globaux prouvés (12 décembre 2026, `roles::Globals`) : une
+    /// branche de règle qui en exige un couvre toute écriture.
+    pub(crate) global: Rc<Globals>,
 }
 
 type Memo = RefCell<HashMap<(usize, usize, usize, u8), (bool, Vec<(usize, usize)>)>>;
@@ -216,13 +221,16 @@ impl Trust {
             bad: Vec::new(),
             missed: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
+            global: Rc::default(),
         }
     }
 
-    /// Toutes les colonnes de confiance : pour savoir si un refus tient aux
-    /// colonnes écartées.
-    pub fn all(schema: &Schema) -> Trust {
-        Trust::with(schema, true)
+    /// Comme `with`, avec les rôles globaux de `self`.
+    fn like(&self, schema: &Schema, value: bool) -> Trust {
+        Trust {
+            global: self.global.clone(),
+            ..Trust::with(schema, value)
+        }
     }
 
     /// La colonne est-elle de confiance ? `id` l'est toujours.
@@ -384,14 +392,14 @@ impl Trust {
         let mut seen: Vec<(usize, usize)> = self.missed.borrow().clone();
         seen.sort_unstable();
         seen.dedup();
-        if seen.is_empty() || !pass(&Trust::all(schema)) {
+        if seen.is_empty() || !pass(&self.like(schema, true)) {
             return Vec::new();
         }
         let single: Vec<(usize, usize)> = seen
             .iter()
             .copied()
             .filter(|&(t, c)| {
-                let mut one = Trust::with(schema, false);
+                let mut one = self.like(schema, false);
                 one.ok = self.ok.clone();
                 one.ok[t][c] = true;
                 pass(&one)
@@ -406,7 +414,7 @@ impl Trust {
     /// propriété d'une ligne, justifie l'écriture ; l'appartenance à une
     /// autre table non (droits dérivés, `derived.rs`).
     pub(crate) fn with_table(&self, schema: &Schema, full: &Trust, keep: usize) -> Trust {
-        let mut t = Trust::with(schema, true);
+        let mut t = self.like(schema, true);
         t.ok = self.ok.clone();
         t.ok[keep] = full.ok[keep].clone();
         t
@@ -657,7 +665,7 @@ impl<'a> Ctx<'a> {
                     } else {
                         policy_controls(self.schema, self.policy, *p, self.trust)
                             .iter()
-                            .any(|c| c.domain == d)
+                            .any(|c| c.covers(d))
                     }
             }
             CExpr::Coalesce(a, b) => self.safe_expr(a, d) && self.safe_expr(b, d),
@@ -749,7 +757,7 @@ impl<'a> Ctx<'a> {
                         || (!self.launched()
                             && policy_controls(self.schema, self.policy, *p, self.trust)
                                 .iter()
-                                .any(|c| c.domain == TABLE_AUTH_USER))
+                                .any(|c| c.covers(TABLE_AUTH_USER)))
                 }
                 _ => false,
             },
@@ -1188,7 +1196,7 @@ pub(crate) fn unsafe_of(schema: &Schema, sites: &[Site], table: usize, trust: &T
 /// dérivés, `derived.rs`).
 pub(crate) fn owned(schema: &Schema, sites: &[Site], trust: &Trust, proofs: &[usize]) -> Trust {
     let link = |t: usize, c: usize| id_domain(schema, t, c).is_some_and(|d| d != TABLE_AUTH_USER);
-    let mut o = Trust::with(schema, true);
+    let mut o = trust.like(schema, true);
     o.ok = trust.ok.clone();
     for (t, cols) in o.ok.iter_mut().enumerate() {
         for (c, ok) in cols.iter_mut().enumerate() {
@@ -1234,8 +1242,9 @@ type FirstSeen = (WriteKey, usize, Vec<(usize, usize)>);
 
 /// Calcule les colonnes de confiance de l'application (plus grand point
 /// fixe), et pour chaque colonne écartée les écritures qui l'écartent.
-pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String]) -> Trust {
+pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String], global: Globals) -> Trust {
     let mut trust = Trust::with(schema, true);
+    trust.global = Rc::new(global);
     let perf = index_performs(sites);
     // Pour chaque écriture non sûre, le tour où elle l'est devenue et les
     // colonnes écartées qu'on a consultées à ce tour-là : seules celles des
@@ -1589,7 +1598,7 @@ pub fn policy_reads(e: &CExpr) -> Vec<&Query> {
 /// (`queries_deep` : `exists` sous `or`, `case`, `not`, imbriqués), en plus
 /// de la lecture de premier niveau.
 pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
-    let all = Trust::all(schema);
+    let all = trust.like(schema, true);
     // Une colonne de confiance, sans la noter parmi les colonnes consultées.
     let sure = |t: usize, c: usize| c == 0 || trust.ok.get(t).and_then(|x| x.get(c)).copied().unwrap_or(true);
     let mut out: Vec<Guard> = Vec::new();
@@ -1630,7 +1639,7 @@ pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
             let table_of = |slot: usize| steps.iter().find(|s| s.0 == slot).map(|s| s.1);
             let eqs: Vec<crate::writes::TopEq> = qs.iter().flat_map(|q| top_eqs(q)).collect();
             let controlled =
-                |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.domain == d);
+                |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.covers(d));
             // Égalités entre deux colonnes de lignes de la lecture : (a, b).
             let pairs: Vec<(SlotCol, SlotCol)> = eqs
                 .iter()

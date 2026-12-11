@@ -2241,6 +2241,12 @@ pub struct Program {
     /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
     /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
     pub authority: Vec<AuthorityCol>,
+    /// Rôles globaux prouvés (12 décembre 2026) : (épreuve, actions dont
+    /// une branche de la règle l'exige et dont elle couvre les écritures).
+    pub global_roles: Vec<(String, Vec<String>)>,
+    /// Notes de `lingot check` : `unscoped` qu'un rôle global prouvé rend
+    /// inutile.
+    pub role_notes: Vec<String>,
     /// Vues qui lisent une table sans le prédicat que la plupart des autres
     /// lui appliquent (banc n° 1), pour `lingot access`.
     pub unguarded: Vec<Unguarded>,
