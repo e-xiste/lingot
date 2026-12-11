@@ -30,7 +30,7 @@ policy publish: authenticated unscoped (profiles);
 ```
 
 - `mentions` : un tableau de noms (`["zoe", "max"]`) ou d'identifiants (`join profiles x on x.id = json_id(e.value, '')`), envoyé par l'API ou un module client, ou tiré du texte par une `extern function` (recette `extensions`) : `let refs = find_refs(:body);`.
-- La jointure lit les lignes d'autres comptes : E0409 sans dérogation. `unscoped (profiles)`, après la règle, la déclare ; `lingot access` la liste en tête. Admise pour une table à colonne de compte ; jamais `auth_user` (passe par ta table de profils), ni sous `public`.
+- La jointure lit les lignes d'autres comptes : E0409 sans dérogation. `unscoped (profiles)`, après la règle, la déclare ; `lingot access` dit en tête la table lue et où va chaque colonne. Admise pour une table à colonne de compte ; jamais `auth_user` (passe par ta table de profils), ni sous `public`.
 - N'écris ainsi que ce qu'un inconnu peut provoquer : une notification, pas un droit.
 - Nom inconnu, doublon : aucune ligne. Plus de 10 000 éléments : `too_costly`. Autres règles de `json_each` : recette `flux`.
 - Afficher : `{{links p.body mention='/u/' tag='/tag/'}}` (recette `gabarits`).

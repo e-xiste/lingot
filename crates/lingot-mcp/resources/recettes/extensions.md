@@ -1,6 +1,6 @@
 # Recette : code métier en Rust (fonction d'extension)
 
-Un calcul que la source n'écrit pas (barème, flux à lire, algorithme) : une fonction du module `ext/tarifs.wasm` (`lingot://recettes/extensions-module`). Bac à sable : ni réseau, ni disque, ni base, ni horloge, ni état entre deux appels.
+Un calcul que la source n'écrit pas : une fonction du module `ext/tarifs.wasm` (`lingot://recettes/extensions-module`). Bac à sable : ni réseau, ni disque, ni base, ni horloge.
 
 ```sql
 extern function quote(base_cents int, nights int, guests int, season text) returns int
@@ -17,9 +17,10 @@ begin
 end;
 ```
 
-- Types : `int`, `decimal(s)`, `bool`, `text`, `json` (E0552). Ni `id`, ni `date`, ni `file` : passe un `int` ou un `text`.
-- Appel : `let v = f(args);` dans une action, nulle part ailleurs (E0553). Un argument ne lit pas de table. Argument `null` : `null`, sans appel. Un résultat `text` ou `json` peut être `null`.
-- Plusieurs lignes : rends un `json` (65 536 octets au plus), puis `insert ... select ... from json_each(:doc, '') e`.
-- Où : arguments tirés des seuls paramètres de l'action, l'appel se fait avant la transaction et ne retarde aucune écriture. Un argument venu d'un `let ... = select` : dans la transaction, garde-le court. `lingot explain <app> <action>` le dit.
-- Bornes, par action : 100 000 000 unités de carburant avant la transaction, autant dedans ; 32 Mio ; résultat d'1 Mio. Au-delà `too_costly` (400). Panique, résultat mal formé : `extension_failed` (500). L'action est défaite.
-- `lingot_check` contrôle module et signatures (E0550, E0551), note l'empreinte dans `ext/modules.lock` ; `lingot serve` refuse un module changé depuis (E0554). `lingot_access` liste les modules.
+- Types : `int`, `decimal(s)`, `bool`, `text`, `json` (E0552) ; un `id`, une `date` : en `int` ou `text`.
+- Appel : `let v = f(args);` dans une action, rien d'autre (E0553). Un argument ne lit pas de table ; `null` rend `null`, sans appel. Résultat `text`, `json` : `null` admis.
+- Plusieurs lignes : rends un `json` (65 536 octets, 32 niveaux au plus), puis `insert ... select ... from json_each(:doc, '') e`.
+- Où : arguments tirés des seuls paramètres : avant la transaction. Argument venu d'un `let ... = select` : dans la transaction, garde-le court (`lingot explain <app> <action>`).
+- Bornes, par action : 100 000 000 unités de carburant avant la transaction, autant dedans (copie : 1 par 8 octets) ; 32 Mio, 4 tables de 65 536 éléments ; résultat d'1 Mio. Sinon `too_costly` (400). Panique, résultat mal formé : `extension_failed` (500). Action défaite.
+- Débit : 30 budgets par minute et par compte (sinon par adresse), puis 429 `extension_rate_limited` ; `[extensions] budgets_per_minute`.
+- `lingot_check` contrôle module, bornes et signatures (E0550, E0551), note l'empreinte dans `ext/modules.lock` ; `lingot serve` refuse un module changé depuis (E0554).

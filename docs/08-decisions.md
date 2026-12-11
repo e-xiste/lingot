@@ -4255,3 +4255,74 @@ Non rejoué : aucun objet altéré de plus de 64 Mio (la limite dite de m13), ni
 - `crates/lingot-mcp/tests/mcp.rs` : la réponse de `lingot_check` porte `"causes"` (point 2) ; 54 → 58 ressources.
 
 **Face à l'objectif.** Rapidité : les six points A sont du temps perdu par un agent réel sur une application réelle ; une faute répétée se lit en une ligne au lieu de dix-neuf, une icône inconnue donne son remplaçant, la forme devinée (`is not null`, `{{> post p=post}}`, `{{#if n}}` faux à zéro) est la forme juste. Coût : 49 lignes de moins sur 588 pour la même application, une faute répétée rendue une fois (618 octets pour quatre positions), et quatre recettes à lire seulement quand le besoin se présente. Performance : rien ne s'ajoute à l'exécution hors ce qui est employé ; `columns` et l'argument de partiel sont résolus à la compilation, `{{links}}` remplace un rendu Markdown par un passage linéaire sur le texte, et le fil écrit à la publication reste la forme paginée par index. Capacité : notifier des comptes nommés, réemployer une projection et lier des mots-dièse deviennent possibles sans contournement ; deux demandes restent en proposition chiffrée (bouton d'action dans une zone en direct, vue paginée sur jointure), chacune avec sa voie d'accès actuelle (module client, fil écrit). Défavorable : `unscoped` s'élargit, et avec lui ce qu'un relecteur doit regarder dans `lingot access` ; le signalement des vues sans prédicat est une heuristique qui peut se taire à tort ; « zéro est faux » change une règle de gabarit déjà publiée (aucune application du dépôt n'en dépendait) ; `{{date}}` sans `[i18n]` exige un code de langue que l'agent doit écrire.
+
+## Rapport n° 61 : seau, extensions, rapport d'accès, après le contre-test (11 décembre 2026)
+
+**Contexte.** Le testeur n° 61 (`essais/rapport-testeur-61.md`) rend un constat grave, quatre moyens, huit mineurs. Chacun a été rejoué avec son outil sur le binaire d'avant (`4f3648c`), corrigé, couvert par un test Rust, puis rejoué sur le binaire optimisé. Aucun constat n'a été jugé faux.
+
+### G1. Une adresse d'envoi signée survit à la confirmation
+
+Rejoué avant : un second `PUT` par l'adresse signée, après la confirmation, recrée l'objet d'attente ; 26 608 246 octets en plus sous un quota de 1,5 Mo, 36 objets d'attente (35,6 Mo) que `lingot storage` ne compte pas (« 3 object(s), 1 200 027 bytes ») et que `storage gc` ne retire pas, gardés 24 h.
+
+Une adresse signée ne se révoque pas : le seau l'honore jusqu'à son expiration, sans demander au serveur. Donc :
+
+- **Fermé.** L'objet recréé ne reste pas. L'adresse d'envoi vaut 60 s au plus (`UPLOAD_URL_SECONDS`), quel que soit `signed_url_seconds` (qui ne règle plus que la lecture). Un envoi confirmé, remplacé ou abandonné reste *clos* dans la table des admissions jusqu'à l'expiration de son adresse plus 5 s, puis son objet est retiré de nouveau (passage toutes les 5 s). Toutes les 5 minutes, et à `lingot storage gc`, tout le préfixe d'attente est balayé : ce qui n'est pas un envoi vivant part. `lingot storage` compte les objets d'attente du seau. Rejoué après : 6 objets d'attente (4,6 Mo) à la fin de l'essai, 0 après 25 s.
+- **Fermé.** Le gonflement par rejeu en boucle : un appelant n'a pas plus de deux fois ce que ses formulaires admettent en envois vivants et clos (`SIGNED_FACTOR`). Rejoué : 2 envois admis puis 18 refus `503 busy` ; l'essai qui ajoutait 26,6 Mo n'ajoute plus rien.
+- **Borné, pas fermé.** Pendant la minute où l'adresse vaut, qui la tient peut réécrire l'objet d'attente autant de fois qu'il veut : le seau porte alors, au pire et pendant 70 s, deux fois ce que les formulaires de l'appelant admettent, hors quota. Un `PUT` commencé avant l'expiration et fini après le passage laisse un objet jusqu'au balayage suivant (5 minutes au plus). Un serveur arrêté ne balaie rien : une règle de cycle de vie d'un jour sur le préfixe `tmp/` du seau est recommandée (recette `stockage`, page Données).
+- **Coût.** Un troisième envoi direct dans la même minute, pour un appelant déjà à sa borne, reçoit `503 busy` : le module retombe sur le relais par le serveur, sans erreur pour l'utilisateur. Un fichier dont l'envoi dure plus de 60 s reste possible : l'adresse doit valoir au début du `PUT`, pas à sa fin.
+
+### M1. Un module tourne pour un appelant que la règle refuse
+
+Rejoué avant (`e3_faim.py`) : un anonyme sur une action `public`, ou un compte que la règle refuse, fait tourner les appels préparés avant la transaction ; le débit des autres tombe de 288 à 3 ou 4 appels par seconde (médiane 690 ms) ; dans la transaction, 1 écriture par seconde, médiane 25,2 s.
+
+- La règle est jugée sur une lecture **avant** de préparer un appel. Un appelant refusé ne fait rien tourner et n'entre dans aucune file. La règle est rejugée dans la transaction, comme avant.
+- Débit par appelant, compté en carburant réellement dépensé : 30 budgets par minute (`[extensions] budgets_per_minute`, de 1 à 100 000), par compte, sinon par adresse ; le jeton d'opérateur est à part. Au-delà : `429 extension_rate_limited`, sans appel. Compter les deux à la fois (compte et adresse) punirait les comptes derrière une même adresse : écarté.
+- Équité : un appelant tient au plus un quart des fils de calcul et 16 requêtes en attente ; dans la transaction, un appel à la fois par appelant et deux actions à appel au plus en file du fil d'écriture (tenue hors du fil : une écriture ordinaire n'attend jamais plus de deux budgets).
+- Rejoué après : 187 appels par seconde sous l'attaque anonyme (médiane 10,4 ms ; l'attaquant reçoit 84 982 × 429), 249 sous l'attaque d'un compte refusé (64 248 × 403), 149 écritures par seconde dans la transaction (médiane 15,4 ms, maximum 91 ms).
+
+### M2. Le carburant ne bornait ni le temps ni la mémoire
+
+Rejoué avant : `memory.fill` 175 ms et `memory.copy` 388 ms pour un budget annoncé à 75 ms ; une table grossie jusqu'à 4 014 040 Ko de mémoire résidente en 1,47 s ; un module à dix grandes tables servi ; un module à 513 pages accepté par `check` et refusé à chaque appel.
+
+- Opérations de masse facturées au volume : une unité par 8 octets (wasmi 2.0.5, `Config::fuel_cost`, défaut 64). Après : `fill` 25 ms, `copy` 53 ms, boucle 73 ms. Le chiffre documenté devient « 75 ms au plus ». Le compte de carburant d'un module existant qui copie beaucoup monte : c'est l'effet voulu.
+- Tables bornées par le limiteur de wasmi (`StoreLimitsBuilder::tables(4).table_elements(65 536)`), à la création comme à la croissance. Après : 4,6 ms, 15 032 Ko.
+- Un module qu'aucun appel ne peut servir (mémoire ou table de départ hors bornes) est refusé par `lingot check`, E0550 (m3). L'instanciation d'essai se fait sous le limiteur.
+- Appels en attente dans la transaction : voir M1.
+
+### M3. `?_data=1` sans en-tête rendait la page, cachable
+
+Une requête qui porte `_data` sans l'en-tête `X-Lingot-Data`, sur une page à hôtes de données, reçoit `400 {"error":{"code":"data_header_missing"}}`, `no-store`. Rejoué (`m1_mod.py`) : 200 `text/html` `s-maxage=3600` avant, 400 `no-store` après, y compris `?_data=2&_x=y` et `HEAD`.
+
+### M4. `lingot access` ne disait pas la lecture des lignes d'autres comptes
+
+`unscoped (t)` qui couvre une jointure sous `json_each` sortait sous « `unscoped` writes », alors que la table n'est pas écrite. Le rapport dit maintenant en tête : `actions reading rows of other accounts through unscoped: steal: secrets (body -> copies.body)`, et sur la ligne de l'action que la table est lue par la jointure et pas écrite ; `--json` porte `reads_others`.
+
+**Faut-il une forme plus explicite qu'`unscoped` ?** Non. Un mot de plus (`unscoped read (t)`) coûterait un aller-retour à tout agent qui écrit le cas légitime (mentions, annuaire) sans rien apprendre au relecteur que le rapport ne dise déjà, avec en plus le flux des colonnes. La capacité reste, le risque est en tête du rapport.
+
+### Mineurs
+
+- **m1.** Un lien symbolique dans `ext/` : « does not exist » avant ; l'erreur dit maintenant que c'est un lien, qui n'est pas lu, et donne la commande de copie.
+- **m2.** Un module refusé donnait un E0204 à chaque appel : une seule erreur, E0550.
+- **m3.** Voir M2.
+- **m4.** L'heuristique « vue sans le prédicat des autres » voit maintenant un `array(select ...)`, un prédicat posé sur une autre colonne et un `or` (gardé seulement si ses deux branches gardent). Une garde écrite en clair (`t.owner = session.user_id`) n'est pas comparée : le motif « mes lignes, plus un mur public » est courant et donnerait des faux signalements ; la ligne du rapport dit cette limite.
+- **m5.** Deux fautes dans un partiel inclus par trois pages : 9 erreurs, 4 causes, la position de tête répétée dans `also at:`, et un nom que le fichier n'écrit pas (`post` pour `p`). Après : 3 erreurs, 2 causes. Une même erreur à la même position n'est comptée qu'une fois (`total` compris) ; l'erreur nomme ce que le fichier écrit.
+- **m6.** Trois familles d'erreurs en trois passages. Sans `[ui]`, l'erreur qui demande la section sort avec la première erreur de composant, et ce que `[ui]` exigera des pages (`<h1>`) est dit en même temps qu'elle : deux passages. Limite : un gabarit refusé à l'analyse n'est pas lu jusqu'au bout ; ses chemins inconnus (E0505) ne sortent qu'une fois sa forme corrigée.
+- **m7.** `{{links}}` fait 200 liens au plus par valeur ; les suivants restent du texte. Un diacritique combinant suit sa lettre. Non rejoué sur un serveur : test unitaire seul.
+- **m8.** Le message d'un résultat `json` refusé dit la profondeur (32 niveaux), la recette aussi.
+
+### Tests modifiés délibérément
+
+- `crates/lingot-web/tests/storage_direct.rs` : deux appels `sweep_pending(i64::MAX)` deviennent `sweep_pending(&|_| false)` (la signature change : le balayage garde les envois vivants, plus un âge).
+- `crates/lingot-ext/tests/host.rs`, `a_memory_larger_than_the_bound_at_instantiation_is_refused` : le refus était attendu à l'appel ; il est attendu au chargement (M2).
+- `crates/lingot-web/tests/extension.rs` : `[extensions] budgets_per_minute = 100000` dans la configuration d'essai, parce que ces essais brûlent des budgets entiers en boucle (M1).
+- `crates/lingot-web/tests/rapport_60_modules.rs`, `m3_a_cached_page_and_its_data_are_told_apart` : `?_data=1` sans en-tête y était attendu en page HTML ; il est attendu en `400 data_header_missing` `no-store` (M3).
+- `crates/lingot-check/tests/banc_1.rs` : la ligne « actions with `unscoped` writes: publish » était attendue pour une table lue, pas écrite ; la ligne de lecture est attendue à sa place (M4).
+
+### Limites qui restent
+
+- G1 : ce qui est « borné, pas fermé » ci-dessus.
+- M1 : les bornes de partage (quart des fils, 16 en attente, deux en file d'écriture) sont fixes ; seul le débit se déclare. Derrière un proxy mal déclaré (`[server] proxies`), les anonymes partagent une adresse et un débit.
+- M2 : l'instanciation n'est pas comptée en carburant ; elle est bornée par les tailles (32 Mio, 4 tables de 65 536 éléments).
+- m4 et m6 : dites plus haut.
+
+**Face à l'objectif.** Rapidité : un agent lit une cause par faute au lieu de quatre, reçoit `[ui]` et le `<h1>` dans le même passage, apprend d'une erreur qu'un module est un lien ou hors bornes au lieu de le découvrir en service ; rien de plus à écrire dans une application, sauf une clé si elle veut un autre débit. Coût : un aller-retour de `lingot check` en moins sur un premier jet à composants, des sorties d'erreur plus courtes ; le prix est un code de plus à connaître (`extension_rate_limited`) et un envoi direct de moins par minute pour un appelant à sa borne (repli par relais, sans erreur). Performance : sous attaque, les appels d'extension des autres passent de 3 à 187 par seconde et les écritures de 1 à 149 ; une copie de mémoire est arrêtée en 53 ms au lieu de 388 ; une page ne grossit plus de 480 Ko par message à mots-dièse ; le juge de règle ajoute une lecture avant un appel d'extension. Capacité : aucune retirée. `unscoped` garde sa forme, le débit et la durée des adresses de lecture se déclarent ; un module qui déclarait plus de 32 Mio ou de grandes tables ne servait déjà aucun appel utile. Ce qui n'est que borné (la minute de l'adresse signée) est écrit avec ses chiffres.

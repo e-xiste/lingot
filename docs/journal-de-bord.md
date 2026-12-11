@@ -1006,3 +1006,19 @@ Un agent neuf a écrit un réseau social avec la seule documentation MCP : 15 mi
 - Le signalement des vues sans prédicat est syntaxique : il ne lit pas un prédicat appelé dans un `exists` ou par une autre fonction.
 
 **Questions ouvertes.** Lever le refus de `ui="form"` dans une zone en direct (une journée) ? Une vue lue par une autre vue, au-delà de `columns` ?
+
+## Rapport n° 61 : seau, extensions, rapport d'accès (11 décembre 2026)
+
+Un grave, quatre moyens, huit mineurs (`essais/rapport-testeur-61.md`). Chaque constat rejoué avant sur `4f3648c` et après sur le binaire optimisé, sauf m7 (test unitaire seul). Décision : `docs/08-decisions.md`, même titre.
+
+**Fait et mesuré.**
+- G1 : adresse d'envoi de 60 s au plus, envoi clos compté jusqu'à l'expiration puis objet retiré de nouveau, balayage du préfixe d'attente toutes les 5 minutes et à `storage gc`, `lingot storage` compte les objets d'attente. Avant : +26,6 Mo sous un quota de 1,5 Mo, 36 objets d'attente. Après : 2 envois admis puis 18 × `503 busy`, 0 octet ajouté par le rejeu, 0 objet d'attente après 25 s.
+- M1 : règle jugée avant de préparer, débit par appelant en carburant (`[extensions] budgets_per_minute`, 30), partage des fils, file d'écriture bornée. Débit des autres sous attaque : 3 à 4 /s avant, 187 à 249 /s après ; écritures dans la transaction : 1 /s (médiane 25,2 s) avant, 149 /s (médiane 15,4 ms) après.
+- M2 : copies facturées à 8 octets l'unité (`fill` 175 → 25 ms, `copy` 388 → 53 ms), tables bornées (4 Go en 1,47 s → 15 Mo en 4,6 ms), module hors bornes refusé par `check`.
+- M3 : `?_data=1` sans en-tête : `400 data_header_missing`, `no-store`.
+- M4 : `lingot access` nomme la lecture des lignes d'autres comptes, table et flux de colonnes. `unscoped` garde sa forme.
+- m1 à m8 : lien symbolique nommé, plus de E0204 en cascade, signalement étendu (`array()`, autre colonne, `or`), fautes d'un partiel dédoublonnées (9 erreurs et 4 causes → 3 et 2), `[ui]` demandé dès la première erreur de composant (3 passages → 2), `{{links}}` à 200 liens, profondeur du `json` dite.
+
+**Écarts et limites.** Une adresse signée ne se révoque pas : pendant sa minute, le seau peut porter deux fois ce que les formulaires de l'appelant admettent ; un `PUT` fini après l'expiration reste jusqu'au balayage (5 minutes). Les bornes de partage des extensions sont fixes. Une garde écrite en clair n'est pas comparée par l'heuristique de `lingot access`. Cinq tests modifiés délibérément, listés dans la décision.
+
+**Question ouverte.** Faut-il que `lingot serve` pose lui-même la règle de cycle de vie sur `tmp/` du seau, ou la laisse-t-on à l'exploitant ? Aujourd'hui : recommandée dans la documentation.

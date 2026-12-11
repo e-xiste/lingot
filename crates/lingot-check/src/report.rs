@@ -2142,7 +2142,15 @@ fn review_first(
             names(
                 entries
                     .iter()
-                    .filter(|e| e.unscoped.iter().any(|t| e.writes.contains(t)))
+                    // Une table sous `unscoped` est écrite, ou elle est le
+                    // conteneur d'un dépôt ouvert (rapport n° 37) ; seule
+                    // celle qui n'est que lue sort de cette ligne.
+                    .filter(|e| {
+                        e.unscoped.iter().any(|t| {
+                            e.writes.contains(t)
+                                || !e.reads_others.iter().any(|r| r.split(' ').next() == Some(t.as_str()))
+                        })
+                    })
                     .collect(),
             ),
         ),

@@ -62,7 +62,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom [p=ligne
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 4294967296), `max_request_bytes`, `[storage]`, `[operator] token_env` et `header` (les deux ou aucune), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
+Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (dès 1000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir`, `[uploads] max_file_bytes` (1 à 4294967296), `max_request_bytes`, `[storage]`, `[extensions] budgets_per_minute`, `[operator] token_env` et `header` (ensemble), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
 --- bad toml
 name = "notes"
 colour = "red"
@@ -583,7 +583,7 @@ Un module est un seul fichier autonome : aucun `import ... from` ni `export ... 
 --- bad none
 --- good none
 # E0550 Module d'extension absent, invalide ou non isolé
-`extern function f(...) returns <type> from "m.wasm";` nomme un fichier de `ext/`, à côté de `lingot.toml` : un nom simple (minuscules, chiffres, `_`, `-`, puis `.wasm`), jamais un chemin. Le fichier est un module WebAssembly valide, de 16 Mio au plus, qui exporte sa mémoire sous le nom `memory`, n'importe rien (ni horloge, ni aléa, ni fichier, ni réseau : cible `wasm32-unknown-unknown`, sans `wasm-bindgen` ni WASI) et n'a pas de fonction de démarrage. Le construire et le copier dans `ext/` : `lingot://recettes/extensions-module`.
+`extern function f(...) returns <type> from "m.wasm";` nomme un fichier de `ext/`, à côté de `lingot.toml` : un nom simple (minuscules, chiffres, `_`, `-`, puis `.wasm`), jamais un chemin. Un vrai fichier (pas un lien), module WebAssembly valide de 16 Mio au plus, qui exporte sa mémoire sous le nom `memory`, déclare au plus 32 Mio et 4 tables de 65 536 éléments, n'importe rien (ni horloge, ni aléa, ni fichier, ni réseau : cible `wasm32-unknown-unknown`, sans `wasm-bindgen` ni WASI) et n'a pas de fonction de démarrage. Le construire et le copier : `lingot://recettes/extensions-module`.
 --- bad lingot
 extern function quote(base int) returns int from "tarifs.wasm";
 --- good none
