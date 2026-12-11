@@ -2037,6 +2037,20 @@ fn extensions_text(p: &Program) -> String {
     let mut out = String::from(
         "extension modules (code outside the verified source; sandboxed: no I/O, no state between calls, bounded fuel and memory)\n",
     );
+    // Rapport n° 63, M1 : ce que la minute permet à un appelant, et le
+    // temps du fil d'écriture que cela représente (100 millions d'unités
+    // durent de 20 à 90 ms d'un cœur ; 75 ms retenus ici).
+    let c = &p.config;
+    let tx = crate::ir::ext_tx_fuel_per_minute(c.ext_budgets_per_minute);
+    out.push_str(&format!(
+        "  one caller, per minute: {} fuel before the transaction, {} fuel in the transaction (about {:.1} s of the write thread, whatever `fuel` and `transaction_fuel` are); then 429 extension_rate_limited\n",
+        u64::from(c.ext_budgets_per_minute).saturating_mul(c.ext.fuel),
+        tx,
+        tx as f64 / 100_000_000.0 * 0.075
+    ));
+    for note in extension_notes(p) {
+        out.push_str(&format!("  note: {note}\n"));
+    }
     let mut seen: Vec<&str> = Vec::new();
     for first in &p.externs {
         let m = first.module_name.as_str();
@@ -3653,6 +3667,66 @@ pub fn explain_text(e: &Explain) -> String {
 /// autres lui appliquent (banc n° 2, 11 décembre 2026) : une ligne, rendue
 /// par `lingot check` et par l'outil `lingot_check`. Pas un refus : la vue
 /// peut être voulue.
+/// Bornes `[extensions]` qui se contredisent (rapport n° 63, m7) : une
+/// ligne chacune, rendue par `lingot check`, `lingot access` et l'outil
+/// `lingot_check`. Pas un refus : chaque valeur est admise seule ; mais
+/// l'agent l'apprenait à l'exécution, par un `too_costly`.
+pub fn extension_notes(p: &Program) -> Vec<String> {
+    let mut out = Vec::new();
+    if p.externs.is_empty() {
+        return out;
+    }
+    let (e, c) = (&p.config.ext, &p.config);
+    let takes = |ty: ColType| p.externs.iter().any(|f| f.params.iter().any(|x| x.1 == ty));
+    let gives = |ty: ColType| p.externs.iter().any(|f| f.ret == ty);
+    let files = takes(ColType::File) || gives(ColType::File) || p.downloads.iter().any(|d| d.through.is_some());
+    let mut over_memory = |key: &str, bytes: usize, used: bool| {
+        if used && bytes > e.memory_bytes {
+            out.push(format!(
+                "`[extensions] {key}` ({bytes} bytes) is over `[extensions] memory_bytes` ({} bytes): a value of that size never fits the memory of a call, which stops with `too_costly`; raise `memory_bytes` to several times `{key}`, or lower `{key}`",
+                e.memory_bytes
+            ));
+        }
+    };
+    over_memory("file_bytes", e.file_bytes, files);
+    over_memory("text_bytes", e.text_bytes, takes(ColType::Text) || gives(ColType::Text));
+    over_memory("json_bytes", e.json_bytes, takes(ColType::Json) || gives(ColType::Json));
+    if takes(ColType::File) && e.file_bytes > c.max_file_bytes && e.file_bytes != ExtBounds::default().file_bytes {
+        out.push(format!(
+            "`[extensions] file_bytes` ({} bytes) is over `[uploads] max_file_bytes` ({} bytes): no uploaded file is larger than `max_file_bytes`, so a function never receives more; raise `max_file_bytes` too if larger files are meant to be sent",
+            e.file_bytes, c.max_file_bytes
+        ));
+    }
+    if gives(ColType::File) {
+        let quotas = [
+            ("max_bytes", c.storage.max_bytes),
+            ("max_account_bytes", c.storage.max_account_bytes),
+        ];
+        for (key, quota) in quotas {
+            if let Some(q) = quota.filter(|q| (e.file_bytes as u64) > *q) {
+                out.push(format!(
+                    "`[extensions] file_bytes` ({} bytes) is over `[storage] {key}` ({q} bytes): a file of that size returned by a function is refused when it is stored (`quota_exceeded`)",
+                    e.file_bytes
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// `unguarded (T)` déclaré sur une vue qui garde chacune de ses lectures
+/// de `T` (rapport n° 63, m13) : une ligne par déclaration.
+pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
+    p.unguarded_unneeded
+        .iter()
+        .map(|(view, table)| {
+            format!(
+                "view `{view}` declares `unguarded ({table})`, but each of its reads of `{table}` is guarded (by the predicate other views apply, or by `= session.user_id`): remove `{table}` from `unguarded`; left there, it would silence the note the day the guard is removed"
+            )
+        })
+        .collect()
+}
+
 pub fn unguarded_note(u: &Unguarded) -> String {
     format!(
         "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; if the view reads them all on purpose, say so in its rule, `policy {}: <rule> unguarded ({});`; `lingot access` lists what each rule lets read",

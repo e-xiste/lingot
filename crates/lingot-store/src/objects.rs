@@ -834,6 +834,38 @@ pub fn account_bytes(r: &impl Reader, user: u64) -> Result<u64, StoreError> {
     read_u64(r, TREE_OBJECTS_BY_ACCOUNT, &user.to_be_bytes())
 }
 
+/// Octets rangés par l'application (objets distincts), sans parcours.
+pub fn stored_bytes(r: &impl Reader) -> Result<u64, StoreError> {
+    read_u64(r, TREE_META, KEY_TOTAL)
+}
+
+/// Objets présents dans le magasin qu'aucune ligne ne référence, et leur
+/// poids (rapport n° 63, G1 et m2) : l'envoi d'une action en cours, le
+/// reste d'un arrêt brutal, ou ce que le ramasse-miettes n'a pas encore
+/// retiré. Lu dans le magasin, pas dans la base : c'est ce que le disque
+/// ou le seau porte en plus de ce que `usage` annonce.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unreferenced {
+    pub objects: u64,
+    pub bytes: u64,
+}
+
+pub fn unreferenced(r: &impl Reader, objects: &dyn ObjectStore) -> Result<Unreferenced, StoreError> {
+    let mut all: Vec<Sha> = Vec::new();
+    objects.list(&mut |sha, _| {
+        all.push(sha);
+        true
+    })?;
+    let mut out = Unreferenced::default();
+    for sha in all {
+        if !r.contains(TREE_OBJECTS, &sha)? {
+            out.objects += 1;
+            out.bytes += objects.size(&sha)?.unwrap_or(0);
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Envois en cours et ramasse-miettes.
 
@@ -864,6 +896,50 @@ pub struct Inflight {
     /// Appelé quand `orphans` reçoit de quoi retirer : le serveur y lance
     /// `reap` hors du fil d'écriture.
     wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Octets des objets rangés pour une action qui n'est pas finie
+    /// (rapport n° 63, G1) : ils comptent dans les quotas dès qu'ils sont
+    /// admis, avant qu'une ligne les référence.
+    reserved: Mutex<Reserved>,
+}
+
+#[derive(Default)]
+struct Reserved {
+    /// Octets en cours pour l'application (objets neufs).
+    total: u64,
+    /// Octets en cours par compte.
+    accounts: HashMap<u64, u64>,
+    /// Objets en cours, tous comptes confondus.
+    count: u64,
+}
+
+/// La part des quotas que tient un objet rangé pour une action en cours :
+/// rendue en la lâchant (action validée, refusée ou abandonnée).
+pub struct Reservation {
+    owner: Arc<Inflight>,
+    account: u64,
+    app_bytes: u64,
+    account_bytes: u64,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut r = self.owner.reserved.lock().unwrap_or_else(|p| p.into_inner());
+        r.total = r.total.saturating_sub(self.app_bytes);
+        r.count = r.count.saturating_sub(1);
+        if let Some(held) = r.accounts.get_mut(&self.account) {
+            *held = held.saturating_sub(self.account_bytes);
+            if *held == 0 {
+                r.accounts.remove(&self.account);
+            }
+        }
+    }
+}
+
+/// Ce que les actions en cours tiennent dans le magasin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InFlight {
+    pub bytes: u64,
+    pub objects: u64,
 }
 
 #[derive(Default)]
@@ -982,6 +1058,74 @@ impl Inflight {
     /// Ce que le serveur lance quand des objets sont à retirer.
     pub fn on_orphans(&self, wake: Box<dyn Fn() + Send + Sync>) {
         *self.wake.write().unwrap_or_else(|p| p.into_inner()) = Some(wake);
+    }
+
+    /// Admet dans les quotas un objet de `bytes` octets que `account`
+    /// (0 : aucun compte) fait ranger pour une action en cours (rapport
+    /// n° 63, G1). `stored` : ce que la base compte déjà (application,
+    /// compte). `fresh` : l'objet n'est pas encore dans le magasin ; un
+    /// contenu déjà rangé ne pèse pas une seconde fois sur l'application.
+    ///
+    /// Les octets en cours s'ajoutent aux octets rangés. Une seule
+    /// tolérance : un compte (ou une application) sans autre objet en
+    /// cours est admis même au-delà, parce que l'action peut retirer un
+    /// fichier dans la même transaction (remplacement) ; la transaction
+    /// juge alors le compte exact (`link`). Un appelant ne tient donc
+    /// jamais plus d'un objet en cours au-delà de son quota. `None` : refus
+    /// (`quota_exceeded`).
+    pub fn reserve(
+        self: &Arc<Self>,
+        account: u64,
+        bytes: u64,
+        fresh: bool,
+        quota: &Quota,
+        stored: (u64, u64),
+    ) -> Option<Reservation> {
+        let mut r = self.reserved.lock().unwrap_or_else(|p| p.into_inner());
+        let app_bytes = if fresh { bytes } else { 0 };
+        if let Some(max) = quota.max_bytes
+            && r.count > 0
+            && stored.0.saturating_add(r.total).saturating_add(app_bytes) > max
+        {
+            return None;
+        }
+        let mut account_bytes = 0;
+        if account != 0 {
+            let held = r.accounts.get(&account).copied();
+            if let (Some(max), Some(held)) = (quota.max_account_bytes, held)
+                && stored.1.saturating_add(held).saturating_add(bytes) > max
+            {
+                return None;
+            }
+            // Zéro octet ne s'inscrit pas : l'entrée ne serait pas rendue.
+            if bytes > 0 {
+                *r.accounts.entry(account).or_insert(0) += bytes;
+                account_bytes = bytes;
+            }
+        }
+        r.total += app_bytes;
+        r.count += 1;
+        Some(Reservation {
+            owner: self.clone(),
+            account,
+            app_bytes,
+            account_bytes,
+        })
+    }
+
+    /// Ce que les actions en cours tiennent.
+    pub fn in_flight(&self) -> InFlight {
+        let r = self.reserved.lock().unwrap_or_else(|p| p.into_inner());
+        InFlight {
+            bytes: r.total,
+            objects: r.count,
+        }
+    }
+
+    /// Octets en cours pour `account`.
+    pub fn in_flight_of(&self, account: u64) -> u64 {
+        let r = self.reserved.lock().unwrap_or_else(|p| p.into_inner());
+        r.accounts.get(&account).copied().unwrap_or(0)
     }
 
     /// Objets en attente de retrait.

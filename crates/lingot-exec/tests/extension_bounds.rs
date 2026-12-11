@@ -191,8 +191,10 @@ fn every_way_to_fail_is_refused_and_undone() {
         ("big", Value::Int((1 << 20) + 1), "too_costly"),
         // Résultat `json` qui n'en est pas un.
         ("doc", text("{\"a\":1,}"), "extension_failed"),
-        // Résultat `json` de plus de 65 536 octets.
-        ("doc", text(&format!("\"{}\"", "x".repeat(70_000))), "extension_failed"),
+        // Résultat `json` de plus de 65 536 octets : une borne relevable
+        // (`json_bytes`), donc `too_costly` (rapport n° 63, m4 ; avant :
+        // `extension_failed`).
+        ("doc", text(&format!("\"{}\"", "x".repeat(70_000))), "too_costly"),
     ];
     for (name, arg, code) in cases {
         for prepared in [true, false] {

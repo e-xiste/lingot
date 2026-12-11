@@ -23,5 +23,6 @@ end;
 - Où : arguments tirés des seuls paramètres : avant la transaction, sans retenir les autres écritures. Argument venu d'un `let ... = select` : dans la transaction, garde-le court (`lingot explain <app> <action>`).
 - Bornes par défaut, par action : 100 000 000 unités de carburant avant la transaction, autant dedans ; 32 Mio ; résultat `text` d'1 Mio, `json` de 65 536 octets, `file` de 2 Mio. Sinon `too_costly` (400). Panique, résultat mal formé : `extension_failed` (500). Action défaite.
 - Relever une borne, dans `lingot.toml` : `[extensions]` `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes` (plafonds : E0130). Repère : lire un CSV de 10 000 lignes coûte 900 millions d'unités, soit `fuel = 1000000000`. `lingot access` liste les bornes.
-- Débit : 30 budgets (`fuel`) par minute et par compte (sinon par adresse), puis 429 `extension_rate_limited` ; `[extensions] budgets_per_minute`.
+- `too_costly` : le journal du serveur nomme la borne dépassée et la clé à relever.
+- Débit, par compte (sinon par adresse) et par minute : 30 budgets (`fuel`) en tout, et 30 × 100 000 000 unités dans la transaction (environ 2,2 s du fil d'écriture), que `fuel` et `transaction_fuel` ne relèvent pas ; puis 429 `extension_rate_limited`. Seul `[extensions] budgets_per_minute` relève les deux.
 - `lingot_check` contrôle module, bornes et signatures (E0550, E0551), note l'empreinte dans `ext/modules.lock` ; `lingot serve` refuse un module changé depuis (E0554).

@@ -82,24 +82,41 @@ fn try_action(args: &[String]) -> ExitCode {
         s.read_to_end(&mut out)?;
         Ok(out)
     })();
-    let no_dev = |why: &str| {
-        eprintln!(
-            "lingot: error[no_dev_server]: {why}\n  fix: start `lingot dev {app}` (not `lingot serve`: the route exists in dev only), wait for it, then retry"
-        );
+    // Rapport n° 63, m12 : depuis que la route ne répond qu'à la machine
+    // du serveur (rapport n° 62, G1), deux situations donnaient un message
+    // qui envoyait ailleurs : un serveur lancé avec `--host=<adresse>`
+    // n'écoute plus la boucle locale, et un serveur dans un conteneur ne
+    // voit pas l'hôte comme sa propre machine.
+    let no_dev = |why: &str, fix: &str| {
+        eprintln!("lingot: error[no_dev_server]: {why}\n  fix: {fix}");
         ExitCode::from(1)
     };
+    let start =
+        format!("start `lingot dev {app}` (not `lingot serve`: the route exists in dev only), wait for it, then retry");
     let answer = match answer {
         Ok(a) => String::from_utf8_lossy(&a).into_owned(),
-        Err(e) => return no_dev(&format!("nothing answers on port {port} ({e})")),
+        Err(e) => {
+            return no_dev(
+                &format!("nothing answers on 127.0.0.1:{port} ({e})"),
+                &format!(
+                    "{start}; a server started with `--host=<address>` listens on that address only, not on the loopback `lingot try` calls: start it without `--host`, or with `--host=0.0.0.0`"
+                ),
+            );
+        }
     };
     let Some((head, text)) = answer.split_once("\r\n\r\n") else {
-        return no_dev(&format!("the server on port {port} did not answer HTTP"));
+        return no_dev(&format!("the server on port {port} did not answer HTTP"), &start);
     };
     if !text.starts_with("{\"ok\":") {
-        return no_dev(&format!(
-            "the server on port {port} is not a `lingot dev` of this application ({})",
-            head.lines().next().unwrap_or("")
-        ));
+        return no_dev(
+            &format!(
+                "the server on port {port} does not answer the try route ({})",
+                head.lines().next().unwrap_or("")
+            ),
+            &format!(
+                "the route answers `lingot dev` only, and only a call from the machine of the server itself: if the server is `lingot serve` or another program, {start}; if `lingot dev` runs in a container, on another machine or behind a proxy, run `lingot try` there (for a container: `docker exec <container> lingot try ...`)"
+            ),
+        );
     }
     println!("{text}");
     if text.starts_with("{\"ok\":true") {
@@ -291,6 +308,17 @@ fn main() -> ExitCode {
                     sheet_json.push_str(&format!(",\"unguarded\":[{}]", each.join(",")));
                     for u in &p.unguarded {
                         client_text.push_str(&format!("\nnote: {}", report::unguarded_note(u)));
+                    }
+                }
+                // Rapport n° 63, m7 : bornes `[extensions]` incohérentes
+                // entre elles ; m13 : `unguarded` déclaré sans besoin.
+                let mut ext_notes = report::extension_notes(&p);
+                ext_notes.extend(report::unneeded_unguarded_notes(&p));
+                if !ext_notes.is_empty() {
+                    let each: Vec<String> = ext_notes.iter().map(|n| lingot_syntax::diag::json_str(n)).collect();
+                    sheet_json.push_str(&format!(",\"check_notes\":[{}]", each.join(",")));
+                    for n in &ext_notes {
+                        client_text.push_str(&format!("\nnote: {n}"));
                     }
                 }
                 // Rapport n° 62, m6 et m7 : le poids des feuilles de
@@ -583,6 +611,17 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
 fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
     let run = || -> Result<bool, String> {
         let program = lingot_web::load_program(Path::new(app))?;
+        // Rapport n° 63, m2 : `[data] path` se lit depuis le dossier
+        // courant. Lancée d'ailleurs, la commande créait une base vide et
+        // annonçait « 0 file reference(s) » : elle ne crée plus rien.
+        let data = Path::new(&program.config.data_path);
+        if !data.is_file() {
+            let here = std::env::current_dir().map_or_else(|_| ".".to_string(), |d| d.display().to_string());
+            return Err(format!(
+                "error[no_data_file]: no data file `{}` from the current folder `{here}`\n  fix: `[data] path` in lingot.toml is read from the current folder: run `lingot storage` from the folder where `lingot serve` runs; nothing was created",
+                data.display()
+            ));
+        }
         let _lock = lingot_web::data_lock(&program)?;
         // L'usage se lit dans la base : les clés d'un seau ne sont exigées
         // que pour ce qui lui parle (`gc`, `verify`).
@@ -610,6 +649,28 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
                         "{} file(s) still in the data file: run `lingot migrate {app}`",
                         u.legacy
                     );
+                }
+                // Rapport n° 63, G1 et m2 : ce que le magasin porte en plus,
+                // lu dans le magasin. Sans cette ligne, un disque plein se
+                // lisait « 4,5 Mo ».
+                if keyed {
+                    match lingot_store::objects::unreferenced(&r, &*objects) {
+                        Ok(x) => println!(
+                            "{} object(s) in the store attached to no row, {} bytes{}",
+                            x.objects,
+                            x.bytes,
+                            if x.objects > 0 {
+                                format!(
+                                    ": left by a server stopped abruptly; `lingot storage {app} gc` removes those older than one hour"
+                                )
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        Err(e) => println!("objects attached to no row: not counted ({e})"),
+                    }
+                } else {
+                    println!("objects attached to no row: not counted (the bucket keys are not in the environment)");
                 }
                 // Rapport n° 61, G1 : les lignes ci-dessus viennent de la
                 // base ; le préfixe d'attente du seau se lit dans le seau.
@@ -655,6 +716,16 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
                     c.kept,
                     c.spools + swept
                 );
+                // Rapport n° 63, m2 : parmi ceux qui restent, ceux qu'aucune
+                // ligne ne référence.
+                let r = store.read().map_err(|e| e.to_string())?;
+                let left = lingot_store::objects::unreferenced(&r, &*objects).map_err(|e| e.to_string())?;
+                if left.objects > 0 {
+                    println!(
+                        "{} of the kept object(s) are attached to no row ({} bytes): they are removed once older than one hour",
+                        left.objects, left.bytes
+                    );
+                }
                 Ok(true)
             }
             "verify" => {

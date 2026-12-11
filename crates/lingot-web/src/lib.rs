@@ -21,6 +21,7 @@ pub mod monitor;
 pub mod multipart;
 pub mod oidc;
 mod pagecache;
+mod placing;
 pub mod render;
 pub mod retention;
 pub mod router;
@@ -1284,6 +1285,10 @@ pub async fn serve_with<R>(
     (cut, reason, ports)
 }
 
+/// Ce que l'arrêt attend au plus pour que les fichiers en cours de
+/// rangement soient attachés ou retirés (rapport n° 63, G1).
+const STOP_STORING: Duration = Duration::from_secs(5);
+
 /// Guette le premier SIGTERM ou SIGINT, en l'annonçant : la valeur passe à
 /// vrai. Dès lors, un second signal, ou `limit` écoulé, fait sortir le
 /// processus sur-le-champ avec le code 1, sans fermer la base : l'arrêt ne
@@ -1622,6 +1627,15 @@ pub fn run_on(app_dir: &Path, mode: Mode, takeover: bool, host: Option<std::net:
     let closed = if finished {
         Ok(())
     } else {
+        // Rapport n° 63, G1 : un fichier en cours de rangement à l'arrêt
+        // (requête coupée, écriture restée en file) est rendu par sa garde
+        // sur un fil bloquant ; ce fil a besoin de la base ouverte et du
+        // processus vivant. L'arrêt l'attend, peu : au-delà, l'objet reste
+        // au ramasse-miettes (`lingot storage` le compte).
+        let began = std::time::Instant::now();
+        while app.store.inflight().in_flight().objects > 0 && began.elapsed() < STOP_STORING {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         finish(&app, "stopped", "server stopped")
     };
     // La base est fermée : un ancien processus qui attend encore notre

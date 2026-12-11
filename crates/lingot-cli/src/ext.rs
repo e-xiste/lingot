@@ -144,8 +144,36 @@ mod tests {{
 }
 
 fn fail(msg: &str, fix: &str) -> ExitCode {
-    eprintln!("lingot: error[ext]: {msg}\n  fix: {fix}");
+    use std::io::Write;
+    // Sans panique si la sortie est fermée (`... 2>&1 | head -1`).
+    let _ = writeln!(std::io::stderr(), "lingot: error[ext]: {msg}\n  fix: {fix}");
     ExitCode::from(2)
+}
+
+/// Écrit sur la sortie standard. Rapport n° 63, m11 : une sortie fermée
+/// par le lecteur (`lingot ext build app m 2>&1 | head -1`) faisait
+/// paniquer `println!` après la copie du module, et la commande rendait
+/// 134 alors que le module était en place.
+fn say(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+/// Vrai si `path` est un lien symbolique (suivi ou pendant).
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Rapport n° 63, m8 : `lingot ext` n'écrit que dans le dossier de
+/// l'application. Un dossier remplacé par un lien l'en ferait sortir.
+fn no_link(path: &Path) -> Result<(), ExitCode> {
+    if is_link(path) {
+        return Err(fail(
+            &format!("`{}` is a symbolic link", path.display()),
+            "replace it with a real folder of the application: `lingot ext` writes nowhere else",
+        ));
+    }
+    Ok(())
 }
 
 fn module_dir(app: &str, name: &str) -> Result<PathBuf, ExitCode> {
@@ -162,6 +190,8 @@ fn module_dir(app: &str, name: &str) -> Result<PathBuf, ExitCode> {
             "use a lowercase letter, then lowercase letters, digits or `_`, for example `pricing`: it names the folder `ext-src/pricing/` and the module `ext/pricing.wasm`",
         ));
     }
+    no_link(&app_dir.join(SOURCES))?;
+    no_link(&app_dir.join(SOURCES).join(name))?;
     Ok(app_dir.join(SOURCES).join(name))
 }
 
@@ -203,10 +233,10 @@ pub fn new(app: &str, name: &str) -> ExitCode {
             );
         }
     }
-    println!(
+    say(&format!(
         "ok: wrote {dir}/ (src/lib.rs, Cargo.toml, kit/)\n  1. write the functions in {dir}/src/lib.rs and list them in `lingot_kit::export! {{ ... }}`\n  2. declare each one in app.lingot: `extern function slug(title text) returns text from \"{name}.wasm\";`\n  3. lingot ext build {app} {name}\n  4. lingot check {app}",
         dir = dir.display()
-    );
+    ));
     ExitCode::SUCCESS
 }
 
@@ -224,9 +254,17 @@ pub fn build(app: &str, name: &str) -> ExitCode {
             &format!("create the module first: `lingot ext new {app} {name}`"),
         );
     }
-    // Depuis le dossier du module : `.cargo/config.toml` y est lu.
+    let ext = Path::new(app).join("ext");
+    if let Err(code) = no_link(&ext) {
+        return code;
+    }
+    // Depuis le dossier du module : `.cargo/config.toml` y est lu. Le
+    // dossier de sortie est imposé (rapport n° 63, M4) : un poste ou une
+    // intégration continue qui règle `CARGO_TARGET_DIR` ou
+    // `build.target-dir` construisait ailleurs, et la copie échouait en
+    // accusant le nom du paquet.
     let status = std::process::Command::new("cargo")
-        .args(["build", "--release", "--target", TARGET])
+        .args(["build", "--release", "--target", TARGET, "--target-dir", "target"])
         .current_dir(&dir)
         .status();
     match status {
@@ -234,7 +272,7 @@ pub fn build(app: &str, name: &str) -> ExitCode {
         Ok(_) => {
             return fail(
                 &format!(
-                    "`cargo build --release --target {TARGET}` failed in `{}`",
+                    "`cargo build --release --target {TARGET} --target-dir target` failed in `{}`",
                     dir.display()
                 ),
                 &format!(
@@ -250,30 +288,49 @@ pub fn build(app: &str, name: &str) -> ExitCode {
         }
     }
     let built = dir.join(format!("target/{TARGET}/release/{name}.wasm"));
-    let ext = Path::new(app).join("ext");
     let dest = ext.join(format!("{name}.wasm"));
+    if !built.is_file() {
+        return fail(
+            &format!("the build wrote no `{}`", built.display()),
+            &format!(
+                "the package name in `{}/Cargo.toml` must be `{name}`, with `crate-type = [\"cdylib\", \"rlib\"]`",
+                dir.display()
+            ),
+        );
+    }
     // Par un fichier voisin puis un renommage : jamais un module à moitié
-    // écrit sous son nom, jamais un lien suivi.
+    // écrit sous son nom. Jamais un lien suivi non plus (rapport n° 63,
+    // m8) : le voisin est retiré s'il existe, lien compris, puis créé par
+    // cette commande seulement (`create_new`) ; le renommage remplace le
+    // nom final, qu'il soit un fichier ou un lien.
     let tmp = ext.join(format!("{name}.wasm.part"));
-    let copied = std::fs::create_dir_all(&ext)
-        .and_then(|_| std::fs::copy(&built, &tmp))
-        .and_then(|n| std::fs::rename(&tmp, &dest).map(|_| n));
-    match copied {
+    let copy = || -> std::io::Result<u64> {
+        std::fs::create_dir_all(&ext)?;
+        if tmp.symlink_metadata().is_ok() {
+            std::fs::remove_file(&tmp)?;
+        }
+        let mut from = std::fs::File::open(&built)?;
+        let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let bytes = std::io::copy(&mut from, &mut to)?;
+        to.sync_all()?;
+        std::fs::rename(&tmp, &dest)?;
+        Ok(bytes)
+    };
+    match copy() {
         Ok(bytes) => {
-            println!(
+            say(&format!(
                 "ok: {} ({bytes} bytes)\n  next: `lingot check {app}` verifies the module and records its fingerprint in ext/modules.lock",
                 dest.display()
-            );
+            ));
             ExitCode::SUCCESS
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            if !is_link(&tmp) {
+                let _ = std::fs::remove_file(&tmp);
+            }
             fail(
                 &format!("cannot copy `{}` to `{}`: {e}", built.display(), dest.display()),
-                &format!(
-                    "the package name in `{}/Cargo.toml` must be `{name}`, with `crate-type = [\"cdylib\", \"rlib\"]`",
-                    dir.display()
-                ),
+                &format!("make `{}` a writable folder of the application", ext.display()),
             )
         }
     }

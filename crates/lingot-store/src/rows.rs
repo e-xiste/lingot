@@ -26,6 +26,9 @@ pub enum WriteError {
     BadId(usize, usize),
     /// Une suppression entraîne plus de `CASCADE_MAX` lignes dépendantes.
     TooCostly,
+    /// Une valeur dépasse ce qu'une colonne garde (rapport n° 63, m5 et
+    /// m6) : `table.colonne`, octets reçus, octets admis. Code `too_costly`.
+    TooLarge(Box<str>, usize, usize),
     /// Un fichier dépasserait un quota du magasin (`[storage] max_bytes`,
     /// `max_account_bytes`) : code `quota_exceeded`.
     Quota,
@@ -130,6 +133,10 @@ pub fn bump_counter(w: &WriteTx, t: &TableDef, max_id: u64) -> Result<(), StoreE
     Ok(())
 }
 
+/// Octets qu'une colonne `text` garde au plus : 1 Mio, la borne par défaut
+/// du résultat `text` d'une fonction d'extension (rapport n° 63, m6).
+pub const TEXT_MAX_BYTES: usize = 1 << 20;
+
 fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteError> {
     for (c, col) in t.cols.iter().enumerate().skip(1) {
         if col.not_null && vals[c].is_null() {
@@ -151,7 +158,26 @@ fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteEr
             && col.ty == ColType::Json
             && doc.len() > lingot_syntax::json::DOC_MAX_BYTES
         {
-            return Err(WriteError::TooCostly);
+            return Err(WriteError::TooLarge(
+                format!("{}.{}", t.name, col.name).into(),
+                doc.len(),
+                lingot_syntax::json::DOC_MAX_BYTES,
+            ));
+        }
+        // Rapport n° 63, m6 : même garde pour `text`. Un appelant n'envoie
+        // jamais plus de 64 Kio ; le résultat d'une fonction d'extension va
+        // jusqu'à `[extensions] text_bytes`, 64 Mio au plafond. Une ligne
+        // garde au plus `TEXT_MAX_BYTES` par colonne (la borne par défaut
+        // d'un résultat) : au-delà, le contenu est un fichier.
+        if let Value::Text(text) = &vals[c]
+            && col.ty == ColType::Text
+            && text.len() > TEXT_MAX_BYTES
+        {
+            return Err(WriteError::TooLarge(
+                format!("{}.{}", t.name, col.name).into(),
+                text.len(),
+                TEXT_MAX_BYTES,
+            ));
         }
     }
     Ok(())

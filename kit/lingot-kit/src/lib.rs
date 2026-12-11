@@ -67,7 +67,8 @@ impl From<json::Value> for Json {
 }
 
 /// A file a function returns: a display name and the content. Lingot cleans
-/// the name (last path segment, no control character, 255 characters) and
+/// the name (last path segment, no control character, 255 characters;
+/// `framed` already keeps no more) and
 /// recognises the type from the first bytes of the content, never from the
 /// name. An empty content fails the call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,9 +86,14 @@ impl File {
     }
 
     /// The form Lingot reads: the name on the first line, then the content.
+    /// The name line keeps the last 255 characters of the name (its end
+    /// carries the extension): Lingot keeps no more, and refuses a name
+    /// line longer than 4096 bytes.
     pub fn framed(self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.name.len() + 1 + self.bytes.len());
-        out.extend(self.name.bytes().filter(|b| *b != b'\n' && *b != b'\r'));
+        let mut out = Vec::with_capacity(self.name.len().min(1024) + 1 + self.bytes.len());
+        let kept: Vec<char> = self.name.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        let from = kept.len().saturating_sub(255);
+        out.extend(kept[from..].iter().collect::<String>().bytes());
         out.push(b'\n');
         out.extend_from_slice(&self.bytes);
         out
@@ -208,13 +214,18 @@ pub mod abi {
 /// Exports functions of the module to Lingot. One line per `extern
 /// function` of the application, with the same names and the same types;
 /// the Rust function of that name, in the same scope, does the work.
+///
+/// Any name works, `read`, `write` or `free` included: the plain export
+/// exists in the WebAssembly module only, so `cargo test` runs the Rust
+/// functions natively without touching the C library.
 #[macro_export]
 macro_rules! export {
     ($(fn $name:ident ( $($arg:ident : $ty:ident),* $(,)? ) -> $ret:ident ;)*) => {
         #[doc(hidden)]
+        #[allow(dead_code)]
         mod __lingot_exports {
             /// The allocator Lingot writes arguments with.
-            #[unsafe(no_mangle)]
+            #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
             pub extern "C" fn lingot_alloc(len: u32) -> u32 {
                 $crate::abi::alloc(len)
             }
@@ -234,7 +245,11 @@ macro_rules! __lingot_export_one {
         ///
         /// Called by Lingot only, with the pairs it wrote through
         /// `lingot_alloc`.
-        #[unsafe(no_mangle)]
+        // Exported under its plain name in the WebAssembly module only: in
+        // a native test binary, a function named `read`, `write`, `free`
+        // or `memcpy` would replace the one of the C library for the whole
+        // process, and `cargo test` would crash before the first test.
+        #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
         pub unsafe extern "C" fn $name($($params)*) -> $crate::__lingot_wire!($ret) {
             $crate::__lingot_ret!($ret, super::$name($($args)*))
         }
@@ -311,5 +326,54 @@ mod tests {
         assert_eq!(File::new("a.csv", "x,y\r\n").framed(), b"a.csv\nx,y\r\n");
         // A name never holds the separator.
         assert_eq!(File::new("a\nb.csv", "x").framed(), b"ab.csv\nx");
+    }
+
+    /// Report 63, m1: a name longer than Lingot keeps is cut here, to its
+    /// last 255 characters, instead of failing the call.
+    #[test]
+    fn a_long_name_keeps_its_last_255_characters() {
+        let name = "\u{1F600}".repeat(300) + ".csv";
+        let framed = File::new(name, "x").framed();
+        let line = std::str::from_utf8(&framed[..framed.len() - 2]).unwrap();
+        assert_eq!(line.chars().count(), 255);
+        assert!(line.ends_with(".csv"));
+        assert!(framed.len() < 4096);
+    }
+
+    fn read(doc: &[u8]) -> Option<Json> {
+        (!doc.is_empty()).then(|| Json::from("{}"))
+    }
+    fn write(n: i64) -> i64 {
+        n + 1
+    }
+    fn free(doc: &str) -> File {
+        File::new("a.txt", doc)
+    }
+    fn memcpy(flag: bool) -> bool {
+        !flag
+    }
+
+    // Report 63, M3: these names are functions of the C library. Exported
+    // with `no_mangle` in a native binary, they replaced them, and this
+    // test binary died (SIGABRT, stack overflow) before running a test.
+    crate::export! {
+        fn read(doc: file) -> json;
+        fn write(n: int) -> int;
+        fn free(doc: json) -> file;
+        fn memcpy(flag: bool) -> bool;
+    }
+
+    #[test]
+    fn functions_named_like_the_c_library_run_natively() {
+        assert_eq!(read(b"a,b"), Some(Json::from("{}")));
+        assert_eq!(read(b""), None);
+        assert_eq!(write(1), 2);
+        assert_eq!(free("x").bytes, b"x");
+        assert!(memcpy(false));
+        // The file and the allocator of the process still work.
+        let path = std::env::temp_dir().join(format!("lingot-kit-m3-{}", std::process::id()));
+        std::fs::write(&path, vec![7u8; 100_000]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), 100_000);
+        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -14,6 +14,13 @@ pub(crate) fn write_error(e: WriteError) -> ExecError {
         WriteError::ForeignKey(..) => ExecError::Failed("foreign_key_violation".into()),
         WriteError::NotNull(..) | WriteError::BadId(..) => ExecError::Failed("invalid_param".into()),
         WriteError::TooCostly => ExecError::Failed("too_costly".into()),
+        // Rapport n° 63, m5 : la borne passée se lit au journal du serveur.
+        WriteError::TooLarge(column, got, max) => {
+            eprintln!(
+                "lingot: too_costly: a value of {got} bytes does not fit the column `{column}`, which keeps {max} bytes at most: store less, or keep the content as a `file`"
+            );
+            ExecError::Failed("too_costly".into())
+        }
         WriteError::Quota => ExecError::Failed("quota_exceeded".into()),
         WriteError::Store(e) => ExecError::Store(e),
     }
@@ -623,10 +630,12 @@ fn run_body(
                 // et ceux qui se font ici. Tenus de la même façon que l'appel
                 // ait été préparé ou non : l'issue n'en dépend pas.
                 let fuel = &mut ext_fuel[usize::from(*early)];
+                let mut in_tx = false;
                 let out = match auth.ext.get(si, &vals) {
                     // Fait avant la transaction, pour ces arguments-là.
                     Some(out) => out,
                     None => {
+                        in_tx = true;
                         // Sur place, le fil d'écriture est retenu : jamais
                         // plus que le budget de la transaction par appel,
                         // même pour un appel `early` non préparé (action
@@ -641,7 +650,7 @@ fn run_body(
                         out
                     }
                 };
-                let (v, used) = out.map_err(|f| f.into_error(&action.name, func))?;
+                let (v, used) = out.map_err(|f| f.into_error(&action.name, func, in_tx))?;
                 *fuel = fuel.saturating_sub(used);
                 params[*param] = v;
             }

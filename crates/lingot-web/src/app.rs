@@ -97,57 +97,29 @@ enum Spooling {
     Refused(multipart::Refusal),
 }
 
-/// Les objets rangés pour une action, tenus jusqu'à sa fin. Rapport n° 59,
-/// G2 : un objet créé par cet envoi et que rien ne référence à la fin
-/// (action refusée ou défaite, action qui n'a rien écrit) est retiré tout
-/// de suite, pas une heure plus tard par le ramasse-miettes.
-struct Placed {
-    store: Arc<Store>,
-    items: Vec<(lingot_store::objects::Hold, bool)>,
+use crate::placing::{Placed, Placing, Refused};
+
+/// Pourquoi une route `download ... through` s'arrête avant l'appel.
+enum ThroughStop {
+    /// La vue refuse ou échoue.
+    View(ExecError),
+    /// Le document dépasse `[extensions] file_bytes` ou `max_export_rows`.
+    TooLarge,
+    /// La mémoire des exports en cours est prise (503).
+    Busy,
 }
 
-impl Placed {
-    fn clear(store: &Store, items: Vec<(lingot_store::objects::Hold, bool)>) {
-        let objects = store.objects();
-        // Un objet déjà là quand cet envoi l'a pris (`fresh` faux) peut
-        // avoir perdu sa dernière référence entre-temps : même examen.
-        for (hold, _fresh) in items {
-            if let Err(e) = lingot_store::objects::release(store, &*objects, hold) {
-                eprintln!("lingot: cannot remove an unreferenced object: {e}");
-            }
-        }
-    }
-
-    /// L'action est finie : rend les places, et retire ce qui est resté sans
-    /// référence.
-    async fn settle(mut self) {
-        let items = std::mem::take(&mut self.items);
-        if !items.is_empty() {
-            let store = self.store.clone();
-            let _ = tokio::task::spawn_blocking(move || Placed::clear(&store, items)).await;
-        }
-    }
+/// Le fichier rendu par une route `through`, corps de la réponse, avec sa
+/// part de la mémoire des exports en cours.
+struct ThroughBody {
+    content: Arc<[u8]>,
+    _held: crate::extgate::Held,
 }
 
-impl Drop for Placed {
-    /// Sortie avant la fin de l'action (refus, client parti) : même retrait,
-    /// sans l'attendre.
-    fn drop(&mut self) {
-        let items = std::mem::take(&mut self.items);
-        if !items.is_empty()
-            && let Ok(rt) = tokio::runtime::Handle::try_current()
-        {
-            let store = self.store.clone();
-            rt.spawn_blocking(move || Placed::clear(&store, items));
-        }
+impl AsRef<[u8]> for ThroughBody {
+    fn as_ref(&self) -> &[u8] {
+        &self.content
     }
-}
-
-enum Placing {
-    /// Reçu en flux sur le disque.
-    Spooled(lingot_store::objects::Spooled),
-    /// Produit en mémoire (image réduite), avec son empreinte.
-    Bytes(lingot_store::objects::Sha, Vec<u8>),
 }
 
 /// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
@@ -439,6 +411,9 @@ pub struct App {
     hash_slots: Arc<tokio::sync::Semaphore>,
     /// Appels d'extension faits avant la transaction : un par cœur.
     ext_gate: Arc<crate::extgate::ExtGate>,
+    /// Mémoire des routes `download ... through` en cours (rapport n° 63,
+    /// M2) : la même somme que le budget des envois.
+    ext_memory: Arc<crate::extgate::Memory>,
     /// Hachages admis (en attente ou en cours), bornés en tout et par
     /// client : un client au-delà de ses places est refusé tout de suite
     /// (`rate_limited`) ; une file pleine fait attendre au plus
@@ -2567,6 +2542,7 @@ impl App {
             dev_seen: std::sync::Mutex::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
             ext_gate: crate::extgate::ExtGate::new(cores),
+            ext_memory: crate::extgate::Memory::new(upload_budget as u64 * 1024),
             hash_queue: HashQueue::new(
                 hash_queue_bound(cores),
                 HASH_PLACES_PER_CLIENT,
@@ -4149,6 +4125,12 @@ impl App {
     /// pages lues par paquets comme un export CSV, chacun dans sa propre
     /// transaction de lecture, règle et `check` jugés à chaque paquet).
     /// S'arrête dès que le document dépasse `max_bytes` ou `max_rows`.
+    ///
+    /// Rapport n° 63, M2 : chaque octet du document est d'abord pris dans
+    /// la mémoire des exports en cours (`held`), et le document grandit par
+    /// pas d'un quart au lieu de doubler : il ne tient jamais deux fois sa
+    /// taille.
+    #[allow(clippy::too_many_arguments)]
     fn through_doc(
         &self,
         live: &Live,
@@ -4157,53 +4139,66 @@ impl App {
         user: Option<u64>,
         max_bytes: usize,
         max_rows: u64,
-    ) -> Result<String, crate::csv::Stop> {
-        use crate::csv::Stop;
+        held: &mut crate::extgate::Held,
+    ) -> Result<String, ThroughStop> {
+        use ThroughStop::{Busy, TooLarge, View as Refused};
         let program = &live.program;
-        let mut doc = String::with_capacity(4096);
-        let read = || self.read(program).map_err(|e| Stop::View(ExecError::Store(e)));
+        let mut doc = String::new();
+        // Ajoute `piece` au document, sa place prise d'abord.
+        let mut push = |doc: &mut String, piece: &str| -> Result<(), ThroughStop> {
+            if doc.len() + piece.len() > max_bytes {
+                return Err(TooLarge);
+            }
+            if doc.capacity() - doc.len() < piece.len() {
+                let want = piece.len().max(doc.len() / 4).max(64 << 10).min(max_bytes - doc.len());
+                if !held.grow(want as u64) {
+                    return Err(Busy);
+                }
+                doc.reserve_exact(want);
+            }
+            doc.push_str(piece);
+            Ok(())
+        };
+        let read = || self.read(program).map_err(|e| Refused(ExecError::Store(e)));
+        let mut row_text = String::new();
         if view.returns_one {
             let now = self.clock.at(now_micros());
-            let res = run_view(&program.schema, &read()?, view, args, user, None, now).map_err(Stop::View)?;
+            let res = run_view(&program.schema, &read()?, view, args, user, None, now).map_err(Refused)?;
             match res.rows.first() {
-                Some(row) => json_object(row, &view.out, &live.enums, &mut doc),
-                None => return Err(Stop::View(ExecError::NotFound)),
+                Some(row) => json_object(row, &view.out, &live.enums, &mut row_text),
+                None => return Err(Refused(ExecError::NotFound)),
             }
-            return if doc.len() > max_bytes {
-                Err(Stop::TooLarge)
-            } else {
-                Ok(doc)
-            };
+            push(&mut doc, &row_text)?;
+            return Ok(doc);
         }
-        doc.push_str("{\"rows\":[");
+        push(&mut doc, "{\"rows\":[")?;
         let (mut cursor, mut sent, mut first) = (None::<String>, 0u64, true);
         loop {
             let r = read()?;
             let now = self.clock.at(now_micros());
             let size = crate::csv::CHUNK_ROWS.min(max_rows.saturating_sub(sent) + 1);
             let res = lingot_exec::run_view_export(&program.schema, &r, view, args, user, cursor.as_deref(), size, now)
-                .map_err(Stop::View)?;
+                .map_err(Refused)?;
             drop(r);
             sent += res.rows.len() as u64;
             if sent > max_rows {
-                return Err(Stop::TooLarge);
+                return Err(TooLarge);
             }
             for row in &res.rows {
+                row_text.clear();
                 if !first {
-                    doc.push(',');
+                    row_text.push(',');
                 }
                 first = false;
-                json_object(row, &view.out, &live.enums, &mut doc);
-                if doc.len() > max_bytes {
-                    return Err(Stop::TooLarge);
-                }
+                json_object(row, &view.out, &live.enums, &mut row_text);
+                push(&mut doc, &row_text)?;
             }
             cursor = res.next_cursor;
             if cursor.is_none() {
                 break;
             }
         }
-        doc.push_str("]}");
+        push(&mut doc, "]}")?;
         Ok(doc)
     }
 
@@ -4215,6 +4210,13 @@ impl App {
     /// fichier rendu est une entrée non fiable : servi en pièce jointe,
     /// type reconnu au contenu, `nosniff`, politique de contenu fermée,
     /// comme tout `download`.
+    ///
+    /// Rapport n° 63, M2 : la porte des appels (part de l'appelant,
+    /// requêtes en attente, débit de la minute) se juge **avant** la
+    /// lecture de la vue. Un compte déjà limité reçoit son 429 sans rien
+    /// faire lire ; ses requêtes au-delà de sa part attendent sans rien
+    /// tenir. La mémoire des exports en cours est une somme bornée
+    /// (`extgate::Memory`) : au-delà, `503 busy`.
     #[allow(clippy::too_many_arguments)]
     async fn through_export(
         self: &Arc<App>,
@@ -4228,64 +4230,93 @@ impl App {
         head: bool,
         trace: &mut Trace,
     ) -> Resp {
-        use crate::csv::Stop;
         let program = &live.program;
         let view = &program.views[program.downloads[idx].view];
         let too_costly = |why: &str| error_why(StatusCode::BAD_REQUEST, "too_costly", why);
-        let started = Instant::now();
-        let doc = {
-            let (app, live, max_bytes) = (self.clone(), live.clone(), func.file_bytes);
-            tokio::task::spawn_blocking(move || {
-                let program = &live.program;
-                let view = &program.views[program.downloads[idx].view];
-                app.through_doc(&live, view, &args, user, max_bytes, program.config.max_export_rows)
-            })
-            .await
-        };
-        trace.exec_us = started.elapsed().as_micros() as u64;
-        let doc = match doc {
-            Ok(Ok(doc)) => doc,
-            Ok(Err(Stop::View(ExecError::Unauthenticated))) => return self.login_redirect(live),
-            Ok(Err(Stop::View(ExecError::NotFound))) => return exec_page(&ExecError::NotFound, &view.name),
-            Ok(Err(Stop::View(e))) => return view_page(&e, view),
-            Ok(Err(Stop::TooLarge)) => {
-                return too_costly(
-                    "the rows of the view, written as JSON, weigh more than `[extensions] file_bytes` (or count more than `[server] max_export_rows`): narrow the route with its parameters, or raise the bound",
-                );
-            }
-            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
-        };
+        // Sans compte, une vue qui en demande un renvoie à la connexion :
+        // ni place dans la porte, ni lecture.
+        if user.is_none() && !matches!(view.policy, Policy::Public) {
+            return self.login_redirect(live);
+        }
         let caller = crate::extgate::Caller::of(user, false, peer);
         let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
-        let share = crate::extgate::Share::of(&program.config.ext);
+        let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
         let Ok(pass) = self.ext_gate.enter_with(caller, false, per_minute, share).await else {
             let mut r = error_why(
                 StatusCode::TOO_MANY_REQUESTS,
                 "extension_rate_limited",
-                "this caller has spent its share of extension calls for the minute",
+                "this caller has spent its share of extension calls for the minute, or has too many of them waiting",
             );
             r.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             return r;
         };
         let started = Instant::now();
-        let f = func.clone();
-        let out = tokio::task::spawn_blocking(move || {
-            let budget = f.limits.fuel;
-            let out = lingot_exec::ext::call(&f, &[Value::Text(doc.into())], budget);
-            pass.charge(out.as_ref().map_or(budget, |(_, used)| *used));
-            out
-        })
-        .await;
-        trace.exec_us += started.elapsed().as_micros() as u64;
-        let file = match out {
-            Ok(Ok((Value::File(f), _))) => f,
-            // La fonction a rendu `null` : pas de fichier pour ces lignes.
-            Ok(Ok(_)) => return exec_page(&ExecError::NotFound, &view.name),
-            Ok(Err(lingot_exec::ext::Failure::TooCostly)) => {
-                return too_costly("the extension call went over its fuel, its memory or `[extensions] file_bytes`");
+        // La lecture, l'appel et la place tenue vont ensemble sur un fil
+        // bloquant : une requête abandonnée ne rend sa place qu'à la fin
+        // du travail déjà commencé.
+        let done = {
+            let (app, live, f) = (self.clone(), live.clone(), func.clone());
+            let mut held = self.ext_memory.hold(func.file_bytes);
+            tokio::task::spawn_blocking(move || {
+                let program = &live.program;
+                let view = &program.views[program.downloads[idx].view];
+                let rows = program.config.max_export_rows;
+                let doc = app.through_doc(&live, view, &args, user, f.file_bytes, rows, &mut held)?;
+                let budget = f.limits.fuel;
+                let out = lingot_exec::ext::call_json(&f, &doc, budget);
+                pass.charge(out.as_ref().map_or(budget, |(_, used)| *used));
+                drop(doc);
+                // Le document est lâché ; le fichier rendu reste tenu
+                // jusqu'à ce que la réponse soit partie.
+                let size = match &out {
+                    Ok((Value::File(file), _)) => file.content.as_ref().map_or(0, |c| c.len() as u64),
+                    _ => 0,
+                };
+                if !held.resize(size) {
+                    return Err(ThroughStop::Busy);
+                }
+                Ok((out, held))
+            })
+            .await
+        };
+        trace.exec_us = started.elapsed().as_micros() as u64;
+        let (out, held) = match done {
+            Ok(Ok(done)) => done,
+            Ok(Err(ThroughStop::View(ExecError::Unauthenticated))) => return self.login_redirect(live),
+            Ok(Err(ThroughStop::View(ExecError::NotFound))) => return exec_page(&ExecError::NotFound, &view.name),
+            Ok(Err(ThroughStop::View(e))) => return view_page(&e, view),
+            Ok(Err(ThroughStop::TooLarge)) => {
+                return too_costly(&format!(
+                    "the rows of the view, written as JSON, weigh more than `[extensions] file_bytes` ({} bytes) or count more than `[server] max_export_rows` ({}): narrow the route with its parameters, or raise the key in lingot.toml",
+                    func.file_bytes, program.config.max_export_rows
+                ));
             }
-            Ok(Err(lingot_exec::ext::Failure::Failed(why))) => {
+            Ok(Err(ThroughStop::Busy)) => {
+                let mut r = error_why(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "busy",
+                    "too many exports are being built at once: retry in a few seconds",
+                );
+                r.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                return r;
+            }
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+        };
+        let file = match out {
+            Ok((Value::File(f), _)) => f,
+            // La fonction a rendu `null` : pas de fichier pour ces lignes.
+            Ok(_) => return exec_page(&ExecError::NotFound, &view.name),
+            Err(lingot_exec::ext::Failure::TooCostly(bound)) => {
+                let why = bound.why(&func, false);
+                eprintln!(
+                    "lingot: download through extension function {} (ext/{}): too_costly: {why}",
+                    func.name, func.module_name
+                );
+                return too_costly(&why);
+            }
+            Err(lingot_exec::ext::Failure::Failed(why)) => {
                 eprintln!(
                     "lingot: download through extension function {} (ext/{}) failed: {why}",
                     func.name, func.module_name
@@ -4296,16 +4327,18 @@ impl App {
                     "the extension function failed; the cause is in the server log",
                 );
             }
-            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
         let Some(content) = file.content.clone() else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
         let sha = lingot_store::objects::sha256(&content);
         let size = content.len() as u64;
+        // Le corps de la réponse est le contenu rendu, sans copie ; sa part
+        // de la mémoire des exports est rendue quand il est parti.
+        let body = Bytes::from_owner(ThroughBody { content, _held: held });
         object_response(
             &file,
-            crate::serve::Source::Memory(Bytes::from(content.to_vec())),
+            crate::serve::Source::Memory(body),
             sha,
             size,
             headers,
@@ -4648,42 +4681,6 @@ impl App {
         }
     }
 
-    /// Range un fichier reçu dans le magasin d'objets, hors des fils du
-    /// serveur, après avoir pris sa place parmi les envois en cours : le
-    /// ramasse-miettes ne retire pas l'objet avant que l'action qui le
-    /// référence soit validée ou défaite (la place est rendue en lâchant la
-    /// valeur rendue).
-    async fn place(&self, what: Placing) -> Result<(lingot_store::objects::Hold, bool), String> {
-        let sha = match &what {
-            Placing::Spooled(s) => s.sha,
-            Placing::Bytes(sha, _) => *sha,
-        };
-        let inflight = self.store.inflight();
-        let hold = loop {
-            if let Some(h) = inflight.try_hold(&sha) {
-                break h;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
-        let objects = self.store.objects();
-        let done = tokio::task::spawn_blocking(move || {
-            // Neuf : créé par cet envoi, donc retiré si rien ne le référence
-            // à la fin (`Placed::settle`).
-            let fresh = matches!(objects.size(&sha), Ok(None));
-            match what {
-                Placing::Spooled(s) => s.place(&*objects),
-                Placing::Bytes(sha, bytes) => objects.put_bytes(&sha, &bytes),
-            }
-            .map(|_| fresh)
-        })
-        .await;
-        match done {
-            Ok(Ok(fresh)) => Ok((hold, fresh)),
-            Ok(Err(e)) => Err(format!("cannot store a received file: {e}")),
-            Err(e) => Err(format!("cannot store a received file: {e}")),
-        }
-    }
-
     /// Réserve la place d'une tentative de connexion dans la fenêtre
     /// glissante (voir `LoginLimiter::reserve`). Faux : limite atteinte.
     fn login_reserve(&self, key: LimitKey, at: i64, limit: u32) -> bool {
@@ -4833,6 +4830,10 @@ impl App {
     /// passe sont vérifiés et hachés ici, avant le fil d'écriture ; un échec
     /// (`rate_limited`, `invalid_credentials`, `email_taken`...) arrête tout
     /// avant la transaction.
+    ///
+    /// `placed` : les objets que la requête a déjà rangés pour l'action.
+    /// Ils la suivent jusqu'au bout : référencés par sa transaction, ou
+    /// retirés avant la réponse.
     #[allow(clippy::too_many_arguments)]
     async fn run_declared(
         &self,
@@ -4843,6 +4844,27 @@ impl App {
         operator: bool,
         peer: IpAddr,
         pin: bool,
+        mut placed: Placed,
+    ) -> Result<Written, ExecError> {
+        let done = self
+            .run_placed(live, idx, params, user, operator, peer, pin, &mut placed)
+            .await;
+        // Sortie avant l'écriture (refus, débit) : rien ne les référence.
+        placed.settle().await;
+        done
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_placed(
+        &self,
+        live: &Live,
+        idx: usize,
+        params: Vec<Value>,
+        user: Option<u64>,
+        operator: bool,
+        peer: IpAddr,
+        pin: bool,
+        placed: &mut Placed,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -4876,14 +4898,11 @@ impl App {
         let limited = || ExecError::Failed("extension_rate_limited".into());
         let caller = crate::extgate::Caller::of(user, operator, peer);
         let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
-        let share = crate::extgate::Share::of(&program.config.ext);
-        // Les fichiers que produisent les appels faits ici : rangés avant
-        // la transaction, tenus jusqu'à sa fin, retirés si rien ne les
-        // référence (action refusée ou défaite).
-        let mut placed = Placed {
-            store: self.store.clone(),
-            items: Vec::new(),
-        };
+        let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
+        // Les fichiers que produisent les appels faits ici rejoignent ceux
+        // que la requête a reçus (`placed`) : rangés avant la transaction,
+        // tenus jusqu'à sa fin, retirés si rien ne les référence (action
+        // refusée ou défaite).
         // Ceux dont les arguments ne dépendent que de l'entrée : faits ici,
         // hors du fil d'écriture, un par cœur au plus et une part par
         // appelant. La place part avec le travail : une requête abandonnée
@@ -4917,9 +4936,13 @@ impl App {
             for f in input.ext.files_mut() {
                 let Some(content) = f.content.take() else { continue };
                 let sha = lingot_store::objects::sha256(&content);
-                match self.place(Placing::Bytes(sha, content.to_vec())).await {
-                    Ok(h) => placed.items.push(h),
-                    Err(e) => {
+                let owner = if operator { None } else { user };
+                match crate::placing::place(&self.store, Placing::Bytes(sha, content.to_vec()), owner).await {
+                    Ok(h) => placed.push(h),
+                    // Rapport n° 63, G1 : les objets en cours comptent dans
+                    // les quotas, avant d'être écrits.
+                    Err(Refused::Quota) => return Err(ExecError::Failed("quota_exceeded".into())),
+                    Err(Refused::Store(e)) => {
                         eprintln!("lingot: {e}");
                         return Err(ExecError::Store(lingot_store::StoreError(
                             "cannot store a file produced by an extension function".into(),
@@ -4951,33 +4974,39 @@ impl App {
             operator,
             auth: input,
         };
-        let Some((pass, spent)) = late_pass else {
-            let done = if pin {
-                self.writer.send_pinned(program.clone(), write).await
-            } else {
-                self.writer.send(program.clone(), write).await
-            };
-            placed.settle().await;
-            return done;
-        };
         let (writer, program) = (self.writer.clone(), program.clone());
-        let done = tokio::spawn(async move {
+        let job = async move {
             let done = if pin {
                 writer.send_pinned(program, write).await
             } else {
                 writer.send(program, write).await
             };
-            pass.charge(spent.load(std::sync::atomic::Ordering::Relaxed));
+            if let Some((pass, spent)) = late_pass {
+                pass.charge(spent.load(std::sync::atomic::Ordering::Relaxed));
+            }
+            done
+        };
+        if placed.is_empty() && !late {
+            return job.await;
+        }
+        // Rapport n° 63, G1 : l'écriture et la sortie des objets vont au
+        // bout dans une tâche détachée. Une requête abandonnée ici ne rend
+        // ni la place d'un appel avant la fin de sa transaction, ni un
+        // objet que cette transaction va référencer.
+        let mut placed = std::mem::replace(placed, Placed::new());
+        placed.suspend();
+        tokio::spawn(async move {
+            let done = job.await;
+            placed.resume();
+            placed.settle().await;
             done
         })
         .await
         .unwrap_or_else(|_| {
             Err(ExecError::Store(lingot_store::StoreError(
-                "extension call failed".into(),
+                "the action was interrupted".into(),
             )))
-        });
-        placed.settle().await;
-        done
+        })
     }
 
     /// `lingot try` (banc n° 2, 11 décembre 2026) : exécute une action
@@ -5172,7 +5201,10 @@ impl App {
                 }
             }
         }
-        match self.run_declared(live, idx, params, user, false, conn, false).await {
+        match self
+            .run_declared(live, idx, params, user, false, conn, false, Placed::new())
+            .await
+        {
             Ok(written) => {
                 let fields: Vec<Field> = action
                     .returns
@@ -5201,6 +5233,19 @@ impl App {
                     ExecError::Forbidden => {
                         "the rule of the action refuses this account for these parameters (`lingot access` shows the rule)"
                             .to_string()
+                    }
+                    // Rapport n° 63, m5 : la borne passée est écrite au
+                    // journal du serveur, pas dans la réponse (l'appelant
+                    // d'une application n'a pas à la lire) ; l'essai dit
+                    // où la trouver.
+                    ExecError::Failed(code) if code == "too_costly" => {
+                        "a bound gave way: the output of `lingot dev` names it on a line `too_costly:` (the `[extensions]` key to raise in lingot.toml and its cap, or the column that is too small)".to_string()
+                    }
+                    ExecError::Failed(code) if code == "extension_failed" => {
+                        "the extension function failed: the output of `lingot dev` gives the cause on a line `extension function ... failed:` (a panic, or a result that is not what the declaration says)".to_string()
+                    }
+                    ExecError::Failed(code) if code == "extension_rate_limited" => {
+                        "this account has spent its fuel of the minute, before or in the transaction, or has too many calls waiting: wait for the next minute, or raise `[extensions] budgets_per_minute` (`lingot access` shows both accounts)".to_string()
                     }
                     other => exec_message(other),
                 };
@@ -5258,6 +5303,7 @@ impl App {
         session: Option<String>,
         peer: IpAddr,
         pin: bool,
+        placed: Placed,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -5266,7 +5312,10 @@ impl App {
             _ => String::new(),
         };
         match action.builtin {
-            None => self.run_declared(live, idx, params, user, false, peer, pin).await,
+            None => {
+                self.run_declared(live, idx, params, user, false, peer, pin, placed)
+                    .await
+            }
             // L'horloge n'a ni formulaire ni route `/_action/` : seule une
             // route `expose` y mène, après le contrôle du secret.
             Some(Builtin::ClockSet | Builtin::ClockRead) => Err(ExecError::NotFound),
@@ -6429,9 +6478,15 @@ impl App {
         }
         // Places des objets que l'action va référencer : le ramasse-miettes
         // ne les retire pas avant la fin de l'action.
-        let mut placed = Placed {
-            store: self.store.clone(),
-            items: Vec::new(),
+        let mut placed = Placed::new();
+        // Rapport n° 63, G1 : refusé avant d'être écrit, quand les objets en
+        // cours du compte ou de l'application tiennent déjà le quota.
+        let over_quota = |name: &str, size: u64| {
+            fail(
+                "quota_exceeded",
+                Some(name),
+                &format!("field `{name}`: {size} bytes do not fit in the storage quota with the files being stored"),
+            )
         };
         let mut take_spooled = |name: &str| spooled.iter_mut().find(|s| s.name == name).and_then(|s| s.done.take());
         for (i, part, side) in to_reduce {
@@ -6457,9 +6512,10 @@ impl App {
                     let sha = lingot_store::objects::sha256(&bytes);
                     let size = bytes.len() as u64;
                     let kind = lingot_store::FileKind::sniff(&bytes);
-                    match self.place(Placing::Bytes(sha, bytes)).await {
-                        Ok(h) => placed.items.push(h),
-                        Err(e) => return storage_down(&e),
+                    match crate::placing::place(&self.store, Placing::Bytes(sha, bytes), client.user).await {
+                        Ok(h) => placed.push(h),
+                        Err(Refused::Quota) => return over_quota(name, size),
+                        Err(Refused::Store(e)) => return storage_down(&e),
                     }
                     params[i] = Value::File(Box::new(FileValue::placed(&original, sha, size, kind)));
                 }
@@ -6496,9 +6552,10 @@ impl App {
                 );
             };
             let (sha, size, kind) = (s.sha, s.size, s.kind);
-            match self.place(Placing::Spooled(s)).await {
-                Ok(h) => placed.items.push(h),
-                Err(e) => return storage_down(&e),
+            match crate::placing::place(&self.store, Placing::Spooled(s), client.user).await {
+                Ok(h) => placed.push(h),
+                Err(Refused::Quota) => return over_quota(name, size),
+                Err(Refused::Store(e)) => return storage_down(&e),
             }
             params[i] = Value::File(Box::new(FileValue::placed(
                 part.filename.as_deref().unwrap_or(""),
@@ -6524,7 +6581,7 @@ impl App {
             };
             // Retiré à la fin si rien ne le référence, quelle que soit la
             // sortie (`Placed`).
-            placed.items.push((hold, true));
+            placed.push(crate::placing::Kept::held(self.store.clone(), hold));
             let objects = self.store.objects();
             let adopted = tokio::task::spawn_blocking(move || objects.direct().map(|d| d.adopt(&id, &sha))).await;
             match adopted {
@@ -6566,12 +6623,13 @@ impl App {
                 client.session.map(String::from),
                 peer,
                 module,
+                // L'action emporte ses objets : référencés à sa validation,
+                // sinon retirés à sa fin, même si la requête est abandonnée
+                // (rapport n° 63, G1).
+                placed,
             )
             .await;
         trace.exec_us = started.elapsed().as_micros() as u64;
-        // L'action est validée ou défaite : ses objets sont référencés, ou
-        // retirés tout de suite s'ils étaient neufs.
-        placed.settle().await;
         match outcome {
             Ok(written) => {
                 // L'action décide de la suite si elle rend `redirect` (non
@@ -7048,9 +7106,12 @@ impl App {
                 // La seule action `auth_*` intégrée qu'une route porte : le
                 // compte est celui du jeton. La requête qui révoque son
                 // propre jeton aboutit, la suivante est refusée.
-                Some(Builtin::RevokeTokens) => self.run(live, api.target, args, user, None, peer, false).await,
+                Some(Builtin::RevokeTokens) => {
+                    self.run(live, api.target, args, user, None, peer, false, Placed::new())
+                        .await
+                }
                 _ => {
-                    self.run_declared(live, api.target, args, user, api.operator, peer, false)
+                    self.run_declared(live, api.target, args, user, api.operator, peer, false, Placed::new())
                         .await
                 }
             };

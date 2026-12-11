@@ -1187,7 +1187,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let authority = std::mem::take(&mut c.authority);
-    let unguarded = columns::unguarded(&decls);
+    let (unguarded, unguarded_unneeded) = columns::unguarded(&decls);
     let i18n = match std::mem::take(&mut c.messages) {
         i18n::Keys::Ready(i) => Some(i),
         _ => None,
@@ -1256,6 +1256,7 @@ pub fn check(src: &SourceSet) -> Checked {
             externs,
             authority,
             unguarded,
+            unguarded_unneeded,
             app_css,
             downloads,
             i18n,

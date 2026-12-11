@@ -135,19 +135,31 @@ pub fn canonical(text: &str) -> Option<String> {
 /// l'application a relevé la borne (`[extensions] json_bytes`). Un tel
 /// document ne se range pas dans une colonne au-delà de `DOC_MAX_BYTES`.
 pub fn canonical_within(text: &str, max: usize) -> Option<String> {
+    canonical_sized(text, max).ok()
+}
+
+/// Comme `canonical_within`, en disant pourquoi le document est refusé
+/// (rapport n° 63, m4) : `Err(Some(n))`, il est valide mais pèse `n` octets
+/// (compact, ou tel quel s'il passe quatre fois la borne) ; `Err(None)`, il
+/// n'est pas un document valide.
+pub fn canonical_sized(text: &str, max: usize) -> Result<String, Option<usize>> {
     // Plus de quatre fois la borne : ne tiendrait pas, même sans ses
     // espaces, sauf pour un texte fait presque tout d'espaces. Refusé sans
     // analyse : une entrée ne coûte jamais plus que cette lecture.
     if text.len() > max.saturating_mul(4) {
-        return None;
+        return Err(Some(text.len()));
     }
-    let j = parse(text.as_bytes())?;
+    let j = parse(text.as_bytes()).ok_or(None)?;
     if j.has_duplicate_keys() {
-        return None;
+        return Err(None);
     }
     let mut out = String::new();
     j.write(&mut out);
-    (out.len() <= max).then_some(out)
+    if out.len() <= max {
+        Ok(out)
+    } else {
+        Err(Some(out.len()))
+    }
 }
 
 /// Découpe un pointeur JSON (RFC 6901) : vide pour le document entier, sinon
