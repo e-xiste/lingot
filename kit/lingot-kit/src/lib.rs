@@ -1,0 +1,315 @@
+//! lingot-kit: the glue of a Lingot extension module.
+//!
+//! Write ordinary Rust functions, then list them once with the types of
+//! their `extern function` declarations:
+//!
+//! ```ignore
+//! use lingot_kit::{File, Json};
+//!
+//! fn quote(base_cents: i64, nights: i64, season: &str) -> i64 { /* ... */ 0 }
+//! fn parse_feed(doc: &[u8]) -> Option<Json> { /* ... */ None }
+//! fn to_csv(doc: &str) -> File { File::new("export.csv", "a,b\r\n") }
+//!
+//! lingot_kit::export! {
+//!     fn quote(base_cents: int, nights: int, season: text) -> int;
+//!     fn parse_feed(doc: file) -> json;
+//!     fn to_csv(doc: json) -> file;
+//! }
+//! ```
+//!
+//! | Lingot type          | Rust argument | Rust result                              |
+//! |----------------------|---------------|------------------------------------------|
+//! | `int`, `decimal`     | `i64`         | `i64` (a decimal is scaled: 12.50 at scale 2 is 1250) |
+//! | `bool`               | `bool`        | `bool`                                   |
+//! | `text`               | `&str`        | `String`, `&str`, or `Option` of them    |
+//! | `json`               | `&str`        | `Json`, or `Option<Json>`                |
+//! | `file`               | `&[u8]`       | `File`, or `Option<File>`                |
+//!
+//! `None` is `null` in the action. A module has no clock, no randomness, no
+//! file and no network: every call gets a fresh instance and only its
+//! arguments. A panic stops the call (`extension_failed`); the action is
+//! undone.
+//!
+//! The calling convention, for a module written without this kit (any
+//! language compiled to `wasm32-unknown-unknown`): the module exports
+//! `memory` and `lingot_alloc(i32) -> i32`, imports nothing and has no start
+//! function. `int` and `decimal` are an `i64`; `bool` an `i32` (0 or 1);
+//! `text`, `json` and `file` arguments are two `i32` (address, length) of
+//! bytes Lingot wrote at the address `lingot_alloc(length)` returned. A
+//! `text`, `json` or `file` result is an `i64`: address << 32 | length,
+//! address 0 for `null`. A `file` result is the file name, a line feed, then
+//! the content.
+
+pub mod csv;
+pub mod json;
+
+/// A JSON document, as text. Lingot checks it (valid, no duplicate key,
+/// size); a document it refuses fails the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Json(pub String);
+
+impl From<String> for Json {
+    fn from(s: String) -> Json {
+        Json(s)
+    }
+}
+
+impl From<&str> for Json {
+    fn from(s: &str) -> Json {
+        Json(s.to_string())
+    }
+}
+
+impl From<json::Value> for Json {
+    fn from(v: json::Value) -> Json {
+        Json(v.to_string())
+    }
+}
+
+/// A file a function returns: a display name and the content. Lingot cleans
+/// the name (last path segment, no control character, 255 characters) and
+/// recognises the type from the first bytes of the content, never from the
+/// name. An empty content fails the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+impl File {
+    pub fn new(name: impl Into<String>, bytes: impl Into<Vec<u8>>) -> File {
+        File {
+            name: name.into(),
+            bytes: bytes.into(),
+        }
+    }
+
+    /// The form Lingot reads: the name on the first line, then the content.
+    pub fn framed(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.name.len() + 1 + self.bytes.len());
+        out.extend(self.name.bytes().filter(|b| *b != b'\n' && *b != b'\r'));
+        out.push(b'\n');
+        out.extend_from_slice(&self.bytes);
+        out
+    }
+}
+
+/// The boundary itself. Used by `export!`; nothing here is for a module's
+/// own code.
+#[doc(hidden)]
+pub mod abi {
+    use super::{File, Json};
+
+    /// Reserves `len` bytes in the module memory; Lingot writes one
+    /// argument there.
+    pub fn alloc(len: u32) -> u32 {
+        let mut buf = Vec::<u8>::with_capacity(len.max(1) as usize);
+        let ptr = buf.as_mut_ptr();
+        // The area now belongs to the call: `bytes` takes it back.
+        std::mem::forget(buf);
+        ptr as u32
+    }
+
+    /// Takes back an argument Lingot wrote.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` and `len` are a pair Lingot passes for one `text`, `json` or
+    /// `file` argument: an area returned by `alloc(len)`, filled with `len`
+    /// bytes, taken back once.
+    pub unsafe fn bytes(ptr: u32, len: u32) -> Vec<u8> {
+        // SAFETY: the area comes from `alloc`, so from a `Vec<u8>` of
+        // capacity `max(len, 1)`, and the host wrote `len` bytes in it.
+        // This is the only `unsafe` operation of the kit: WebAssembly gives
+        // a module its arguments as addresses in its own memory, and no
+        // safe API turns an address back into a buffer.
+        unsafe { Vec::from_raw_parts(ptr as *mut u8, len as usize, len.max(1) as usize) }
+    }
+
+    /// Takes back a `text` or `json` argument. Lingot only passes valid
+    /// UTF-8; a faulty host gets an empty text, never an invalid `String`.
+    ///
+    /// # Safety
+    ///
+    /// As `bytes`.
+    pub unsafe fn text(ptr: u32, len: u32) -> String {
+        // SAFETY: the caller's contract is the one of `bytes`.
+        String::from_utf8(unsafe { bytes(ptr, len) }).unwrap_or_default()
+    }
+
+    /// Hands a result to Lingot: the area stays in the module memory until
+    /// the end of the call, when Lingot reads it and drops the instance.
+    pub fn give(bytes: Vec<u8>) -> i64 {
+        let bytes = bytes.into_boxed_slice();
+        let len = bytes.len() as u64;
+        let ptr = Box::leak(bytes).as_ptr() as u64;
+        ((ptr << 32) | len) as i64
+    }
+
+    /// `null`.
+    pub const NULL: i64 = 0;
+
+    /// What a function declared `returns text` may return.
+    pub trait TextRet {
+        fn wire(self) -> i64;
+    }
+    impl TextRet for String {
+        fn wire(self) -> i64 {
+            give(self.into_bytes())
+        }
+    }
+    impl TextRet for &str {
+        fn wire(self) -> i64 {
+            give(self.as_bytes().to_vec())
+        }
+    }
+    impl<T: TextRet> TextRet for Option<T> {
+        fn wire(self) -> i64 {
+            self.map_or(NULL, T::wire)
+        }
+    }
+
+    /// What a function declared `returns json` may return.
+    pub trait JsonRet {
+        fn wire(self) -> i64;
+    }
+    impl JsonRet for Json {
+        fn wire(self) -> i64 {
+            give(self.0.into_bytes())
+        }
+    }
+    impl JsonRet for super::json::Value {
+        fn wire(self) -> i64 {
+            give(self.to_string().into_bytes())
+        }
+    }
+    impl<T: JsonRet> JsonRet for Option<T> {
+        fn wire(self) -> i64 {
+            self.map_or(NULL, T::wire)
+        }
+    }
+
+    /// What a function declared `returns file` may return.
+    pub trait FileRet {
+        fn wire(self) -> i64;
+    }
+    impl FileRet for File {
+        fn wire(self) -> i64 {
+            give(self.framed())
+        }
+    }
+    impl<T: FileRet> FileRet for Option<T> {
+        fn wire(self) -> i64 {
+            self.map_or(NULL, T::wire)
+        }
+    }
+}
+
+/// Exports functions of the module to Lingot. One line per `extern
+/// function` of the application, with the same names and the same types;
+/// the Rust function of that name, in the same scope, does the work.
+#[macro_export]
+macro_rules! export {
+    ($(fn $name:ident ( $($arg:ident : $ty:ident),* $(,)? ) -> $ret:ident ;)*) => {
+        #[doc(hidden)]
+        mod __lingot_exports {
+            /// The allocator Lingot writes arguments with.
+            #[unsafe(no_mangle)]
+            pub extern "C" fn lingot_alloc(len: u32) -> u32 {
+                $crate::abi::alloc(len)
+            }
+            $( $crate::__lingot_export_one! { $name [ $($arg : $ty,)* ] [] [] $ret } )*
+        }
+    };
+}
+
+/// One exported function: walks the declared parameters, building the
+/// WebAssembly parameter list and the arguments of the Rust call. Each
+/// step is its own expansion, so the `len` it introduces is its own.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __lingot_export_one {
+    ($name:ident [] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        /// # Safety
+        ///
+        /// Called by Lingot only, with the pairs it wrote through
+        /// `lingot_alloc`.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($params)*) -> $crate::__lingot_wire!($ret) {
+            $crate::__lingot_ret!($ret, super::$name($($args)*))
+        }
+    };
+    ($name:ident [$a:ident : int, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: i64,] [$($args)* $a,] $ret }
+    };
+    ($name:ident [$a:ident : decimal, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: i64,] [$($args)* $a,] $ret }
+    };
+    ($name:ident [$a:ident : bool, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: i32,] [$($args)* $a != 0,] $ret }
+    };
+    ($name:ident [$a:ident : text, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: u32, len: u32,]
+            // SAFETY: a pair Lingot passes for this argument.
+            [$($args)* &unsafe { $crate::abi::text($a, len) },] $ret }
+    };
+    ($name:ident [$a:ident : json, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: u32, len: u32,]
+            // SAFETY: a pair Lingot passes for this argument.
+            [$($args)* &unsafe { $crate::abi::text($a, len) },] $ret }
+    };
+    ($name:ident [$a:ident : file, $($rest:tt)*] [$($params:tt)*] [$($args:tt)*] $ret:ident) => {
+        $crate::__lingot_export_one! { $name [$($rest)*] [$($params)* $a: u32, len: u32,]
+            // SAFETY: a pair Lingot passes for this argument.
+            [$($args)* &unsafe { $crate::abi::bytes($a, len) },] $ret }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __lingot_wire {
+    (bool) => {
+        i32
+    };
+    ($other:ident) => {
+        i64
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __lingot_ret {
+    (int, $e:expr) => {{
+        let v: i64 = $e;
+        v
+    }};
+    (decimal, $e:expr) => {{
+        let v: i64 = $e;
+        v
+    }};
+    (bool, $e:expr) => {{
+        let v: bool = $e;
+        v as i32
+    }};
+    (text, $e:expr) => {
+        $crate::abi::TextRet::wire($e)
+    };
+    (json, $e:expr) => {
+        $crate::abi::JsonRet::wire($e)
+    };
+    (file, $e:expr) => {
+        $crate::abi::FileRet::wire($e)
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_framed_by_its_name_line() {
+        assert_eq!(File::new("a.csv", "x,y\r\n").framed(), b"a.csv\nx,y\r\n");
+        // A name never holds the separator.
+        assert_eq!(File::new("a\nb.csv", "x").framed(), b"ab.csv\nx");
+    }
+}

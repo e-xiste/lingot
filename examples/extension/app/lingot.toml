@@ -9,3 +9,12 @@ password_min_length = 8
 
 [data]
 path = "data/extension.redb"
+
+# Bornes des fonctions d'extension relevées pour l'import d'un fichier de
+# 10 000 lignes : son document JSON pèse environ 900 Kio (65 536 octets par
+# défaut), et sa lecture puis son compte rendu dépensent environ 1,7 milliard
+# d'unités de carburant (100 millions par défaut), hors du fil d'écriture.
+# `lingot access` liste ces valeurs.
+[extensions]
+json_bytes = 2097152
+fuel = 2000000000

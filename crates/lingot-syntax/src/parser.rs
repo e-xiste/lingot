@@ -1533,7 +1533,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image | as csv];`
+    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image | as csv | through <fonction>];`
     fn download_decl(&mut self) -> PResult<DownloadDecl> {
         self.bump();
         let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
@@ -1545,7 +1545,11 @@ impl<'a> Parser<'a> {
         // `as image` ou `as csv` : les deux options, lues sans réserver les
         // mots `image` et `csv`.
         let (mut image, mut csv) = (false, false);
-        if self.eat_kw("as") {
+        let mut through = None;
+        // `through f` : lu sans réserver le mot.
+        if self.eat_kw("through") {
+            through = Some(self.ident("an extension function name")?);
+        } else if self.eat_kw("as") {
             if self.eat_kw("csv") {
                 csv = true;
             } else {
@@ -1565,6 +1569,7 @@ impl<'a> Parser<'a> {
             args,
             image,
             csv,
+            through,
         })
     }
 

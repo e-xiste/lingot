@@ -365,6 +365,9 @@ pub struct DownloadDecl {
     pub image: bool,
     /// `as csv` : les lignes d'une vue paginée ou à `limit`, en CSV.
     pub csv: bool,
+    /// `through f` : le résultat de la vue, en JSON, passe par la fonction
+    /// d'extension `f`, qui rend le fichier servi (11 décembre 2026).
+    pub through: Option<Ident>,
 }
 
 /// Méthode HTTP d'une route `expose`.

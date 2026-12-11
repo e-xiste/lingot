@@ -191,7 +191,12 @@ fn e0550_is_reported_once_per_module() {
 fn e0551_the_function_is_exported_with_the_declared_types() {
     let e = one(&with_module(&QUOTE.replace("quote(", "quota(")), "E0551");
     assert_eq!(e.message, "module `ext/tarifs.wasm` exports no function `quota`");
-    assert!(e.fix.contains("(`parse_feed`, `quote`, `stress`)"), "{}", e.fix);
+    assert!(
+        e.fix
+            .contains("(`import_report`, `listings_csv`, `parse_feed`, `quote`, `read_listings`, `stress`)"),
+        "{}",
+        e.fix
+    );
     assert!(
         e.fix.contains(
             "pub extern \"C\" fn quota(base_cents: i64, nights: i64, guests: i64, season_ptr: u32, season_len: u32) -> i64"
@@ -220,9 +225,11 @@ fn e0552_only_plain_values_cross_the_boundary() {
             "extern function quote(at timestamp) returns int from \"tarifs.wasm\";",
             "is a `timestamp`",
         ),
+        // 11 décembre 2026 : `file` traverse la frontière (argument et
+        // résultat) ; une date, non.
         (
-            "extern function quote(doc file) returns int from \"tarifs.wasm\";",
-            "is a `file`",
+            "extern function quote(day date) returns int from \"tarifs.wasm\";",
+            "is a `date`",
         ),
         (
             "extern function quote(n int) returns id from \"tarifs.wasm\";",

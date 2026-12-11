@@ -1,6 +1,6 @@
-# Recette : écrire un module d'extension (Rust)
+# Recette : écrire un module d'extension à la main (convention nue)
 
-Une fois : `rustup target add wasm32-unknown-unknown`. Une crate à côté de l'application, `Cargo.toml` :
+Le kit écrit cette colle pour toi : `lingot://recettes/extensions-kit`. Ici, la convention d'appel elle-même, pour un module sans le kit ou dans un autre langage compilé en WebAssembly. Une fois : `rustup target add wasm32-unknown-unknown`. Une crate à côté de l'application, `Cargo.toml` :
 
 ```toml
 [package]
@@ -31,7 +31,7 @@ pub unsafe extern "C" fn quote(base_cents: i64, nights: i64, guests: i64, season
     base_cents * nights * rate / 100
 }
 
-// Colle, une fois par module : Lingot y écrit `text` et `json`.
+// Colle, une fois par module : Lingot y écrit `text`, `json` et `file`.
 #[unsafe(no_mangle)]
 pub extern "C" fn lingot_alloc(len: u32) -> u32 {
     let mut buf = Vec::<u8>::with_capacity(len.max(1) as usize);
@@ -43,7 +43,7 @@ unsafe fn text(ptr: u32, len: u32) -> String {
     let b = unsafe { Vec::from_raw_parts(ptr as *mut u8, len as usize, len.max(1) as usize) };
     String::from_utf8(b).unwrap_or_default()
 }
-// Résultat `text` ou `json` : `-> i64`, `ret(chaine)` ; `0` rend `null`.
+// Résultat `text`, `json` ou `file` : `-> i64`, `ret(chaine)` ; `0` rend `null`.
 pub fn ret(s: String) -> i64 {
     let b = s.into_bytes().into_boxed_slice();
     let len = b.len() as u64;
@@ -56,6 +56,7 @@ cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/tarifs.wasm ../app/ext/
 ```
 
-- `int`, `decimal(s)` : `i64` (12,50 en `decimal(2)` vaut 1250) ; `bool` : `i32` ; `text`, `json` : deux `u32`.
+- `int`, `decimal(s)` : `i64` (12,50 en `decimal(2)` vaut 1250) ; `bool` : `i32` ; `text`, `json`, `file` : deux `u32` (adresse, longueur).
+- Résultat `file` : les octets du nom, `\n`, puis ceux du contenu, rendus comme un `text` (adresse << 32 | longueur).
 - Aucun import (E0550) : ni `std::time`, `std::fs`, aléa, `wasm-bindgen`. Calcul pur admis.
 - Teste la logique en natif par `cargo test`, puis `lingot_check`.

@@ -17,5 +17,7 @@ essais/
 # Données Cockpit (documents du projet)
 .cockpit/
 /demo/seed/
-/examples/extension/guest/target/
+/examples/extension/app/ext-src/tarifs/target/
 /crates/lingot-ext/fixtures/bornes/target/
+/crates/lingot-ext/fixtures/fichiers/target/
+/kit/lingot-kit/target/

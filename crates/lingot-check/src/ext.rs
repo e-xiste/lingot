@@ -20,14 +20,14 @@ use lingot_syntax::ast;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-const TYPES: &str = "`int`, `decimal(s)`, `bool`, `text` and `json`";
+const TYPES: &str = "`int`, `decimal(s)`, `bool`, `text`, `json` and `file`";
 
 /// Forme d'un type à la frontière ; `None` : non admis.
 fn wire(ty: ColType) -> Option<Wire> {
     match ty {
         ColType::Int | ColType::Decimal(_) => Some(Wire::Int),
         ColType::Bool => Some(Wire::Bool),
-        ColType::Text | ColType::Json => Some(Wire::Bytes),
+        ColType::Text | ColType::Json | ColType::File => Some(Wire::Bytes),
         _ => None,
     }
 }
@@ -39,6 +39,7 @@ fn rust_params(params: &[(String, ColType)]) -> String {
         match wire(*ty) {
             Some(Wire::Int) => out.push(format!("{name}: i64")),
             Some(Wire::Bool) => out.push(format!("{name}: i32")),
+            None => {}
             _ => {
                 out.push(format!("{name}_ptr: u32"));
                 out.push(format!("{name}_len: u32"));
@@ -68,7 +69,17 @@ fn module_name_ok(name: &str) -> bool {
 
 /// Charge les modules nommés, contrôle chaque déclaration et rend les
 /// fonctions utilisables, dans l'ordre de la source.
-pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[(String, Vec<u8>)]) -> Vec<Arc<ExtFn>> {
+pub(crate) fn signatures(
+    c: &mut Compiler,
+    decls: &[&ast::ExternDecl],
+    files: &[(String, Vec<u8>)],
+    bounds: &crate::ir::ExtBounds,
+) -> Vec<Arc<ExtFn>> {
+    let base = Limits {
+        fuel: bounds.fuel,
+        memory_bytes: bounds.memory_bytes,
+        result_bytes: bounds.text_bytes,
+    };
     let mut out: Vec<Arc<ExtFn>> = Vec::new();
     // Un module est chargé une fois, et son refus signalé une fois.
     let mut modules: HashMap<String, Option<Arc<Module>>> = HashMap::new();
@@ -238,10 +249,10 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
                     );
                     None
                 }
-                Some((_, bytes)) => match Module::load(bytes) {
+                Some((_, bytes)) => match Module::load_within(bytes, &base) {
                     Ok(m) => Some(Arc::new(m)),
                     Err(e) => {
-                        let (msg, fix) = load_refusal(file, &e);
+                        let (msg, fix) = load_refusal(file, &e, &base);
                         c.err("E0550", fspan, msg, fix);
                         None
                     }
@@ -291,7 +302,7 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
                         "module `ext/{file}` exports `{name}` as `{found}`, and the declaration needs `{expected}`"
                     ),
                     format!(
-                        "make both sides agree: the declared types give `{rust}` (`int` and `decimal(s)` are an `i64`, `bool` an `i32`, `text` and `json` an address and a length; a `text` or `json` result is an `i64`, address << 32 | length); then rebuild the module"
+                        "make both sides agree: the declared types give `{rust}` (`int` and `decimal(s)` are an `i64`, `bool` an `i32`, `text`, `json` and `file` an address and a length; a `text`, `json` or `file` result is an `i64`, address << 32 | length); then rebuild the module; with the kit, the `export!` list of the module repeats the declaration"
                     ),
                 );
                 continue;
@@ -301,7 +312,7 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
                     "E0551",
                     d.name.span,
                     format!(
-                        "`{name}` takes a `text` or a `json`, and module `ext/{file}` does not export `lingot_alloc(i32) -> i32`"
+                        "`{name}` takes a `text`, a `json` or a `file`, and module `ext/{file}` does not export `lingot_alloc(i32) -> i32`"
                     ),
                     "export the allocator Lingot writes arguments with: `#[unsafe(no_mangle)] pub extern \"C\" fn lingot_alloc(len: u32) -> u32` returning the address of `len` writable bytes; then rebuild the module",
                 );
@@ -315,7 +326,20 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::ExternDecl], files: &[
             params,
             ret,
             sig,
-            limits: Limits::default(),
+            limits: Limits {
+                // Un résultat `json` est lu avant d'être rendu compact : un
+                // texte de plus de quatre fois la borne ne tiendrait pas.
+                // Un `file` : son contenu, plus la ligne de son nom.
+                result_bytes: match ret {
+                    ColType::Json => bounds.json_bytes.saturating_mul(4),
+                    ColType::File => bounds.file_bytes + lingot_ext::FILE_NAME_LINE_MAX + 1,
+                    _ => bounds.text_bytes,
+                },
+                ..base
+            },
+            tx_fuel: bounds.transaction_fuel,
+            file_bytes: bounds.file_bytes,
+            json_bytes: bounds.json_bytes,
             at: (
                 c.files.get(fspan.file as usize).cloned().unwrap_or_default(),
                 fspan.line,
@@ -419,7 +443,6 @@ fn boundary_fix(ty: ColType) -> String {
         ColType::Id => format!(
             "a module never receives or names a row: pass the values it computes with ({TYPES}), read by `let v = select x.col from t x where x.id = :id;`"
         ),
-        ColType::File => format!("a module has no file access; an extension function takes {TYPES}"),
         ColType::Date | ColType::Timestamp => format!(
             "pass a number instead, for example `extract(epoch from :at)` as an `int`; an extension function takes {TYPES}"
         ),
@@ -430,7 +453,7 @@ fn boundary_fix(ty: ColType) -> String {
     }
 }
 
-fn load_refusal(file: &str, e: &LoadError) -> (String, String) {
+fn load_refusal(file: &str, e: &LoadError, limits: &Limits) -> (String, String) {
     match e {
         LoadError::TooBig(n) => (
             format!("extension module `ext/{file}` weighs {n} bytes, over the {} bytes allowed", lingot_ext::MODULE_MAX_BYTES),
@@ -454,8 +477,8 @@ fn load_refusal(file: &str, e: &LoadError) -> (String, String) {
         LoadError::Bounds(why) => (
             format!("no call can run extension module `ext/{file}`: {why}"),
             format!(
-                "a call gets {} MiB of memory and {} tables of {} elements, whatever the module declares: lower the initial memory (`-C link-arg=--initial-memory=...`, 17 pages by default in Rust) and the table sizes, or split the work",
-                Limits::default().memory_bytes >> 20,
+                "a call gets {} MiB of memory and {} tables of {} elements, whatever the module declares: lower the initial memory (`-C link-arg=--initial-memory=...`, 17 pages by default in Rust) and the table sizes, or raise `memory_bytes` in `[extensions]` of `lingot.toml` (up to 1073741824)",
+                limits.memory_bytes >> 20,
                 lingot_ext::TABLES_MAX,
                 lingot_ext::TABLE_ELEMENTS_MAX
             ),

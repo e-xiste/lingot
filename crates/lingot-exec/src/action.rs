@@ -483,7 +483,7 @@ fn run_body(
     // l'identifiant du premier.
     let mut run = None;
     // Carburant des appels d'extension : [dans la transaction, `early`].
-    let mut ext_fuel = [crate::ext::ACTION_FUEL; 2];
+    let mut ext_fuel = [crate::ext::tx_fuel(action), crate::ext::early_fuel(action)];
     for (si, stmt) in action.stmts.iter().enumerate() {
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
@@ -627,9 +627,15 @@ fn run_body(
                     // Fait avant la transaction, pour ces arguments-là.
                     Some(out) => out,
                     None => {
-                        let out = crate::ext::call(func, &vals, *fuel);
+                        // Sur place, le fil d'écriture est retenu : jamais
+                        // plus que le budget de la transaction par appel,
+                        // même pour un appel `early` non préparé (action
+                        // planifiée, suite d'un effet) d'une application
+                        // qui a relevé `[extensions] fuel`.
+                        let here = (*fuel).min(func.tx_fuel);
+                        let out = crate::ext::call_with(func, &vals, here, Some(w.objects()));
                         if let Some(spent) = &auth.ext_spent {
-                            let used = out.as_ref().map_or(*fuel, |(_, used)| *used);
+                            let used = out.as_ref().map_or(here, |(_, used)| *used);
                             spent.fetch_add(used, std::sync::atomic::Ordering::Relaxed);
                         }
                         out

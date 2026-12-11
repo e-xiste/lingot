@@ -810,6 +810,12 @@ pub fn compile_pages(
             }
             continue;
         }
+        if let Some(f) = &d.through {
+            if let Some(dl) = through_download(c, d, f, view, vi, segs, params, ok) {
+                dls.push(dl);
+            }
+            continue;
+        }
         if !view.is_file() {
             c.err(
                 "E0605",
@@ -846,6 +852,7 @@ pub fn compile_pages(
                 image: d.image,
                 shared,
                 csv: None,
+                through: None,
             });
         }
     }
@@ -1737,6 +1744,123 @@ fn csv_file_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// `download "<chemin>" (...) from <vue>(...) through <fonction>` (11
+/// décembre 2026) : le résultat de la vue, écrit en JSON, passe par une
+/// fonction d'extension `(doc json) returns file`. La vue rend des valeurs
+/// (une ligne, ou une liste à `limit` ou `page`, lue en entier) ; sa règle
+/// n'est pas `operator` ; ni `cursor`, ni `limit`, ni `sort`.
+#[allow(clippy::too_many_arguments)]
+fn through_download(
+    c: &mut Compiler,
+    d: &ast::DownloadDecl,
+    f: &lingot_syntax::ast::Ident,
+    view: &View,
+    vi: usize,
+    segs: Vec<Seg>,
+    params: Vec<ParamDef>,
+    mut ok: bool,
+) -> Option<Download> {
+    let fits = |x: &ExtFn| x.params.len() == 1 && x.params[0].1 == ColType::Json && x.ret == ColType::File;
+    let shape = format!(
+        "declare `extern function {}(doc json) returns file from \"<module>.wasm\";`: the function receives the answer of the view as one JSON document (`{{\"rows\": [...]}}`, or one object for a `returns one` view) and returns the file",
+        f.name
+    );
+    let func = match c.externs.get(&f.name).cloned() {
+        Some(x) if fits(&x) => Some(x),
+        Some(x) => {
+            c.err(
+                "E0605",
+                f.span,
+                format!(
+                    "download \"{}\" goes through `{}`, which is not declared `(doc json) returns file`",
+                    d.path, x.name
+                ),
+                shape,
+            );
+            None
+        }
+        // Déclarée, refusée à sa déclaration : l'erreur est déjà dite.
+        None if c.broken_externs.contains_key(&f.name) => None,
+        None => {
+            let mut names: Vec<String> = c
+                .externs
+                .values()
+                .filter(|x| fits(x))
+                .map(|x| format!("`{}`", x.name))
+                .collect();
+            names.sort();
+            c.err(
+                "E0605",
+                f.span,
+                format!(
+                    "download \"{}\" goes through `{}`, which is not an extension function",
+                    d.path, f.name
+                ),
+                if names.is_empty() {
+                    shape
+                } else {
+                    format!("name one of {}, or {shape}", names.join(", "))
+                },
+            );
+            None
+        }
+    };
+    if view.is_file() {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "download \"{}\" passes view `{}` through `{}`, but the view returns a file",
+                d.path, view.name, f.name
+            ),
+            "a `through` route passes the values of a view, as JSON, to the function; a stored file is served as is: remove `through ...`",
+        );
+        return None;
+    }
+    if view.policy == Policy::Operator {
+        c.err(
+            "E0306",
+            d.view.span,
+            format!("download \"{}\" reads view `{}`, whose policy is `operator`", d.path, view.name),
+            "a download is reached by a browser, with the session of a user: give the view a policy that tests `session.user_id`",
+        );
+        return None;
+    }
+    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    if cursor.is_some() || limit.is_some() || sort.is_some() {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "download \"{}\" passes `{}` to view `{}`",
+                d.path,
+                if cursor.is_some() {
+                    "cursor"
+                } else if limit.is_some() {
+                    "limit"
+                } else {
+                    "sort"
+                },
+                view.name
+            ),
+            "remove `cursor => ...`, `limit => ...` and `sort => ...`: a `through` route reads every page of the view itself, in the order of the view, up to `[extensions] file_bytes` of JSON; narrow it with the parameters of the route",
+        );
+        ok = false;
+    }
+    let func = func?;
+    (ok && args_ok).then(|| Download {
+        path: d.path.clone(),
+        segs,
+        params,
+        view: vi,
+        args,
+        image: false,
+        shared: false,
+        csv: None,
+        through: Some(func),
+    })
+}
+
 /// `download "<chemin>" (...) from <vue>(...) as csv` : la vue est une vue
 /// de liste (`page n` ou `limit n`) dont chaque colonne est une valeur ; le
 /// dernier segment du chemin est le nom du fichier ; aucun `cursor` ni
@@ -1943,6 +2067,7 @@ fn csv_download(
             headers,
             types,
         }),
+        through: None,
     })
 }
 

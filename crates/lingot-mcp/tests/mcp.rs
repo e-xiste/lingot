@@ -59,10 +59,12 @@ fn every_resource_answers_and_fits_its_budget() {
     // `mentions` et `fil`, 54 → 58 (changement délibéré).
     // Cœur et références (11 décembre 2026) : huit références par sujet
     // `lingot://ref/<sujet>`, 58 → 66 (changement délibéré).
+    // Point d'extension, fichiers et kit (11 décembre 2026) : recettes
+    // `extensions-kit` et `extensions-fichiers`, 66 → 68 (changement délibéré).
     assert_eq!(
         items.len(),
-        66,
-        "core, example, catalog, classes, eight references, fifty-four recipes"
+        68,
+        "core, example, catalog, classes, eight references, fifty-six recipes"
     );
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));

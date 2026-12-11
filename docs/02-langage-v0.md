@@ -764,7 +764,7 @@ L'argument est une colonne `file` ou un paramètre `file`, rien d'autre. Un fich
 
 ### Écrire un fichier
 
-Une colonne `file` ne reçoit qu'un paramètre `file` de l'action, écrit tel quel : `insert into t (..., doc) values (..., :doc)` ou `update t set doc = :doc where ...`, et `set doc = null` sur une colonne facultative. Sont refusés (E0219) : `insert ... select` vers une colonne `file`, `set doc = doc`, toute expression. Un contenu appartient à une seule ligne.
+Une colonne `file` ne reçoit qu'un paramètre `file` de l'action, ou le résultat `file` d'une fonction d'extension (`let f = f(args);`, 11 décembre 2026, section « Fonctions d'extension »), écrit tel quel : `insert into t (..., doc) values (..., :doc)` ou `update t set doc = :doc where ...`, et `set doc = null` sur une colonne facultative. Sont refusés (E0219) : `insert ... select` vers une colonne `file`, `set doc = doc`, toute expression. Un contenu appartient à une seule ligne.
 
 Une action ne rend jamais un fichier : ni `return :doc`, ni `let d = :doc`, ni `let d = select a.doc ...`, ni `returning doc` (E0219).
 
@@ -3158,9 +3158,9 @@ Première bibliothèque éprouvée embarquée : Leaflet 1.9.4 (BSD-2-Clause, not
 - `lingot-actions` (rapport n° 60) : `lingot.act` n'atteint que les actions qu'un hôte nomme, le serveur refuse les autres (`not_declared`). Ce n'est pas un confinement : le code d'un module s'exécute dans la page avec la session du visiteur et peut poster toute action qu'un formulaire poste. `lingot access` le dit en tête de la section `client`.
 - Cédées : le compilateur ne lit pas le code d'un module. Un module peut afficher ce qu'il veut dans la page, y compris du HTML qu'il construit lui-même (`innerHTML`) : l'échappement automatique des gabarits ne le couvre pas. Il peut appeler les actions de son hôte quand il veut. Le relecteur lit donc chaque fichier de `client/`.
 
-## Fonctions d'extension : `extern function` (10 décembre 2026)
+## Fonctions d'extension : `extern function` (10 décembre 2026, étendu le 11)
 
-Du code métier que la source ne décrit pas (barème, lecture d'un flux, algorithme), écrit en Rust ou dans tout langage compilé vers `wasm32-unknown-unknown`, exécuté en bac à sable. L'étude, la comparaison des formes et les mesures sont dans `docs/09-point-d-extension.md` ; la décision dans `docs/08-decisions.md`.
+Du code métier que la source ne décrit pas (barème, lecture d'un fichier, algorithme, export), écrit en Rust ou dans tout langage compilé vers `wasm32-unknown-unknown`, exécuté en bac à sable. L'étude, la comparaison des formes et les mesures sont dans `docs/09-point-d-extension.md` ; les décisions dans `docs/08-decisions.md` (10 et 11 décembre 2026).
 
 ```lingot
 extern function quote(base_cents int, nights int, guests int, season text) returns int
@@ -3175,22 +3175,118 @@ end;
 ```
 
 - **Module.** `ext/tarifs.wasm`, à côté de `lingot.toml` : un module WebAssembly de 16 Mio au plus, qui exporte sa mémoire (`memory`), n'importe rien et n'a pas de fonction de démarrage (E0550). Nom simple : minuscules, chiffres, `_`, `-`, puis `.wasm`. Un lien symbolique n'est pas lu. La chaîne de construction (Rust et sa cible) vit sur la machine de qui écrit l'application ; le `.wasm` est un artefact de l'application, livré avec elle.
-- **Types à la frontière** : `int`, `decimal(s)`, `bool`, `text`, `json`, en paramètre et en résultat. Tout autre type, ou une valeur par défaut, est une E0552. Un `id` ne passe pas : un module ne nomme jamais une ligne.
-- **Contrôle à la vérification** : la fonction est exportée sous le nom déclaré, avec `i64` pour `int` et `decimal(s)`, `i32` pour `bool`, deux `i32` (adresse, longueur) pour `text` et `json` ; un résultat `text` ou `json` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text` ou un `json` demande l'export `lingot_alloc(i32) -> i32`. Sinon E0551, dont la correction donne la signature Rust.
-- **Appel** : toute la valeur d'un `let` d'une action, `let v = f(args);`, et nulle part ailleurs (E0553) : ni vue, ni condition, ni `values`. Arguments : le nombre et les types déclarés, sans lecture de table. Un argument `null` donne `null` sans appel. Un résultat `text` ou `json` peut être `null` ; un nombre ou un booléen ne l'est que si un argument peut l'être. Le nom partage l'espace des fonctions et des prédicats (E0207).
+- **Types à la frontière** : `int`, `decimal(s)`, `bool`, `text`, `json`, `file`, en paramètre et en résultat. Tout autre type, ou une valeur par défaut, est une E0552. Un `id` ne passe pas : un module ne nomme jamais une ligne.
+- **Contrôle à la vérification** : la fonction est exportée sous le nom déclaré, avec `i64` pour `int` et `decimal(s)`, `i32` pour `bool`, deux `i32` (adresse, longueur) pour `text`, `json` et `file` ; un résultat `text`, `json` ou `file` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text`, un `json` ou un `file` demande l'export `lingot_alloc(i32) -> i32`. Sinon E0551, dont la correction donne la signature Rust.
+- **Appel** : toute la valeur d'un `let` d'une action, `let v = f(args);`, ou la fonction d'une route `download ... through f` ; nulle part ailleurs (E0553) : ni vue, ni condition, ni `values`. Arguments : le nombre et les types déclarés, sans lecture de table. Un argument `null` donne `null` sans appel. Un résultat `text`, `json` ou `file` peut être `null` ; un nombre ou un booléen ne l'est que si un argument peut l'être. Après `check :v is not null else '...'`, `:v` n'est plus nul. Le nom partage l'espace des fonctions et des prédicats (E0207).
 - **Où l'appel s'exécute.** Chaque appel reçoit une instance neuve : aucun état d'un appel au suivant, ni horloge, ni aléa. Deux cas, que `lingot explain <app> <action>` affiche :
   - **avant la transaction**, hors du fil d'écriture, quand les arguments ne dépendent que de l'entrée de l'action : ses paramètres déclarés, des constantes, `session.user_id`, des calculs sur eux, le résultat d'un appel fait lui-même avant la transaction. Un module lent ne retarde alors aucune autre écriture. Le résultat est celui qu'un appel dans la transaction aurait rendu (le module est une fonction pure) ; l'ordre des `check` et des codes d'erreur de l'action est inchangé ;
   - **dans la transaction**, quand un argument vient d'une lecture (`let x = select ...`, `returning`), de `now()` ou d'un appel fait dans la transaction. Les autres écritures attendent la fin de l'appel : à garder court.
   Une action planifiée (`schedule`) et la suite d'un effet (`then`, `else`) font tous leurs appels dans la transaction.
-- **Bornes**, pour toute unité, `operator` compris :
-  - carburant, compté par action : 100 000 000 d'unités pour les appels faits avant la transaction, autant pour ceux faits dedans. Une action ne retient donc pas le fil d'écriture plus longtemps qu'un budget (75 ms au plus sur la machine de mesure), quel que soit le nombre de ses appels ; le double pour une action planifiée ou la suite d'un effet. Les opérations de masse (`memory.copy`, `memory.fill`, `memory.init`, `table.copy`…) sont comptées au volume, une unité par 8 octets (rapport n° 61 : à 64 octets l'unité, un budget de copies durait 413 ms) ;
-  - 32 Mio de mémoire par appel, 4 tables de 65 536 éléments au plus ; 1 Mio par résultat `text`, 65 536 octets et 32 niveaux d'imbrication par résultat `json`. Un module qui déclare plus (mémoire ou table de départ hors bornes) ne peut servir aucun appel : `lingot check` le refuse (E0550) ;
-  - débit (rapport n° 61) : la règle de l'action est jugée avant de préparer un appel, sur une lecture ; un appelant refusé ne fait rien tourner. Chaque appelant (le compte, sinon l'adresse ; le jeton d'opérateur à part) dépense au plus `[extensions] budgets_per_minute` budgets par minute (30 par défaut, de 1 à 100 000), comptés en carburant réellement dépensé ; au-delà `extension_rate_limited` (429), sans appel. Un appelant tient au plus un quart des fils de calcul, 16 appels en attente, et un seul appel à la fois dans la transaction ; le fil d'écriture n'a jamais plus de deux actions à appel en file, tous appelants confondus : une écriture ordinaire n'attend pas plus de deux budgets.
-  Au-delà du carburant, de la mémoire ou du Mio : `too_costly` (400). Piège du module (panique, accès hors mémoire, division par zéro) ou résultat qui n'a pas le type déclaré (UTF-8 invalide, `json` invalide ou trop long) : `extension_failed` (500), cause sur la sortie d'erreur du serveur. Dans tous les cas l'action est défaite et le serveur continue.
+- **Bornes**, pour toute unité, `operator` compris. Les valeurs par défaut ci-dessous se relèvent ou s'abaissent par application dans `[extensions]` (tableau plus bas) :
+  - carburant, compté par action : 100 000 000 d'unités pour les appels faits avant la transaction (`fuel`), autant pour ceux faits dedans (`transaction_fuel`). Une action ne retient donc pas le fil d'écriture plus longtemps que `transaction_fuel` (75 ms au plus par défaut sur la machine de mesure), quel que soit le nombre de ses appels. Les opérations de masse (`memory.copy`, `memory.fill`, `memory.init`, `table.copy`…) sont comptées au volume, une unité par 8 octets (rapport n° 61 : à 64 octets l'unité, un budget de copies durait 413 ms) ;
+  - 32 Mio de mémoire par appel (`memory_bytes`), 4 tables de 65 536 éléments au plus ; 1 Mio par résultat `text` (`text_bytes`), 65 536 octets et 32 niveaux d'imbrication par résultat `json` (`json_bytes`), 2 Mio par fichier, en argument comme en résultat (`file_bytes`). Un module qui déclare plus (mémoire ou table de départ hors bornes) ne peut servir aucun appel : `lingot check` le refuse (E0550) ;
+  - débit (rapport n° 61) : la règle de l'action est jugée avant de préparer un appel, sur une lecture ; un appelant refusé ne fait rien tourner. Chaque appelant (le compte, sinon l'adresse ; le jeton d'opérateur à part) dépense au plus `[extensions] budgets_per_minute` budgets par minute (30 par défaut, de 1 à 100 000 ; un budget vaut `fuel`), comptés en carburant réellement dépensé ; au-delà `extension_rate_limited` (429), sans appel. Un appelant tient au plus un quart des fils de calcul (`caller_share_percent`), 16 appels en attente (`caller_waiting`), et un seul appel à la fois dans la transaction ; le fil d'écriture n'a jamais plus de deux actions à appel en file, tous appelants confondus : une écriture ordinaire n'attend pas plus de deux budgets de transaction.
+  Au-delà du carburant, de la mémoire ou d'une taille : `too_costly` (400). Piège du module (panique, accès hors mémoire, division par zéro) ou résultat qui n'a pas le type déclaré (UTF-8 invalide, `json` invalide ou trop long, `file` sans nom ou sans contenu) : `extension_failed` (500), cause sur la sortie d'erreur du serveur. Dans tous les cas l'action est défaite et le serveur continue.
 - **Empreinte.** `lingot check` (et l'outil `lingot_check`) note l'empreinte SHA-256 de chaque module dans `ext/modules.lock`, une ligne par module au format de `sha256sum`. `lingot serve` refuse de démarrer si un module n'a pas l'empreinte notée, ou si le fichier manque (E0554) : un module reconstruit ou remplacé après la vérification ne se sert pas. `lingot dev` ne contrôle pas : il recharge quand `ext/` change.
-- **`lingot access`** : en tête, la liste des modules (`extension modules`), avec empreinte SHA-256, taille, fonctions, bornes et actions appelantes ; une ligne `extension: quote from ext/tarifs.wasm` sous chaque action ; en JSON, la clé `extensions` de l'action et une entrée `"kind":"extension"` par fonction.
-- Exemple : `examples/extension/` (application dans `app/`, source du module dans `guest/`). Recettes servies aux agents : `extensions`, `extensions-module`.
-- Hors de cette tranche : appel depuis une vue ; fichier ou octets en entrée ou en sortie ; bornes réglables par l'application ; kit qui écrit la colle du module.
+- **`lingot access`** : en tête, la liste des modules (`extension modules`), avec empreinte SHA-256, taille, fonctions, bornes (carburant par action et dans la transaction, mémoire, taille du résultat, taille d'un fichier en argument) et appelants (actions, routes `get <chemin>` d'un `download ... through`) ; une ligne `extension: quote from ext/tarifs.wasm` sous chaque action ; la route d'un `download ... through` est dite `extension` ; les clés `[extensions]` qui s'écartent du défaut sont listées avec les réglages. En JSON : la clé `extensions` de l'action, une entrée `"kind":"extension"` par fonction (avec `fuel`, `transaction_fuel`, `memory_bytes`, `result_bytes`), `"via":"extension"` sur la route.
+- Exemple : `examples/extension/app/` (source du module dans `ext-src/tarifs/`). Recettes servies aux agents : `extensions`, `extensions-kit`, `extensions-module`.
+
+### Fichiers à la frontière (11 décembre 2026)
+
+```lingot
+extern function read_listings(doc file) returns json from "tarifs.wasm";
+extern function import_report(doc file) returns file from "tarifs.wasm";
+
+action import_file(doc file) as
+begin
+  let rows = read_listings(:doc);
+  check :rows is not null else 'bad_feed';
+  let report = import_report(:doc);
+  check :report is not null else 'bad_feed';
+  let written = insert into listings (reference, title)
+    select coalesce(json_text(e.value, '/reference'), ''), coalesce(json_text(e.value, '/title'), '')
+    from json_each(:rows, '') e
+    on conflict (owner, reference) do update set title = excluded.title;
+  insert into imports (doc, report, written) values (:doc, :report, :written);
+end;
+```
+
+- **Un `file` en argument** : le module reçoit les octets du contenu (adresse, longueur), rien d'autre. L'argument est un paramètre `file` de l'action, ou le résultat `file` d'un appel précédent ; un fichier déjà rangé ne se relit pas dans une action (E0553). Le contenu est lu dans le magasin d'objets (disque local ou seau) avant la transaction, hors du fil d'écriture. Plus de `[extensions] file_bytes` octets : `too_costly`, sans appel. La taille d'un envoi reste bornée par `[uploads] max_file_bytes`.
+- **Un `file` en résultat** : le module rend un nom, un saut de ligne (`\n`), puis le contenu. Le résultat est une **entrée non fiable**, traitée comme un fichier envoyé : nom réduit à son dernier segment, sans caractère de contrôle, 255 caractères au plus ; type reconnu aux premiers octets du contenu, jamais au nom ; taille bornée par `file_bytes` (`too_costly` au-delà). Pas de ligne de nom (1 024 octets au plus), nom vide ou illisible, contenu vide : `extension_failed`. Le fichier se range dans une colonne `file` (`values (..., :f)`, `set doc = :f`), se lit par `file_name`, `file_size`, `file_type`, ou passe à un autre appel. Il se sert ensuite par `download`, sous la règle de sa vue et avec les en-têtes d'un fichier reçu : pièce jointe, `nosniff`, jamais du HTML actif.
+- **Avant la transaction, toujours.** Un appel qui rend un `file` n'a que des arguments connus avant la transaction (paramètres, constantes, `session.user_id`, résultats d'appels faits avant) ; sinon E0553, dont la correction nomme `download ... through`. Le fichier produit est rangé dans le magasin d'objets avant la transaction, comme un fichier reçu ; l'action refusée ensuite ne le laisse pas derrière elle. Une action jouée sans préparation (action planifiée par `schedule`, suite d'un effet) fait l'appel sur place et la transaction range le fichier : sur un seau, l'envoi retient le fil d'écriture, à garder rare.
+- **Un `json` large.** `json_bytes` relevé (jusqu'à 16 Mio) laisse un module rendre plus d'un document : le résultat se parcourt par `json_each` (10 000 éléments au plus) et se lit par `json_text`, `json_int`… Une colonne `json` garde sa taille de document : y ranger plus de 65 536 octets est `too_costly`.
+
+### Export par un module : `download ... through` (11 décembre 2026)
+
+```lingot
+extern function listings_csv(doc json) returns file from "tarifs.wasm";
+
+view all_my_listings() as
+  select l.id, l.reference, l.title, l.base_cents, l.season
+  from listings l where l.owner = session.user_id
+  order by l.reference, l.id page 500;
+policy all_my_listings: authenticated;
+
+download "/exports/listings.csv" () from all_my_listings() through listings_csv;
+```
+
+Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) through <fonction>;`. `through` n'est lu qu'à cette place et n'est pas réservé. C'est la forme bornée de « l'appel depuis une vue » : la vue répond, **un** appel transforme sa réponse en fichier.
+
+- **La fonction** est déclarée `(doc json) returns file` (E0605 sinon). Elle reçoit la réponse de la vue telle qu'une route `expose` la rendrait : `{"rows": [{...}, ...]}` pour une liste, un objet pour une vue `returns one` (404 si aucune ligne). Elle rend le fichier, ou `null` (404).
+- **La vue** ne rend pas un fichier (E0605) et sa règle n'est pas `operator` (E0306). La route lit **toutes** les pages de la vue, par paquets, chacun dans sa propre transaction de lecture, règle et `check` jugés à chaque paquet (comme `as csv`) ; `cursor`, `limit` et `sort` ne se passent pas (E0605). Le document s'arrête à `[extensions] file_bytes` octets de JSON ou à `[server] max_export_rows` lignes : `too_costly` (400) au-delà, sans appel.
+- **L'accès est celui de la vue**, jugé avant tout appel : anonyme renvoyé à `login_page`, règle refusée 403. Un appelant que la règle écarte ne fait rien tourner.
+- **L'appel** se fait hors du fil d'écriture et hors de toute transaction, sous `[extensions] fuel` et sous le partage entre appelants (`budgets_per_minute`, `caller_share_percent`, `caller_waiting`) : `extension_rate_limited` (429, `Retry-After: 60`), `too_costly` (400), `extension_failed` (500).
+- **La réponse** est celle d'un `download` : octets exacts, type reconnu au contenu (`application/octet-stream` pour un CSV ou un texte), `Content-Disposition: attachment` avec le nom nettoyé, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. Rien n'est rangé : le fichier est produit à chaque demande. Pour un CSV simple, `download ... as csv` reste la voie sans module, en flux et sans borne de taille.
+
+### Bornes déclarées : `[extensions]` (11 décembre 2026)
+
+| Clé | Défaut | Plancher | Plafond dur | Ce qu'elle borne |
+|---|---|---|---|---|
+| `fuel` | 100 000 000 | 1 000 000 | 10 000 000 000 | Carburant d'une action pour ses appels faits avant la transaction, et d'un appel `download ... through`. Un budget de débit vaut `fuel`. |
+| `transaction_fuel` | 100 000 000 | 1 000 000 | 1 000 000 000 | Carburant d'une action pour ses appels faits dans la transaction : le temps où elle retient le fil d'écriture. |
+| `memory_bytes` | 33 554 432 | 2 097 152 | 1 073 741 824 | Mémoire linéaire d'un appel. |
+| `text_bytes` | 1 048 576 | 1 024 | 67 108 864 | Taille d'un résultat `text`. |
+| `json_bytes` | 65 536 | 65 536 | 16 777 216 | Taille d'un résultat `json`. |
+| `file_bytes` | 2 097 152 | 1 024 | 268 435 456 | Taille d'un fichier en argument ou en résultat, et du document d'un `download ... through`. |
+| `caller_share_percent` | 25 | 1 | 100 | Part des fils de calcul qu'un appelant tient à la fois. |
+| `caller_waiting` | 16 | 1 | 1 024 | Requêtes à appel qu'un appelant a en cours ou en attente. |
+| `budgets_per_minute` | 30 | 1 | 100 000 | Budgets (`fuel`) qu'un appelant dépense par minute. |
+
+Hors de ces bornes : E0130, dont la correction donne le défaut et le plafond. Les bornes valent pour toute l'application, pas par fonction : le carburant se compte par action, et un seul endroit se relit. Relever `transaction_fuel` allonge l'attente des autres écritures ; relever `fuel` ne coûte qu'aux fils de calcul et au débit de l'appelant. Repère mesuré : lire un CSV de 10 000 lignes coûte environ 900 millions d'unités (155 ms).
+
+### Écrire le module : le kit (11 décembre 2026)
+
+```sh
+lingot ext new <app> <module>     # écrit ext-src/<module>/ : un crate Rust qui compile tel quel
+lingot ext build <app> <module>   # cargo build --release --target wasm32-unknown-unknown, puis ext/<module>.wasm
+lingot check <app>                # vérifie le module et note son empreinte
+```
+
+`lingot ext new` écrit `ext-src/<module>/` : `Cargo.toml`, `.cargo/config.toml` (pile de 64 Kio), `src/lib.rs` (un exemple et son test) et `kit/`, la copie du crate `lingot-kit` embarqué dans le binaire (aucune dépendance, aucun accès au réseau ni à ce dépôt). Le module est du Rust ordinaire, que `cargo test` essaie en natif ; la liste `export!` répète les déclarations de la source :
+
+```rust
+fn slug(title: &str) -> String { /* ... */ }
+fn read_listings(doc: &[u8]) -> Option<lingot_kit::Json> { /* ... */ }
+fn listings_csv(doc: &str) -> Option<lingot_kit::File> { /* ... */ }
+
+lingot_kit::export! {
+    fn slug(title: text) -> text;
+    fn read_listings(doc: file) -> json;
+    fn listings_csv(doc: json) -> file;
+}
+```
+
+| Lingot | Argument Rust | Résultat Rust |
+|---|---|---|
+| `int`, `decimal(s)` | `i64` | `i64` |
+| `bool` | `bool` | `bool` |
+| `text` | `&str` | `String` ou `Option<String>` |
+| `json` | `&str` | `lingot_kit::Json` ou `Option<Json>` |
+| `file` | `&[u8]` | `lingot_kit::File` ou `Option<File>` |
+
+`None` est `null`. Le kit fournit `lingot_kit::json` (lire et écrire un document) et `lingot_kit::csv` (lire un CSV envoyé, en écrire un qu'un tableur ouvre, cellules à formule neutralisées). Le seul `unsafe` est dans le kit, justifié ligne à ligne. Un module écrit à la main, en Rust ou dans un autre langage, reste possible : la convention d'appel ci-dessus est tout le contrat (recette `extensions-module`).
+
+- Hors de cette tranche : appel d'une fonction d'extension dans l'expression d'une vue (par ligne) ; la voie est de calculer à l'écriture et de ranger le résultat, ou `download ... through` pour un document. Proposition chiffrée dans `docs/08-decisions.md` (11 décembre 2026).
 
 ## Banc n° 1 : ajouts (10 décembre 2026)
 

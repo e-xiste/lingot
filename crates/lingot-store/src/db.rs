@@ -295,6 +295,7 @@ impl Store {
                 (o.0.clone(), o.1)
             }
         };
+        let holds;
         let result = {
             let w = WriteTx {
                 objects,
@@ -308,6 +309,8 @@ impl Store {
                 author: RefCell::new(None),
                 deferred: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
                 orphans: RefCell::new(Vec::new()),
+                inflight: self.inflight.clone(),
+                holds: RefCell::new(Vec::new()),
             };
             // Les écritures différées entrent dans l'arbre avant la
             // validation.
@@ -316,6 +319,7 @@ impl Store {
                 Ok(r)
             });
             let orphans = w.orphans.take();
+            holds = w.holds.take();
             match out {
                 Ok(r) => Ok((r, orphans)),
                 Err(e) => Err((e, orphans)),
@@ -324,6 +328,9 @@ impl Store {
         match result {
             Ok((r, orphans)) => {
                 txn.commit().map_err(StoreError::from)?;
+                // Les objets rangés dans la transaction sont restés tenus
+                // jusqu'ici : leur référence est maintenant dans la base.
+                drop(holds);
                 // Une validation durable libère aussi ce qu'attendaient les
                 // validations sans `fsync` d'avant.
                 if durable || !orphans.is_empty() {
@@ -333,6 +340,7 @@ impl Store {
             }
             Err((e, orphans)) => {
                 txn.abort().map_err(StoreError::from)?;
+                drop(holds);
                 // Les objets que la transaction défaite a rangés
                 // (`WriteTx::placed`) sont à réexaminer : `reap` relit la
                 // base et ne retire que ce que rien ne référence.
@@ -469,6 +477,10 @@ pub struct WriteTx<'t> {
     /// (`objects::unlink`). Une écriture défaite ensuite y reste : `reap`
     /// relit la base avant de retirer quoi que ce soit.
     orphans: RefCell<Vec<crate::objects::Sha>>,
+    /// Places des objets rangés dans cette transaction (`put_object`),
+    /// tenues jusqu'après sa validation.
+    inflight: Arc<crate::objects::Inflight>,
+    holds: RefCell<Vec<crate::objects::Hold>>,
 }
 
 /// Écritures différées d'un arbre, rangées par clé.
@@ -498,6 +510,20 @@ impl<'t> WriteTx<'t> {
     /// n° 60, m12).
     pub(crate) fn placed(&self, sha: crate::objects::Sha) {
         self.orphans.borrow_mut().push(sha);
+    }
+
+    /// Range `bytes` sous `sha` pour cette transaction (fichier reçu en
+    /// mémoire, fichier produit par une fonction d'extension dans la
+    /// transaction). L'objet est tenu jusqu'après la validation : un
+    /// retrait en cours du même contenu (`objects::reap`) est attendu, et
+    /// aucun ne commence avant que la référence soit dans la base. Si la
+    /// transaction est défaite, l'objet est réexaminé.
+    pub fn put_object(&self, sha: &crate::objects::Sha, bytes: &[u8]) -> std::io::Result<()> {
+        let hold = self.inflight.hold(sha);
+        self.objects.put_bytes(sha, bytes)?;
+        self.holds.borrow_mut().push(hold);
+        self.placed(*sha);
+        Ok(())
     }
 
     /// Le magasin d'objets de la base.

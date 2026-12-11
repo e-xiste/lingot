@@ -1,7 +1,8 @@
--- Exemple du point d'extension (prototype, docs/09-point-d-extension.md) :
--- des logements, le flux CSV d'un partenaire, et un devis dont les règles
--- de prix sont du code métier, écrit en Rust dans `../guest/` et livré en
--- WebAssembly dans `ext/tarifs.wasm`.
+-- Exemple du point d'extension : des logements, le flux CSV d'un partenaire
+-- (collé, ou envoyé comme fichier), un export, et un devis dont les règles
+-- de prix sont du code métier. Le module est écrit en Rust avec le kit dans
+-- `ext-src/tarifs/` (`lingot ext new`), construit dans `ext/tarifs.wasm`
+-- (`lingot ext build`).
 
 table listings (
   id id primary key,
@@ -23,7 +24,19 @@ table quotes (
   created_at timestamp not null default now()
 );
 
--- Le code métier : trois fonctions du module, avec leurs types. Lingot
+-- Chaque import d'un fichier : le fichier reçu, et le compte rendu que le
+-- module en a tiré. Deux colonnes `file`, servies par les routes
+-- `download` plus bas, sous la règle de leur vue.
+table imports (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  doc file not null,
+  report file not null,
+  written int not null,
+  created_at timestamp not null default now()
+);
+
+-- Le code métier : les fonctions du module, avec leurs types. Lingot
 -- contrôle à la vérification que le module les exporte ainsi, et qu'il
 -- n'importe rien (ni horloge, ni fichier, ni réseau).
 extern function quote(base_cents int, nights int, guests int, season text) returns int
@@ -31,6 +44,15 @@ extern function quote(base_cents int, nights int, guests int, season text) retur
 extern function parse_feed(csv text) returns json
   from "tarifs.wasm";
 extern function stress(kind int) returns int
+  from "tarifs.wasm";
+-- Un fichier en argument : le contenu du fichier envoyé. Un fichier en
+-- résultat : un nom et un contenu, que l'action range dans une colonne
+-- `file` ou qu'une route `download ... through` sert.
+extern function read_listings(doc file) returns json
+  from "tarifs.wasm";
+extern function import_report(doc file) returns file
+  from "tarifs.wasm";
+extern function listings_csv(doc json) returns file
   from "tarifs.wasm";
 
 view my_listings() as
@@ -80,6 +102,50 @@ begin
       set title = excluded.title, base_cents = excluded.base_cents, season = excluded.season;
 end;
 
+-- (iii) Fichier envoyé : le module lit le CSV (jusqu'à 10 000 lignes, la
+-- borne de `json_each`) et écrit un compte rendu. Les deux appels ne
+-- dépendent que du fichier : ils tournent avant la transaction, hors du fil
+-- d'écriture, et le compte rendu est rangé dans le magasin d'objets avant
+-- elle. L'action garde le fichier reçu et le compte rendu.
+action import_file(doc file) as
+begin
+  let rows = read_listings(:doc);
+  check :rows is not null else 'bad_feed';
+  let report = import_report(:doc);
+  check :report is not null else 'bad_feed';
+  let written = insert into listings (reference, title, base_cents, season)
+    select coalesce(json_text(e.value, '/reference'), ''),
+           coalesce(json_text(e.value, '/title'), ''),
+           coalesce(json_int(e.value, '/base_cents'), 0),
+           coalesce(json_text(e.value, '/season'), 'mid')
+    from json_each(:rows, '') e
+    on conflict (owner, reference) do update
+      set title = excluded.title, base_cents = excluded.base_cents, season = excluded.season;
+  insert into imports (doc, report, written) values (:doc, :report, :written);
+end;
+
+view my_imports() as
+  select i.id, file_name(i.doc) as name, file_size(i.doc) as bytes, i.written, i.created_at
+  from imports i
+  where i.owner = session.user_id
+  order by i.id desc
+  limit 20;
+
+view import_doc(id id) returns one as
+  select i.doc from imports i where i.id = :id and i.owner = session.user_id;
+view import_report_file(id id) returns one as
+  select i.report from imports i where i.id = :id and i.owner = session.user_id;
+
+-- (iv) Export : toutes les pages de la vue, écrites en JSON, passent par le
+-- module, qui rend le fichier. Rien n'est rangé : le fichier est produit à
+-- la demande, sous la règle de la vue.
+view all_my_listings() as
+  select l.id, l.reference, l.title, l.base_cents, l.season
+  from listings l
+  where l.owner = session.user_id
+  order by l.reference, l.id
+  page 500;
+
 -- Essai des bornes : l'action écrit une ligne, puis le module tourne sans
 -- fin (1), réclame de la mémoire sans fin (2) ou panique (3). L'action est
 -- défaite : la ligne n'existe pas.
@@ -96,6 +162,11 @@ policy my_quotes: authenticated;
 policy quote_stay: authenticated;
 policy import_feed: authenticated;
 policy try_stress: authenticated;
+policy import_file: authenticated;
+policy my_imports: authenticated;
+policy import_doc: authenticated;
+policy import_report_file: authenticated;
+policy all_my_listings: authenticated;
 
 expose view my_listings as get "/api/listings";
 expose view my_quotes as get "/api/quotes";
@@ -103,9 +174,14 @@ expose action quote_stay as post "/api/quotes" status 201;
 expose action import_feed as post "/api/feed";
 expose action try_stress as post "/api/stress";
 
+download "/imports/{id}/file" (id id) from import_doc(id => :id);
+download "/imports/{id}/report" (id id) from import_report_file(id => :id);
+download "/exports/listings.csv" () from all_my_listings() through listings_csv;
+
 page "/login" () render "login.html";
 page "/signup" () render "signup.html";
 page "/" ()
   load listings = my_listings()
   load quotes = my_quotes()
+  load imports = my_imports()
   render "home.html";

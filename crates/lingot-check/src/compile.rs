@@ -78,6 +78,9 @@ pub struct Unit {
     /// où une énumération est attendue, la variable se convertit comme le
     /// ferait chacun de ses littéraux.
     pub text_lets: Vec<(usize, Vec<String>)>,
+    /// Variables `let` qui tiennent le résultat d'un appel d'extension fait
+    /// avant la transaction : connues avant elle, comme les paramètres.
+    pub early_lets: Vec<usize>,
     /// Alias de chaque table lue par l'unité : (emplacement, alias). Pour
     /// les messages et `lingot explain` quand une table est lue deux fois.
     pub slot_names: Vec<(usize, String)>,
@@ -4948,7 +4951,10 @@ impl<'a> Compiler<'a> {
     /// passé tel quel. Jamais la colonne d'une autre ligne : un contenu
     /// n'appartient qu'à une ligne.
     fn file_source(unit: &Unit, nparams: usize, e: &Expr) -> bool {
-        matches!(&e.kind, ExprKind::Param(p) if unit.params[..nparams.min(unit.params.len())].iter().any(|x| x.name == *p))
+        // Un paramètre `file` de l'action, ou une variable qui tient le
+        // fichier rendu par une fonction d'extension (seule façon pour une
+        // variable d'avoir ce type).
+        matches!(&e.kind, ExprKind::Param(p) if unit.params.iter().enumerate().any(|(i, x)| x.name == *p && (i < nparams || x.ty == ColType::File)))
     }
 
     /// Ajoute des codes d'erreur à ceux de l'action.
@@ -4991,7 +4997,7 @@ impl<'a> Compiler<'a> {
                 return Some(CStmt::LetToken { param });
             }
             if let Some(func) = self.externs.get(f).cloned() {
-                return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), codes);
+                return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), nparams, codes);
             }
             // Déclarée, refusée à sa déclaration : l'erreur est déjà dite.
             // La variable reste déclarée, pour que `:nom` ne soit pas
@@ -5098,6 +5104,7 @@ impl<'a> Compiler<'a> {
         func: &std::sync::Arc<crate::ir::ExtFn>,
         args: &[Expr],
         odd: bool,
+        nparams: usize,
         codes: &mut Vec<String>,
     ) -> Option<CStmt> {
         let shape = format!(
@@ -5130,7 +5137,27 @@ impl<'a> Compiler<'a> {
         let mut ok = true;
         for (arg, (pname, pty)) in args.iter().zip(&func.params) {
             let mut scopes = Vec::new();
-            let Some(t) = self.expr(unit, &mut scopes, &PEnv::Unit, arg, Some(*pty), &mut None) else {
+            // Un `file` ne se passe que tel quel : un paramètre `file` de
+            // l'action, ou le fichier rendu par un autre appel.
+            if *pty == ColType::File {
+                if !Self::file_source(unit, nparams, arg) {
+                    self.err(
+                        "E0553",
+                        arg.span,
+                        format!("argument `{pname}` of `{}` is a `file`: it takes a file as it was received", func.name),
+                        format!(
+                            "pass a `file` parameter of the action, `let v = {}(:doc);` with `doc file` in the parameter list; a stored file is not read back by an action",
+                            func.name
+                        ),
+                    );
+                    ok = false;
+                    continue;
+                }
+                self.file_ok = true;
+            }
+            let t = self.expr(unit, &mut scopes, &PEnv::Unit, arg, Some(*pty), &mut None);
+            self.file_ok = false;
+            let Some(t) = t else {
                 ok = false;
                 continue;
             };
@@ -5168,10 +5195,32 @@ impl<'a> Compiler<'a> {
             unit.failed_lets.push(name.name.clone());
             return None;
         }
-        // Un `text` ou un `json` peut revenir `null` ; un nombre ou un
-        // booléen ne l'est que si un argument l'est (pas d'appel alors).
-        let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json);
+        // Un `text`, un `json` ou un `file` peut revenir `null` ; un nombre
+        // ou un booléen ne l'est que si un argument l'est (pas d'appel alors).
+        let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json | ColType::File);
+        // Un fichier produit se range avant la transaction, hors du fil
+        // d'écriture : ses arguments ne dépendent que de l'entrée.
+        let early = out.iter().all(|a| input_only(a, nparams, &unit.early_lets));
+        if func.ret == ColType::File && !early {
+            self.err(
+                "E0553",
+                call.span,
+                format!(
+                    "`{}` returns a `file`, and one of its arguments is only known inside the transaction",
+                    func.name
+                ),
+                format!(
+                    "a generated file is built and stored before the transaction, off the write thread: pass only parameters of the action, constants, `session.user_id` and results of earlier extension calls made on them; to build a file from stored rows, serve it on demand: `download \"/exports/report\" () from <view>() through {};`",
+                    func.name
+                ),
+            );
+            unit.failed_lets.push(name.name.clone());
+            return None;
+        }
         let param = self.declare_let(unit, name, func.ret, nullable)?;
+        if early {
+            unit.early_lets.push(param);
+        }
         Self::add_codes(codes, &["too_costly", "extension_failed", "extension_rate_limited"]);
         Some(CStmt::LetExtern {
             param,

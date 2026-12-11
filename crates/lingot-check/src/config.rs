@@ -30,6 +30,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
         signups_per_minute: crate::ir::DEFAULT_SIGNUPS_PER_MINUTE,
         ext_budgets_per_minute: crate::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE,
+        ext: crate::ir::ExtBounds::default(),
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
         max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
@@ -547,6 +548,90 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "extensions.fuel"
+            | "extensions.transaction_fuel"
+            | "extensions.memory_bytes"
+            | "extensions.text_bytes"
+            | "extensions.json_bytes"
+            | "extensions.file_bytes"
+            | "extensions.caller_share_percent"
+            | "extensions.caller_waiting" => {
+                use lingot_ext::caps;
+                let short = &full["extensions.".len()..];
+                let d = crate::ir::ExtBounds::default();
+                let (min, max, default, what) = match short {
+                    "fuel" => (
+                        caps::FUEL.0,
+                        caps::FUEL.1,
+                        d.fuel,
+                        "fuel of one action for its extension calls made before the transaction, and of one `download ... through` call",
+                    ),
+                    "transaction_fuel" => (
+                        caps::TRANSACTION_FUEL.0,
+                        caps::TRANSACTION_FUEL.1,
+                        d.transaction_fuel,
+                        "fuel of one action for its extension calls made in the transaction, while the write thread is held",
+                    ),
+                    "memory_bytes" => (
+                        caps::MEMORY_BYTES.0,
+                        caps::MEMORY_BYTES.1,
+                        d.memory_bytes as u64,
+                        "linear memory of one extension call",
+                    ),
+                    "text_bytes" => (
+                        caps::TEXT_BYTES.0,
+                        caps::TEXT_BYTES.1,
+                        d.text_bytes as u64,
+                        "size of a `text` result",
+                    ),
+                    "json_bytes" => (
+                        caps::JSON_BYTES.0,
+                        caps::JSON_BYTES.1,
+                        d.json_bytes as u64,
+                        "size of a `json` result; a document over 65536 bytes feeds `json_each` and `json_*`, and is refused by a `json` column",
+                    ),
+                    "file_bytes" => (
+                        caps::FILE_BYTES.0,
+                        caps::FILE_BYTES.1,
+                        d.file_bytes as u64,
+                        "size of a file passed to an extension function or returned by it",
+                    ),
+                    "caller_share_percent" => (
+                        1,
+                        100,
+                        u64::from(d.caller_share_percent),
+                        "share of the computing threads one caller may hold at once, in percent",
+                    ),
+                    _ => (
+                        1,
+                        1024,
+                        u64::from(d.caller_waiting),
+                        "requests with an extension call one caller may have running or waiting",
+                    ),
+                };
+                match val.parse::<u64>() {
+                    Ok(n) if (min..=max).contains(&n) => match short {
+                        "fuel" => cfg.ext.fuel = n,
+                        "transaction_fuel" => cfg.ext.transaction_fuel = n,
+                        "memory_bytes" => cfg.ext.memory_bytes = n as usize,
+                        "text_bytes" => cfg.ext.text_bytes = n as usize,
+                        "json_bytes" => cfg.ext.json_bytes = n as usize,
+                        "file_bytes" => cfg.ext.file_bytes = n as usize,
+                        "caller_share_percent" => cfg.ext.caller_share_percent = n as u32,
+                        _ => cfg.ext.caller_waiting = n as u32,
+                    },
+                    _ => {
+                        fail(
+                            ln,
+                            format!("`{short}` must be a number between {min} and {max}"),
+                            &format!(
+                                "write `{short} = {default}` (the default), or a value up to {max} (the hard cap): {what}"
+                            ),
+                        );
+                        ok = false;
+                    }
+                }
+            }
             "auth.login_page" => match as_str(val) {
                 Some(s) if s.starts_with('/') => cfg.login_page = s,
                 _ => {
@@ -891,7 +976,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `caller_share_percent`, `caller_waiting`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1292,6 +1377,14 @@ const KEYS: &[&str] = &[
     "effects.concurrency",
     "effects.timeout_seconds",
     "extensions.budgets_per_minute",
+    "extensions.fuel",
+    "extensions.transaction_fuel",
+    "extensions.memory_bytes",
+    "extensions.text_bytes",
+    "extensions.json_bytes",
+    "extensions.file_bytes",
+    "extensions.caller_share_percent",
+    "extensions.caller_waiting",
     "operator.token_env",
     "operator.header",
     "monitor.alerts.webhook",

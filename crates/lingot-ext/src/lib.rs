@@ -23,9 +23,10 @@
 //! | `int`, `decimal(s)` | `i64`                         | `i64`                |
 //! | `bool`              | `i32` (0 ou 1)                | `i32` (0 : faux)     |
 //! | `text`, `json`      | `i32` adresse, `i32` longueur | `i64` : adresse << 32 \| longueur ; adresse 0 : `null` |
+//! | `file`              | `i32` adresse, `i32` longueur (le contenu) | `i64`, comme un `text` : le nom, un saut de ligne, puis le contenu |
 //!
 //! Le module exporte `memory`, et `lingot_alloc(i32) -> i32` dès qu'une
-//! fonction reçoit un `text` ou un `json`.
+//! fonction reçoit un `text`, un `json` ou un `file`.
 
 use sha2::{Digest, Sha256};
 use wasmi::{
@@ -55,7 +56,7 @@ pub enum Wire {
     /// `int`, `decimal(s)`.
     Int,
     Bool,
-    /// `text`, `json` : octets UTF-8.
+    /// `text`, `json` : octets UTF-8 ; `file` : octets quelconques.
     Bytes,
 }
 
@@ -127,9 +128,42 @@ pub struct Limits {
     pub fuel: u64,
     /// Taille de la mémoire linéaire, en octets.
     pub memory_bytes: usize,
-    /// Taille d'un résultat `text` ou `json`, en octets.
+    /// Taille d'un résultat `text`, `json` ou `file`, en octets.
     pub result_bytes: usize,
 }
+
+/// Plafonds durs des bornes qu'une application déclare dans `[extensions]`
+/// (11 décembre 2026) : (minimum, maximum). Les valeurs par défaut sont
+/// celles de `Limits::default`. Hors de ces bornes, `lingot check` refuse
+/// la clé : une application ne se donne pas un fil d'écriture retenu une
+/// minute ni un appel de plusieurs gigaoctets.
+pub mod caps {
+    /// Carburant d'une action, appels faits avant la transaction : de 1
+    /// million à 10 milliards (cent budgets par défaut, de l'ordre de 8 s
+    /// d'un cœur).
+    pub const FUEL: (u64, u64) = (1_000_000, 10_000_000_000);
+    /// Carburant d'une action, appels faits dans la transaction : de 1
+    /// million à 1 milliard (dix budgets par défaut : le fil d'écriture
+    /// n'est jamais retenu plus d'une seconde environ).
+    pub const TRANSACTION_FUEL: (u64, u64) = (1_000_000, 1_000_000_000);
+    /// Mémoire d'un appel : de 2 Mio à 1 Gio.
+    pub const MEMORY_BYTES: (u64, u64) = (2 << 20, 1 << 30);
+    /// Résultat `text` : de 1 Kio à 64 Mio.
+    pub const TEXT_BYTES: (u64, u64) = (1 << 10, 64 << 20);
+    /// Résultat `json` : de 65 536 octets (un document rangé) à 16 Mio.
+    pub const JSON_BYTES: (u64, u64) = (65_536, 16 << 20);
+    /// Fichier passé à une fonction ou rendu par elle : de 1 Kio à 256 Mio.
+    pub const FILE_BYTES: (u64, u64) = (1 << 10, 256 << 20);
+}
+
+/// Taille par défaut d'un fichier passé à une fonction ou rendu par elle :
+/// 2 Mio, la borne par défaut d'un fichier envoyé (`[uploads]
+/// max_file_bytes`).
+pub const FILE_BYTES: usize = 2 << 20;
+
+/// Longueur maximale, en octets, de la première ligne d'un résultat `file`
+/// (le nom proposé par le module).
+pub const FILE_NAME_LINE_MAX: usize = 1024;
 
 impl Default for Limits {
     /// 100 millions d'unités de carburant (de 20 à 90 ms d'un
@@ -168,7 +202,8 @@ pub enum ExportError {
     Missing { available: Vec<String> },
     /// Types différents : signature trouvée, signature attendue.
     Mismatch { found: String, expected: String },
-    /// La fonction reçoit un `text` ou un `json`, et le module n'exporte pas
+    /// La fonction reçoit un `text`, un `json` ou un `file`, et le module
+    /// n'exporte pas
     /// `lingot_alloc(i32) -> i32`.
     NoAlloc,
 }
@@ -215,6 +250,12 @@ impl Module {
     /// validation se voit à `lingot check`, pas au premier appel), refuse
     /// tout import et toute fonction de démarrage.
     pub fn load(bytes: &[u8]) -> Result<Module, LoadError> {
+        Module::load_within(bytes, &Limits::default())
+    }
+
+    /// Comme `load`, sous les bornes que l'application déclare : un module
+    /// dont la mémoire de départ dépasse `limits.memory_bytes` est refusé.
+    pub fn load_within(bytes: &[u8], limits: &Limits) -> Result<Module, LoadError> {
         if bytes.len() > MODULE_MAX_BYTES {
             return Err(LoadError::TooBig(bytes.len()));
         }
@@ -258,7 +299,7 @@ impl Module {
             sha256: Sha256::digest(bytes).into(),
             size: bytes.len(),
         };
-        loaded.fits(&Limits::default())?;
+        loaded.fits(limits)?;
         Ok(loaded)
     }
 

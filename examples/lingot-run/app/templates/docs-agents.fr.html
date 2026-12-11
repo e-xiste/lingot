@@ -90,7 +90,7 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <tr><th><code>site</code></th><td>Site public : langue dans le chemin, <code>hreflang</code>, pages en cache, fichiers <code>public/</code>, plan du site.</td></tr>
 <tr><th><code>modules-client</code></th><td>JavaScript de l'application : <code>client/&lt;nom&gt;.js</code>, hôte <code>lingot-module</code>, <code>lingot.read</code>, <code>lingot.act</code>.</td></tr>
 <tr><th><code>carte</code></th><td>Carte <code>ui="map"</code> (Leaflet embarqué), tuiles déclarées, lieux, recherche par rectangle.</td></tr>
-<tr><th><code>extensions</code>, <code>extensions-module</code></th><td>Code métier en Rust : <code>extern function</code>, appel dans une action, bornes ; écrire et construire le module WebAssembly.</td></tr>
+<tr><th><code>extensions</code>, <code>extensions-kit</code>, <code>extensions-fichiers</code>, <code>extensions-module</code></th><td>Code métier en Rust : <code>extern function</code>, appel dans une action, bornes et <code>[extensions]</code> ; écrire le module avec le kit (<code>lingot ext new</code>, <code>lingot ext build</code>) ; fichier reçu, fichier produit, export par <code>download ... through</code> ; la convention d'appel pour un module écrit à la main.</td></tr>
 <tr><th><code>production</code></th><td>Mettre en production : derrière Caddy, TLS natif, mise à jour sans coupure, unité systemd.</td></tr>
 </tbody>
 </table>

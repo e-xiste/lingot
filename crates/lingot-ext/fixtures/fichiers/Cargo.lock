@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "tarifs"
+name = "fichiers"
 version = "0.0.1"

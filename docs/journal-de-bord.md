@@ -1112,3 +1112,31 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 **Non rejoué.** m3 (deux applications sur le même port : essai automatique seulement, le testeur l'avait lu sans le jouer) ; m4 et m7 (essais automatiques) ; m13 (l'outil du testeur est un portage JavaScript de l'ancienne garde : essais unitaires de la nouvelle). Un tunnel réel, Firefox et Safari : non essayés.
 
 **Questions ouvertes.** Refuser un octet nul dans un `text` (admis par les trois chemins) ; rattacher `ui="error"` à un champ d'un gabarit inclus ; lire le corps d'un prédicat pour la note (prédicat toujours vrai) ; étendre la note aux lectures des actions.
+
+## Point d'extension, tranche 2 : fichiers, bornes déclarées, kit, export par un module (11 décembre 2026)
+
+**Fait.**
+- A. Le type `file` passe la frontière d'un module, en argument (octets du fichier envoyé, relus du magasin d'objets avant la transaction) et en résultat (nom, saut de ligne, contenu). Un fichier produit se range dans une colonne `file` et se sert par `download` comme un fichier reçu ; il est rangé avant la transaction et retiré si l'action est refusée.
+- D, forme bornée. `download "<chemin>" (...) from <vue>(...) through <fonction>;` : la réponse de la vue, en JSON, passe par une fonction `(doc json) returns file`, sous la règle de la vue, hors du fil d'écriture.
+- B. `[extensions]` : `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `caller_share_percent`, `caller_waiting`, chacun avec un plafond dur ; défauts inchangés ; tout est listé par `lingot access`.
+- C. `kit/lingot-kit/` (sans dépendance), embarqué dans le binaire ; `lingot ext new <app> <nom>` et `lingot ext build <app> <nom>`.
+- Exemple `examples/extension/app/` refait avec le kit : import d'un CSV envoyé, compte rendu rangé, export CSV.
+- Documentation : `docs/02` (section « Fonctions d'extension » réécrite, quatre sous-sections), `docs/03`, recettes MCP `extensions`, `extensions-kit`, `extensions-fichiers`, `extensions-module`, fiches E0130, E0551, E0552, E0553, E0605, site fr et en.
+
+**Mesures** (binaire optimisé, 8 cœurs, machine chargée).
+- Écritures ordinaires, seules : 455, 590, 456 par seconde ; pendant quatre clients sur un module de 70 ms : 626, 632, 302. La validation durable est bimodale sur cette machine (6 à 7 ms ou 13 à 14 ms), avec ou sans appel lourd. Référence du 10 décembre : 473.
+- Import d'un CSV de 10 000 lignes par le formulaire : 348 à 363 ms (module : 157 ms pour lire, 117 ms pour le compte rendu, 1,64 milliard d'unités). Export de 10 000 lignes : 240 ms.
+- Module de l'exemple : 68 719 octets (six fonctions). Squelette : 27 718 octets.
+- Rust écrit pour les trois fonctions d'origine : 158 lignes et 10 `unsafe` sans le kit, 124 lignes et aucun avec.
+- Appel court : 8,4 µs, 10 781 unités. Binaire : 14 906 704 octets.
+
+**Écarts.**
+- `file` était refusé à la frontière (E0552) : il est admis. Trois essais changés délibérément, un compte de ressources MCP : liste dans la décision.
+- Un appel qui rend un `file` est refusé dans la transaction (E0553) : option la plus stricte, voie de sortie `download ... through`.
+- Une colonne `json` refuse plus de 65 536 octets venus d'un module (`too_costly`) : garde nouvelle, sans effet sur ce qui passait.
+- Le résultat `file` d'un module dont le nom nettoyé est vide est refusé (`extension_failed`).
+- Six plafonds de ressources MCP déclarés dans `resources::CAPS` ; le cœur est à 11 998 octets sur 12 000.
+
+**Non fait.** L'appel dans l'expression d'une vue, une fois par ligne : chiffré (8,4 µs et 10 781 unités par ligne, à chaque lecture) et proposé dans la décision. Bornes par fonction.
+
+**Questions ouvertes.** Faut-il l'appel par ligne dans une vue, et pour quelle application ; relire un fichier rangé dans une action (retraiter un fichier déjà envoyé) ; un flux pour `download ... through` au-delà de 256 Mio ; mettre à jour la copie du kit d'un module existant (`lingot ext new` refuse un dossier qui existe).
