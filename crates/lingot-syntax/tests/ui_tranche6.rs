@@ -129,9 +129,16 @@ fn a_one_time_code_is_one_field_set_for_a_code() {
             "a `ui=\"inputotp\"` without `maxlength` from 4 to 8",
         );
     }
-    // Ce que l'auteur écrit n'est pas doublé.
-    let own = html(&OTP.replace("name=\"code\"", "name=\"code\" inputmode=\"text\""));
-    assert_eq!(own.matches("inputmode").count(), 1, "{own}");
+    // Ce que Lingot pose ne se remplace pas (rapport n° 64, m16 ; règle
+    // changée le 12 décembre 2026 : avant, l'attribut de l'auteur était
+    // gardé à la place de celui de Lingot).
+    for own in ["inputmode=\"text\"", "autocomplete=\"off\"", "pattern=\"[a-f]*\""] {
+        refused(
+            &OTP.replace("name=\"code\"", &format!("name=\"code\" {own}")),
+            "E0517",
+            &format!("`{}` on a `ui=\"inputotp\"`", own.split('=').next().unwrap()),
+        );
+    }
     // Un code a un libellé, comme tout champ.
     let e = errs(r#"<input ui="inputotp" name="code" maxlength="6">"#);
     assert_eq!(e[0].code, "E0518", "{e:?}");

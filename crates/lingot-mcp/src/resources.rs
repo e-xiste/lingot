@@ -84,8 +84,13 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ("lingot://ui", 6_000, "une ligne par composant"),
     (
         "lingot://ui/composants/scheduler",
-        1_400,
-        "tranche 6 : quatre attributs lus par Lingot, les paramètres de la page et la forme de la vue ; sans eux un agent ne peut pas écrire l'agenda",
+        1_600,
+        "tranche 6 : quatre attributs lus par Lingot, les paramètres de la page et la forme de la vue ; sans eux un agent ne peut pas écrire l'agenda. Rapport n° 64 : le huitième texte, la fin avant le début, « +N » au-delà de quatre de front",
+    ),
+    (
+        "lingot://ui/composants/password",
+        1_200,
+        "rapport n° 64 : la jauge est indicative, pas de `value`, pas de formulaire GET ; sans ces lignes un agent écrit un mot de passe dans la page ou dans l'adresse",
     ),
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),

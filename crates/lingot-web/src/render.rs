@@ -90,6 +90,9 @@ pub fn load_json(load: &LoadData, fields: &[Field], one: bool, enums: &[Vec<Stri
 struct Forms {
     count: Vec<u32>,
     open: Option<(usize, u32)>,
+    /// Liens d'un `ui="steps"` vers l'adresse servie, jusqu'à sa fin : où
+    /// écrire la marque, et combien de paramètres le lien nomme.
+    steps: Vec<(usize, usize)>,
 }
 
 impl<'a> Render<'a> {
@@ -298,6 +301,39 @@ impl<'a> Render<'a> {
     /// n° 51, M2) : ses segments littéraux, et la valeur de chaque paramètre
     /// de chemin réencodée. Jamais le chemin brut de la requête, qui peut
     /// porter `//` ou `\`. Une page d'erreur n'a pas de route : `/`.
+    /// Le lien d'une étape mène-t-il à l'adresse servie : chaque paramètre
+    /// de sa requête vaut celui de la page (sa valeur par défaut comprise).
+    /// Rend le nombre de paramètres comparés (rapport n° 64, M3).
+    fn step_score(&self, query: &str) -> Option<usize> {
+        let pairs = parse_pairs(&query.replace("&amp;", "&"))?;
+        let asked = parse_pairs(self.query).unwrap_or_default();
+        for (k, v) in &pairs {
+            let declared = self
+                .page_params
+                .and_then(|(ps, _)| ps.iter().position(|p| p.name == *k).map(|i| (i, ps[i].ty)));
+            let have = match declared {
+                Some((i, ty)) => {
+                    let mut text = String::new();
+                    match self.params.get(i) {
+                        Some(Value::Null) | None => {}
+                        Some(value) => write_text(value, ty, self.enums, &mut text),
+                    }
+                    text
+                }
+                None => asked
+                    .iter()
+                    .rev()
+                    .find(|a| a.0 == *k)
+                    .map(|a| a.1.clone())
+                    .unwrap_or_default(),
+            };
+            if have != *v {
+                return None;
+            }
+        }
+        Some(pairs.len())
+    }
+
     fn bare_path(&self) -> String {
         let mut out = String::new();
         for seg in self.segs {
@@ -497,13 +533,26 @@ impl<'a> Render<'a> {
                 Op::Current { href, step } => {
                     let mut to = String::new();
                     self.ops(href, vars, forms, &mut to);
-                    let path = to.split(['?', '#']).next().unwrap_or("");
-                    if !path.is_empty() && path == self.bare_path() {
-                        out.push_str(if *step {
-                            " aria-current=\"step\""
-                        } else {
-                            " aria-current=\"page\""
-                        });
+                    let to = to.split('#').next().unwrap_or("");
+                    let (path, query) = to.split_once('?').unwrap_or((to, ""));
+                    if path.is_empty() || path != self.bare_path() {
+                        continue;
+                    }
+                    if !*step {
+                        out.push_str(" aria-current=\"page\"");
+                    } else if let Some(score) = self.step_score(query) {
+                        // Jugé à la fin des étapes : une seule est courante.
+                        forms.steps.push((out.len(), score));
+                    }
+                }
+                // Rapport n° 64, M3 : parmi les liens vers l'adresse servie,
+                // celui qui en nomme le plus de paramètres, le premier à
+                // égalité.
+                Op::StepsEnd => {
+                    let best = forms.steps.iter().rev().max_by_key(|s| s.1).map(|s| s.0);
+                    forms.steps.clear();
+                    if let Some(at) = best.filter(|at| *at <= out.len() && out.is_char_boundary(*at)) {
+                        out.insert_str(at, " aria-current=\"step\"");
                     }
                 }
                 // Tranche 6 : la note lue, arrondie à la demi-étoile, de 0
@@ -513,9 +562,9 @@ impl<'a> Render<'a> {
                         let unit = 10i128.pow(u32::from(*scale));
                         let halves = (i128::from(*n) * 4 + unit).div_euclid(unit * 2).clamp(0, 10);
                         out.push_str(&halves.to_string());
-                    } else {
-                        out.push('0');
                     }
+                    // `null` : aucune note, écrite vide et non zéro (rapport
+                    // n° 64, m19).
                 }
                 Op::Scheduler(s) => self.scheduler(s, vars, forms, out),
                 // Hôte d'un module client : ses données, en JSON comme les

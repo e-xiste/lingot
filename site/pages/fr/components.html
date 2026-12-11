@@ -266,6 +266,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 {{demo steps}}
 <ul class="facts">
 <li><b>Élément</b> un <code>&lt;ol&gt;</code> de <code>&lt;li&gt;</code>, l'étape courante marquée <code>aria-current="step"</code> (E0517) ; celles d'avant se montrent faites. Option <code>vertical</code>.</li>
+<li><b>Étapes en liens</b> sans marque écrite, Lingot marque l'étape de la page servie, une seule : par son chemin, puis par les paramètres de sa requête (<code>/order?step=2</code>). Toutes les étapes sont alors des liens, d'adresses distinctes (E0517).</li>
 </ul>
 
 <h3 id="sidenav">Menu latéral <code>sidenav</code></h3>
@@ -466,9 +467,10 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><b>Élément</b> <code>&lt;input type="password"&gt;</code>, avec un libellé. <code>autocomplete</code> dit de quel mot de passe il s'agit, <code>current-password</code> ou <code>new-password</code> : les gestionnaires de mots de passe le remplissent ou en proposent un.</li>
 <li><b>Options</b> <code>meter</code> (nouveau mot de passe seulement), <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code>.</li>
 <li><b>Textes</b> <code>data-password-labels</code> : le nom du bouton, et avec <code>meter</code> les trois niveaux (<code>Show password|Weak|Medium|Strong</code>). Un message convient : <code>{{t 'clé'}}</code>.</li>
-<li><b>Vérifié</b> <code>autocomplete</code> absent ou autre, <code>meter</code> sur un mot de passe courant : E0517 ; textes absents ou mal comptés : E0518.</li>
+<li><b>Vérifié</b> <code>autocomplete</code> absent ou autre, <code>meter</code> sur un mot de passe courant, <code>value</code> écrit (le mot de passe serait dans la page), champ dans un formulaire qui n'appelle pas d'action (un formulaire GET l'écrirait dans l'adresse) : E0517 ; textes absents, vides, mal comptés ou tirés d'une valeur de la page : E0518.</li>
+<li><b>Jauge</b> la longueur d'abord, dans toute écriture : faible sous 8 caractères, fort à 20, ou à 12 de deux sortes. Elle informe ; la règle est le <code>check</code> de l'action.</li>
 <li><b>Accessibilité</b> le bouton est un <code>&lt;button type="button"&gt;</code> avec <code>aria-pressed</code> ; la force est annoncée dans un <code>role="status"</code> ; le champ est masqué de nouveau à l'envoi du formulaire.</li>
-<li><b>Module</b> 1 070 octets compressés, sur les seules pages qui ont un mot de passe.</li>
+<li><b>Module</b> 1 285 octets compressés, sur les seules pages qui ont un mot de passe.</li>
 </ul>
 
 <h3 id="inputotp">Code à usage unique <code>inputotp</code> <span class="js">Module JS</span></h3>
@@ -477,8 +479,10 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <ul class="facts">
 <li><b>Élément</b> <code>&lt;input&gt;</code> avec un libellé et <code>maxlength</code> de 4 à 8, le nombre de cases. Lingot pose <code>autocomplete="one-time-code"</code>, <code>inputmode="numeric"</code> et <code>pattern</code> : le téléphone propose le code reçu par SMS.</li>
 <li><b>Options</b> <code>text</code> (lettres et chiffres), <code>small</code> ou <code>large</code>, <code>filled</code>.</li>
-<li><b>Vérifié</b> <code>maxlength</code> absent ou hors bornes : E0517 ; pas de libellé : E0518.</li>
-<li><b>Module</b> 857 octets compressés.</li>
+<li><b>Vérifié</b> <code>maxlength</code> absent ou hors bornes, un attribut que Lingot pose écrit par l'auteur (<code>autocomplete</code>, <code>inputmode</code>, <code>pattern</code>), un paramètre d'action qui n'est pas <code>text</code> (un nombre perd les zéros de tête) : E0517 ; pas de libellé : E0518.</li>
+<li><b>Saisie</b> chiffres de pleine chasse, arabes et persans lus comme des chiffres ; d'un message collé, la suite d'exactement <code>maxlength</code> chiffres ; tout sélectionner puis taper remplace le code.</li>
+<li><b>Secret</b> comme un mot de passe : le code n'entre ni dans le témoin d'erreur ni dans le journal, et le champ revient vide après un refus.</li>
+<li><b>Module</b> 1 274 octets compressés.</li>
 </ul>
 
 <h3 id="rating">Note <code>rating</code></h3>
@@ -488,6 +492,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><b>À lire</b> un <code>&lt;span&gt;</code> vide avec <code>aria-label</code> et <code>data-rating</code> : un nombre de 0 à 5 par demi, ou une valeur de la page (<code>int</code> ou <code>decimal</code>), arrondie à la demi-étoile par le serveur. Lingot pose <code>role="img"</code>.</li>
 <li><b>À choisir</b> un <code>&lt;fieldset&gt;</code>, sa <code>&lt;legend&gt;</code>, puis 2 à 10 <code>&lt;label&gt;</code>, chacun un bouton radio du même <code>name</code>, de <code>value</code> 1, 2, 3… et son texte (lu par les lecteurs d'écran, non affiché).</li>
 <li><b>Options</b> <code>small</code> ou <code>large</code>.</li>
+<li><b>Sans note</b> une valeur <code>null</code> se dessine en étoiles estompées, pas comme un zéro.</li>
 <li><b>Vérifié</b> valeurs dans le désordre, autre champ, <code>role</code> écrit, note qui n'est pas un nombre : E0517 ; pas de légende, pas de nom, étoile sans texte : E0518.</li>
 </ul>
 
@@ -498,9 +503,11 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><b>Élément</b> un <code>&lt;div&gt;</code> ou une <code>&lt;section&gt;</code> nommé, qui contient un <code>{{#each}}</code> d'un seul lien : <code>&lt;a href data-start data-end data-category&gt;</code>. <code>data-start</code> est un <code>timestamp</code>, ou une <code>date</code> pour un jour entier ; <code>data-end</code> et <code>data-category</code> (un texte ou un <code>enum</code>, pour la couleur) sont facultatifs.</li>
 <li><b>Options</b> la première vue, <code>week</code> (par défaut), <code>day</code> ou <code>month</code> ; <code>sunday</code> commence la semaine le dimanche.</li>
 <li><b>Page</b> <code>data-scheduler-date</code> et <code>data-scheduler-view</code> nomment deux paramètres de la page, une <code>date</code> et un <code>text</code> : les liens de l'en-tête les changent et gardent les autres.</li>
-<li><b>Textes</b> <code>data-scheduler-labels</code>, sept textes : <code>Previous|Next|Today|Day|Week|Month|No event</code>. Jours, mois et heures suivent <code>lang</code>, ou la langue de la requête avec <code>[i18n]</code>.</li>
-<li><b>Vérifié</b> la forme de l'agenda, les types des valeurs et des paramètres, la langue : E0548 ; pas de nom ou pas de textes : E0518.</li>
-<li><b>Poids</b> 1 953 octets de CSS compressés, sur les seules pages qui ont un agenda ; aucun JavaScript.</li>
+<li><b>Textes</b> <code>data-scheduler-labels</code>, sept textes : <code>Previous|Next|Today|Day|Week|Month|No event</code>. Un huitième, facultatif, est montré quand la vue a rendu autant de lignes que son <code>limit</code> : des événements manquent peut-être. Jours, mois et heures suivent <code>lang</code>, ou la langue de la requête avec <code>[i18n]</code>.</li>
+<li><b>Heures</b> celles de la ligne : la demi-heure minimale ne vaut que pour le dessin. Une durée nulle, ou une fin avant le début, est montrée comme un instant, à son début. Une heure qui existe deux fois (recul d'heure) porte son décalage, <code>02:30 UTC+2</code>.</li>
+<li><b>Plus de quatre de front</b> la semaine dessine trois couloirs et un lien « +N » vers le jour, qui montre alors ses événements en liste. Aucun script.</li>
+<li><b>Vérifié</b> la forme de l'agenda, un lien vide ou qui contient un élément, un attribut <code>data-scheduler-*</code> inconnu, les types des valeurs et des paramètres, la langue : E0548 ; pas de nom, pas de textes ou un texte vide : E0518.</li>
+<li><b>Poids</b> 2 047 octets de CSS compressés, sur les seules pages qui ont un agenda ; aucun JavaScript.</li>
 </ul>
 
 <h3 id="profile">Bannière de profil <code>profile</code></h3>
@@ -508,7 +515,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <ul class="facts">
 <li><b>Élément</b> <code>&lt;header&gt;</code>, <code>&lt;section&gt;</code> ou <code>&lt;div&gt;</code> : une <code>&lt;img&gt;</code> de couverture facultative en premier, un <code>ui="avatar"</code>, un <code>&lt;div&gt;</code> avec le titre, un <code>&lt;div&gt;</code> d'actions, une <code>&lt;dl&gt;</code> de compteurs. Avec une couverture, l'avatar chevauche son bord inférieur.</li>
 <li><b>Options</b> <code>center</code>.</li>
-<li><b>Vérifié</b> pas d'avatar ou deux, pas de titre, couverture qui n'est pas en premier, autre élément : E0517.</li>
+<li><b>Vérifié</b> pas d'avatar ou deux, pas de titre ou deux, couverture qui n'est pas en premier, avatar après le titre, plus de deux <code>&lt;div&gt;</code>, compteurs ailleurs qu'en dernier ou sans leur <code>&lt;div&gt;</code>, autre élément : E0517.</li>
 </ul>
 
 <h2 id="icons">Icônes</h2>

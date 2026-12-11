@@ -69,17 +69,17 @@ fn each_component_costs_little_on_its_own() {
 
 /// Les vraies applications du dépôt tiennent dans le budget par défaut,
 /// sans le relever : `lingot check` ne rend aucune erreur, et la feuille
-/// servie est sous le plafond. La vitrine en fait partie : elle emploie
-/// tous les composants sur de vraies pages.
+/// servie est sous le plafond.
+///
+/// Rapport n° 64 (12 décembre 2026), changement délibéré : la vitrine n'en
+/// fait plus partie. Elle emploie tous les composants à la fois, ce
+/// qu'aucune application ne fait, et sa feuille était à 357 octets du
+/// plafond ; elle déclare son budget dans son `lingot.toml`, et tient
+/// dedans avec une marge qui se lit ici.
 #[test]
 fn the_real_applications_fit_the_default_budget() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for app in [
-        "examples/ui/app",
-        "demo/fil/app",
-        "demo/notes/app",
-        "demo/reservations/app",
-    ] {
+    for app in ["demo/fil/app", "demo/notes/app", "demo/reservations/app"] {
         let dir = root.join(app);
         let toml = std::fs::read_to_string(dir.join("lingot.toml")).unwrap();
         assert!(!toml.contains("max_css"), "{app} raises its stylesheet budget");
@@ -91,4 +91,35 @@ fn the_real_applications_fit_the_default_budget() {
         assert!(sheet.css.len() <= lingot_check::ir::UI_MAX_CSS_BYTES, "{app}");
         assert!(sheet.gzip.len() <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES, "{app}");
     }
+}
+
+/// La vitrine déclare son budget et n'est pas à son bord : un dixième de
+/// marge au moins, pour qu'une tranche de composants ne la casse pas.
+#[test]
+fn the_showcase_declares_its_budget_and_keeps_a_margin() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ui/app");
+    let toml = std::fs::read_to_string(dir.join("lingot.toml")).unwrap();
+    assert!(
+        toml.contains("max_css_gzip_bytes"),
+        "the showcase declares its stylesheet budget"
+    );
+    let checked = lingot_check::check_dir(&dir).unwrap();
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    let program = checked.program.unwrap();
+    let sheet = program.stylesheet.as_ref().unwrap();
+    let (raw, zipped) = (
+        program.config.ui.as_ref().unwrap().max_css_bytes,
+        program.config.ui.as_ref().unwrap().max_css_gzip_bytes,
+    );
+    eprintln!(
+        "examples/ui/app: {} B of {raw}, {} B gzip of {zipped}",
+        sheet.css.len(),
+        sheet.gzip.len()
+    );
+    assert!(sheet.css.len() * 10 <= raw * 9, "{} B of {raw}", sheet.css.len());
+    assert!(
+        sheet.gzip.len() * 10 <= zipped * 9,
+        "{} B gzip of {zipped}",
+        sheet.gzip.len()
+    );
 }

@@ -3987,7 +3987,8 @@ fn password_fields_are_secret(actions: &mut [Option<ir::Action>], templates: &Ha
             let Some(a) = actions.iter_mut().flatten().find(|a| a.name == form.action) else {
                 continue;
             };
-            for f in form.fields.iter().filter(|f| f.password) {
+            // Rapport n° 64, m17 : un code à usage unique de même.
+            for f in form.fields.iter().filter(|f| f.password || f.otp) {
                 if let Some(i) = a.params.iter().position(|p| p.name == f.name)
                     && !a.secrets.contains(&i)
                 {

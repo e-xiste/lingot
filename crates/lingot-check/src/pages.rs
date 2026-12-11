@@ -87,6 +87,9 @@ struct LoadList {
     /// Chaque vue du chargement (et de ses `or`), chaque tri compris, se
     /// lit à rebours : la page précédente est possible (tranche 4).
     backward: bool,
+    /// La borne écrite de la vue (`limit n`), pour qu'un agenda dise quand
+    /// elle est atteinte (rapport n° 64, m2).
+    limit: Option<usize>,
 }
 
 fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
@@ -108,6 +111,7 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
                 keys: v.sorts.iter().map(|s| s.0.clone()).collect(),
                 default_sort: v.default_sort.clone(),
                 backward,
+                limit: v.query.limit.and_then(|n| usize::try_from(n).ok()),
             })
         })
         .collect()
@@ -2666,6 +2670,7 @@ fn scheduler(
     s: &lingot_syntax::template::Scheduler,
     content: Option<&Template>,
 ) -> Option<Op> {
+    const CATEGORY_FIX: &str = "give `data-category` a `text` or an `enum` of the event, `data-category=\"{{m.kind}}\"`: Lingot draws one color per value; without it, every event has the color of the theme";
     const TYPES_FIX: &str = "give `data-start` and `data-end` a `timestamp` (an event with hours) or a `date` (a whole day), and `data-category` a `text` or an `enum`: `data-start=\"{{m.starts_at}}\" data-end=\"{{m.ends_at}}\" data-category=\"{{m.kind}}\"`";
     let mut ok = true;
     if matches!(s.var.as_str(), "params" | "session" | "request") {
@@ -2773,6 +2778,10 @@ fn scheduler(
         }
         None => return None,
     };
+    let src_load = match &src {
+        Src::LoadRows { load } => Some(*load),
+        _ => None,
+    };
     let slot = env.nvars;
     env.nvars += 1;
     env.vars.push((s.var.clone(), fields, slot, false));
@@ -2803,7 +2812,7 @@ fn scheduler(
                         "a `text` nor an `enum`"
                     }
                 ),
-                TYPES_FIX,
+                if time { TYPES_FIX } else { CATEGORY_FIX },
             );
             None
         }
@@ -2838,6 +2847,10 @@ fn scheduler(
         },
         sunday: s.sunday,
         locale,
+        limit: match &src_load {
+            Some(load) => env.lists.get(*load).and_then(|l| l.as_ref()).and_then(|l| l.limit),
+            None => None,
+        },
     })))
 }
 
@@ -3881,6 +3894,7 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            TNode::StepsEnd => out.push(Op::StepsEnd),
             TNode::Current { href, step } => match compile_nodes(c, env, tpl, href, content) {
                 Some(href) => out.push(Op::Current { href, step: *step }),
                 None => ok = false,

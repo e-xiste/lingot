@@ -240,7 +240,8 @@
    libellé dessine son étoile ; celles d'avant le choix sont pleines. */
 .ui-rating {
     --ui-star: 1.375rem;
-    --ui-star-off: color-mix(in srgb, dt('rating.icon.color') 38%, transparent);
+    /* Une étoile vide se voit : 3:1 au moins sur le fond (rapport n° 64). */
+    --ui-star-off: color-mix(in srgb, dt('rating.icon.color') 80%, transparent);
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
@@ -331,6 +332,11 @@
 
 .ui-rating-read:dir(rtl) {
     background: linear-gradient(to left, dt('rating.icon.active.color') var(--ui-r, 0%), var(--ui-star-off) 0);
+}
+
+/* Sans note (`null`) : estompée, pour ne pas se lire comme un zéro. */
+.ui-rating-read[data-stars=''] {
+    opacity: 0.4;
 }
 
 .ui-rating-read[data-stars='1'] {
@@ -453,6 +459,8 @@
 .ui-profile > dl > div {
     display: flex;
     flex-direction: column-reverse;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .ui-profile > dl dt {
@@ -569,6 +577,10 @@
 /* Flèches de la période d'avant et d'après. */
 .ui-scheduler-nav > a[rel] {
     padding: 0;
+}
+
+.ui-scheduler-nav > [aria-disabled] {
+    opacity: 0.4;
 }
 
 .ui-scheduler-nav > a[rel]::before {
@@ -689,8 +701,13 @@
     border-block-start: 0 none;
 }
 
-.ui-scheduler-allday:empty {
-    padding: 0;
+/* Les jours d'une journée entière : lus, non montrés. */
+.ui-scheduler-allday span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
 }
 
 /* Un trait par heure ; les événements aux mêmes heures prennent chacun une
@@ -784,6 +801,21 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.ui-scheduler-over,
+.ui-scheduler-list .ui-scheduler-hours {
+    display: none;
+}
+
+/* Plus de quatre de front : trois couloirs, et « +N » vers le jour à la
+   place des autres (écrits, montrés dans la liste d'un écran étroit). */
+.ui-scheduler-more {
+    display: grid;
+    grid-column: 4;
+    place-items: center;
+    border: 0 none;
+    background: dt('scheduler.more.hover.background');
 }
 
 /* Tout l'événement est le lien. */
@@ -891,13 +923,28 @@
 }
 
 .ui-scheduler-month .ui-scheduler-allday,
-.ui-scheduler-month .ui-scheduler-events {
+.ui-scheduler-month .ui-scheduler-events,
+.ui-scheduler-list .ui-scheduler-events {
     display: flex;
     flex-direction: column;
     gap: 2px;
     padding: 0 0 2px;
     border: 0 none;
     background: none;
+}
+
+.ui-scheduler-list .ui-scheduler-events {
+    padding: 0.5rem;
+}
+
+/* Trop d'événements de front pour des couloirs : la liste du jour. */
+.ui-scheduler-list > .ui-scheduler-grid,
+.ui-scheduler-list .ui-scheduler-col {
+    display: block;
+}
+
+.ui-scheduler-list .ui-scheduler-event > time {
+    display: inline;
 }
 
 @container (min-width: 40rem) {
@@ -954,6 +1001,11 @@
         padding: 0.375rem 0.5rem;
         font-size: 0.875rem;
         white-space: normal;
+    }
+
+    /* La liste montre tout : « +N » n'a plus rien à remplacer. */
+    .ui-scheduler:not(.ui-scheduler-day) .ui-scheduler-more {
+        display: none;
     }
 
     .ui-scheduler:not(.ui-scheduler-day) .ui-scheduler-event > time {

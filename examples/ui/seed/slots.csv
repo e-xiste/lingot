@@ -21,3 +21,9 @@ id,title,kind,day_offset,start_min,minutes
 20,Release,focus,14,840,120
 21,Demo to the board,meeting,-6,660,60
 22,Hiring panel,meeting,2,840,60
+23,Interview: Ada,meeting,4,840,60
+24,Interview: Grace,meeting,4,840,60
+25,Interview: Alan,meeting,4,840,60
+26,Prepare the offers,focus,4,840,60
+27,Call the agency,personal,4,840,60
+28,Book the rooms,travel,4,840,60

@@ -943,6 +943,9 @@ pub const SCHEDULER_CLASSES: &[&str] = &[
     "ui-scheduler-c6",
     "ui-scheduler-wide",
     "ui-scheduler-short",
+    "ui-scheduler-list",
+    "ui-scheduler-more",
+    "ui-scheduler-over",
     "ui-scheduler-empty",
 ];
 

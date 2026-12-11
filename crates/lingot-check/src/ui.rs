@@ -443,7 +443,10 @@ pub fn stylesheet(
         return None;
     };
     let mode = Mode::parse(&cfg.dark).unwrap_or(Mode::Auto);
-    let mut usage = Usage::default();
+    let mut usage = Usage {
+        together: Some(Default::default()),
+        ..Usage::default()
+    };
     let mut controls = false;
     let before = errs.len();
     for name in &names {
@@ -454,6 +457,17 @@ pub fn stylesheet(
             usage.classes.extend(u.classes.iter().map(|c| c.to_string()));
             if lingot_ui::components::component(u.component).is_some_and(|c| c.control) {
                 controls = true;
+            }
+            // Les variantes d'un bouton se combinent sur un élément : la
+            // feuille ne garde que les combinaisons portées.
+            let button: Vec<String> = u
+                .classes
+                .iter()
+                .filter(|c| **c == "ui-button" || c.starts_with("ui-button-"))
+                .map(|c| c.to_string())
+                .collect();
+            if button.len() > 1 {
+                usage.together.get_or_insert_default().insert(button);
             }
             // Tranche 6 : un mot de passe et un code sont des champs texte
             // (la feuille d'ExhaustiveUI du champ) ; un agenda est écrit
@@ -510,7 +524,29 @@ pub fn stylesheet(
     let mut scripts = Vec::new();
     for m in lingot_ui::scripts::MODULES {
         if usage.classes.contains(m.class) {
-            usage.classes.extend(m.classes.iter().map(|c| c.to_string()));
+            // Ce qu'un module ne dessine qu'avec une option n'entre dans la
+            // feuille qu'avec elle (12 décembre 2026) : la jauge d'un mot de
+            // passe avec `meter`, les tailles d'un code avec `small`, `large`
+            // ou `filled`.
+            let needs = |c: &str| match c {
+                "ui-password-strength"
+                | "ui-password-weak"
+                | "ui-password-medium"
+                | "ui-password-strong"
+                | "ui-password-status" => Some("ui-password-meter"),
+                "ui-password-fluid" => Some("ui-inputtext-fluid"),
+                "ui-inputotp-sm" => Some("ui-inputtext-sm"),
+                "ui-inputotp-lg" => Some("ui-inputtext-lg"),
+                "ui-inputotp-filled" => Some("ui-variant-filled"),
+                _ => None,
+            };
+            let own: Vec<String> = m
+                .classes
+                .iter()
+                .filter(|c| needs(c).is_none_or(|n| usage.classes.contains(n)))
+                .map(|c| c.to_string())
+                .collect();
+            usage.classes.extend(own);
             // Un module qui crée un champ (liste filtrée, calendrier) en
             // garde le style ; l'infobulle et la notification n'en créent pas.
             if m.classes.contains(&"ui-inputtext") || m.name == "datepicker" {

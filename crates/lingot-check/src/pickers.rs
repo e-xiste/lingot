@@ -69,6 +69,21 @@ pub fn check(
                     continue;
                 };
                 let p = &action.params[pi];
+                // Rapport n° 64, m16 : un code garde ses zéros de tête.
+                if f.otp && p.ty != ColType::Text {
+                    c.err(
+                        "E0517",
+                        f.span,
+                        format!(
+                            "a `ui=\"inputotp\"` sends its code to parameter `{}` of action `{}`, which is not `text`",
+                            p.name, action.name
+                        ),
+                        format!(
+                            "declare `{} text`: a code may start with 0, which a number loses; the action judges it, `check length(:{}) = 6 and only(:{}, '0123456789') else 'code_format'`",
+                            p.name, p.name, p.name
+                        ),
+                    );
+                }
                 if f.multiple {
                     if p.ty != ColType::Json {
                         c.err(

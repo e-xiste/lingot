@@ -22,4 +22,5 @@ Complète `lingot://spec` (lexique, types, une table et ses contraintes, `auth_u
 
 ## Paramètres
 
+- `timestamp` reçu d'un formulaire ou d'une adresse : RFC 3339 (`2027-03-02T09:00:00Z`), ou ce qu'envoie `<input type="datetime-local">` (`2027-03-02T10:00`), lu dans le fuseau de l'application (`[server] timezone`). En JSON : RFC 3339 seulement.
 - Défaut de paramètre : un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` : `day date = null`, puis `coalesce(:day, today())`.

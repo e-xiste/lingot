@@ -61,9 +61,15 @@ fn text_of<'a>(def: &ParamDef, s: &'a str) -> std::borrow::Cow<'a, str> {
 }
 
 fn bad(def: &ParamDef, enums: &[Vec<String>]) -> BadParam {
+    // Par un formulaire ou l'adresse, un `timestamp` se lit aussi sous la
+    // forme locale d'un champ `datetime-local`.
+    let expected = expected(def, enums).replace(
+        "timestamp (RFC 3339)",
+        "timestamp (RFC 3339, or `2026-12-11T10:00` as an `<input type=\"datetime-local\">` sends it, read in the time zone of the application)",
+    );
     BadParam {
         param: def.name.clone(),
-        expected: expected(def, enums),
+        expected,
     }
 }
 
@@ -109,7 +115,10 @@ pub fn param_from_text(
             }
         }
         Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
-        Some(s) => match parse_text(def.ty, &text_of(def, s), enums).and_then(in_bounds) {
+        Some(s) => match parse_text(def.ty, &text_of(def, s), enums)
+            .or_else(|| local_timestamp(def, s))
+            .and_then(in_bounds)
+        {
             // Le document `null` d'un `json` est la valeur nulle, comme
             // `{"j": null}` par l'API : défaut s'il est facultatif, refus
             // s'il est requis (rapport n° 29, M3).
@@ -119,6 +128,60 @@ pub fn param_from_text(
             None => Err(bad(def, enums)),
         },
     }
+}
+
+/// Ce qu'envoie `<input type="datetime-local">` (`2026-12-11T10:00`, avec
+/// ou sans secondes) pour un paramètre `timestamp` : une heure sans
+/// décalage, lue dans le fuseau de l'application (12 décembre 2026). Une
+/// heure qui existe deux fois (recul d'heure) est la première ; une heure
+/// qui n'existe pas (avance d'heure) est décalée d'autant.
+fn local_timestamp(def: &ParamDef, s: &str) -> Option<Value> {
+    if def.ty != ColType::Timestamp || !matches!(s.len(), 16 | 19..=26) || !s.is_ascii() {
+        return None;
+    }
+    let (date, time) = (s.get(..10)?, s.get(11..)?);
+    if s.as_bytes()[10] != b'T' {
+        return None;
+    }
+    let day = i64::from(lingot_store::value::parse_date(date)?);
+    let two = |at: usize| -> Option<i64> {
+        let d = time.get(at..at + 2)?;
+        d.bytes().all(|b| b.is_ascii_digit()).then(|| d.parse().ok())?
+    };
+    let (h, m) = (two(0)?, two(3)?);
+    if time.as_bytes()[2] != b':' || h > 23 || m > 59 {
+        return None;
+    }
+    let (secs, micros) = match time.len() {
+        5 => (0, 0),
+        _ => {
+            if time.as_bytes()[5] != b':' {
+                return None;
+            }
+            let sec = two(6)?;
+            let frac = match time.get(8..)? {
+                "" => 0,
+                f => {
+                    let digits = f.strip_prefix('.')?;
+                    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                    format!("{digits:0<6}").get(..6)?.parse::<i64>().ok()?
+                }
+            };
+            if sec > 59 {
+                return None;
+            }
+            (sec, frac)
+        }
+    };
+    let local = day * 86_400 + h * 3_600 + m * 60 + secs;
+    let tz = lingot_store::tz::current();
+    let at = lingot_store::tz::from_local(tz.as_deref(), local);
+    let t = at.checked_mul(1_000_000)?.checked_add(micros)?;
+    (lingot_store::value::TS_MIN..=lingot_store::value::TS_MAX)
+        .contains(&t)
+        .then_some(Value::Ts(t))
 }
 
 /// Valeur d'un paramètre à partir d'un corps JSON. Les types sont stricts :
@@ -257,6 +320,42 @@ pub fn json_rows(rows: &[Vec<Value>], fields: &[Field], enums: &[Vec<String>], o
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rapport n° 64, hors lot : un champ `datetime-local` remplit un
+    /// paramètre `timestamp` ; le JSON reste en RFC 3339.
+    #[test]
+    fn a_timestamp_parameter_reads_what_a_datetime_local_field_sends() {
+        let def = ParamDef {
+            name: "starts_at".into(),
+            ty: ColType::Timestamp,
+            required: true,
+            nullable: false,
+            default: Value::Null,
+        };
+        let at = |s: &str| param_from_text(&def, Some(s), &[], true).ok();
+        // Sans fuseau déclaré dans ce processus de test : UTC.
+        let ten = lingot_store::value::parse_timestamp("2026-12-11T10:00:00Z").unwrap();
+        assert_eq!(at("2026-12-11T10:00"), Some(Value::Ts(ten)));
+        assert_eq!(at("2026-12-11T10:00:30"), Some(Value::Ts(ten + 30_000_000)));
+        assert_eq!(at("2026-12-11T10:00:30.5"), Some(Value::Ts(ten + 30_500_000)));
+        assert_eq!(at("2026-12-11T10:00:00Z"), Some(Value::Ts(ten)));
+        for bad in [
+            "2026-12-11T25:00",
+            "2026-12-11T10:60",
+            "2026-12-11 10:00",
+            "2026-12-11T10",
+            "2026-12-11T10:00:",
+            "2026-12-11T10:00:61",
+            "2026-12-11T10:00:00.",
+            "2026-02-30T10:00",
+            "2026-12-11T1０:00",
+        ] {
+            let e = param_from_text(&def, Some(bad), &[], true).unwrap_err();
+            assert!(e.expected.contains("datetime-local"), "{bad}: {}", e.expected);
+        }
+        let j = Json::Str("2026-12-11T10:00".into());
+        assert!(param_from_json(&def, Some(&j), &[]).is_err(), "JSON stays RFC 3339");
+    }
 
     /// Rapport n° 40 : un paramètre `id` est dans [1, `MAX_ID`], par le
     /// texte comme par le JSON.
