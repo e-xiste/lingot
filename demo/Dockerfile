@@ -5,6 +5,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY examples examples
+COPY kit/lingot-kit kit/lingot-kit
 RUN cargo build --release --locked -p lingot-cli
 
 FROM debian:trixie-slim

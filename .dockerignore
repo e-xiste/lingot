@@ -6,3 +6,4 @@ acceptance
 site
 .git
 **/node_modules
+**/target
