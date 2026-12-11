@@ -9,9 +9,111 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
+}
+
+/// `lingot try <app> <action> [--as <email>] [name=value ...]` (banc n° 2,
+/// 11 décembre 2026) : exécute une action sur le serveur `lingot dev` de
+/// l'application, au nom d'un compte, et imprime le JSON de sa réponse.
+/// Même chemin qu'un formulaire : règle d'accès, `check`, contraintes. Le
+/// serveur n'ouvre cette route qu'en mode `dev`, à la machine elle-même.
+fn try_action(args: &[String]) -> ExitCode {
+    let mut who: Option<&str> = None;
+    let mut pos: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--as" {
+            match it.next() {
+                Some(e) => who = Some(e),
+                None => return usage(),
+            }
+        } else if let Some(e) = a.strip_prefix("--as=") {
+            who = Some(e);
+        } else {
+            pos.push(a);
+        }
+    }
+    let [app, action, pairs @ ..] = pos.as_slice() else {
+        return usage();
+    };
+    let mut body = String::new();
+    for p in pairs {
+        let Some((k, v)) = p.split_once('=') else {
+            eprintln!(
+                "lingot: error[bad_argument]: `{p}` is not `name=value`\n  fix: write each parameter as `name=value`, quoted if the value has spaces: `lingot try {app} {action} 'body=hello there'`"
+            );
+            return ExitCode::from(2);
+        };
+        if !body.is_empty() {
+            body.push('&');
+        }
+        body.push_str(&pct(k));
+        body.push('=');
+        body.push_str(&pct(v));
+    }
+    let program = match lingot_web::load_program(Path::new(app)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let port = program.config.port;
+    let query = who.map(|e| format!("?as={}", pct(e))).unwrap_or_default();
+    let request = format!(
+        "POST /_lingot/dev/try/{}{query} HTTP/1.1\r\nHost: localhost:{port}\r\nX-Lingot-Try: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        pct(action),
+        body.len()
+    );
+    let answer = (|| -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        s.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
+        s.write_all(request.as_bytes())?;
+        let mut out = Vec::new();
+        s.read_to_end(&mut out)?;
+        Ok(out)
+    })();
+    let no_dev = |why: &str| {
+        eprintln!(
+            "lingot: error[no_dev_server]: {why}\n  fix: start `lingot dev {app}` (not `lingot serve`: the route exists in dev only), wait for it, then retry"
+        );
+        ExitCode::from(1)
+    };
+    let answer = match answer {
+        Ok(a) => String::from_utf8_lossy(&a).into_owned(),
+        Err(e) => return no_dev(&format!("nothing answers on port {port} ({e})")),
+    };
+    let Some((head, text)) = answer.split_once("\r\n\r\n") else {
+        return no_dev(&format!("the server on port {port} did not answer HTTP"));
+    };
+    if !text.starts_with("{\"ok\":") {
+        return no_dev(&format!(
+            "the server on port {port} is not a `lingot dev` of this application ({})",
+            head.lines().next().unwrap_or("")
+        ));
+    }
+    println!("{text}");
+    if text.starts_with("{\"ok\":true") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// Encodage pour-cent d'une valeur de formulaire ou d'un segment de chemin.
+fn pct(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Vérifie l'application ; imprime les erreurs. Rend le programme s'il est valide.
@@ -44,6 +146,11 @@ fn main() -> ExitCode {
         && cmd == "__reduce-image"
     {
         return ExitCode::from(lingot_web::images::run_worker(rest) as u8);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "try"
+    {
+        return try_action(rest);
     }
     let json = args.iter().any(|a| a == "--json");
     let pos: Vec<&str> = args
@@ -153,6 +260,34 @@ fn main() -> ExitCode {
                     sheet_json.push_str(&format!(",\"notes\":[{}]", each.join(",")));
                     for n in notes {
                         client_text.push_str(&format!("\nnote: {}:{}:{}: {}", n.file, n.line, n.column, n.message));
+                    }
+                }
+                // Banc n° 2 (11 décembre 2026) : une vue qui lit une table
+                // sans le prédicat que la plupart des autres lui appliquent
+                // est rappelée ici, en une ligne chacune. Une note, pas un
+                // refus : la vue peut être voulue ; `lingot access` dit le
+                // reste.
+                if !p.unguarded.is_empty() {
+                    let q = lingot_syntax::diag::json_str;
+                    let each: Vec<String> = p
+                        .unguarded
+                        .iter()
+                        .map(|u| {
+                            format!(
+                                "{{\"view\":{},\"table\":{},\"predicate\":{},\"applied_by\":{}}}",
+                                q(&u.view),
+                                q(&u.table),
+                                q(&u.predicate),
+                                u.by
+                            )
+                        })
+                        .collect();
+                    sheet_json.push_str(&format!(",\"unguarded\":[{}]", each.join(",")));
+                    for u in &p.unguarded {
+                        client_text.push_str(&format!(
+                            "\nnote: view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; `lingot access` lists what each rule lets read",
+                            u.view, u.table, u.predicate, u.by
+                        ));
                     }
                 }
                 let sheet_text = sheet_text + &client_text;
@@ -538,8 +673,9 @@ fn import(app: &str, dir: &str) -> ExitCode {
     let run = || -> Result<Vec<(String, u64)>, String> {
         let program = lingot_web::load_program(Path::new(app))?;
         // Le verrou de service (rapport n° 55, G1) : jamais d'import dans
-        // une base servie, même pendant une passation.
-        let _lock = lingot_web::data_lock(&program)?;
+        // une base servie, même pendant une passation. Un serveur qui
+        // s'arrête est attendu (banc n° 2).
+        let _lock = lingot_web::data_lock_within(&program, lingot_web::LOCK_PATIENCE)?;
         let store = lingot_web::open_store(&program)?;
         lingot_web::sync_schema(&store, &program, false)?;
         lingot_store::import::import_dir_limited(

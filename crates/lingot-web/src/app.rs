@@ -429,6 +429,10 @@ pub struct App {
     /// Mode `dev` : erreurs du dernier rechargement refusé (la version
     /// précédente reste servie).
     pub dev_error: RwLock<Option<String>>,
+    /// Mode `dev` : le dossier surveillé et l'état de ses sources (date la
+    /// plus récente, nombre de fichiers) au dernier chargement, réussi ou
+    /// refusé. `/_lingot/dev/status` le compare au disque (`pending`).
+    pub dev_seen: std::sync::Mutex<Option<(std::path::PathBuf, crate::Stamp)>>,
     /// Hachages Argon2 simultanés : un par cœur, pour borner la mémoire.
     /// Une place est tenue jusqu'à la fin du hachage, même si la requête est
     /// abandonnée entre-temps.
@@ -549,6 +553,9 @@ const DATA_HEADER: &str = "x-lingot-data";
 /// En-tête d'un appel d'action par un module client (`lingot.act`) : la
 /// réponse est du JSON, jamais une redirection.
 const CLIENT_HEADER: &str = "x-lingot-module";
+/// En-tête exigé par `/_lingot/dev/try/` : une page d'un autre site ne peut
+/// pas le poser sans une demande préalable (CORS), que rien n'accorde.
+pub const TRY_HEADER: &str = "x-lingot-try";
 
 /// Actions nommées par les hôtes `lingot-module` d'un gabarit compilé.
 fn module_calls(ops: &[Op], called: &mut [bool]) {
@@ -2465,6 +2472,7 @@ impl App {
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
             dev_error: RwLock::new(None),
+            dev_seen: std::sync::Mutex::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
             ext_gate: crate::extgate::ExtGate::new(cores),
             hash_queue: HashQueue::new(
@@ -3105,11 +3113,21 @@ impl App {
             }
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {
+                    // Banc n° 2 : `pending` est vrai tant qu'une modification
+                    // sur le disque n'a pas été relue (300 ms au plus, puis
+                    // la vérification). Lu avant `errors` : une source
+                    // relue entre les deux ne passe pas pour à jour.
+                    let pending = self
+                        .dev_seen
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .as_ref()
+                        .is_some_and(|(dir, seen)| crate::stamp(dir) != *seen);
                     let err = self.dev_error();
                     json(
                         StatusCode::OK,
                         format!(
-                            "{{\"stale\":{},\"reloads\":{},\"errors\":{}}}",
+                            "{{\"stale\":{},\"pending\":{pending},\"reloads\":{},\"errors\":{}}}",
                             err.is_some(),
                             self.reloads.load(std::sync::atomic::Ordering::Relaxed),
                             err.map_or("null".to_string(), |e| json_str(&e))
@@ -3118,6 +3136,10 @@ impl App {
                 } else {
                     no_route(req.headers())
                 }
+            }
+            Found::Hit(Target::DevTry, segs) => {
+                let name = segs.first().cloned().unwrap_or_default();
+                self.dev_try(&live, &name, req, peer).await
             }
             Found::Hit(Target::Page(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
@@ -4643,6 +4665,186 @@ impl App {
                 "extension call failed".into(),
             )))
         })
+    }
+
+    /// `lingot try` (banc n° 2, 11 décembre 2026) : exécute une action
+    /// déclarée au nom d'un compte, sans navigateur ni jeton, et rend en
+    /// JSON ce qu'elle rend ou le code de son refus. Mode `dev` seulement,
+    /// depuis la machine elle-même, jamais depuis une page (`Origin` refusé,
+    /// en-tête `X-Lingot-Try` exigé). L'action passe par le même chemin
+    /// qu'un formulaire ou une route `expose` : sa règle d'accès, ses
+    /// `check` et ses contraintes sont jugés pour ce compte. Ce que l'essai
+    /// écarte est le contrôle de session (mot de passe, CSRF), pas la règle.
+    async fn dev_try(&self, live: &Live, name: &str, req: Request<Incoming>, peer: IpAddr) -> Resp {
+        let headers = req.headers();
+        if !self.dev || !peer.is_loopback() || headers.contains_key(header::ORIGIN) || !headers.contains_key(TRY_HEADER)
+        {
+            return error_why(StatusCode::NOT_FOUND, "no_route", "");
+        }
+        let program = &live.program;
+        let refuse = |status: StatusCode, code: &str, why: &str| {
+            json(
+                status,
+                format!(
+                    "{{\"ok\":false,\"status\":{},\"code\":{},\"why\":{}}}",
+                    status.as_u16(),
+                    json_str(code),
+                    json_str(why)
+                ),
+            )
+        };
+        let declared = |a: &&Action| a.builtin.is_none();
+        let Some(idx) = program
+            .actions
+            .iter()
+            .position(|a| a.name == name && a.builtin.is_none())
+        else {
+            let names: Vec<&str> = program
+                .actions
+                .iter()
+                .filter(declared)
+                .map(|a| a.name.as_str())
+                .collect();
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "unknown_action",
+                &format!("no declared action `{name}`; actions: {}", names.join(", ")),
+            );
+        };
+        let action = &program.actions[idx];
+        // Un `file` facultatif vaut `null` ; exigé, l'action ne s'essaie
+        // que par son formulaire.
+        if let Some(d) = action.params.iter().find(|d| d.ty == ColType::File && !d.nullable) {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "file_param",
+                &format!(
+                    "`{name}` requires the file `{}`: try it from its form in a browser",
+                    d.name
+                ),
+            );
+        }
+        let asked = req
+            .uri()
+            .query()
+            .and_then(parse_pairs)
+            .and_then(|q| last(&q, "as").map(str::to_string));
+        let body = match Self::body(req).await {
+            Ok(b) => b,
+            Err(s) => return refuse(s, body_code(s), "the body is `k=v&k=v`, URL-encoded"),
+        };
+        let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "bad_body",
+                "the body is `k=v&k=v`, URL-encoded",
+            );
+        };
+        let user = match &asked {
+            None => None,
+            Some(email) => {
+                let found = self
+                    .read(program)
+                    .map_err(ExecError::from)
+                    .and_then(|r| auth::find_user(&r, &program.schema, email));
+                match found {
+                    Ok(Some(u)) => Some(u),
+                    Ok(None) => {
+                        return refuse(
+                            StatusCode::NOT_FOUND,
+                            "unknown_account",
+                            &format!(
+                                "no account has the email `{email}`: create it first (sign up, or import `auth_user.csv`)"
+                            ),
+                        );
+                    }
+                    Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal", &exec_message(&e)),
+                }
+            }
+        };
+        let signature = || {
+            let ps: Vec<String> = action
+                .params
+                .iter()
+                .map(|d| format!("{} ({})", d.name, lingot_exec::bind::expected(d, &live.enums)))
+                .collect();
+            if ps.is_empty() {
+                "it takes no parameter".to_string()
+            } else {
+                format!("parameters: {}", ps.join(", "))
+            }
+        };
+        if let Some((k, _)) = pairs.iter().find(|(k, _)| !action.params.iter().any(|d| d.name == *k)) {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "unknown_param",
+                &format!("`{name}` has no parameter `{k}`; {}", signature()),
+            );
+        }
+        let mut params = Vec::with_capacity(action.params.len());
+        for def in &action.params {
+            // Lu comme un champ de formulaire : absent ou vide vaut `null`
+            // (ou la valeur par défaut), `on` vaut vrai pour un `bool`.
+            if def.ty == ColType::File {
+                if last(&pairs, &def.name).is_some_and(|v| !v.is_empty()) {
+                    return refuse(
+                        StatusCode::BAD_REQUEST,
+                        "file_param",
+                        &format!(
+                            "`{}` is a `file`: leave it out here (it is `null`), or try the action from its form in a browser",
+                            def.name
+                        ),
+                    );
+                }
+                params.push(Value::Null);
+                continue;
+            }
+            match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
+                Ok(v) => params.push(v),
+                Err(b) => {
+                    return refuse(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_param",
+                        &format!("`{}`: expected {}; {}", b.param, b.expected, signature()),
+                    );
+                }
+            }
+        }
+        match self.run_declared(live, idx, params, user, false, peer, false).await {
+            Ok(written) => {
+                let fields: Vec<Field> = action
+                    .returns
+                    .iter()
+                    .map(|(n, t)| Field {
+                        name: n.clone(),
+                        ty: Ty::Scalar(*t),
+                        object: None,
+                    })
+                    .collect();
+                let mut out = String::from("{\"ok\":true,\"status\":200,\"returns\":");
+                json_object(&written.values, &fields, &live.enums, &mut out);
+                out.push('}');
+                json(StatusCode::OK, out)
+            }
+            Err(ExecError::Failed(code)) if action_check_code(action, &code) => refuse(
+                StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
+                &code,
+                "a `check` of the action refused; a form answers 303 back to its page with this code (`X-Lingot-Error`), a route `expose` answers this status",
+            ),
+            Err(e) => {
+                let why = match &e {
+                    ExecError::Unauthenticated => {
+                        "the rule of the action wants an account: pass `--as <email>`".to_string()
+                    }
+                    ExecError::Forbidden => {
+                        "the rule of the action refuses this account for these parameters (`lingot access` shows the rule)"
+                            .to_string()
+                    }
+                    other => exec_message(other),
+                };
+                refuse(exec_status(&e), exec_code(&e), &why)
+            }
+        }
     }
 
     /// Faux si la règle de l'action écarte cet appelant sur l'état validé
