@@ -845,6 +845,25 @@ pub fn check(src: &SourceSet) -> Checked {
         let file = (tpl_base + i) as u32;
         let (t, e) = parse_template_with(file, &files[file as usize], text, lang_path);
         templates_failed |= !e.is_empty();
+        // Rapport n° 61, m6 : un gabarit refusé n'est pas lu jusqu'au bout,
+        // et ses composants ne sont pas relevés. Sans `[ui]`, l'erreur qui
+        // le demande sortait donc au passage suivant, après une première
+        // erreur sur un composant qui n'a pas de sens sans cette section.
+        if !e.is_empty()
+            && t.ui.is_empty()
+            && config.as_ref().is_some_and(|cfg| cfg.ui.is_none())
+            && let Some(at) = text.find(" ui=\"")
+        {
+            let line = text[..at].matches('\n').count() as u32 + 1;
+            let col = text[..at].rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32 + 2;
+            errs.push(Diagnostic::new(
+                "E0517",
+                &files[file as usize],
+                Span::new(file, line, col),
+                "`ui` components need the `[ui]` section of `lingot.toml`",
+                "add `[ui]` to `lingot.toml` (theme `aura`, primary color `emerald`, dark mode `auto` by default): Lingot then builds the stylesheet of the components and of the Tailwind classes the templates use",
+            ));
+        }
         errs.extend(e);
         oidc_links.extend(t.oidc.iter().map(|(n, sp)| (file, n.clone(), *sp)));
         for (wanted, span) in &t.statics {
@@ -1094,6 +1113,14 @@ pub fn check(src: &SourceSet) -> Checked {
     // Rapport n° 47 : cibles des boutons (toute application) ; styles en
     // ligne et listes filtrées sous une zone `lingot-live` (`[ui]`).
     ui::targets(&d.pages, &templates, &files, &mut c.errs);
+    // Rapport n° 61, m6 : sans `[ui]` mais avec des composants, la section
+    // va venir (E0517) ; ce qu'elle exigera des pages est dit du même coup.
+    let ui_coming = !templates_failed
+        && config.as_ref().is_some_and(|cfg| cfg.ui.is_none())
+        && templates.values().any(|(t, _)| !t.ui.is_empty());
+    if ui_coming {
+        ui::seo(&d.pages, &templates, &files, &mut c.errs);
+    }
     if config.as_ref().is_some_and(|cfg| cfg.ui.is_some()) {
         ui::seo(&d.pages, &templates, &files, &mut c.errs);
         ui::inline_styles(&templates, &files, &mut c.errs);

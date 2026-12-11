@@ -127,8 +127,20 @@ fn a_feed_names_other_accounts_through_a_declared_directory() {
     let p = ok(&mention("authenticated unscoped (profiles)", BY_HANDLE));
     // La dérogation est en tête du rapport de relecture.
     let text = access_text(&p);
-    assert!(text.contains("actions with `unscoped` writes: publish"), "{text}");
-    assert!(text.contains("unscoped: profiles"), "{text}");
+    // Assertion changée le 11 décembre 2026 (rapport n° 61, M4) : la ligne
+    // de tête disait « `unscoped` writes » alors que `profiles` n'est que
+    // lue. Elle dit désormais la lecture, la table et où va la colonne lue.
+    assert!(
+        text.contains(
+            "actions reading rows of other accounts through `unscoped`: publish: profiles (user_id -> notifications.user_id)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("`unscoped` writes"), "{text}");
+    assert!(
+        text.contains("unscoped: profiles (rows of other accounts are READ by the join under `json_each`: user_id -> notifications.user_id; the table is not written)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -498,4 +510,170 @@ fn navigation_tabs_need_no_written_current_page() {
     };
     let res = check(&src);
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
+}
+
+/// Rapport n° 61, M4 : une action qui copie les lignes privées d'un autre
+/// compte sous `unscoped` était rangée parmi les « écritures ». Le relecteur
+/// lit en tête la table lue et la colonne qui part.
+#[test]
+fn r61_an_action_that_copies_rows_of_other_accounts_is_named_as_a_read() {
+    let p = ok("
+table secrets (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, body text not null);
+table copies (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, body text not null, src id);
+action steal(ids json) as
+begin
+  insert into copies (body, src) select s.body, s.id
+    from json_each(:ids, '') e join secrets s on s.id = json_id(e.value, '');
+end;
+policy steal: authenticated unscoped (secrets);");
+    let text = access_text(&p);
+    let head: Vec<&str> = text.lines().take(4).collect();
+    assert!(
+        head.contains(
+            &"  actions reading rows of other accounts through `unscoped`: steal: secrets (body -> copies.body, id -> copies.src)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("`unscoped` writes"), "{text}");
+    assert!(text.contains("  unscoped: secrets (rows of other accounts are READ by the join under `json_each`: body -> copies.body, id -> copies.src; the table is not written)"), "{text}");
+    let json = lingot_check::report::access_json(&p);
+    assert!(
+        json.contains("\"reads_others\":[\"secrets (body -> copies.body, id -> copies.src)\"]"),
+        "{json}"
+    );
+}
+
+/// Rapport n° 61, m4 : le signalement se taisait pour une table lue par
+/// `array(select ...)`, un prédicat appliqué à une autre colonne et un
+/// prédicat annulé par un `or`.
+#[test]
+fn r61_the_missing_predicate_is_seen_in_an_array_on_another_column_and_under_or() {
+    let names = |extra: &str| -> Vec<(String, String)> {
+        ok(&format!(
+            "{FEED}
+{extra}"
+        ))
+        .unguarded
+        .iter()
+        .map(|u| (u.view.clone(), u.predicate.clone()))
+        .collect()
+    };
+    let one = |view: &str, pred: &str| vec![(view.to_string(), pred.to_string())];
+    assert_eq!(
+        names("view leak() as select x.user_id, array(select p.body from posts p where p.author_id = x.user_id order by p.id limit 5) as bodies from profiles x limit 5 scan (profiles);
+policy leak: public;"),
+        one("leak", "can_see")
+    );
+    assert_eq!(
+        names(
+            "view leak() as select p.id, p.body from posts p where can_see(p.id) order by p.id limit 5 scan (posts);
+policy leak: public;"
+        ),
+        one("leak", "can_see(author_id)")
+    );
+    assert_eq!(
+        names("view leak() as select p.id, p.body from posts p where can_see(p.author_id) or p.id > 0 order by p.id limit 5 scan (posts);
+policy leak: public;"),
+        one("leak", "can_see")
+    );
+    // Un `or` dont chaque branche garde la table reste une garde.
+    assert_eq!(
+        names("view fine() as select p.id from posts p where can_see(p.author_id) or p.author_id = session.user_id order by p.id limit 5 scan (posts);
+policy fine: authenticated;"),
+        Vec::new()
+    );
+    // La limite est dite là où le signalement paraît.
+    let p = ok(&format!(
+        "{FEED}
+view leak(id id) as select p.id, p.body from posts p where p.id = :id limit 1;
+policy leak: public;"
+    ));
+    assert!(
+        access_text(&p)
+            .contains("applied by 3 views); not compared: a guard written in clear (`t.owner = session.user_id`)")
+    );
+}
+
+const R61_PAGES: &str = "
+view feed() as select p.id, p.body from posts p where can_see(p.author_id) order by p.id page 20 scan (posts);
+policy feed: public;
+view one_post(id id) returns one as select p.id, p.body from posts p where p.id = :id and can_see(p.author_id);
+policy one_post: public;
+page \"/\" () load posts = feed() render \"home.html\";
+page \"/mine\" () load posts = feed() render \"mine.html\";
+page \"/p/{id}\" (id id) load post = one_post(id => :id) render \"post.html\";
+";
+
+const R61_HEAD: &str = "<!doctype html><html lang=\"en\"><head><title>t</title></head><body>";
+
+/// Rapport n° 61, m5 : deux fautes dans un partiel inclus par trois pages
+/// donnaient dix erreurs et quatre causes, la position de tête répétée dans
+/// `also at:`, et une cause à part pour la page qui inclut par `p=post`
+/// (« `post` has no field », un nom que le fichier n'écrit pas).
+#[test]
+fn r61_a_fault_in_a_partial_is_one_cause_whatever_the_pages_that_include_it() {
+    let list = format!("{R61_HEAD}<h1>t</h1>{{{{#each posts.rows as p}}}}{{{{> row}}}}{{{{/each}}}}</body></html>");
+    let one = format!("{R61_HEAD}<h1>t</h1>{{{{> row p=post}}}}</body></html>");
+    let errs = errors_with(
+        R61_PAGES,
+        &[
+            ("home.html", &list),
+            ("mine.html", &list),
+            ("post.html", &one),
+            ("_row.html", "<p>{{p.body}}</p>\n{{p.nope}} {{p.nope}}\n{{p.nope2}}\n"),
+        ],
+    );
+    let causes = lingot_syntax::diag::causes(&errs);
+    let shown: Vec<(&str, u32, u32, Vec<(&str, u32, u32)>)> = causes
+        .iter()
+        .map(|c| (c.first.message.as_str(), c.first.line, c.first.column, c.also.clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("`p` has no field `nope`", 2, 1, vec![("templates/_row.html", 2, 12)]),
+            ("`p` has no field `nope2`", 3, 1, vec![]),
+        ],
+        "{errs:#?}"
+    );
+    let text = lingot_syntax::diag::errors_text(&errs);
+    assert!(text.ends_with("3 error(s), 2 cause(s)"), "{text}");
+    assert!(text.contains("fix: fields of `p`: id, body"), "{text}");
+    let json = lingot_syntax::diag::errors_json(&errs, 20);
+    assert!(json.starts_with("{\"ok\":false,\"total\":3,\"causes\":2,"), "{json}");
+}
+
+/// Rapport n° 61, m6 : trois familles d'erreurs présentes dès le premier
+/// jet sortaient en trois `lingot check`. Sans `[ui]`, l'erreur qui demande
+/// la section sort avec la première erreur d'un composant ; et dès que les
+/// gabarits se lisent, ce que `[ui]` exigera des pages (`<h1>`) est dit en
+/// même temps qu'elle. Trois passages deviennent deux.
+#[test]
+fn r61_the_missing_ui_section_is_said_with_the_first_component_error() {
+    let codes = |home: &str| -> Vec<&'static str> {
+        let mut codes: Vec<&'static str> = errors_with(
+            R61_PAGES,
+            &[
+                ("home.html", home),
+                ("mine.html", home),
+                (
+                    "post.html",
+                    &format!("{R61_HEAD}<h1>t</h1>{{{{post.body}}}}</body></html>"),
+                ),
+            ],
+        )
+        .iter()
+        .map(|e| e.code)
+        .collect();
+        codes.sort_unstable();
+        codes.dedup();
+        codes
+    };
+    // Premier jet : composant sans nom, pas de `[ui]`, pas de `<h1>`.
+    let first = format!("{R61_HEAD}<nav ui=\"tabs\"><a href=\"/\">Home</a></nav></body></html>");
+    assert_eq!(codes(&first), ["E0517", "E0518"]);
+    // Le composant nommé : `[ui]` et le `<h1>` sont demandés ensemble.
+    let second =
+        format!("{R61_HEAD}<nav ui=\"tabs\" aria-label=\"Sections\"><a href=\"/\">Home</a></nav></body></html>");
+    assert_eq!(codes(&second), ["E0517", "E0520"]);
 }

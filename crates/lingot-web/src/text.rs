@@ -38,6 +38,11 @@ pub fn esc_attr(s: &str, out: &mut String) {
     out.push_str(&s[last..]);
 }
 
+/// Liens que `{{links}}` fait au plus dans une valeur (rapport n° 61, m7 :
+/// 60 000 octets de `#a ` donnaient 480 Ko de liens, et cinquante messages
+/// une page de 24 Mo).
+pub const LINKS_MAX: usize = 200;
+
 /// Encode en pourcent tout ce qui n'est pas un caractère non réservé. `/` est
 /// encodé : une valeur ne peut pas ajouter de segment ni changer d'hôte. Le
 /// résultat est sûr dans un attribut.
@@ -47,9 +52,15 @@ pub fn esc_attr(s: &str, out: &mut String) {
 /// lettres, chiffres et `_`, 64 caractères au plus, après un début de texte
 /// ou un caractère qui n'est ni lettre ni chiffre (`a#b`, `x@y.z` ne lient
 /// rien). Rien d'autre n'est interprété.
+///
+/// Au plus `LINKS_MAX` liens par valeur ; les `#mot` et `@nom` suivants
+/// restent du texte.
 pub fn links(text: &str, tag: Option<&str>, mention: Option<&str>, out: &mut String) {
     const WORD_MAX: usize = 64;
-    let word = |c: char| c.is_alphanumeric() || c == '_';
+    // Rapport n° 61, m7 : un diacritique combinant suit sa lettre
+    // (`@É̃cole` s'arrêtait à `É`).
+    let word = |c: char| c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36f}').contains(&c);
+    let mut linked = 0usize;
     let mut prev: Option<char> = None;
     let mut rest = text;
     let mut plain = String::new();
@@ -63,7 +74,13 @@ pub fn links(text: &str, tag: Option<&str>, mention: Option<&str>, out: &mut Str
         let len: usize = after.chars().take_while(|x| word(*x)).map(char::len_utf8).sum();
         let name = &after[..len];
         match prefix {
-            Some(p) if !prev.is_some_and(word) && !name.is_empty() && name.chars().count() <= WORD_MAX => {
+            Some(p)
+                if linked < LINKS_MAX
+                    && !prev.is_some_and(word)
+                    && !name.is_empty()
+                    && name.chars().count() <= WORD_MAX =>
+            {
+                linked += 1;
                 esc_text(&plain, out);
                 plain.clear();
                 out.push_str("<a href=\"");
@@ -347,5 +364,20 @@ mod tests {
         ] {
             assert!(!safe_local(bad), "{bad}");
         }
+    }
+
+    /// Rapport n° 61, m7.
+    #[test]
+    fn r61_links_are_capped_per_value_and_follow_combining_marks() {
+        let text = "#a ".repeat(20_000);
+        let mut out = String::new();
+        links(&text, Some("/tag/"), Some("/u/"), &mut out);
+        assert_eq!(out.matches("<a href=").count(), LINKS_MAX);
+        // 60 000 octets de texte : 200 liens de 25 octets, le reste tel quel.
+        assert!(out.len() < text.len() + LINKS_MAX * 30, "{}", out.len());
+        assert!(out.ends_with("#a #a "), "the rest stays plain text");
+        let mut out = String::new();
+        links("@E\u{301}\u{303}cole ici", None, Some("/u/"), &mut out);
+        assert_eq!(out, "<a href=\"/u/e%CC%81%CC%83cole\">@E\u{301}\u{303}cole</a> ici");
     }
 }

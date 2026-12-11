@@ -151,6 +151,10 @@ pub struct AccessEntry {
     /// Tables d'une action dont les écritures sont dispensées du contrôle
     /// E0305 par `unscoped (...)`.
     pub unscoped: Vec<String>,
+    /// Lectures de lignes d'autres comptes qu'une action fait sous sa
+    /// dérogation `unscoped`, par la jointure d'un `json_each` : `secrets
+    /// (body -> copies.body)` (rapport n° 61, M4).
+    pub reads_others: Vec<String>,
     /// Tables qu'une action écrit par lots (`in batches`), après sa
     /// validation. Elles figurent aussi dans `writes`.
     pub batched: Vec<String>,
@@ -1382,6 +1386,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: declared.into_iter().collect(),
             auth: Vec::new(),
             unscoped: Vec::new(),
+            reads_others: Vec::new(),
             batched: Vec::new(),
             ingests: Vec::new(),
             extensions: Vec::new(),
@@ -1488,6 +1493,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: Vec::new(),
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
             unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
+            reads_others: reads_others(p, a),
             batched: {
                 let tables: BTreeSet<usize> = a
                     .stmts
@@ -1522,6 +1528,65 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             form: forms[ai],
             api: p.apis.iter().any(|x| !x.is_view && x.target == ai),
         });
+    }
+    out
+}
+
+/// Rapport n° 61, M4. Les tables dérogées (`unscoped`) qu'une action lit par
+/// la jointure d'un `json_each` : l'appelant nomme les lignes, donc celles
+/// d'autres comptes. Pour chacune, les colonnes lues et la colonne où elles
+/// sont écrites : `secrets (body -> copies.body)`.
+fn reads_others(p: &Program, a: &Action) -> Vec<String> {
+    fn cols(e: &CExpr, slot: usize, out: &std::cell::RefCell<BTreeSet<usize>>) {
+        if let CExpr::Col { slot: s, col } = e
+            && *s == slot
+        {
+            out.borrow_mut().insert(*col);
+        }
+        crate::compile::any_child(
+            e,
+            &|x| {
+                cols(x, slot, out);
+                false
+            },
+            &|_| false,
+        );
+    }
+    let mut out: Vec<String> = Vec::new();
+    for st in &a.stmts {
+        let CStmt::InsertSelect {
+            table,
+            cols: targets,
+            query,
+            ..
+        } = st
+        else {
+            continue;
+        };
+        if query.series.as_ref().and_then(|s| s.each.as_ref()).is_none() {
+            continue;
+        }
+        let into = &p.schema.tables[*table];
+        for step in query.steps.iter().filter(|s| a.unscoped.contains(&s.table)) {
+            let from = &p.schema.tables[step.table];
+            let mut flows: Vec<String> = Vec::new();
+            for (i, e) in query.project.iter().enumerate() {
+                let read = std::cell::RefCell::new(BTreeSet::new());
+                cols(e, step.slot, &read);
+                let target = targets.get(i).map_or("?", |c| into.cols[*c].name.as_str());
+                for c in read.into_inner() {
+                    flows.push(format!("{} -> {}.{target}", from.cols[c].name, into.name));
+                }
+            }
+            let line = if flows.is_empty() {
+                format!("{} (no column copied: the rows only decide what is written)", from.name)
+            } else {
+                format!("{} ({})", from.name, flows.join(", "))
+            };
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
     }
     out
 }
@@ -1664,6 +1729,11 @@ pub fn access_json(p: &Program) -> String {
                 format!(",\"unscoped\":{}", json_list(&e.unscoped))
             };
             // `batches` n'apparaît que pour une action qui écrit par lots.
+            let unscoped = if e.reads_others.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"reads_others\":{}", json_list(&e.reads_others))
+            };
             let unscoped = if e.batched.is_empty() {
                 unscoped
             } else {
@@ -2049,11 +2119,32 @@ fn review_first(
                     )
                 })
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join(", ")
+                + if unguarded.is_empty() {
+                    ""
+                } else {
+                    // Rapport n° 61, m4 : la limite du signalement, dite là
+                    // où il paraît.
+                    "; not compared: a guard written in clear (`t.owner = session.user_id`)"
+                },
+        ),
+        (
+            "actions reading rows of other accounts through `unscoped`",
+            entries
+                .iter()
+                .filter(|e| !e.reads_others.is_empty())
+                .map(|e| format!("{}: {}", e.name, e.reads_others.join(", ")))
+                .collect::<Vec<_>>()
+                .join("; "),
         ),
         (
             "actions with `unscoped` writes",
-            names(entries.iter().filter(|e| !e.unscoped.is_empty()).collect()),
+            names(
+                entries
+                    .iter()
+                    .filter(|e| e.unscoped.iter().any(|t| e.writes.contains(t)))
+                    .collect(),
+            ),
         ),
         (
             "columns a policy cannot rely on, written freely (see `authority`)",
@@ -2208,11 +2299,31 @@ pub fn access_text(p: &Program) -> String {
                 .collect();
             out.push_str(&format!("  auth:   {}\n", what.join(", ")));
         }
-        if !e.unscoped.is_empty() {
-            out.push_str(&format!(
-                "  unscoped: {} (writes exempt from the per-user check)\n",
-                e.unscoped.join(", ")
-            ));
+        for t in &e.unscoped {
+            let read = e
+                .reads_others
+                .iter()
+                .find(|r| r.split(' ').next() == Some(t.as_str()))
+                .map(|r| {
+                    r[t.len()..]
+                        .trim()
+                        .trim_start_matches('(')
+                        .trim_end_matches(')')
+                        .to_string()
+                });
+            let written = e.writes.contains(t);
+            let what = match (&read, written) {
+                (Some(flow), true) => format!(
+                    "rows of other accounts are READ by the join under `json_each`: {flow}; writes exempt from the per-user check"
+                ),
+                (Some(flow), false) => {
+                    format!(
+                        "rows of other accounts are READ by the join under `json_each`: {flow}; the table is not written"
+                    )
+                }
+                (None, _) => "writes exempt from the per-user check".to_string(),
+            };
+            out.push_str(&format!("  unscoped: {t} ({what})\n"));
         }
         if !e.batched.is_empty() {
             out.push_str(&format!(

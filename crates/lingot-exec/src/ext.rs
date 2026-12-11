@@ -270,9 +270,11 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
                 Some(doc) if doc == "null" => Value::Null,
                 Some(doc) => Value::Text(doc.into()),
                 None => {
-                    return Err(failed(
-                        "the `json` result is not a valid document (RFC 8259, no duplicate key, 65536 bytes at most)",
-                    ));
+                    // Rapport n° 61, m8 : la profondeur est une des causes.
+                    return Err(failed(&format!(
+                        "the `json` result is not a valid document (RFC 8259, no duplicate key, 65536 bytes at most, {} levels of nesting at most)",
+                        lingot_syntax::json::MAX_DEPTH
+                    )));
                 }
             }
         }

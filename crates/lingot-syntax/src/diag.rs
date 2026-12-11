@@ -88,7 +88,16 @@ pub fn causes(errors: &[Diagnostic]) -> Vec<Cause<'_>> {
     let mut index: std::collections::HashMap<(&str, &str, &str), usize> = std::collections::HashMap::new();
     for e in errors {
         match index.get(&(e.code, e.message.as_str(), e.fix.as_str())) {
-            Some(&i) => out[i].also.push((e.file.as_str(), e.line, e.column)),
+            // Rapport n° 61, m5 : la même erreur à la même position (un
+            // gabarit inclus par trois pages est contrôlé trois fois) n'est
+            // citée et comptée qu'une fois.
+            Some(&i) => {
+                let at = (e.file.as_str(), e.line, e.column);
+                let first = out[i].first;
+                if at != (first.file.as_str(), first.line, first.column) && !out[i].also.contains(&at) {
+                    out[i].also.push(at);
+                }
+            }
             None => {
                 index.insert((e.code, e.message.as_str(), e.fix.as_str()), out.len());
                 out.push(Cause {
@@ -156,6 +165,11 @@ impl Cause<'_> {
     }
 }
 
+/// Nombre d'erreurs distinctes : une par position de chaque cause.
+fn positions(causes: &[Cause<'_>]) -> usize {
+    causes.iter().map(|c| 1 + c.also.len()).sum()
+}
+
 /// Toutes les erreurs en texte : une cause par paragraphe, puis le compte
 /// (`20 error(s)`, ou `20 error(s), 2 cause(s)` quand des erreurs se
 /// répètent).
@@ -166,8 +180,9 @@ pub fn errors_text(errors: &[Diagnostic]) -> String {
         out.push_str(&c.to_text());
         out.push_str("\n\n");
     }
-    out.push_str(&format!("{} error(s)", errors.len()));
-    if causes.len() != errors.len() {
+    let total = positions(&causes);
+    out.push_str(&format!("{total} error(s)"));
+    if causes.len() != total {
         out.push_str(&format!(", {} cause(s)", causes.len()));
     }
     out
@@ -182,7 +197,7 @@ pub fn errors_json(errors: &[Diagnostic], max: usize) -> String {
     format!(
         "{{\"ok\":{},\"total\":{},\"causes\":{},\"errors\":[{}]}}",
         errors.is_empty(),
-        errors.len(),
+        positions(&causes),
         causes.len(),
         shown.join(",")
     )

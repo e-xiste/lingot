@@ -278,70 +278,122 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
             _ => None,
         })
         .collect();
-    // Par vue : (table lue, prédicats appliqués à ses colonnes, bornée à
-    // l'utilisateur).
+    // Par vue : (table lue, prédicats appliqués à ses colonnes avec la
+    // colonne reçue, bornée à l'utilisateur).
     struct Read<'a> {
         view: &'a str,
         table: &'a str,
-        preds: Vec<&'a str>,
+        preds: Vec<(&'a str, &'a str)>,
         own: bool,
+    }
+    /// Les gardes d'une condition : appels de prédicat (alias, prédicat,
+    /// colonne) et égalités de session (alias), sans entrer dans les
+    /// sous-requêtes. Rapport n° 61, m4 : une garde sous un `or` ne compte
+    /// que si l'autre branche garde le même alias (`can_see(s.owner) or
+    /// s.id > 0` ne garde rien) ; une garde niée ne compte pas.
+    type Guards<'a> = (Vec<(&'a str, &'a str, &'a str)>, Vec<&'a str>);
+    fn guards<'a>(e: &'a Expr, preds: &[&'a str]) -> Guards<'a> {
+        match &e.kind {
+            ExprKind::And(a, b) => {
+                let (mut calls, mut own) = guards(a, preds);
+                let (c2, o2) = guards(b, preds);
+                calls.extend(c2);
+                own.extend(o2);
+                (calls, own)
+            }
+            ExprKind::Or(a, b) => {
+                let (ca, oa) = guards(a, preds);
+                let (cb, ob) = guards(b, preds);
+                let guarded = |calls: &[(&str, &str, &str)], own: &[&str], alias: &str| {
+                    own.contains(&alias) || calls.iter().any(|c| c.0 == alias)
+                };
+                let calls = ca
+                    .iter()
+                    .filter(|c| guarded(&cb, &ob, c.0))
+                    .chain(cb.iter().filter(|c| guarded(&ca, &oa, c.0)))
+                    .copied()
+                    .collect();
+                let own = oa
+                    .iter()
+                    .filter(|o| guarded(&cb, &ob, o))
+                    .chain(ob.iter().filter(|o| guarded(&ca, &oa, o)))
+                    .copied()
+                    .collect();
+                (calls, own)
+            }
+            ExprKind::Call { name, args, .. } if preds.contains(&name.as_str()) => {
+                let name = preds.iter().find(|p| **p == name.as_str()).copied().unwrap_or("");
+                let calls = args
+                    .iter()
+                    .filter_map(|a| match &a.kind {
+                        ExprKind::Column {
+                            table: Some(t),
+                            name: col,
+                            ..
+                        } => Some((t.as_str(), name, col.as_str())),
+                        _ => None,
+                    })
+                    .collect();
+                (calls, Vec::new())
+            }
+            ExprKind::Cmp(CmpOp::Eq, a, b) => {
+                let mut own = Vec::new();
+                for (x, y) in [(a, b), (b, a)] {
+                    if let (ExprKind::Column { table: Some(t), .. }, ExprKind::SessionUserId) = (&x.kind, &y.kind) {
+                        own.push(t.as_str());
+                    }
+                }
+                (Vec::new(), own)
+            }
+            _ => (Vec::new(), Vec::new()),
+        }
     }
     let mut reads: Vec<Read> = Vec::new();
     for d in decls {
         let Decl::View(v) = d else { continue };
-        let s = &v.select;
-        if s.series.is_some() {
+        if v.select.series.is_some() {
             continue;
         }
-        let mut tables: Vec<(&str, &str)> = vec![(s.from.alias.name.as_str(), s.from.table.name.as_str())];
-        tables.extend(
-            s.joins
-                .iter()
-                .map(|j| (j.table.alias.name.as_str(), j.table.table.name.as_str())),
-        );
-        // Appels de prédicat et égalités de session du `where`, sans entrer
-        // dans les sous-requêtes.
-        let mut calls: Vec<(&str, &str)> = Vec::new();
-        let mut own: Vec<&str> = Vec::new();
-        let mut stack: Vec<&Expr> = s.where_.iter().collect();
-        while let Some(e) = stack.pop() {
-            match &e.kind {
-                ExprKind::And(a, b) | ExprKind::Or(a, b) => {
-                    stack.push(a);
-                    stack.push(b);
-                }
-                ExprKind::Not(a) => stack.push(a),
-                ExprKind::Call { name, args, .. } if preds.contains(&name.as_str()) => {
-                    for a in args {
-                        if let ExprKind::Column { table: Some(t), .. } = &a.kind {
-                            calls.push((t.as_str(), name.as_str()));
-                        }
-                    }
-                }
-                ExprKind::Cmp(CmpOp::Eq, a, b) => {
-                    for (x, y) in [(a, b), (b, a)] {
-                        if let (ExprKind::Column { table: Some(t), .. }, ExprKind::SessionUserId) = (&x.kind, &y.kind) {
-                            own.push(t.as_str());
-                        }
-                    }
-                }
-                _ => {}
+        // La requête de la vue, et celles de ses `array(select ...)`
+        // (rapport n° 61, m4 : une table lue par là échappait au
+        // signalement).
+        let mut selects: Vec<&Select> = vec![&v.select];
+        for i in &v.select.items {
+            if let ExprKind::Array(sub) = &i.expr.kind {
+                selects.push(sub);
             }
         }
-        for (alias, table) in &tables {
-            let preds: Vec<&str> = calls.iter().filter(|c| c.0 == *alias).map(|c| c.1).collect();
-            let is_own = own.contains(alias);
-            match reads.iter_mut().find(|r| r.view == v.name.name && r.table == *table) {
-                Some(r) => {
-                    r.preds.extend(preds);
-                    r.own |= is_own;
+        for s in selects {
+            let mut tables: Vec<(&str, &str)> = vec![(s.from.alias.name.as_str(), s.from.table.name.as_str())];
+            tables.extend(
+                s.joins
+                    .iter()
+                    .map(|j| (j.table.alias.name.as_str(), j.table.table.name.as_str())),
+            );
+            let (calls, own) = match &s.where_ {
+                Some(w) => guards(w, &preds),
+                None => (Vec::new(), Vec::new()),
+            };
+            for (alias, table) in &tables {
+                let preds: Vec<(&str, &str)> = calls.iter().filter(|c| c.0 == *alias).map(|c| (c.1, c.2)).collect();
+                let is_own = own.contains(alias);
+                match reads.iter_mut().find(|r| r.view == v.name.name && r.table == *table) {
+                    // Lue deux fois : gardée si chaque lecture l'est.
+                    Some(r) => {
+                        if preds.is_empty() {
+                            r.preds.clear();
+                        } else if !r.preds.is_empty() {
+                            r.preds.extend(preds);
+                        }
+                        r.own &= is_own;
+                    }
+                    None => reads.push(Read {
+                        view: &v.name.name,
+                        table,
+                        preds,
+                        own: is_own,
+                    }),
                 }
-                None => reads.push(Read {
-                    view: &v.name.name,
-                    table,
-                    preds,
-                    own: is_own,
-                }),
             }
         }
     }
@@ -351,10 +403,11 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
     tables.dedup();
     for t in tables {
         let of: Vec<&Read> = reads.iter().filter(|r| r.table == t && !r.own).collect();
-        // Le prédicat le plus appliqué à cette table.
+        // Le prédicat le plus appliqué à cette table, et la colonne qu'il
+        // reçoit le plus souvent.
         let mut best: Option<(&str, usize)> = None;
         for p in &preds {
-            let n = of.iter().filter(|r| r.preds.contains(p)).count();
+            let n = of.iter().filter(|r| r.preds.iter().any(|x| x.0 == *p)).count();
             if n > best.map_or(0, |b| b.1) {
                 best = Some((p, n));
             }
@@ -363,13 +416,35 @@ pub(crate) fn unguarded(decls: &[Decl]) -> Vec<crate::ir::Unguarded> {
         if n < 2 || n * 2 <= of.len() {
             continue;
         }
-        for r in of.iter().filter(|r| r.preds.is_empty()) {
-            out.push(crate::ir::Unguarded {
-                view: r.view.to_string(),
-                table: t.to_string(),
-                predicate: p.to_string(),
-                by: n,
-            });
+        let mut cols: Vec<&str> = of
+            .iter()
+            .flat_map(|r| r.preds.iter().filter(|x| x.0 == p).map(|x| x.1))
+            .collect();
+        cols.sort_unstable();
+        let usual = cols
+            .iter()
+            .max_by_key(|c| cols.iter().filter(|x| x == c).count())
+            .copied()
+            .unwrap_or("");
+        let on_usual = cols.iter().filter(|c| **c == usual).count();
+        for r in &of {
+            // Rapport n° 61, m4 : le prédicat appliqué à une autre colonne
+            // que les autres vues (`can_see(s.id)` pour `can_see(s.owner)`)
+            // ne garde pas la même chose.
+            let other_column =
+                !r.preds.is_empty() && r.preds.iter().all(|x| x.0 == p && x.1 != usual) && on_usual * 2 > cols.len();
+            if r.preds.is_empty() || other_column {
+                out.push(crate::ir::Unguarded {
+                    view: r.view.to_string(),
+                    table: t.to_string(),
+                    predicate: if other_column {
+                        format!("{p}({usual})")
+                    } else {
+                        p.to_string()
+                    },
+                    by: n,
+                });
+            }
         }
     }
     out
