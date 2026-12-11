@@ -29,6 +29,12 @@ dark = "auto"
 # page `/map`, qui porte aussi le module client du sondage.
 max_js_bytes = 170000
 max_js_gzip_bytes = 54000
+# Rapport n° 64 (12 décembre 2026) : la vitrine montre tous les composants,
+# ce qu'aucune application ne fait ; sa feuille (19,7 Ko compressés en
+# Material) touchait le budget par défaut (20 000). Il est déclaré ici,
+# avec de la marge pour les tranches à venir.
+max_css_bytes = 170000
+max_css_gzip_bytes = 26000
 
 # Source de tuiles des cartes : obligatoire, aucune par défaut. Un hôte
 # d'exemple ici : avant de publier, nommer un fournisseur dont les conditions

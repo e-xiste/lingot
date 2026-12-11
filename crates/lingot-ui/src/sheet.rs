@@ -28,6 +28,11 @@ pub struct Usage {
     pub classes: BTreeSet<String>,
     /// Classes utilitaires, variantes comprises, déjà vérifiées.
     pub utilities: BTreeSet<String>,
+    /// Les classes `ui-button*` de chaque bouton de l'application (12
+    /// décembre 2026) : une règle qui en combine plusieurs sur un élément
+    /// (`.ui-button-outlined.ui-button-danger`) n'entre dans la feuille que
+    /// si un bouton les porte ensemble. `None` : toutes les combinaisons.
+    pub together: Option<BTreeSet<Vec<String>>>,
 }
 
 /// Feuille produite.
@@ -108,13 +113,17 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     let mut vars = Vars::default();
 
     // Composants : ExhaustiveUI tel quel, puis les adaptations natives.
-    let mut src = String::new();
+    let mut first: Vec<Item> = Vec::new();
     for (name, text) in EXHAUSTIVE {
         if usage.components.contains(*name) {
-            src.push_str(text);
-            src.push('\n');
+            let items = css::parse(text);
+            first.extend(match &usage.together {
+                Some(t) if *name == "button" => css::prune_together(items, t),
+                _ => items,
+            });
         }
     }
+    let mut src = String::new();
     src.push_str(NATIVE);
     src.push('\n');
     src.push_str(RICH);
@@ -133,7 +142,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(MAP);
     src.push('\n');
     src.push_str(TRANCHE6);
-    let components = css::prune(css::parse(&src), &usage.classes);
+    first.extend(css::parse(&src));
+    let components = css::prune(first, &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 
     let base = resolve_dt(css::parse(BASE), &r, cfg.mode, &mut vars)?;
@@ -235,6 +245,7 @@ mod tests {
             components: comps.iter().map(|s| s.to_string()).collect(),
             classes: classes.iter().map(|s| s.to_string()).collect(),
             utilities: utils.iter().map(|s| s.to_string()).collect(),
+            together: None,
         }
     }
 
@@ -261,6 +272,50 @@ mod tests {
         assert!(!s.css.contains("--color-red-500"));
         assert!(!s.css.contains("dt("));
         assert_eq!(s.hash.len(), 16);
+    }
+
+    /// 12 décembre 2026 : une variante combinée n'entre dans la feuille que
+    /// si un bouton porte ses classes ensemble.
+    #[test]
+    fn a_combined_button_variant_needs_one_button_that_carries_it() {
+        let classes = [
+            "ui-button",
+            "ui-button-outlined",
+            "ui-button-text",
+            "ui-button-danger",
+            "ui-button-secondary",
+        ];
+        let mut u = usage(&["button"], &classes, &[]);
+        let all = build(&cfg(Mode::Auto), &u).unwrap().css;
+        assert!(
+            all.contains(".ui-button-text.ui-button-danger{"),
+            "without element sets, every combination"
+        );
+        u.together = Some(
+            [
+                vec!["ui-button", "ui-button-outlined", "ui-button-danger"],
+                vec!["ui-button", "ui-button-text", "ui-button-secondary"],
+            ]
+            .iter()
+            .map(|e| e.iter().map(|c| c.to_string()).collect())
+            .collect(),
+        );
+        let s = build(&cfg(Mode::Auto), &u).unwrap().css;
+        for kept in [
+            ".ui-button-outlined.ui-button-danger{",
+            ".ui-button-text.ui-button-secondary{",
+            ".ui-button-danger{",
+            ".ui-button-text:not(:disabled):hover{",
+        ] {
+            assert!(s.contains(kept), "{kept} is used");
+        }
+        for gone in [
+            ".ui-button-text.ui-button-danger",
+            ".ui-button-outlined.ui-button-secondary",
+        ] {
+            assert!(!s.contains(gone), "{gone} is on no button");
+        }
+        assert!(s.len() < all.len());
     }
 
     #[test]

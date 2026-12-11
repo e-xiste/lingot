@@ -14,28 +14,51 @@
 use super::{Forms, Render};
 use lingot_check::ir::{QueryValue, SchedulerOp};
 use lingot_store::Value;
-use lingot_store::value::{civil_from_days, days_from_civil, format_date};
+use lingot_store::value::{DATE_MAX, DATE_MIN, civil_from_days, days_from_civil, format_date};
 use std::fmt::Write;
 
 const DAY: i64 = 86_400;
 const QUARTER: i64 = 900;
 const VIEWS: [&str; 3] = ["day", "week", "month"];
 
-/// Un événement lu : sa ligne, son début et sa fin en secondes locales, et
-/// la classe de sa couleur (0 : celle du thème).
+/// Couloirs dessinés côte à côte dans un jour, au plus (rapport n° 64, M2).
+const LANES: usize = 4;
+
+/// Un événement lu : sa ligne, son début et sa fin en secondes locales
+/// (celles de la donnée : rien n'est allongé, rapport n° 64, M1), et la
+/// classe de sa couleur (0 : celle du thème).
 struct Event<'a> {
     row: &'a [Value],
     from: i64,
     to: i64,
     whole: bool,
+    /// Un instant : pas de fin, une fin égale au début, ou avant lui.
+    instant: bool,
+    /// Décalage du fuseau à écrire après l'heure de début et de fin, quand
+    /// cette heure locale existe deux fois (recul d'heure).
+    marks: (Option<i32>, Option<i32>),
     color: u8,
 }
 
-/// Le morceau d'un événement dans un jour : secondes depuis minuit.
+/// Le morceau d'un événement dans un jour : secondes depuis minuit, puis
+/// sa place dessinée (quart d'heure de début, nombre de quarts d'heure) et
+/// son couloir (`None` : au-delà de ceux qu'on dessine).
 struct Piece {
     event: usize,
     from: i64,
     to: i64,
+    row: i64,
+    span: i64,
+    lane: Option<usize>,
+}
+
+/// `UTC+2`, `UTC−3:30` : le décalage d'une heure locale ambiguë.
+fn offset(secs: i32, out: &mut String) {
+    let (sign, abs) = if secs < 0 { ('−', -secs) } else { ('+', secs) };
+    let _ = write!(out, " UTC{sign}{}", abs / 3_600);
+    if abs % 3_600 != 0 {
+        let _ = write!(out, ":{:02}", abs % 3_600 / 60);
+    }
 }
 
 impl<'a> Render<'a> {
@@ -63,8 +86,9 @@ impl<'a> Render<'a> {
         let label = |i: usize| texts.get(i).copied().unwrap_or("");
 
         // La vue et le jour montrés : les paramètres de la page, sinon la
-        // vue écrite dans `ui` et aujourd'hui. Les dates sont bornées, pour
-        // que les liens restent des dates que la page sait lire.
+        // vue écrite dans `ui` et aujourd'hui. Tout jour que le type `date`
+        // sait écrire se montre (rapport n° 64, m1) : aux bornes, le lien
+        // qui en sortirait n'est pas écrit.
         let view = match s.view.as_ref().map(|v| &self.params[v.0]) {
             Some(Value::Text(t)) => VIEWS
                 .iter()
@@ -72,11 +96,12 @@ impl<'a> Render<'a> {
                 .unwrap_or(usize::from(s.default_view)),
             _ => usize::from(s.default_view),
         };
+        let (min_day, max_day) = (i64::from(DATE_MIN), i64::from(DATE_MAX));
         let day = match s.date.as_ref().map(|d| &self.params[d.0]) {
             Some(Value::Date(d)) => i64::from(*d),
             _ => today,
         }
-        .clamp(days_from_civil(1, 1, 1) + 62, days_from_civil(9999, 12, 1) - 62);
+        .clamp(min_day, max_day);
         // Lundi : 0. Le 1er janvier 1970 était un jeudi.
         let weekday = |d: i64| (d + 3).rem_euclid(7);
         let week_start = |d: i64| d - (weekday(d) + i64::from(s.sunday)).rem_euclid(7);
@@ -99,31 +124,61 @@ impl<'a> Render<'a> {
                 (week_start(first), week_start(after - 1) + 7, before, after)
             }
         };
+        let in_range = |d: i64| (min_day..=max_day).contains(&d);
         let iso = |d: i64| {
             let mut t = String::new();
             format_date(d as i32, &mut t);
             t
         };
 
-        // Les événements de la période.
+        // Les événements de la période. Une heure locale qui existe deux
+        // fois (recul d'heure) porte son décalage (rapport n° 64, m3).
+        let twice = |micros: i64| {
+            let t = tz?;
+            let secs = micros.div_euclid(1_000_000);
+            let o = t.offset_at(secs);
+            (t.offset_at(secs + 3_600) < o || t.offset_at(secs - 3_600) > o).then_some(o)
+        };
+        let rows = self.rows(&s.src, vars);
         let mut events: Vec<Event<'a>> = Vec::new();
-        for row in self.rows(&s.src, vars) {
+        for row in rows {
             vars[s.var] = row;
-            let (start, whole) = match &*self.value(&s.start.0, vars) {
+            let start = self.value(&s.start.0, vars);
+            let end = s.end.as_ref().map(|e| self.value(&e.0, vars));
+            let (from_s, whole) = match &*start {
                 Value::Ts(t) => (lingot_store::tz::local_secs(tz, *t), false),
                 Value::Date(d) => (i64::from(*d) * DAY, true),
                 _ => continue,
             };
-            let end = match s.end.as_ref().map(|e| self.value(&e.0, vars)).as_deref() {
-                Some(Value::Ts(t)) => lingot_store::tz::local_secs(tz, *t),
-                // Une date de fin est comprise : le jour entier.
-                Some(Value::Date(d)) => (i64::from(*d) + 1) * DAY,
-                // Sans fin : une heure, ou le jour.
-                _ if whole => start + DAY,
-                _ => start + 3_600,
+            let mut marks = (None, None);
+            let (to_s, instant) = match (end.as_deref(), &*start) {
+                // Un jour entier : jusqu'à la fin de son dernier jour.
+                (Some(Value::Date(d)), _) if whole => (((i64::from(*d) + 1) * DAY).max(from_s + DAY), false),
+                (Some(Value::Ts(t)), _) if whole => (lingot_store::tz::local_secs(tz, *t).max(from_s + DAY), false),
+                (_, _) if whole => (from_s + DAY, false),
+                (Some(Value::Ts(e)), Value::Ts(b)) => {
+                    // Une fin qui n'est pas après le début : un instant, à
+                    // son début. La donnée n'est jamais allongée.
+                    if e <= b {
+                        (from_s, true)
+                    } else {
+                        marks = (twice(*b), twice(*e));
+                        (lingot_store::tz::local_secs(tz, *e).max(from_s), false)
+                    }
+                }
+                // Une date de fin est comprise : jusqu'à la fin de ce jour.
+                (Some(Value::Date(d)), _) => {
+                    let e = (i64::from(*d) + 1) * DAY;
+                    (e.max(from_s), e <= from_s)
+                }
+                // Sans fin : une heure.
+                _ => (from_s + 3_600, false),
             };
-            let end = end.max(start + if whole { DAY } else { QUARTER });
-            if end <= from * DAY || start >= to * DAY {
+            if instant && let Value::Ts(b) = &*start {
+                marks.0 = twice(*b);
+            }
+            // Un instant est dans le jour de son heure.
+            if to_s.max(from_s + 1) <= from * DAY || from_s >= to * DAY {
                 continue;
             }
             let color = match s.category.as_ref().map(|c| self.value(c, vars)).as_deref() {
@@ -138,9 +193,11 @@ impl<'a> Render<'a> {
             };
             events.push(Event {
                 row,
-                from: start,
-                to: end,
+                from: from_s,
+                to: to_s,
                 whole,
+                instant,
+                marks,
                 color,
             });
         }
@@ -153,7 +210,7 @@ impl<'a> Render<'a> {
         for (k, d) in days.iter().enumerate() {
             let (a, b) = (d * DAY, (d + 1) * DAY);
             for (i, e) in events.iter().enumerate() {
-                if e.to <= a || e.from >= b {
+                if e.to.max(e.from + 1) <= a || e.from >= b {
                     continue;
                 }
                 if e.whole || (e.from <= a && e.to >= b) {
@@ -163,22 +220,91 @@ impl<'a> Render<'a> {
                         event: i,
                         from: e.from.max(a) - a,
                         to: e.to.min(b) - a,
+                        row: 0,
+                        span: 0,
+                        lane: None,
                     });
                 }
             }
         }
-        // La plage d'heures montrée : de 8 h à 18 h, élargie aux événements.
+        // La plage d'heures montrée : de 8 h à 18 h, élargie aux événements
+        // (un bloc dessiné fait au moins une demi-heure).
         let pieces = || timed.iter().flatten();
         let first_hour = pieces().map(|p| p.from / 3_600).min().unwrap_or(8).min(8);
         let last_hour = pieces()
-            .map(|p| (p.to + 3_599) / 3_600)
+            .map(|p| (p.to.max(p.from + 2 * QUARTER) + 3_599) / 3_600)
             .max()
             .unwrap_or(18)
             .clamp(18, 24);
+        // La place dessinée de chacun, au quart d'heure : le minimum d'une
+        // demi-heure ne vaut que pour le dessin (rapport n° 64, M1). Puis
+        // les couloirs : chacun va dans le premier qui est libre à sa place
+        // dessinée, comme la grille de la feuille les range.
+        let total = (last_hour - first_hour) * 4;
+        let mut most = 0;
+        for day_pieces in &mut timed {
+            let mut lanes: Vec<i64> = Vec::new();
+            for p in day_pieces.iter_mut() {
+                p.row = ((p.from - first_hour * 3_600) / QUARTER).clamp(0, total - 2);
+                let end = (p.to - first_hour * 3_600 + QUARTER - 1) / QUARTER;
+                p.span = (end - p.row).clamp(2, total - p.row);
+                let lane = match lanes.iter().position(|end| *end <= p.row) {
+                    Some(l) => l,
+                    None => {
+                        lanes.push(0);
+                        lanes.len() - 1
+                    }
+                };
+                lanes[lane] = p.row + p.span;
+                p.lane = Some(lane);
+            }
+            most = most.max(lanes.len());
+        }
+        // Plus de couloirs qu'on n'en dessine (rapport n° 64, M2). Le jour
+        // se montre en liste ; la semaine garde trois couloirs, et un lien
+        // « +N » vers le jour à la place des autres. Sans paramètres de
+        // page, ce lien n'a pas d'adresse : la semaine se montre en liste.
+        let to_day = match (&s.date, &s.view) {
+            (Some((_, date)), Some((_, v))) if view > 0 => Some((date, v)),
+            _ => None,
+        };
+        let list = view < 2 && most > LANES && (view == 0 || to_day.is_none());
+        let grid = view < 2 && !list;
+        // Par jour : le nombre de colonnes, et les « +N » (place, nombre).
+        let mut cols: Vec<usize> = vec![1; days.len()];
+        let mut more: Vec<Vec<(i64, i64, usize)>> = vec![Vec::new(); days.len()];
+        if grid {
+            for (k, day_pieces) in timed.iter_mut().enumerate() {
+                let n = day_pieces.iter().filter_map(|p| p.lane).max().map_or(0, |l| l + 1);
+                cols[k] = n;
+                if n <= LANES {
+                    continue;
+                }
+                cols[k] = LANES;
+                let mut lanes = [0i64; LANES - 1];
+                for p in day_pieces.iter_mut() {
+                    p.lane = lanes.iter().position(|end| *end <= p.row);
+                    match p.lane {
+                        Some(l) => lanes[l] = p.row + p.span,
+                        // Ceux qui se touchent partagent un « +N ».
+                        None => match more[k].last_mut() {
+                            Some((at, span, n)) if *at + *span >= p.row => {
+                                *span = (*span).max(p.row + p.span - *at);
+                                *n += 1;
+                            }
+                            _ => more[k].push((p.row, p.span, 1)),
+                        },
+                    }
+                }
+            }
+        }
 
         // La balise, avec la classe de la vue.
         self.ops(&s.open, vars, forms, out);
         let _ = write!(out, " ui-scheduler-{}", VIEWS[view]);
+        if list {
+            out.push_str(" ui-scheduler-list");
+        }
         self.ops(&s.rest, vars, forms, out);
 
         // L'en-tête.
@@ -194,13 +320,23 @@ impl<'a> Render<'a> {
         };
         out.push_str("<div class=\"ui-scheduler-header\">");
         if let Some((_, name)) = &s.date {
-            out.push_str("<div class=\"ui-scheduler-nav\"><a rel=\"prev\"");
-            link(&[], &[(name, iso(prev))], out);
-            let _ = write!(out, " aria-label=\"{}\"></a><a", label(0));
+            // Hors des dates que le type sait écrire : pas d'adresse.
+            let step = |to: i64, rel: &str, text: &str, out: &mut String| {
+                let _ = write!(out, "<a rel=\"{rel}\"");
+                if in_range(to) {
+                    link(&[], &[(name, iso(to))], out);
+                } else {
+                    out.push_str(" aria-disabled=\"true\"");
+                }
+                let _ = write!(out, " aria-label=\"{text}\"></a>");
+            };
+            out.push_str("<div class=\"ui-scheduler-nav\">");
+            step(prev, "prev", label(0), out);
+            out.push_str("<a");
             link(&[name], &[], out);
-            let _ = write!(out, ">{}</a><a rel=\"next\"", label(2));
-            link(&[], &[(name, iso(next))], out);
-            let _ = write!(out, " aria-label=\"{}\"></a></div>", label(1));
+            let _ = write!(out, ">{}</a>", label(2));
+            step(next, "next", label(1), out);
+            out.push_str("</div>");
         }
         out.push_str("<h2 class=\"ui-scheduler-title\">");
         match view {
@@ -209,9 +345,9 @@ impl<'a> Render<'a> {
                 loc.date(day as i32, out);
             }
             1 => {
-                loc.date(from as i32, out);
+                loc.date(from.max(min_day) as i32, out);
                 out.push_str(" – ");
-                loc.date(to as i32 - 1, out);
+                loc.date((to - 1).min(max_day) as i32, out);
             }
             _ => loc.month_year(day as i32, out),
         }
@@ -252,22 +388,27 @@ impl<'a> Render<'a> {
             if *d == today {
                 out.push_str(" ui-scheduler-today");
             }
-            if view == 2 && civil_from_days(*d).1 != m {
+            if !in_range(*d) || (view == 2 && civil_from_days(*d).1 != m) {
                 out.push_str(" ui-scheduler-out");
             }
-            out.push('"');
-            if *d == today {
-                out.push_str(" aria-current=\"date\"");
+            out.push_str("\">");
+            // Un jour que le type `date` ne sait pas écrire : sa case, vide.
+            if !in_range(*d) {
+                out.push_str("</div>");
+                continue;
             }
-            out.push_str("><h3 class=\"ui-scheduler-date\">");
-            // Vers la vue du jour, quand la page porte la vue et le jour.
-            let to_day = match (&s.date, &s.view) {
-                (Some((_, date)), Some((_, v))) if view > 0 => Some((date, v)),
-                _ => None,
-            };
-            if let Some((date, v)) = to_day {
-                out.push_str("<a");
-                link(&[], &[(date, iso(*d)), (v, "day".to_string())], out);
+            // Aujourd'hui est dit par le lien du jour, sinon par son titre :
+            // un `<div>` sans rôle ne l'annonce pas (rapport n° 64, m6).
+            let current = if *d == today { " aria-current=\"date\"" } else { "" };
+            let day_link = to_day.map(|(date, v)| [(date.as_str(), iso(*d)), (v.as_str(), "day".to_string())]);
+            out.push_str("<h3 class=\"ui-scheduler-date\"");
+            if let Some(set) = &day_link {
+                out.push_str("><a");
+                link(&[], set, out);
+                out.push_str(current);
+                out.push('>');
+            } else {
+                out.push_str(current);
                 out.push('>');
             }
             let _ = write!(
@@ -277,83 +418,114 @@ impl<'a> Render<'a> {
                 loc.weekday(weekday(*d) as usize),
                 civil_from_days(*d).2
             );
-            if to_day.is_some() {
+            if day_link.is_some() {
                 out.push_str("</a>");
             }
             out.push_str("</h3>");
-            // Journées entières : la ligne existe toujours dans la grille
-            // des heures, pour que les colonnes s'alignent.
-            if view < 2 || !whole[k].is_empty() {
+            // Journées entières. Leurs jours sont écrits, lus et non
+            // montrés : rien d'autre ne dit qu'il n'y a pas d'heure.
+            if !whole[k].is_empty() {
                 out.push_str("<ul class=\"ui-scheduler-allday\">");
                 for &i in &whole[k] {
+                    let e = &events[i];
                     out.push_str("<li class=\"ui-scheduler-event");
                     color(i, out);
-                    out.push_str("\">");
+                    let (first, last) = (e.from.div_euclid(DAY), (e.to - 1).div_euclid(DAY));
+                    out.push_str("\"><span>");
+                    loc.date(first as i32, out);
+                    if last > first {
+                        out.push_str(" – ");
+                        loc.date(last as i32, out);
+                    }
+                    out.push_str("</span> ");
                     body(i, vars, forms, out);
                     out.push_str("</li>");
                 }
                 out.push_str("</ul>");
             }
-            if view == 2 && timed[k].is_empty() {
+            let day_pieces = &timed[k];
+            if day_pieces.is_empty() {
+                // La grille garde ses traits d'heure ; une liste vide n'a
+                // rien à dire à un lecteur d'écran.
+                if grid {
+                    out.push_str("<ol class=\"ui-scheduler-events\" aria-hidden=\"true\"></ol>");
+                }
                 out.push_str("</div>");
                 continue;
             }
-            // Chevauchements : le nombre de colonnes qu'il faut, et les
-            // événements qui, seuls à leurs heures, prennent la largeur.
-            let day_pieces = &timed[k];
-            let mut lanes: Vec<i64> = Vec::new();
-            for p in day_pieces {
-                match lanes.iter_mut().find(|end| **end <= p.from) {
-                    Some(end) => *end = p.to,
-                    None => lanes.push(p.to),
-                }
-            }
             out.push_str("<ol class=\"ui-scheduler-events\"");
-            if view < 2 && (2..=4).contains(&lanes.len()) {
-                let _ = write!(out, " data-cols=\"{}\"", lanes.len());
+            if grid && cols[k] > 1 {
+                let _ = write!(out, " data-cols=\"{}\"", cols[k]);
             }
             out.push('>');
             for (n, p) in day_pieces.iter().enumerate() {
-                let alone = !day_pieces
-                    .iter()
-                    .enumerate()
-                    .any(|(o, q)| o != n && q.from < p.to && p.from < q.to);
+                let e = &events[p.event];
                 out.push_str("<li class=\"ui-scheduler-event");
                 color(p.event, out);
-                if alone && lanes.len() > 1 {
-                    out.push_str(" ui-scheduler-wide");
-                }
-                let total = (last_hour - first_hour) * 4;
-                let at = ((p.from - first_hour * 3_600) / QUARTER).clamp(0, total - 1);
-                let span = ((p.to - p.from + QUARTER - 1) / QUARTER).clamp(2, (total - at).max(2));
-                if view < 2 && span < 4 {
-                    out.push_str(" ui-scheduler-short");
-                }
-                out.push('"');
-                if view < 2 {
-                    let _ = write!(out, " data-s=\"{at:02}\" data-n=\"{span:02}\"");
+                if grid {
+                    let alone = !day_pieces
+                        .iter()
+                        .enumerate()
+                        .any(|(o, q)| o != n && q.lane.is_some() && q.row < p.row + p.span && p.row < q.row + q.span);
+                    if p.lane.is_none() {
+                        out.push_str(" ui-scheduler-over");
+                    } else if alone && cols[k] > 1 {
+                        out.push_str(" ui-scheduler-wide");
+                    }
+                    if p.span < 4 {
+                        out.push_str(" ui-scheduler-short");
+                    }
+                    let _ = write!(out, "\" data-s=\"{:02}\" data-n=\"{:02}", p.row, p.span);
                 }
                 let _ = write!(
                     out,
-                    "><time datetime=\"{}T{:02}:{:02}\">",
+                    "\"><time datetime=\"{}T{:02}:{:02}\">",
                     iso(*d),
                     p.from / 3_600,
                     p.from % 3_600 / 60
                 );
+                // Les heures écrites sont celles de la ligne.
+                let (a, b) = (d * DAY + p.from, d * DAY + p.to);
                 loc.time(p.from, out);
-                if view < 2 {
+                if let (true, Some(o)) = (a == e.from, e.marks.0) {
+                    offset(o, out);
+                }
+                if view < 2 && !e.instant {
                     out.push_str(" – ");
                     loc.time(p.to, out);
+                    if let (true, Some(o)) = (b == e.to, e.marks.1) {
+                        offset(o, out);
+                    }
                 }
                 out.push_str("</time> ");
                 body(p.event, vars, forms, out);
                 out.push_str("</li>");
+            }
+            if let Some(set) = &day_link {
+                for (at, span, n) in &more[k] {
+                    let _ = write!(
+                        out,
+                        "<li class=\"ui-scheduler-event ui-scheduler-more\" data-s=\"{at:02}\" data-n=\"{span:02}\"><a"
+                    );
+                    link(&[], set, out);
+                    let _ = write!(out, ">+{n}</a></li>");
+                }
             }
             out.push_str("</ol></div>");
         }
         out.push_str("</div>");
         if events.is_empty() {
             let _ = write!(out, "<p class=\"ui-scheduler-empty\">{}</p>", label(6));
+        }
+        // La vue a rendu autant de lignes que sa borne : d'autres événements
+        // peuvent manquer, et la page le dit (rapport n° 64, m2).
+        let cut = matches!(&s.src, lingot_check::ir::Src::LoadRows { load } if matches!(&self.loads[*load], super::LoadData::Rows(_, Some(_), _)));
+        if cut || s.limit.is_some_and(|l| rows.len() >= l) {
+            let text = match label(7) {
+                "" => "…",
+                t => t,
+            };
+            let _ = write!(out, "<p class=\"ui-scheduler-empty\" role=\"status\">{text}</p>");
         }
     }
 }

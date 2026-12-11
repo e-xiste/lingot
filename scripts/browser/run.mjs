@@ -2494,16 +2494,21 @@ await test("X1 a password shows and hides with the keyboard, and its meter says 
   await page.focus("input.ui-password");
   await page.type("abc");
   eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-status").textContent, document.querySelector(".ui-password-status").getAttribute("role")]`), ["Weak", "Weak", "status"], "weak, said in a status");
+  // Rapport n° 64, m7 (changement délibéré du 12 décembre 2026) : la
+  // longueur d'abord. Avant, « abcdef1 » était Medium et « abcdef1Z »
+  // Strong ; huit caractères ne font plus un mot de passe fort.
   await page.type("def1");
-  eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Medium", "two families and 6 characters");
+  eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Weak", "7 characters");
   await page.type("Z");
-  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-strength").classList.contains("ui-password-strong")]`), ["Strong", true], "three families and 8 characters");
+  eq(await page.eval(`document.querySelector(".ui-password-strength").textContent`), "Medium", "8 characters of two kinds");
+  await page.type("-long");
+  eq(await page.eval(`[document.querySelector(".ui-password-strength").textContent, document.querySelector(".ui-password-strength").classList.contains("ui-password-strong")]`), ["Strong", true], "13 characters of two kinds");
   await page.key("Tab");
   eq(await page.eval(`document.activeElement.className`), "ui-password-toggle", "Tab reaches the button");
   eq(await page.eval(`getComputedStyle(document.activeElement).outlineStyle`), "solid", "its focus shows");
   await page.key("Enter");
   eq(await page.eval(st), ["text", "true", "button", "new-password"], "Enter shows the password");
-  eq(await page.eval(`document.querySelector("input.ui-password").value`), "abcdef1Z", "the value is kept");
+  eq(await page.eval(`document.querySelector("input.ui-password").value`), "abcdef1Z-long", "the value is kept");
   await page.key(" ", spaceKey);
   eq((await page.eval(st))[0], "password", "Space hides it again");
 });
@@ -2634,7 +2639,10 @@ await test("X8 events that overlap sit side by side; an event is a link the keyb
   await page.key("Tab", { modifiers: 8 });
   await page.key("Tab");
   eq(await page.eval(`[document.activeElement === ${link}, getComputedStyle(${link}.parentElement).outlineStyle, ${link}.parentElement.querySelector("time").textContent]`), [true, "solid", "10:00 AM – 11:30 AM"], "the focus shows on the event, which says its hours");
-  eq(await page.eval(`document.querySelector(".ui-scheduler-col .ui-scheduler-allday") !== null && [...document.querySelectorAll(".ui-scheduler-event")].every((e) => /ui-scheduler-c[1-6]/.test(e.className))`), true, "a color per category");
+  // Rapport n° 64, m6 (changement délibéré du 12 décembre 2026) : avant,
+  // chaque jour portait une liste « jour entier », vide le plus souvent, et
+  // ce test l'exigeait ; un jour sans événement de jour entier n'en a plus.
+  eq(await page.eval(`document.querySelector(".ui-scheduler-col .ui-scheduler-allday") === null && [...document.querySelectorAll(".ui-scheduler-event")].every((e) => /ui-scheduler-c[1-6]/.test(e.className))`), true, "a color per category, and no empty list of whole days");
 });
 await test("X9 at 360 px the week and the month are lists per day, the day keeps its grid; nothing scrolls sideways", async () => {
   ok(shown, "showcase served");
@@ -2706,6 +2714,146 @@ await test("X11 steps: a written current step is the only one; steps made of lin
     const cur = links.querySelector("[aria-current]"); const done = getComputedStyle(links.children[0], "::before").backgroundColor; const todo = getComputedStyle(links.children[2], "::before").backgroundColor;
     return [a.querySelectorAll("[aria-current]").length, a.querySelector("[aria-current]").textContent.trim(), links.querySelectorAll("[aria-current]").length, cur.tagName, cur.getAttribute("aria-current"), cur.textContent, done !== todo]; })()`);
   eq(r, [1, "Payment", 1, "A", "step", "Navigation", true], "one current step each; the steps before it show as done");
+});
+
+// ---- X12 à X18 : rapport du testeur n° 64 (12 décembre 2026) ----
+const dayAt = (n) => `new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" }).format(new Date(Date.now() + ${n} * 86400000))`;
+await test("X12 six events abreast: three lanes and a +3 link to the day, which lists them; nothing overflows, wide or at 360 px", async () => {
+  ok(shown, "showcase served");
+  const busy = await page.eval(dayAt(4));
+  const col = `[...document.querySelectorAll(".ui-scheduler-col")].find((c) => c.querySelector("time[datetime='${busy}']"))`;
+  const inside = `(() => { const c = ${col}; const box = c.getBoundingClientRect(); const ev = [...c.querySelectorAll(".ui-scheduler-events .ui-scheduler-event")].filter((e) => e.checkVisibility());
+    const more = c.querySelector(".ui-scheduler-more");
+    return [ev.filter((e) => !e.classList.contains("ui-scheduler-more")).length, more && more.checkVisibility() ? more.textContent : null, ev.every((e) => { const r = e.getBoundingClientRect(); return r.left >= box.left - 1 && r.right <= box.right + 1 && r.width >= 20; }),
+      ev.every((e) => e.scrollWidth <= e.clientWidth + 1), document.documentElement.scrollWidth <= document.documentElement.clientWidth]; })()`;
+  for (const width of [1024, 1600]) {
+    await edge(width, 900, async () => {
+      await page.goto(sc(`/booking?day=${busy}&view=week`));
+      eq(await page.eval(inside), [3, "+3", true, true, true], `at ${width} px: three events, the link, each inside its day`);
+    });
+  }
+  eq(await page.name(".ui-scheduler-more a"), { role: "link", name: "+3" }, "a link, no script");
+  await page.eval(`document.querySelector(".ui-scheduler-more a").scrollIntoView({ block: "center" })`);
+  const nav = page.once("Page.loadEventFired");
+  await page.clickOn(".ui-scheduler-more a");
+  await nav;
+  eq(await page.eval(`[new URLSearchParams(location.search).get("view"), new URLSearchParams(location.search).get("day"), document.querySelector(".ui-scheduler").classList.contains("ui-scheduler-list")]`), ["day", busy, true], "the day, as a list");
+  eq(await page.eval(inside), [6, null, true, true, true], "the six events, one under the other");
+  eq(await page.eval(`(() => { const e = [...${col}.querySelectorAll(".ui-scheduler-events .ui-scheduler-event")].map((x) => x.getBoundingClientRect()); return e.every((r, i) => !i || r.top >= e[i - 1].bottom - 1); })()`), true, "none over another");
+  await edge(360, 740, async () => {
+    await page.goto(sc(`/booking?day=${busy}&view=week`));
+    eq(await page.eval(inside), [6, null, true, true, true], "at 360 px the week lists the six, without the link");
+    await page.goto(sc(`/booking?day=${busy}&view=day`));
+    eq(await page.eval(inside), [6, null, true, true, true], "at 360 px the day lists the six");
+  });
+});
+await test("X13 from 768 to 1279 px the header of the showcase fits, in the four themes", async () => {
+  ok(shown, "showcase served");
+  const wide = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/settings`));
+      for (const width of [768, 1023, 1024, 1100, 1279]) {
+        await viewport(width, 800);
+        for (const path of ["/settings", "/booking", "/"]) {
+          await page.goto(sc(path));
+          const r = await page.eval(`(() => { const d = document.documentElement; const h = document.querySelector("header > div").getBoundingClientRect(); const last = [...document.querySelectorAll("header > div > *")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right);
+            return [d.scrollWidth, d.clientWidth, Math.round(Math.max(...last)), Math.round(h.right)]; })()`);
+          if (r[0] > r[1] || r[2] > r[3] + 1) wide.push(`${theme} ${width} ${path} ${r.join("/")}`);
+        }
+      }
+    }
+  } finally {
+    await viewport(1024, 900);
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(wide, [], "pages that scroll sideways, or a header wider than its frame");
+});
+await test("X14 the meter of a password reads length first, in any script, and follows a value set by a script", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`!!document.querySelector(".ui-password-toggle")`, "the module drew the button");
+  const seen = await page.eval(`(() => { const i = document.querySelector("input.ui-password"); const out = {};
+    for (const v of ["Password1", "Tr0ub4dor&3", "correct horse battery staple", "${"a".repeat(40)}", "пароль-Очень-Длинный-2026", "密码短语很长的一个例子", "abc", ""]) { i.value = v; out[v] = document.querySelector(".ui-password-strength").textContent; }
+    return out; })()`);
+  eq(
+    seen,
+    { Password1: "Medium", "Tr0ub4dor&3": "Medium", "correct horse battery staple": "Strong", ["a".repeat(40)]: "Weak", "пароль-Очень-Длинный-2026": "Strong", 密码短语很长的一个例子: "Strong", abc: "Weak", "": "" },
+    "a value set without an `input` event is read; a long phrase is strong, a short mix is not",
+  );
+});
+await test("X15 a one-time code: digits of other scripts, a text inserted at once, a whole message, a value set by a script, Ctrl+A", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/settings"));
+  await until(`document.querySelectorAll(".ui-inputotp-slot").length === 6`, "six boxes");
+  const i = `document.querySelector("input.ui-inputotp")`;
+  const boxes = `[...document.querySelectorAll(".ui-inputotp-slot")].map((s) => s.textContent).join("")`;
+  const clear = `(() => { ${i}.value = ""; ${i}.focus(); })()`;
+  await page.eval(clear);
+  await page.send("Input.insertText", { text: "１２３" });
+  await page.send("Input.insertText", { text: "٤٥٦" });
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["123456", "123456"], "full-width and Arabic digits become ASCII digits");
+  await page.eval(clear);
+  await page.send("Input.insertText", { text: " 123 456 " });
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["123456", "123456"], "a text inserted without a paste event is cleaned before it is cut");
+  await page.eval(clear);
+  await page.eval(`(() => { const d = new DataTransfer(); d.setData("text", "Votre code 2026 : 123456"); ${i}.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["123456", "123456"], "of a whole message, the run of six digits is the code");
+  await page.eval(`${i}.value = "424242"`);
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["424242", "424242"], "a value set without an `input` event is drawn");
+  await page.eval(`(() => { ${i}.focus(); ${i}.select(); })()`);
+  await page.settle();
+  eq(await page.eval(`document.querySelectorAll(".ui-inputotp-active").length`), 6, "the whole code is selected: every box says so");
+  await page.type("7");
+  eq(await page.eval(`[${i}.value, ${boxes}]`), ["7", "7"], "a digit typed over the selection replaces the code");
+  await page.type("12a3");
+  eq(await page.eval(`${i}.value`), "7123", "then typing goes on");
+});
+// Le contraste d'une couleur peinte sur le fond de l'élément.
+const ratioOf = (color, el) => `(() => { const cv = document.createElement("canvas"); cv.width = cv.height = 1; const g = cv.getContext("2d", { willReadFrequently: true });
+  const layers = []; for (let e = ${el}; e; e = e.parentElement) layers.push(getComputedStyle(e).backgroundColor);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 1, 1); for (const c of layers.reverse()) { g.fillStyle = c; g.fillRect(0, 0, 1, 1); }
+  const bg = [...g.getImageData(0, 0, 1, 1).data]; g.fillStyle = ${color}; g.fillRect(0, 0, 1, 1); const fg = [...g.getImageData(0, 0, 1, 1).data];
+  const L = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const a = L(fg), b = L(bg); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100; })()`;
+await test("X16 the empty stars of a rating are seen (3:1) in the four themes, light and dark; a missing rating is dimmed", async () => {
+  ok(shown, "showcase served");
+  const low = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/settings`));
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        await page.goto(sc("/settings"));
+        const star = `[...document.querySelectorAll("fieldset.ui-rating > label")].at(-1)`;
+        const r = await page.eval(ratioOf(`getComputedStyle(${star}, "::before").backgroundColor`, star));
+        if (r < 3) low.push(`${theme}${dark ? " dark" : ""} ${r}`);
+      }
+    }
+    eq(await page.eval(`(() => { const e = document.querySelector(".ui-rating-read").cloneNode(); e.dataset.stars = ""; document.querySelector(".ui-rating-read").after(e); const o = getComputedStyle(e).opacity; e.remove(); return [o, getComputedStyle(document.querySelector(".ui-rating-read")).opacity]; })()`), ["0.4", "1"], "no rating is not a zero");
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "empty stars under 3:1");
+});
+await test("X17 at 360 px a long counter of a profile wraps inside the banner", async () => {
+  ok(shown, "showcase served");
+  await edge(360, 740, async () => {
+    await page.goto(sc("/settings"));
+    const r = await page.eval(`(() => { const p = document.querySelector(".ui-profile"); p.querySelector("dd").textContent = "${"9".repeat(30)}"; p.querySelector("dl > div:nth-child(2) dt").textContent = "${"Followers".repeat(6)}";
+      const box = p.getBoundingClientRect(); return [[...p.querySelectorAll("dt, dd")].every((e) => { const b = e.getBoundingClientRect(); return b.left >= box.left - 1 && b.right <= box.right + 1; }), p.scrollWidth <= p.clientWidth + 1, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; })()`);
+    eq(r, [true, true, true], "thirty digits and a long name stay in the frame");
+  });
+});
+await test("X18 steps whose links differ by their query: one current step, the one of the address", async () => {
+  ok(shown, "showcase served");
+  const seen = [];
+  for (const q of ["", "?step=2", "?step=3"]) {
+    await page.goto(sc("/navigation" + q));
+    seen.push(await page.eval(`(() => { const s = document.getElementById("query-steps"); const c = s.querySelectorAll("[aria-current]"); return c.length + " " + (c[0] ? c[0].textContent.trim() : ""); })()`));
+  }
+  eq(seen, ["1 Cart", "1 Payment", "1 Done"], "by the query; without it, the default of the parameter");
 });
 
 // ---- M, C : carte et modules client (10 décembre 2026) ----

@@ -99,7 +99,9 @@ fn options(c: &Component) -> String {
         .iter()
         .map(|(g, opts)| {
             let names: Vec<&str> = opts.iter().map(|o| o.0).collect();
-            if names.len() == 1 && names[0] == *g {
+            // Une seule option : son nom seul. « align center » se lisait
+            // comme deux mots à écrire (rapport n° 64, m24).
+            if names.len() == 1 {
                 names[0].to_string()
             } else {
                 format!("{g} {}", names.join("|"))

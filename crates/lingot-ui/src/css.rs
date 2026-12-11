@@ -244,6 +244,74 @@ pub fn prune(items: Vec<Item>, used: &BTreeSet<String>) -> Vec<Item> {
     out
 }
 
+/// Les groupes de classes d'un sélecteur qui visent un même élément
+/// (`.a.b:hover > .c` → [`a`, `b`], [`c`]) ; ce que `:not(...)` écarte
+/// n'en est pas.
+fn compounds(selector: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut depth, mut skip) = (0i32, 0i32);
+    for c in selector.chars() {
+        match c {
+            '(' | '[' => {
+                depth += 1;
+                if skip > 0 || cur.ends_with(":not") {
+                    skip += 1;
+                }
+            }
+            ')' | ']' => {
+                depth -= 1;
+                skip = (skip - 1).max(0);
+            }
+            ' ' | '>' | '+' | '~' if depth == 0 => {
+                out.push(classes(&cur));
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        if skip == 0 || c == '(' {
+            cur.push(c);
+        }
+    }
+    out.push(classes(&cur));
+    out
+}
+
+/// Garde, d'un composant dont les options se combinent sur un même élément
+/// (`.ui-button-outlined.ui-button-danger`), les règles dont un élément de
+/// l'application porte toutes les classes : `together` liste les classes
+/// de chaque élément (12 décembre 2026). Une règle d'une seule classe par
+/// élément visé reste, [`prune`] la juge.
+pub fn prune_together(items: Vec<Item>, together: &BTreeSet<Vec<String>>) -> Vec<Item> {
+    let met = |group: &Vec<String>| group.len() < 2 || together.iter().any(|e| group.iter().all(|c| e.contains(c)));
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::Rule { selectors, body } => {
+                let kept: Vec<String> = split_selectors(&selectors)
+                    .into_iter()
+                    .filter(|s| compounds(s).iter().all(met))
+                    .collect();
+                if !kept.is_empty() {
+                    out.push(Item::Rule {
+                        selectors: kept.join(","),
+                        body,
+                    });
+                }
+            }
+            Item::Block { prelude, items } => {
+                let items = prune_together(items, together);
+                if !items.is_empty() {
+                    out.push(Item::Block { prelude, items });
+                }
+            }
+            at => out.push(at),
+        }
+    }
+    out
+}
+
 /// Remplace chaque `dt('clé')` d'un texte par ce que rend `f`.
 pub fn replace_dt<E>(text: &str, f: &mut impl FnMut(&str) -> Result<String, E>) -> Result<String, E> {
     let mut out = String::with_capacity(text.len());

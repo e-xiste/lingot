@@ -185,6 +185,9 @@ pub enum TNode {
         /// Tranche 6 : un lien d'un `ui="steps"`, marqué `step`.
         step: bool,
     },
+    /// Fin d'un `ui="steps"` que Lingot marque (rapport n° 64, M3) : parmi
+    /// ses liens vers l'adresse servie, un seul devient l'étape courante.
+    StepsEnd,
     /// Tranche 6 (12 décembre 2026) : la valeur de `data-stars` d'une note
     /// lue (`<span ui="rating" data-rating="{{x}}">`), en demi-étoiles de 0
     /// à 10, d'après un `int` ou un `decimal`.
@@ -314,6 +317,9 @@ pub struct FormField {
     /// `<select ui="reference <vue>">` : la vue de recherche ; son
     /// paramètre est un `id`.
     pub reference: Option<String>,
+    /// `<input ui="inputotp">` (rapport n° 64, m16) : son paramètre est un
+    /// `text`, un code pouvant commencer par 0.
+    pub otp: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1184,6 +1190,10 @@ struct Current {
     /// Tranche 6 : liens d'un `ui="steps"`, que Lingot marque quand leur
     /// `href` est la page servie.
     links: usize,
+    /// Rapport n° 64 : ses `<li>`, et l'adresse littérale de chaque lien
+    /// que Lingot marque (`None` : elle porte une valeur de la page).
+    items: usize,
+    hrefs: Vec<Option<String>>,
     /// Rang de sa balise dans les nœuds (`usize::MAX` : pas encore posé).
     at: usize,
 }
@@ -2568,6 +2578,8 @@ impl<'a> P<'a> {
         // Tranche 6 : `data-scheduler-*`, `data-start`, `data-end`,
         // `data-category`, `data-rating` (nom, valeur, position).
         let mut t6: Vec<(&'static str, Vec<TNode>, Span)> = Vec::new();
+        // `data-password-labels` fait d'un seul message `{{t}}`.
+        let mut password_msg = false;
         let mut map_view: Option<(Option<String>, Span)> = None;
         let mut place: (Option<Span>, Option<Span>) = (None, None);
         // Rapport n° 60, m4 : une coordonnée fautive (attribut, pourquoi).
@@ -3007,6 +3019,18 @@ impl<'a> P<'a> {
             if let Some(k) = T6_ATTRS.iter().position(|a| attr == *a) {
                 t6.push((T6_ATTRS[k], value.clone(), attr_span));
                 continue;
+            }
+            // Rapport n° 64, m4 : une faute de frappe n'est pas sans effet.
+            if attr.starts_with("data-scheduler-") {
+                return self.fail(
+                    "E0548",
+                    attr_span,
+                    format!("`{attr}` is not an attribute of an agenda"),
+                    "an agenda reads `data-scheduler-date`, `data-scheduler-view` and `data-scheduler-labels`: write one of them, or remove the attribute",
+                );
+            }
+            if attr == "data-password-labels" {
+                password_msg = matches!(value.as_slice(), [TNode::Msg { .. }]);
             }
             if attr == "id" {
                 id_value = literal_value.as_deref().and_then(decode_attr);
@@ -4015,6 +4039,7 @@ impl<'a> P<'a> {
                 password: is_password,
                 multiple: name == "select" && has_multiple.is_some(),
                 reference,
+                otp: ui.as_ref().is_some_and(|(e, _)| e.component == "inputotp"),
             });
         }
         match (bound, self.open_form) {
@@ -4242,6 +4267,9 @@ impl<'a> P<'a> {
                     ));
                 }
             }
+            if c.comp == "steps" && name == "li" && c.nest == 0 {
+                c.items += 1;
+            }
             if c.elem == name && !void {
                 c.nest += 1;
             }
@@ -4257,6 +4285,11 @@ impl<'a> P<'a> {
                 && !matches!(parts.last(), Some(TNode::Text(t)) if t == " /")
                 && let Some(href) = tab_href.take()
             {
+                c.hrefs.push(match href.as_slice() {
+                    [] => Some(String::new()),
+                    [TNode::Text(t)] => Some(decode_attr(t).unwrap_or_else(|| t.clone())),
+                    _ => None,
+                });
                 parts.push(TNode::Current { href, step: true });
                 c.links += 1;
             }
@@ -4495,7 +4528,7 @@ impl<'a> P<'a> {
             &ui_classes,
             &name,
             &attr_vals,
-            aria_label_seen || labelledby_seen,
+            password_msg,
             closed_here,
             tag_span,
         )?;
@@ -5112,6 +5145,8 @@ impl<'a> P<'a> {
                     depth: self.depth,
                     ol: false,
                     links: 0,
+                    items: 0,
+                    hrefs: Vec::new(),
                     at: usize::MAX,
                 });
                 Ok(None)
@@ -5350,6 +5385,8 @@ impl<'a> P<'a> {
                 span: sp,
                 ol,
                 links,
+                items,
+                hrefs,
                 at: opened,
                 depth,
                 ..
@@ -5361,6 +5398,43 @@ impl<'a> P<'a> {
             // des autres étapes ne sont pas marqués.
             if comp == "steps" && seen && links > 0 && depth == self.depth && opened <= out.len() {
                 strip_step_marks(&mut out[opened..]);
+            }
+            // Rapport n° 64, M3 et m22 : des étapes que Lingot marque ont
+            // une étape courante sur chacune de leurs pages, et une seule.
+            if comp == "steps" && !seen && links > 0 {
+                const OWN: &str = "or mark the current step yourself, `<li aria-current=\"step\">`";
+                let local = |h: &str| h.starts_with('/') && !h.starts_with("//");
+                let page = |h: &str| h.split('#').next().unwrap_or("").to_string();
+                let twice = hrefs.iter().flatten().enumerate().find_map(|(i, h)| {
+                    let same = |o: &String| local(h) && page(o) == page(h);
+                    hrefs.iter().flatten().take(i).any(same).then(|| page(h))
+                });
+                let fault = if links < items {
+                    Some((
+                        format!("{links} of the {items} steps is a link, and none is marked as the current one"),
+                        format!(
+                            "make each step a link to its page, `<li><a href=\"/cart\">Cart</a></li>`: Lingot marks the one of the page served; {OWN}"
+                        ),
+                    ))
+                } else if hrefs.iter().all(|h| h.as_deref().is_some_and(|h| !local(h))) {
+                    Some((
+                        "no step links to a page of the application".to_string(),
+                        format!(
+                            "Lingot marks the step whose link is the page served, `<li><a href=\"/cart\">Cart</a></li>`: link at least the steps of this application by their path; {OWN}"
+                        ),
+                    ))
+                } else {
+                    twice.map(|h| {
+                        (
+                            format!("two steps link to `{}`", lingot_ui::shown(&h)),
+                            format!("give each step its own address, by its path (`/cart`, `/pay`) or by a parameter (`/order?step=1`, `/order?step=2`): Lingot marks one current step, the first whose address is the one served; {OWN}"),
+                        )
+                    })
+                };
+                if let Some((msg, fix)) = fault {
+                    return self.fail("E0517", sp, msg, fix);
+                }
+                out.push(TNode::StepsEnd);
             }
             if comp == "breadcrumb" && !ol {
                 return self.fail(
@@ -6361,11 +6435,41 @@ impl<'a> P<'a> {
                 }
                 // Tranche 6 : bannière de profil.
                 "profile" if direct => {
+                    // Rapport n° 64, m20 : l'ordre entier est jugé. `fields`
+                    // dit où l'on en est : 1 après l'avatar, 2 après le
+                    // titre, 3 après les actions, 4 après les compteurs.
+                    let stage = b.fields;
                     if comp == Some("avatar") {
                         if b.icon {
                             return self.fail("E0517", at, "a second avatar in a `ui=\"profile\"`", PROFILE_FIX);
                         }
+                        if stage > 0 {
+                            return self.fail(
+                                "E0517",
+                                at,
+                                "the avatar of a `ui=\"profile\"` comes after its name",
+                                PROFILE_FIX,
+                            );
+                        }
                         self.boxes[k].icon = true;
+                        self.boxes[k].fields = 1;
+                    } else if matches!(name, "div" | "dl") {
+                        let (what, next) = match (name, stage) {
+                            // Sans avatar avant lui : l'avatar qui suivrait est
+                            // refusé à sa place, son absence à la fermeture.
+                            ("div", 0) => ("", 2),
+                            ("div", 1) => ("", 2),
+                            ("div", 2) => ("", 3),
+                            ("div", 3) => ("a third `<div>` in a `ui=\"profile\"`", 0),
+                            ("dl", 2 | 3) => ("", 4),
+                            ("dl", 4) => ("a second `<dl>` in a `ui=\"profile\"`", 0),
+                            ("dl", _) => ("the counters of a `ui=\"profile\"` come before its name", 0),
+                            _ => ("a `<div>` after the counters of a `ui=\"profile\"`", 0),
+                        };
+                        if !what.is_empty() {
+                            return self.fail("E0517", at, what, PROFILE_FIX);
+                        }
+                        self.boxes[k].fields = next;
                     } else if name == "img" {
                         if b.content {
                             return self.fail(
@@ -6380,7 +6484,27 @@ impl<'a> P<'a> {
                     }
                 }
                 "profile" if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+                    if b.labels > 0 || b.fields != 2 {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            if b.labels > 0 {
+                                "a second heading in a `ui=\"profile\"`"
+                            } else {
+                                "the heading of a `ui=\"profile\"` is not in its first `<div>`"
+                            },
+                            PROFILE_FIX,
+                        );
+                    }
                     self.boxes[k].labels += 1;
+                }
+                "profile" if matches!(name, "dt" | "dd") && level == b.level + 2 => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `<{name}>` right inside the `<dl>` of a `ui=\"profile\"`"),
+                        "wrap each counter in a `<div>`, its name then its value: `<dl><div><dt>Posts</dt><dd>128</dd></div></dl>`; the sheet lays each `<div>` out as one counter",
+                    );
                 }
                 _ => {}
             }
@@ -6705,7 +6829,7 @@ impl<'a> P<'a> {
         classes: &[&'static str],
         name: &str,
         attrs: &[(String, Option<String>, bool)],
-        named: bool,
+        labels_msg: bool,
         closed: bool,
         sp: Span,
     ) -> TResult<()> {
@@ -6713,6 +6837,24 @@ impl<'a> P<'a> {
         let lit = |a: &str| get(a).and_then(|x| x.1.clone());
         match comp {
             Some("password") => {
+                // Rapport n° 64, m9 : un mot de passe n'est jamais écrit
+                // dans la page, et ne part jamais dans une adresse.
+                if get("value").is_some() {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "`value` on a `ui=\"password\"`",
+                        "remove `value`: a password written in the page is read by anyone who reads its source; the field starts empty, and a password manager fills it",
+                    );
+                }
+                if self.open_form.is_none() && get("form").is_none() && self.open_elems.iter().any(|e| e == "form") {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a `ui=\"password\"` in a form that calls no action",
+                        "put the field in a `<form lingot-action=\"...\">`: it posts the password in the body of the request; a `method=\"get\"` form writes it in the address, kept by the history of the browser and the logs of a proxy",
+                    );
+                }
                 let kind =
                     lit("autocomplete").and_then(|v| v.split_ascii_whitespace().last().map(str::to_ascii_lowercase));
                 let new = kind.as_deref() == Some("new-password");
@@ -6748,7 +6890,7 @@ impl<'a> P<'a> {
                 match get("data-password-labels") {
                     Some((_, Some(v), true)) => {
                         let n = v.split('|').count();
-                        if n != want || v.split('|').any(blank_text) {
+                        if n != want {
                             return self.fail(
                                 "E0518",
                                 sp,
@@ -6756,12 +6898,48 @@ impl<'a> P<'a> {
                                 fix,
                             );
                         }
+                        // Rapport n° 64, m5 : le bon nombre, un texte vide.
+                        if let Some(k) = v.split('|').position(blank_text) {
+                            return self.fail(
+                                "E0518",
+                                sp,
+                                format!("text {} of `data-password-labels` is empty", k + 1),
+                                fix,
+                            );
+                        }
                     }
-                    Some((_, None, true)) => {}
+                    // Un message `{{t '...'}}`, pas une valeur de la page
+                    // (rapport n° 64, m10).
+                    Some((_, None, true)) if labels_msg => {}
+                    Some((_, None, true)) => {
+                        return self.fail(
+                            "E0518",
+                            sp,
+                            "`data-password-labels` reads a value of the page",
+                            format!("{fix}; or one message, `data-password-labels=\"{{{{t 'password.labels'}}}}\"`"),
+                        );
+                    }
                     _ => return self.fail("E0518", sp, "a `ui=\"password\"` has no texts", fix),
                 }
             }
             Some("inputotp") => {
+                // Rapport n° 64, m16 : ce que Lingot pose ne se remplace pas.
+                let set = [
+                    "autocomplete",
+                    "inputmode",
+                    "pattern",
+                    "autocapitalize",
+                    "spellcheck",
+                    "autocorrect",
+                ];
+                if let Some(a) = set.into_iter().find(|a| get(a).is_some()) {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        format!("`{a}` on a `ui=\"inputotp\"`"),
+                        format!("remove `{a}`: Lingot writes it (`autocomplete=\"one-time-code\"`, the keyboard of digits, nothing corrected), so that a phone proposes the code it received; for a code with letters, write `ui=\"inputotp text\"`"),
+                    );
+                }
                 let n = lit("maxlength").and_then(|v| v.trim().parse::<u32>().ok());
                 if !n.is_some_and(|n| (4..=8).contains(&n)) {
                     return self.fail(
@@ -6797,7 +6975,6 @@ impl<'a> P<'a> {
             }
             _ => {}
         }
-        let _ = named;
         Ok(())
     }
 
@@ -6885,15 +7062,17 @@ impl<'a> P<'a> {
         let mut take = |a: &str| t6.iter().position(|x| x.0 == a).map(|k| t6.remove(k));
         let all = lingot_ui::components::SCHEDULER_LABELS;
         let fix = format!(
-            "give the agenda its texts, in the language of the page, separated by `|`: `data-scheduler-labels=\"{}\"` (previous and next period, today, the three views, and what an empty period says)",
+            "give the agenda its texts, in the language of the page, separated by `|`: `data-scheduler-labels=\"{}\"` (previous and next period, today, the three views, and what an empty period says; an eighth one, optional, is shown when the view returned as many rows as its `limit`: `|Some events are not shown`)",
             all.join("|")
         );
         let labels = match take("data-scheduler-labels") {
             None => return self.fail("E0518", sp, "a `ui=\"scheduler\"` has no texts", fix),
             Some((_, v, at)) => match v.as_slice() {
                 [TNode::Text(t)] => {
+                    // Un huitième texte, facultatif : ce que dit l'agenda
+                    // quand la vue a rendu autant de lignes que sa borne.
                     let n = t.split('|').count();
-                    if n != all.len() || t.split('|').any(blank_text) {
+                    if n != all.len() && n != all.len() + 1 {
                         return self.fail(
                             "E0518",
                             at,
@@ -6901,6 +7080,14 @@ impl<'a> P<'a> {
                                 "`data-scheduler-labels` names {n} of the {} texts of an agenda",
                                 all.len()
                             ),
+                            fix,
+                        );
+                    }
+                    if let Some(k) = t.split('|').position(blank_text) {
+                        return self.fail(
+                            "E0518",
+                            at,
+                            format!("text {} of `data-scheduler-labels` is empty", k + 1),
                             fix,
                         );
                     }
@@ -6996,7 +7183,14 @@ impl<'a> P<'a> {
                     "write `data-start`, `data-end` and `data-category` on the link of the event itself",
                 );
             }
-            return Ok(own);
+            // Rapport n° 64, m4 : le lien ne tient que du texte.
+            let _ = own;
+            return self.fail(
+                "E0548",
+                sp,
+                format!("a `<{name}>` inside the link of an event"),
+                "keep in the link the title of the event: text, values, `{{date}}`, `{{t}}` and `{{#if}}`; Lingot lays the event out in a box of a few lines, where an element has no room",
+            );
         }
         let msg = if name != "a" || !href || closed {
             Some(format!(
@@ -7101,6 +7295,26 @@ impl<'a> P<'a> {
                 s.span,
                 "the link of an event holds more than text and values",
                 "keep in the link the title of the event: text, values, `{{date}}`, `{{t}}` and `{{#if}}`; no form, inclusion or loop",
+            );
+        }
+        // Rapport n° 64, m4 : un lien sans rien à lire est un événement
+        // sans nom.
+        // Le corps tient la balise du lien : le titre est ce qui sépare son
+        // `>` de `</a>`.
+        let flat: String = body
+            .iter()
+            .map(|n| match n {
+                TNode::Text(t) => t.as_str(),
+                _ => "\u{1}",
+            })
+            .collect();
+        let title = flat.trim_end().strip_suffix("</a>").unwrap_or(&flat).trim_end();
+        if title.ends_with('>') || !has_content(&body) {
+            return self.fail(
+                "E0548",
+                s.span,
+                "the link of an event is empty",
+                "write the title of the event in its link, `<a href=\"/meetings/{{m.id}}\" data-start=\"{{m.starts_at}}\">{{m.title}}</a>`: it is what the agenda shows, and the name of the link",
             );
         }
         if let Some(TNode::Text(t)) = body.first_mut() {
@@ -8423,6 +8637,7 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::LangHref { .. }
             | TNode::HeadLinks
             | TNode::Current { .. }
+            | TNode::StepsEnd
             | TNode::Stars { .. }
             | TNode::Viewport
             | TNode::Head { .. }

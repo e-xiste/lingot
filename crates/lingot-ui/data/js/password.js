@@ -9,13 +9,17 @@ const el = (tag, cls) => {
   e.className = cls;
   return e;
 };
-// Seuils d'ExhaustiveUI. Moyen : deux familles parmi minuscules, majuscules
-// et chiffres, 6 caractères. Fort : les trois, 8 caractères.
+// La longueur d'abord (rapport n° 64, m7), dans toute écriture : une lettre
+// sans casse (idéogramme, lettre arabe) compte double. Faible : moins de
+// 8 caractères, moins de 5 différents, ou une seule famille sous 12. Fort :
+// 12 caractères de deux familles, ou 20, dont 8 différents. Une indication :
+// la barre ne connaît pas les mots courants, l'action juge.
 const score = (v) => {
-  const l = /[a-z]/.test(v);
-  const u = /[A-Z]/.test(v);
-  const d = /\d/.test(v);
-  return !v ? 0 : l && u && d && v.length >= 8 ? 3 : l + u + d >= 2 && v.length >= 6 ? 2 : 1;
+  if (!v) return 0;
+  const n = [...v].length + (v.match(/\p{Lo}/gu) || []).length;
+  const uniq = new Set(v).size;
+  const two = [/\p{Ll}/u, /\p{Lu}/u, /\p{Lo}/u, /\p{N}/u, /[^\p{L}\p{N}]/u].filter((r) => r.test(v)).length > 1;
+  return n < 8 || uniq < 5 || (n < 12 && !two) ? 1 : uniq > 7 && (n > 19 || (n > 11 && two)) ? 3 : 2;
 };
 const LEVELS = ["", " ui-password-weak", " ui-password-medium", " ui-password-strong"];
 function enhance(input) {
@@ -70,6 +74,18 @@ function enhance(input) {
     bar.textContent = say.textContent = (s && labels[s]) || "";
   };
   input.addEventListener("input", level);
+  input.addEventListener("change", level);
+  // Une valeur posée par un script n'émet aucun événement (rapport n° 64,
+  // m8) : la propriété `value` du champ prévient elle-même.
+  const V = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get: () => V.get.call(input),
+    set(v) {
+      V.set.call(input, v);
+      level();
+    },
+  });
   input.form?.addEventListener("reset", () => setTimeout(level));
   wrap.after(bar);
   (input.closest("label") || bar).after(say);

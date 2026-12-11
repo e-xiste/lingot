@@ -2045,6 +2045,9 @@ pub struct SchedulerOp {
     pub sunday: bool,
     /// Rang de la langue dans `i18n::LOCALES` ; `None` : celle de la requête.
     pub locale: Option<usize>,
+    /// La borne de la vue lue (`limit n`) : atteinte, l'agenda dit que des
+    /// événements peuvent manquer (rapport n° 64, m2).
+    pub limit: Option<usize>,
 }
 
 /// Instruction d'un gabarit compilé.
@@ -2116,6 +2119,9 @@ pub enum Op {
         /// Tranche 6 : un lien d'un `ui="steps"`, marqué `step`.
         step: bool,
     },
+    /// Fin d'un `ui="steps"` marqué par Lingot (rapport n° 64, M3) : un seul
+    /// de ses liens vers l'adresse servie est l'étape courante.
+    StepsEnd,
     /// Tranche 6 (12 décembre 2026) : les demi-étoiles (0 à 10) d'une note
     /// lue, d'après un `int` ou un `decimal` d'échelle `scale`.
     Stars {

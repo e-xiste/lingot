@@ -26,7 +26,8 @@ page "/countries/{id}" (id id)
 
 -- Tranche 3 : fil d'Ariane, étapes, progression, jauge, squelette, état
 -- vide, menu latéral.
-page "/navigation" ()
+-- `step` : l'étape courante des étapes « par paramètre » de la page.
+page "/navigation" (step int = 1)
   render "navigation.html" layout "base.html";
 
 -- Tranche 5 (10 décembre 2026) : panneaux, groupes, libellés flottants,
