@@ -247,7 +247,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_scans(p, x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| expr_scans(p, x, out)),
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 expr_scans(p, c, out);
@@ -1270,6 +1270,7 @@ pub fn settings(p: &Program) -> Vec<Setting> {
     num("[extensions] text_bytes", e.text_bytes as u64, d.text_bytes as u64);
     num("[extensions] json_bytes", e.json_bytes as u64, d.json_bytes as u64);
     num("[extensions] file_bytes", e.file_bytes as u64, d.file_bytes as u64);
+    num("[extensions] view_fuel", e.view_fuel, d.view_fuel);
     num(
         "[extensions] caller_share_percent",
         u64::from(e.caller_share_percent),
@@ -3005,7 +3006,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 collect_expr_slots(c, slots);
@@ -3121,6 +3122,11 @@ impl Ex<'_> {
                 }
             }
             CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
+            CExpr::Ext(f, v) => format!(
+                "{}({})",
+                f.name,
+                v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(", ")
+            ),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {
                     CExpr::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
@@ -3181,7 +3187,7 @@ impl Ex<'_> {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
-            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| self.sub(x, params, depth)),
             CExpr::Case(whens, els) => {
                 for (c, v) in whens {
                     self.sub(c, params, depth);

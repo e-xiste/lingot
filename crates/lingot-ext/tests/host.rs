@@ -241,6 +241,12 @@ fn measure() {
         d / n,
         n as f64 / d.as_secs_f64()
     );
+    // Une instance gardée d'un appel au suivant, sans remise à zéro : la
+    // borne haute de ce que l'appel par ligne gagnerait à réutiliser.
+    let t = std::time::Instant::now();
+    m.call_reusing("quote", &quote_sig(), &args, &Limits::default(), n as usize)
+        .unwrap();
+    println!("quote, one instance for {n} calls: {:?} per call", t.elapsed() / n);
     let mut csv = String::from("reference,title,price,season\n");
     for i in 0..500 {
         csv.push_str(&format!("P-{i},\"Logement, numéro {i}\",{}.90,mid\n", 50 + i));

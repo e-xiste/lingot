@@ -358,6 +358,7 @@ pub(crate) fn signatures(
                 ..base
             },
             tx_fuel: bounds.transaction_fuel,
+            view_fuel: bounds.view_fuel,
             file_bytes: bounds.file_bytes,
             json_bytes: bounds.json_bytes,
             at: (

@@ -545,3 +545,155 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
         _ => return Err(failed("the result has another type than declared")),
     })
 }
+
+// ---------------------------------------------------------------------
+// Appel par ligne dans la projection d'une vue (13 décembre 2026).
+//
+// `select f(x.col, :p) as nom from ...` : un appel par ligne **rendue**.
+// `Exec::query` évalue les arguments en lisant la ligne et n'appelle
+// qu'après le tri, `limit` et la page. Chaque appel a son instance neuve :
+// rien d'une ligne ne passe à la suivante, ni d'un appelant à l'autre.
+//
+// Trois bornes, toutes en carburant (une unité par instruction, la même
+// sur toute machine) :
+//
+// - **la lecture** : `[extensions] view_fuel` pour tous les appels d'une
+//   lecture de vue. Au-delà : `too_costly`, la lecture entière échoue ;
+// - **la requête d'export** : un `download ... as csv` lit la vue par
+//   paquets ; tous partagent `[extensions] fuel`, la borne d'une action ;
+// - **l'appelant** : ce qu'il lui reste de son débit de la minute
+//   (`budgets_per_minute`). À zéro : `extension_rate_limited`.
+//
+// Le serveur donne les deux dernières par `metered`, autour de la lecture
+// (synchrone, sur un seul fil) ; sans lui (essais, `lingot` en ligne de
+// commande), seule la borne de la lecture vaut.
+
+/// Le compte d'un appelant pendant une lecture.
+#[derive(Clone, Copy, Debug)]
+struct Meter {
+    caller_left: u64,
+    /// Carburant de la requête entière, à la place de `view_fuel` par
+    /// lecture : (reste, total).
+    request: Option<(u64, u64)>,
+    spent: u64,
+    calls: u64,
+}
+
+thread_local! {
+    static METER: std::cell::Cell<Option<Meter>> = const { std::cell::Cell::new(None) };
+}
+
+/// Ce que les lectures faites sous `metered` ont coûté en appels par ligne.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Metered {
+    /// Carburant dépensé ; la borne entière dès qu'un appel a échoué.
+    pub fuel: u64,
+    /// Appels faits.
+    pub calls: u64,
+}
+
+/// Exécute `f`, des lectures de vues synchrones, sous le compte d'un
+/// appelant : `caller_left` unités de carburant lui restent pour la minute
+/// (`u64::MAX` : l'opérateur, sans débit). `request_fuel` : la requête
+/// entière partage ce carburant, à la place de `view_fuel` par lecture
+/// (export en plusieurs paquets ; l'appelant du serveur garde le reste
+/// d'un paquet à l'autre). Rend ce que les appels ont coûté.
+pub fn metered<T>(caller_left: u64, request_fuel: Option<(u64, u64)>, f: impl FnOnce() -> T) -> (T, Metered) {
+    let outer = METER.replace(Some(Meter {
+        caller_left,
+        request: request_fuel,
+        spent: 0,
+        calls: 0,
+    }));
+    let out = f();
+    let done = METER.replace(outer);
+    let m = done.map_or(Metered::default(), |m| Metered {
+        fuel: m.spent,
+        calls: m.calls,
+    });
+    (out, m)
+}
+
+/// Un appel par ligne. `read_left` : ce qu'il reste de `view_fuel` à cette
+/// lecture (`None` : rien encore dépensé). Un argument `null` : `null`,
+/// sans appel. Toute autre issue qu'une valeur arrête la lecture entière :
+/// une page ne porte jamais une colonne à moitié calculée.
+pub(crate) fn view_call(
+    func: &ExtFn,
+    args: &[Value],
+    read_left: &std::cell::Cell<Option<u64>>,
+) -> Result<Value, ExecError> {
+    if args.iter().any(|v| matches!(v, Value::Null)) {
+        return Ok(Value::Null);
+    }
+    let meter = METER.get();
+    let request = meter.and_then(|m| m.request);
+    let own = match request {
+        Some((left, _)) => left,
+        None => read_left.get().unwrap_or(func.view_fuel),
+    };
+    let caller = meter.map_or(u64::MAX, |m| m.caller_left);
+    // Ce que l'échec coûte à l'appelant : tout ce qui restait à la lecture.
+    let fail = |e: ExecError| {
+        read_left.set(Some(0));
+        METER.set(meter.map(|m| Meter {
+            caller_left: m.caller_left.saturating_sub(own),
+            request: m.request.map(|(_, total)| (0, total)),
+            spent: m.spent.saturating_add(own.min(m.caller_left)),
+            ..m
+        }));
+        Err(e)
+    };
+    if caller == 0 {
+        return Err(ExecError::Failed("extension_rate_limited".into()));
+    }
+    let spent_bound = || {
+        let (key, units, cap, what) = match request {
+            Some((_, total)) => ("fuel", total, lingot_ext::caps::FUEL.1, "export"),
+            None => ("view_fuel", func.view_fuel, lingot_ext::caps::VIEW_FUEL.1, "read of the view"),
+        };
+        ExecError::Bound(
+            "too_costly",
+            format!(
+                "the calls of `{}` (ext/{}) for this {what} spent `[extensions] {key}` ({units} units): raise `{key}` in lingot.toml (at most {cap}), render fewer rows, or compute the value once in an action and store it in a column",
+                func.name, func.module_name
+            ),
+        )
+    };
+    if own == 0 {
+        return fail(spent_bound());
+    }
+    match call(func, args, own.min(caller)) {
+        Ok((v, used)) => {
+            if request.is_none() {
+                read_left.set(Some(own - used));
+            }
+            METER.set(meter.map(|m| Meter {
+                caller_left: m.caller_left.saturating_sub(used),
+                request: m.request.map(|(left, total)| (left.saturating_sub(used), total)),
+                spent: m.spent.saturating_add(used),
+                calls: m.calls + 1,
+            }));
+            Ok(v)
+        }
+        // Le débit de l'appelant a cédé avant la borne de la lecture.
+        Err(Failure::TooCostly(Over::Fuel)) if caller < own => fail(ExecError::Failed("extension_rate_limited".into())),
+        Err(Failure::TooCostly(Over::Fuel)) => fail(spent_bound()),
+        Err(Failure::TooCostly(bound)) => fail(ExecError::Bound(
+            "too_costly",
+            format!(
+                "extension function `{}` (ext/{}), called by a view: {}",
+                func.name,
+                func.module_name,
+                bound.why(func, false)
+            ),
+        )),
+        Err(Failure::Failed(why)) => {
+            eprintln!(
+                "lingot: view: extension function {} (ext/{}) failed: {why}",
+                func.name, func.module_name
+            );
+            fail(ExecError::Failed("extension_failed".into()))
+        }
+    }
+}

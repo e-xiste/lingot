@@ -1,0 +1,28 @@
+# Module d'essai des appels par ligne dans une vue (13 décembre 2026) : une
+# fonction triviale, deux réalistes (mise en forme d'un montant, score d'un
+# texte), et deux qui gardent un état, pour prouver que rien ne passe d'une
+# ligne à la suivante. N'est pas un exemple pour une application (voir
+# `examples/extension/`).
+#
+#   cargo build --release --target wasm32-unknown-unknown \
+#     --manifest-path crates/lingot-ext/fixtures/lignes/Cargo.toml
+#   cp crates/lingot-ext/fixtures/lignes/target/wasm32-unknown-unknown/release/lignes.wasm \
+#     crates/lingot-ext/fixtures/lignes.wasm
+[package]
+name = "lignes"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Hors de l'espace de travail de Lingot : cible et profil différents.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

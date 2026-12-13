@@ -650,6 +650,10 @@ pub struct ExtBounds {
     /// `file_bytes` : taille d'un fichier passé à une fonction ou rendu par
     /// elle, et du document passé par une route `download ... through`.
     pub file_bytes: usize,
+    /// `view_fuel` : carburant d'une lecture de vue pour ses appels par
+    /// ligne (13 décembre 2026). Une lecture se fait sur un fil du serveur,
+    /// pas sur un fil de calcul : la borne est plus étroite que `fuel`.
+    pub view_fuel: u64,
     /// `caller_share_percent` : part des fils de calcul qu'un appelant
     /// tient à la fois, en pour cent (au moins un fil).
     pub caller_share_percent: u32,
@@ -668,6 +672,7 @@ impl Default for ExtBounds {
             text_bytes: l.result_bytes,
             json_bytes: lingot_syntax::json::DOC_MAX_BYTES,
             file_bytes: lingot_ext::FILE_BYTES,
+            view_fuel: lingot_ext::VIEW_FUEL,
             caller_share_percent: 25,
             caller_waiting: 16,
         }
@@ -843,6 +848,12 @@ pub enum CExpr {
     /// `JsonRead`. Nul si le document est nul, si le chemin ne désigne rien,
     /// désigne un `null` JSON ou une valeur d'un autre type.
     Json(Box<JsonRead>, Box<CExpr>),
+    /// Appel d'une fonction d'extension, une fois par ligne **rendue** (13
+    /// décembre 2026). N'existe qu'à une place : toute une colonne de la
+    /// projection d'une vue. L'exécution évalue les arguments en lisant la
+    /// ligne et ne fait l'appel qu'après le tri, `limit` et la page
+    /// (`Exec::query`). Un argument `null` donne `null` sans appel.
+    Ext(std::sync::Arc<ExtFn>, Vec<CExpr>),
 }
 
 /// Ce que lit `CExpr::Json`, et où.
@@ -1389,6 +1400,39 @@ impl View {
     /// sans égalité bornante, hors d'une unité `operator`.
     pub fn declared_scan(&self) -> bool {
         self.policy != Policy::Operator && self.query.steps.iter().any(|s| s.unbounded)
+    }
+
+    /// Les appels par ligne de la vue : (colonne rendue, fonction), dans
+    /// l'ordre de la projection. Vide pour la plupart des vues.
+    pub fn row_calls(&self) -> Vec<(&str, &std::sync::Arc<ExtFn>)> {
+        self.query
+            .project
+            .iter()
+            .zip(&self.out)
+            .filter_map(|(e, f)| match e {
+                CExpr::Ext(func, _) => Some((f.name.as_str(), func)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Lignes qu'une lecture de la vue rend au plus : 1 pour `returns one`,
+    /// `limit n`, ou la plus grande page (`page n max m`).
+    pub fn rows_max(&self) -> u64 {
+        if self.returns_one {
+            return 1;
+        }
+        self.query
+            .page_max
+            .or(self.query.page)
+            .or(self.query.limit)
+            .unwrap_or(1000)
+    }
+
+    /// Appels d'extension qu'une lecture fait au plus : un par ligne rendue
+    /// et par colonne calculée. 0 : la vue n'appelle aucun module.
+    pub fn calls_max(&self) -> u64 {
+        self.rows_max() * self.row_calls().len() as u64
     }
 
     /// La vue rend un fichier : une seule colonne `file`, `returns one`. Elle
@@ -2298,6 +2342,8 @@ pub struct ExtFn {
     pub limits: lingot_ext::Limits,
     /// Carburant de l'action pour ses appels faits dans la transaction.
     pub tx_fuel: u64,
+    /// Carburant d'une lecture de vue pour ses appels par ligne.
+    pub view_fuel: u64,
     /// Taille d'un argument `file`, au plus.
     pub file_bytes: usize,
     /// Taille d'un résultat `json` une fois compact, au plus.

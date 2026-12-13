@@ -184,6 +184,9 @@ pub struct Exec<'a, R: Reader> {
     /// Page précédente (tranche 4) : la table menante d'une vue paginée se
     /// lit à rebours, avant le curseur.
     backward: Cell<bool>,
+    /// Carburant qu'il reste à cette lecture pour ses appels d'extension
+    /// par ligne (`[extensions] view_fuel`) ; `None` : aucun appel encore.
+    ext_left: Cell<Option<u64>>,
 }
 
 /// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
@@ -630,6 +633,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             pace: Cell::new(None),
             json_memo: RefCell::new(Vec::new()),
             backward: Cell::new(false),
+            ext_left: Cell::new(None),
         }
     }
 
@@ -946,7 +950,56 @@ impl<'a, R: Reader> Exec<'a, R> {
                 .unwrap_or(Value::Null),
             CExpr::Agg(i) => s.gaggs[*i].clone(),
             CExpr::GroupKey(i) => s.gkeys[*i].clone(),
+            // Un appel par ligne n'est jamais évalué en lisant la ligne :
+            // `lingot check` ne l'admet que comme colonne entière de la
+            // projection d'une vue, que `query` appelle après `limit`.
+            CExpr::Ext(f, _) => {
+                return Err(ExecError::Store(StoreError(format!(
+                    "extension function `{}` evaluated outside the projection of a view",
+                    f.name
+                ))));
+            }
         })
+    }
+
+    /// Projette la ligne courante. Une colonne calculée par une fonction
+    /// d'extension reste `null` pour l'instant : ses arguments sont évalués
+    /// ici et rangés à la suite de `keys` (après les clés de tri), l'appel
+    /// se fait dans `ext_columns`, sur les seules lignes rendues.
+    fn project(&self, q: &Query, s: &mut Slots, keys: &mut Vec<Value>) -> Result<Vec<Value>, ExecError> {
+        let mut row = Vec::with_capacity(q.project.len());
+        for e in &q.project {
+            match e {
+                CExpr::Ext(_, args) => {
+                    for a in args {
+                        keys.push(self.eval(a, s)?);
+                    }
+                    row.push(Value::Null);
+                }
+                e => row.push(self.eval(e, s)?),
+            }
+        }
+        Ok(row)
+    }
+
+    /// Les appels par ligne d'une requête, sur ses lignes rendues : après
+    /// le tri, `limit` et la page. Le coût suit ce qui est rendu, jamais ce
+    /// qui est parcouru. Une erreur arrête la lecture entière.
+    fn ext_columns(&self, q: &Query, out: &mut [(Vec<Value>, Vec<Value>)]) -> Result<(), ExecError> {
+        if !q.project.iter().any(|e| matches!(e, CExpr::Ext(..))) {
+            return Ok(());
+        }
+        for (keys, row) in out {
+            let mut at = q.sort.len();
+            for (i, e) in q.project.iter().enumerate() {
+                if let CExpr::Ext(func, args) = e {
+                    let end = at + args.len();
+                    row[i] = crate::ext::view_call(func, &keys[at..end], &self.ext_left)?;
+                    at = end;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Évalue un opérande de comparaison : une mise à l'échelle se fait sur
@@ -1849,14 +1902,11 @@ impl<'a, R: Reader> Exec<'a, R> {
                         more = true;
                         return Ok(false);
                     }
-                    let mut row = Vec::with_capacity(q.project.len());
-                    for e in &q.project {
-                        row.push(ex.eval(e, s)?);
-                    }
                     let mut keys = Vec::with_capacity(q.sort.len());
                     for k in &q.sort {
                         keys.push(ex.eval(&k.expr, s)?);
                     }
+                    let row = ex.project(q, s, &mut keys)?;
                     out.push((keys, row));
                     // Tri en mémoire borné par `limit` : on ne garde que les
                     // meilleures lignes vues, pas toute la lecture.
@@ -1905,6 +1955,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         if let Some(l) = q.limit {
             out.truncate(l as usize);
         }
+        self.ext_columns(q, &mut out)?;
         Ok(Rows {
             rows: out.into_iter().map(|r| r.1).collect(),
             next_cursor,
@@ -2005,20 +2056,18 @@ impl<'a, R: Reader> Exec<'a, R> {
                     Acc::Best(v) => Ok(v),
                 })
                 .collect::<Result<_, ExecError>>()?;
-            let mut row = Vec::with_capacity(q.project.len());
-            for e in &q.project {
-                row.push(self.eval(e, s)?);
-            }
             let mut sk = Vec::with_capacity(q.sort.len());
             for k in &q.sort {
                 sk.push(self.eval(&k.expr, s)?);
             }
+            let row = self.project(q, s, &mut sk)?;
             out.push((sk, row));
         }
         sort_rows(&mut out, &q.sort);
         if let Some(l) = q.limit {
             out.truncate(l as usize);
         }
+        self.ext_columns(q, &mut out)?;
         Ok(Rows {
             rows: out.into_iter().map(|r| r.1).collect(),
             next_cursor: None,
