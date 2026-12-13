@@ -240,6 +240,44 @@ pub fn new(app: &str, name: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Mots réservés de Rust, édition 2024 comprise (`gen`) : aucun ne nomme une
+/// fonction ni un paramètre.
+const RUST_RESERVED: [&str; 52] = [
+    "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
+    "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super",
+    "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "abstract", "become", "box",
+    "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+];
+
+/// Le premier nom de fonction ou de paramètre du bloc `export! { ... }` qui
+/// est un mot réservé de Rust : (mot, « a function » ou « a parameter »).
+fn reserved_in_export(src: &str) -> Option<(String, &'static str)> {
+    // L'appel de la macro, pas sa mention dans un commentaire : `export!`
+    // suivi de son accolade.
+    let body = src
+        .match_indices("export!")
+        .find_map(|(at, m)| src[at + m.len()..].trim_start().strip_prefix('{'))?;
+    let body = &body[..body.find('}').unwrap_or(body.len())];
+    for decl in body.split(';') {
+        let Some(rest) = decl.trim_start().strip_prefix("fn ") else {
+            continue;
+        };
+        let (name, params) = rest.split_once('(')?;
+        let name = name.trim();
+        if RUST_RESERVED.contains(&name) {
+            return Some((name.to_string(), "a function"));
+        }
+        let params = params.split(')').next().unwrap_or("");
+        for p in params.split(',') {
+            let p = p.split(':').next().unwrap_or("").trim();
+            if RUST_RESERVED.contains(&p) {
+                return Some((p.to_string(), "a parameter"));
+            }
+        }
+    }
+    None
+}
+
 /// `lingot ext build <app> <nom>` : `cargo build --release` pour
 /// `wasm32-unknown-unknown` dans `ext-src/<nom>/`, puis copie du module dans
 /// `ext/<nom>.wasm`. `lingot check` le vérifie ensuite et note son empreinte.
@@ -252,6 +290,22 @@ pub fn build(app: &str, name: &str) -> ExitCode {
         return fail(
             &format!("`{}` has no `Cargo.toml`", dir.display()),
             &format!("create the module first: `lingot ext new {app} {name}`"),
+        );
+    }
+    // Rapport n° 67 (m11) : une fonction ou un paramètre nommé par un mot
+    // réservé de Rust. `cargo` le disait trois fois, dans la macro, sans
+    // correction.
+    if let Ok(src) = std::fs::read_to_string(dir.join("src/lib.rs"))
+        && let Some((word, what)) = reserved_in_export(&src)
+    {
+        return fail(
+            &format!(
+                "`{}/src/lib.rs` exports {what} named `{word}`, a reserved word of Rust: `lingot_kit::export!` cannot declare it",
+                dir.display()
+            ),
+            &format!(
+                "rename it in `src/lib.rs` (the function and its line in `export!`) and in the declaration of the application: `{word}_` or a fuller name such as `make_{word}`, then `lingot ext build {app} {name}`"
+            ),
         );
     }
     let ext = Path::new(app).join("ext");
@@ -333,5 +387,33 @@ pub fn build(app: &str, name: &str) -> ExitCode {
                 &format!("make `{}` a writable folder of the application", ext.display()),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod reserved_tests {
+    use super::reserved_in_export;
+
+    /// Rapport n° 67 (m11) : `gen` est réservé depuis l'édition 2024.
+    #[test]
+    fn a_function_named_by_a_reserved_word_is_found() {
+        let src = "fn gen(n: i64) -> String { String::new() }\nlingot_kit::export! {\n    fn slug(title: text) -> text;\n    fn gen(n: int) -> text;\n}\n";
+        assert_eq!(reserved_in_export(src), Some(("gen".to_string(), "a function")));
+    }
+
+    #[test]
+    fn a_parameter_named_by_a_reserved_word_is_found() {
+        let src = "lingot_kit::export! {\n    fn kind(type: text, n: int) -> text;\n}\n";
+        assert_eq!(reserved_in_export(src), Some(("type".to_string(), "a parameter")));
+    }
+
+    #[test]
+    fn ordinary_names_pass() {
+        let src = "lingot_kit::export! {\n    fn slug(title: text) -> text;\n    fn generate(n: int) -> text;\n}\n";
+        assert_eq!(reserved_in_export(src), None);
+        assert_eq!(reserved_in_export("fn gen() {}"), None);
+        // La mention de la macro dans un commentaire n'est pas son appel.
+        let src = "//! `export!` lists { them }.\nlingot_kit::export! {\n    fn gen(n: int) -> text;\n}\n";
+        assert_eq!(reserved_in_export(src), Some(("gen".to_string(), "a function")));
     }
 }

@@ -1311,3 +1311,28 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Mot de passe oublié par jeton : hors de la preuve (`auth_set_password` d'un compte lu). Une forme (T) pour `auth_user` demanderait de désigner le compte par le jeton dans l'appel même.
 - Jeton en clair dans la base : un hachage demanderait une fonction dans le langage.
 - `demo/reservations` et `reference/reservations` : inchangées.
+
+## Rapport n° 67 : colonne de compte libre, note « pair », `max_bytes` dès 64 Kio, bornes nommées (13 décembre 2026)
+
+**Fait.** Les treize points du rapport du testeur n° 67. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- M2. Une colonne de compte où un `update` met un compte sous `unscoped` (sans rôle prouvé ni forme ordinaire) est **libre** : par elle, la forme (A) ne couvre plus l'écriture d'une colonne identifiante ni l'émission d'un jeton. L'attaque du rapport (`claim` puis `promote`) est refusée à la vérification, E0305.
+- M1. La note « pair » se tait sur « le propriétaire, `or` un rôle au-dessus » ; sa ligne de silence compile telle quelle (une dérogation sur une écriture déjà couverte n'est qu'une déclaration, pour la confiance comme pour le jeton).
+- m1 : la preuve du rôle nomme l'action qui fixe le mot de passe d'un autre. m2 : `max_bytes` de 65 537 à 16 Mio. m3 : `ExecError::Bound`, phrase dans `X-Lingot-Error` en mode `dev` ; import au plafond + 1 : `file`. m4 : le texte calculé dans la valeur écrite suit la limite de sa colonne. m5 : `max_bytes` en double, E0209. m6 : note sur un index qui porte une colonne relevée. m8 : note « pair » sur une table fille (un saut). m9 : jeton rejoué sous `unscoped`, la preuve tombe. m10 : révocation écrite dans la recette `roles`. m11 : `lingot ext build` nomme le mot réservé. m7 : cause mesurée, `lingot compact` ajoutée.
+
+**Écarts à la spécification.** Ajouts à `docs/02-langage-v0.md` (section « Rapport n° 67 ») : la colonne libre, la commande `lingot compact`. Changements de règle : borne basse de `max_bytes` (1 048 577 → 65 537) ; un texte calculé dans un `values` ou un `set` suit la limite de la colonne (avant : 64 Kio partout) ; un `unscoped` sur une écriture déjà couverte ne retire plus la confiance. Essais modifiés à dessein : `lingot-check/tests/text_limit.rs` (trois essais), `lingot-exec/tests/text.rs` (un essai).
+
+**Mesures.**
+
+- Dégâts de M2 : première version (une colonne libre ne couvre rien) : `essais/banc-3/app` refusée, quatre actions d'accueil du client. Version retenue : `ok` sur les huit applications d'`examples/` et de `demo/` et sur la copie du banc n° 3 (huit notes, inchangé). Variantes du testeur (`essais/testeur-67/`) rejouées avec le binaire d'avant et le nouveau : quatorze changent de verdict ou de notes, toutes à dessein : `d2`, `d3`, `d3b` refusées (M2) ; `x4` refusée (m9) ; `n18`, `n3`, `n3b` une ou deux notes de moins (M1) ; `n19` acceptée (silence) ; `fn1`, `fn3` notées (m8) ; `m1` acceptée (m2) ; `m14` refusée (m5) ; `m16`, `m23` notées (m6).
+- Place sur disque d'une valeur `text` (import de dix lignes, par ligne) : 5 Mio → 8,8 Mio ; 8 380 000 octets → 8,8 Mio ; 8 Mio pile → 17,6 Mio ; 12 000 000 octets → 17,6 Mio ; 16 Mio moins 4 Kio → 17,6 Mio ; 16 Mio pile → 35,2 Mio. redb alloue par puissances de deux. Une sauvegarde, compactée, pèse autant que le fichier : ce n'est pas de la place libre (le testeur : 3 936 Mio de sauvegarde pour 4 096 Mio de fichier, cent lignes).
+- `lingot compact` après trois lignes de 16 Mio réécrites neuf fois : 512 Mio → 368 Mio, 0,27 s.
+- Mémoire résidente après cette charge : 659 Mio, cache de redb au défaut (512 Mio, `LINGOT_CACHE_MB`).
+- Ressources MCP : `lingot://spec` 11 998 octets (inchangé, plafond 12 000) ; `ref/acces` 5 976 (plafond 6 000, texte resserré) ; `ref/donnees` 2 832 ; `recettes/roles` 4 188 (plafond 4 200, texte resserré) ; `recettes/exploitation` 3 381 (plafond 3 400) ; fiche E0305 sous 1 700. Aucun plafond relevé.
+
+**Questions ouvertes.**
+
+- Le doublement à la puissance de deux coûte cher juste au plafond (`max_bytes 16777216` rempli : 35 Mio par ligne). Découper une valeur large en plusieurs clés le lèverait, au prix d'un changement du format de stockage. À décider avec le porteur du projet ; en attendant c'est écrit dans la spécification et la référence.
+- `lingot compact` ne rend qu'une partie de la place (368 Mio restants pour trois lignes, soit 105 Mio à 35 Mio la ligne) : la compaction de redb ne déplace pas tout. Non mesuré : ce que rend un `backup` suivi d'un `restore` sur ce même fichier.
+- La note « pair » ne suit qu'une référence. Une chaîne (pièce jointe d'une note d'un dossier) reste muette.
+- m1 nomme toute action qui fixe le mot de passe d'un autre, même une réinitialisation par lien bien faite : prouver ce lien (un jeton prouvé qui couvre `auth_set_password`) retirerait la dernière dérogation de la recette.

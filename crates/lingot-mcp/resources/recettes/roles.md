@@ -1,6 +1,6 @@
 # Recette : application à rôles (administrateur, personnel, client)
 
-Le rôle est une colonne du profil, une ligne par compte. L'administrateur écrit tout, le personnel ses dossiers, le client lit le sien. Aucun `unscoped` pour le rôle : il est **prouvé** (`ref/acces`).
+Le rôle est une colonne du profil, une ligne par compte. L'administrateur écrit tout, le personnel ses dossiers, le client lit le sien. Le rôle est **prouvé** (`ref/acces`).
 
 ```sql
 enum role ('client', 'staff', 'admin');
@@ -48,10 +48,10 @@ policy set_role: is_admin() unscoped (profiles);
 ```
 
 - Page : `load cases = all_cases() or my_cases()` ; export : `download "/cases.csv" () from all_cases() or my_cases() as csv;`.
-- Prouvé : `unique (user_id)`, une seule colonne de compte, un rôle exigé qui n'est pas le défaut, et chaque action qui peut l'écrire l'exige (`set_role` ; son `unscoped (profiles)` dit que le rôle donné survit à qui l'a donné). `lingot access` : `global role proven`.
+- Prouvé : `unique (user_id)`, une seule colonne de compte, un rôle exigé qui n'est pas le défaut, et chaque action qui peut l'écrire l'exige (`set_role` ; son `unscoped (profiles)` dit que le rôle donné survit à qui l'a donné).
 - Premier administrateur : `lingot import` (`profiles.csv`) ou une action `operator`. Inscription : recette `comptes` (défaut `client`).
-- Reste à déclarer : `auth_set_password` d'un autre compte (`unscoped (auth_user)`).
-- Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_staff();`, chaque membre du personnel écrit les dossiers des autres. Cloisonner : `can_manage` (le référent, `or is_admin()`). `lingot check` le note quand `cases.staff_id` sert ailleurs de preuve ; voulu : `unscoped (cases)`.
+- Reste à déclarer : `auth_set_password` d'un autre compte (`unscoped (auth_user)` ; elle donne le rôle, `lingot access` la nomme).
+- Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_staff();`, chaque membre du personnel écrit les dossiers des autres. Cloisonner : `can_manage` (le référent, `or is_admin()`). `lingot check` le note (table fille comprise) quand `cases.staff_id` sert ailleurs de preuve ; voulu : `unscoped (cases)`.
 
 ## Compte d'un tiers : invitation
 
@@ -79,4 +79,4 @@ end;
 policy join_case: public;
 ```
 
-Aucun `unscoped` : le jeton est **prouvé** (`ref/acces`), il nomme la ligne, se consomme dans l'instruction et vaut sept jours. Jeton faux : tout est défait, le compte aussi. La colonne `invite` ne se lit jamais (ni vue, ni `let`) : le lien se montre une fois, par `request.result.token` ; `c.invite is not null as invited` dit qu'une invitation court. `cases.client_id` reste une preuve pour les actions du client.
+Aucun `unscoped` : le jeton est **prouvé** (`ref/acces`), nomme la ligne, se consomme et vaut sept jours. Jeton faux : tout est défait, le compte aussi. La colonne `invite` ne se lit jamais : le lien se montre une fois, par `request.result.token` ; `c.invite is not null as invited` dit qu'une invitation court. `cases.client_id` reste une preuve pour les actions du client. Un lien survit à son émetteur : l'action qui change le référent le révoque (`set staff_id = :s, invite = null, invite_until = null`).

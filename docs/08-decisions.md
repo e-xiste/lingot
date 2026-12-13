@@ -5195,3 +5195,82 @@ Cœur `lingot://spec` : 11 998 octets sur 12 000, inchangé (rien n'y entre). `r
 Aucune dépendance nouvelle, aucun `unsafe`.
 
 **Face à l'objectif.** Rapidité : l'agent qui écrit une invitation n'a plus à comprendre pourquoi sa règle `public` est refusée ni à déclarer, puis à propager, une dérogation ; la recette donne la forme, et l'erreur la donne avec ses propres noms quand il part de l'autre. Coût : deux `unscoped` de moins par application à comptes tiers, donc deux lignes de moins sous « à relire d'abord » pour le relecteur ; 1 329 octets de plus dans `ref/acces`, lus par qui écrit des règles, rien dans le cœur. Performance : à l'exécution, une instruction au lieu de deux lectures et une écriture ; la vérification ajoute une passe sur les seules applications qui désignent une ligne par un paramètre `text`. Capacité : rien n'est retiré (`unscoped` reste pour toute forme que la preuve ne reconnaît pas), et une contrainte s'ajoute pour qui veut la preuve : la colonne du jeton ne se relit pas. Défavorable sur un point, dit plus haut : le lien ne se remontre pas.
+
+## Rapport n° 67 : colonne de compte libre, note « pair » juste, `max_bytes` dès 64 Kio, bornes nommées (13 décembre 2026)
+
+Rapport du testeur n° 67 (`essais/rapport-testeur-67.md`) : aucun défaut grave, deux moyens, onze mineurs. Les treize points sont traités ici ; ce qui n'est que documenté est dit tel.
+
+### M2. Une colonne de compte libre ne couvre plus l'écriture d'une preuve
+
+**L'attaque.** `claim` met `session.user_id` dans `cases.client_id` sous `authenticated unscoped (cases)`. `promote` écrit `set staff_id = session.user_id where client_id = session.user_id` sous `authenticated`. `lingot check` rendait `ok` ; à l'exécution, `client2` prenait le dossier de `staff`, et l'ancien référent recevait 403.
+
+**La cause.** Deux règles, justes chacune, se composaient mal. `writes.rs` admettait la forme (A) (`<colonne de compte> = session.user_id` sur la ligne écrite) sans condition, y compris par une colonne écartée. `authority.rs` jugeait la valeur `session.user_id` d'un `update` toujours sûre, en supposant la ligne contrôlée. Or la ligne n'était « contrôlée » que par une colonne où n'importe qui s'inscrit : `staff_id` restait de confiance, et toute règle qui s'appuie sur elle (`manages`) était trompée. La même chaîne passait par un jeton (émission par `where client_id = session.user_id`, consommation `set staff_id = session.user_id`).
+
+**La règle.** Une colonne de compte est **libre** quand un `update` ou un `do update` y met un compte (autre que `null`) dans une action qui déclare `unscoped` sur la table, sans qu'un rôle global prouvé ni une forme ordinaire ne couvre cette écriture (`Trust::free_by`, calculé dans le point fixe d'`authority.rs`, monotone : les colonnes libres ne font que s'ajouter). Par une colonne libre, (A) ne couvre plus :
+
+- un `update` ou un `do update` qui écrit une colonne identifiante de la ligne (référence ou compte), sauf à vider la colonne libre elle-même (`writes::strict_sets`) ;
+- l'émission d'un jeton (`tokens.rs`, condition 4).
+
+Refusé désormais (E0305 sur l'action qui s'appuie sur la colonne, l'action `unscoped` nommée, la correction vise celle-ci) : `[d3]`, `[d3b]`, `[d2]` du rapport. Si la seconde action déclare elle aussi `unscoped`, elle compile mais ce qu'elle écrit n'est plus une preuve, et c'est la règle qui s'appuyait sur `staff_id` qui est refusée.
+
+**Mesure des dégâts, et pourquoi la règle n'est pas plus large.** Première version, plus stricte : une colonne libre ne couvrait plus aucune écriture. `essais/banc-3/app` était refusée : son inscription par lien (`register`, `public unscoped (clients)`, d'avant le jeton prouvé) rend `clients.user_id` libre, et les quatre actions d'accueil du client (`where user_id = session.user_id`) tombaient. Ces actions n'écrivent aucune preuve (un nom, un téléphone, une étape) : par elles, l'inscrit ne fait que ce que la dérogation a déclaré. La règle a donc été resserrée sur ce qui fabrique une preuve : une colonne identifiante, un jeton. Avec elle, `lingot check` rend `ok` sur les huit applications d'`examples/` et de `demo/` et sur la copie du banc n° 3 (huit notes, comme avant), et sur la recette `roles`. Aucune application n'a été modifiée.
+
+**Ce que la règle ne ferme pas, à dessein.** Par une colonne libre, l'inscrit renomme et supprime la ligne : c'est le sens de `unscoped (cases)` sur `claim`, que `lingot access` range sous « à relire d'abord ».
+
+### M1. La note « pair » ne vise plus la forme qu'elle conseille
+
+- **Faux positif.** `rename_case` et `invite` de la recette `roles` ont pour règle `can_manage(:case_id)` : le référent, `or is_admin()`. Dès qu'un administrateur s'inscrivait dans `staff_id`, la note les accusait et conseillait... cette règle. Critère ajouté (`Globals::above`) : quand la règle a une branche propriétaire et que la colonne désigne aussi des comptes d'un rôle plus large que celui de la branche (`staff` ou `admin` tiennent des dossiers, `admin` passe la branche), le rôle est « au-dessus » et la note se tait. `can_manage(:id) or is_staff()` reste noté : le personnel passe la branche du rôle.
+- **Silence qui cassait le jeton.** La note propose `policy invite: <règle> unscoped (cases);`. Sous une règle à branche propriétaire, `authority.rs` et `tokens.rs` tenaient cette dérogation pour un renoncement au contrôle : l'émission du jeton était refusée, E0305 sur `join_case`. Désormais une dérogation sur un `update` qu'une forme ordinaire couvre déjà (au sens strict, pas par une colonne libre) n'est qu'une déclaration : la valeur écrite est jugée comme sans elle, le jeton reste prouvé. C'est l'exception du rapport n° 66, étendue de « rôle d'un bout à l'autre » à « écriture déjà couverte ». Un essai applique le texte proposé, mot pour mot.
+
+### Les mineurs
+
+- **m1.** `global role proven ... (no action lets a user reach it...)` restait affiché quand une action `unscoped (auth_user)` fixe le mot de passe d'un porteur. Choix : le message dit ce qui est vrai, la preuve n'est pas retirée. `lingot access` écrit ``no action writes it without holding it, BUT `pw` sets the password of any account under `unscoped (auth_user)`: whoever may call it signs in as a holder`` ; la ligne de `lingot check` et le JSON (`reached_by_password`) le portent aussi. Une action qui exige elle-même le rôle n'est pas nommée. Retirer la preuve aurait été plus sûr en apparence et faux en pratique : toute application à rôles a une réinitialisation de mot de passe par lien, donc une action de ce genre ; chaque action d'administrateur aurait repris un `unscoped`, et la liste « à relire d'abord » aurait de nouveau noyé les dérogations qui comptent.
+- **m2.** `max_bytes` vaut de 65 537 à 16 777 216 (avant : de 1 048 577). Une colonne `text` au défaut garde 1 Mio, mais une requête ne lui apporte que 64 Kio ; entre les deux, rien ne s'écrivait par requête et `max_bytes 262144` était refusé. Deux voies : élargir d'office le corps de toute action qui remplit une colonne `text`, ou admettre la déclaration. La première ouvre un corps de 3 Mio à chaque formulaire public (contact, inscription) sans que personne l'ait demandé ; la seconde garde la propriété mesurée par le testeur (vingt corps de 48 Mio vers des routes sans rapport : +0 Mio) : un corps ne s'élargit que là où le schéma le dit. Choix : la déclaration. `max_bytes` sous 1 Mio abaisse aussi ce que la colonne garde (une seule notion : la limite de la colonne).
+- **m3.** À la limite + 1, la phrase qui nomme la colonne et `max_bytes` suit le code dans `X-Lingot-Error` en mode `dev` (API et formulaire), et dans le `why` de `lingot try` ; elle est toujours au journal du serveur. Servie, l'application ne rend que le code : son appelant n'a pas à lire le schéma (règle du rapport n° 63). Voie : `ExecError::Bound(code, phrase)`, égal à `Failed(code)` pour qui compare deux échecs. À l'import, au-delà du plafond : `a text column never keeps more than 16777216 bytes: keep the content as a file column`, sans proposer de relever.
+- **m4.** Le texte calculé dans la valeur écrite (`values (..., trim(:body))`, `set body = :a || :b`, `do update set`) suit la limite de la colonne de destination, et le paramètre pris dans ce calcul ouvre le corps comme un paramètre écrit tel quel. Coût mémoire borné : chaque nœud de l'expression tient au plus la limite (16 Mio au plafond), la profondeur est celle de la source, une seule écriture s'exécute à la fois. Un `let`, une vue, un `check` restent à 64 Kio (leur destination n'est pas connue). `overflow` nomme la borne, l'expression en cause par ses opérateurs, et les sorties.
+- **m5.** `max_bytes` écrit deux fois : E0209.
+- **m6.** Un index qui porte une colonne relevée au-dessus de 1 Mio (`unique`, ou déduit d'un `order by` ou d'un `where`) : note de `lingot check`, avec la mesure du testeur (0,8 s de fil d'écriture au lieu de 0,25 s, valeur rangée deux fois) et la sortie (une colonne courte, un condensat).
+- **m7.** Voir « Mesures ». Cause trouvée, une commande ajoutée (`lingot compact`), le reste documenté.
+- **m8.** La note « pair » vaut pour une table fille : la ligne écrite n'a pas de colonne de compte, mais une de ses références mène à une ligne dont la colonne de compte désigne des pairs. Un saut seulement ; la note donne la règle à écrire, qui compile. Limite écrite : une chaîne de deux références ou plus n'est pas suivie.
+- **m9.** Une action qui nomme une ligne par le jeton sous `unscoped` sans le consommer fait tomber la preuve pour la colonne : E0305 sur l'action couverte, qui nomme l'autre et dit de la consommer. Plus sûr que de le dire dans `lingot access` : « usage unique » est une propriété de la colonne, pas d'une action.
+- **m10.** Documenté : un lien survit à la perte de contrôle de son émetteur. La recette `roles` le dit et donne la révocation la plus simple (l'action qui change le référent écrit `invite = null, invite_until = null`) ; un essai vérifie que cette forme compile et garde le jeton prouvé. Pas de règle : exiger la révocation demanderait de savoir quelle écriture « retire le contrôle », ce qui n'est pas décidable en général.
+- **m11.** `lingot ext build` lit le bloc `export!` avant de lancer `cargo` et refuse une fonction ou un paramètre nommé par un mot réservé de Rust (`gen`, édition 2024), avec le renommage à faire. `lingot check` n'est pas touché : un module peut venir d'un autre langage.
+
+### Mesures (m7)
+
+Machine du banc (4 cœurs), binaire `release`.
+
+| Taille d'une valeur | Place dans le fichier, par ligne |
+|---|---|
+| 5 Mio | 8,8 Mio |
+| 8 380 000 octets | 8,8 Mio |
+| 8 Mio pile | 17,6 Mio |
+| 12 000 000 octets | 17,6 Mio |
+| 16 Mio moins 4 Kio | 17,6 Mio |
+| 16 Mio pile | 35,2 Mio |
+
+- **Cause du fichier.** redb range une grande valeur dans une allocation d'une puissance de deux de pages : une ligne occupe la puissance de deux au-dessus de sa taille (plus 10 %). À 16 Mio pile, l'en-tête de la ligne fait passer le seuil : 32 Mio. D'où 3,5 Gio pour cent lignes de 16 Mio (le testeur : 3 936 Mio de sauvegarde, 4 096 Mio de fichier). Une sauvegarde est compactée et pèse autant : ce n'est pas de la place libre. S'y ajoute la réécriture : chaque `update` d'une ligne écrit sa nouvelle version ailleurs et laisse l'ancienne en pages libres, que redb réemploie sans raccourcir le fichier.
+- **Correction simple.** `lingot compact <app>`, serveur arrêté : après trois lignes de 16 Mio réécrites neuf fois, 512 Mio avant, 368 Mio après, en 0,27 s. La compaction de redb ne rend que les pages libres de fin de fichier : le gain est partiel.
+- **Pas de correction.** Le doublement à la puissance de deux tient au moteur. Le lever demanderait de découper une valeur large en plusieurs clés : un changement du format de stockage, hors de ce lot. Il est écrit dans la spécification et dans `ref/donnees` : une valeur juste sous une puissance de deux coûte moitié moins que juste au-dessus.
+- **Mémoire résidente.** 659 Mio après une douzaine d'écritures de 16 Mio, cache de redb à son défaut (512 Mio, `LINGOT_CACHE_MB`). Le cache garde les pages lues et écrites jusqu'à son plafond et ne les rend pas ; le reste est le tas (tampons de 16 Mio, que l'allocateur garde). Le plafond se déclare déjà : `LINGOT_CACHE_MB=64` borne le cache. Rien n'a été changé.
+
+### Essais modifiés à dessein
+
+- `crates/lingot-check/tests/text_limit.rs` : `max_bytes 1048576` est admis et `65536` refusé (m2, nouveau message) ; `tidy` (`trim(:body)`) ouvre le corps (m4) ; l'en-tête de `lingot access` dit « declared with » (une colonne sous le défaut n'est pas « relevée »).
+- `crates/lingot-exec/tests/text.rs` : `set label = label || label` suit la limite de la colonne (m4) ; l'essai double cinq fois avant le débordement au lieu d'une.
+
+Aucun autre essai n'a changé. L'égalité de `ExecError` traite `Bound(code, _)` comme `Failed(code)` : les essais qui comparent un échec à son code tiennent sans retouche.
+
+### Dépendances
+
+Aucune.
+
+### Limites
+
+- Colonne libre : seule l'écriture d'une colonne identifiante et l'émission d'un jeton sont fermées. Un inscrit par `unscoped` renomme et supprime la ligne.
+- `on conflict ... do update` sous `unscoped` reste toujours tenu pour non contrôlé, même si la clé le couvre : la ligne de silence de la note, sur un upsert, retire la confiance dans ce qu'il écrit.
+- Note « pair » sur une table fille : un saut.
+- `lingot compact` ne rend que les pages libres que redb sait déplacer.
+- m1 : toute action qui fixe le mot de passe d'un autre sans exiger le rôle est nommée, y compris une réinitialisation par lien bien faite ; Lingot ne prouve pas ce lien-là (`auth_set_password` par jeton reste une dérogation).
+
+**Face à l'objectif.** *Rapidité* : l'agent lit le refus là où il écrit la faute (E0305 nomme l'action `unscoped`, `overflow` et `too_costly` nomment la borne et la clé dans la réponse du mode `dev`) ; une note qui accusait la règle conseillée ne lui fait plus chercher une faute absente. *Coût* : `max_bytes 262144` s'écrit en une fois, au lieu de l'aller-retour « 413, puis E0209, puis 1 048 577 » ; la ligne de silence de la note compile telle quelle. *Performance* : rien ne change pour une application qui ne déclare rien ; un corps ne s'élargit que sur déclaration, la mémoire d'un anonyme reste à +0 ; un index sur une colonne de 16 Mio est signalé avec son coût. *Capacité* : une application qui chaînait une dérogation et la forme (A) pour écrire une preuve est refusée ; la sortie est toujours écrite (rôle prouvé, jeton prouvé, ou `unscoped` sur la seconde action, qui retire alors la preuve au lieu de la fausser). La règle a été resserrée, pas élargie, quand la mesure a montré qu'elle refusait une application honnête (banc n° 3) : un agent ne reste pas bloqué.

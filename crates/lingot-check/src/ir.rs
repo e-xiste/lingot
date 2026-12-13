@@ -1710,23 +1710,31 @@ pub const BODY_DEFAULT_BYTES: usize = 65_536;
 impl Action {
     /// Place que les colonnes `text` relevées (`max_bytes`, 13 décembre
     /// 2026) demandent au corps de la requête : pour chaque paramètre `text`
-    /// déclaré que l'action écrit **tel quel** dans une telle colonne
-    /// (`values (:body)`, `set body = :body`, `do update set`), la limite de
-    /// la colonne (la plus grande s'il en remplit plusieurs). Un paramètre
-    /// passé par un calcul (`trim(:body)`, `||`) n'y compte pas : un texte
-    /// calculé s'arrête à 65 536 octets (`overflow`).
+    /// déclaré que l'action écrit dans une telle colonne, tel quel ou pris
+    /// dans le calcul de la valeur (`values (:body)`, `set body =
+    /// trim(:body)`, `do update set`), la limite de la colonne (la plus
+    /// grande s'il en remplit plusieurs). Un paramètre passé par un `let`
+    /// n'y compte pas : un `let` s'arrête à 65 536 octets (`overflow`).
     pub fn text_room(&self, schema: &Schema) -> usize {
         let mut room: Vec<(usize, usize)> = Vec::new();
         let mut note = |table: usize, col: usize, e: &CExpr| {
-            let (CExpr::Param(p), Some(c)) = (e, schema.tables[table].cols.get(col)) else {
+            let Some(c) = schema.tables[table].cols.get(col) else {
                 return;
             };
-            let Some(max) = c.max_bytes.filter(|_| c.ty == ColType::Text && *p < self.params.len()) else {
+            let Some(max) = c.max_bytes.filter(|_| c.ty == ColType::Text) else {
                 return;
             };
-            match room.iter_mut().find(|r| r.0 == *p) {
-                Some(r) => r.1 = r.1.max(max),
-                None => room.push((*p, max)),
+            // Rapport n° 67 (m4) : le paramètre tel quel, ou pris dans le
+            // calcul de la valeur écrite (`trim(:body)`, `:a || :b`), qui
+            // suit lui aussi la limite de la colonne (`Exec::eval_into`).
+            for (p, _) in self.params.iter().enumerate().filter(|(_, d)| d.ty == ColType::Text) {
+                if !crate::compile::any_expr_all(e, &|x| matches!(x, CExpr::Param(q) if *q == p)) {
+                    continue;
+                }
+                match room.iter_mut().find(|r| r.0 == p) {
+                    Some(r) => r.1 = r.1.max(max),
+                    None => room.push((p, max)),
+                }
             }
         };
         for st in &self.stmts {
@@ -2351,6 +2359,12 @@ pub struct Program {
     /// (colonne du jeton et ce qui la prouve, actions qui écrivent la ligne
     /// qu'il désigne).
     pub token_writes: Vec<(String, Vec<String>)>,
+    /// Rapport n° 67 (m1) : actions qui fixent le mot de passe d'un compte
+    /// que leur règle ne contrôle pas, sous `unscoped (auth_user)` : (action,
+    /// rôles globaux prouvés que sa règle exige d'un bout à l'autre). Qui
+    /// les appelle ouvre une session sous le compte d'un autre : la preuve
+    /// d'un rôle global le dit.
+    pub password_setters: Vec<(String, Vec<String>)>,
     /// Notes de `lingot check` : `unscoped` qu'un rôle global prouvé rend
     /// inutile.
     pub role_notes: Vec<String>,

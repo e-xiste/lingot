@@ -230,6 +230,9 @@ pub struct Compiler<'a> {
     /// Écritures couvertes par un jeton (forme (T), `tokens.rs`) : (colonne
     /// du jeton et ce qui la prouve, actions), pour `lingot access`.
     pub token_writes: Vec<(String, Vec<String>)>,
+    /// Actions qui fixent le mot de passe d'un autre compte sous `unscoped
+    /// (auth_user)` (rapport n° 67, m1), voir `ir::Program`.
+    pub password_setters: Vec<(String, Vec<String>)>,
     /// Écritures qu'un rôle global non prouvé aurait couvertes (banc n° 3) :
     /// une seule E0305 par cause. (rôle, pourquoi, correction, position,
     /// place touchée, table à déroger).

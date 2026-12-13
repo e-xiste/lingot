@@ -17,9 +17,12 @@ pub(crate) fn write_error(e: WriteError) -> ExecError {
         // Rapport n° 63, m5 : la borne passée se lit au journal du serveur.
         // 13 décembre 2026 : pour un `text`, la ligne nomme la limite, la
         // déclaration qui la relève, son plafond et la voie `file`.
+        // Rapport n° 67 (m3) : la phrase suit l'erreur jusqu'à la réponse
+        // du mode `dev`.
         WriteError::TooLarge(column, got, max, raisable) => {
-            eprintln!("{}", too_large(&column, got, max, raisable));
-            ExecError::Failed("too_costly".into())
+            let why = too_large(&column, got, max, raisable);
+            eprintln!("{why}");
+            ExecError::Bound("too_costly", why)
         }
         WriteError::Quota => ExecError::Failed("quota_exceeded".into()),
         WriteError::Store(e) => ExecError::Store(e),
@@ -90,9 +93,15 @@ pub struct Done {
 
 /// Valeur d'une colonne d'un `insert` : expression, défaut dynamique, ou
 /// colonne `row[i]` du `select`.
-fn insert_value(v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[Value]) -> Result<Value, ExecError> {
+fn insert_value(
+    v: &InsertValue,
+    ex: &Exec<'_, WriteTx>,
+    s: &mut Slots,
+    row: &[Value],
+    at: (usize, usize),
+) -> Result<Value, ExecError> {
     Ok(match v {
-        InsertValue::Expr(e) => ex.eval(e, s)?,
+        InsertValue::Expr(e) => ex.eval_into(at.0, at.1, e, s)?,
         InsertValue::Now => Value::Ts(ex.now.div_euclid(1_000_000) * 1_000_000),
         InsertValue::Today => Value::Date(day_of(ex.now)),
         InsertValue::SessionUser => ex.user.map_or(Value::Null, Value::Id),
@@ -116,8 +125,8 @@ pub(crate) fn insert_rows(
     let mut seen = HashSet::new();
     for row in rows {
         let mut vals = Vec::with_capacity(defaults.len());
-        for v in defaults {
-            vals.push(insert_value(v, ex, s, &row)?);
+        for (c, v) in defaults.iter().enumerate() {
+            vals.push(insert_value(v, ex, s, &row, (table, c))?);
         }
         if let Some(up) = upsert {
             created += u64::from(upsert_row(ex, s, table, up, &mut vals, &mut seen)?);
@@ -176,7 +185,7 @@ fn upsert_row(
     }
     let mut new = old.clone();
     for (c, e) in &up.sets {
-        new[*c] = ex.eval(e, s)?;
+        new[*c] = ex.eval_into(table, *c, e, s)?;
     }
     update_row(ex.r, ex.schema, table, id, &old, &new).map_err(write_error)?;
     Ok(true)
@@ -204,7 +213,7 @@ pub(crate) fn update_ids(
         s.bind(slot, table, id, &buf);
         let mut new = old.clone();
         for (c, e) in sets {
-            new[*c] = ex.eval(e, s)?;
+            new[*c] = ex.eval_into(table, *c, e, s)?;
         }
         update_row(ex.r, ex.schema, table, id, &old, &new).map_err(write_error)?;
     }
@@ -577,8 +586,8 @@ fn run_body(
                 count_param,
             } => {
                 let mut vals = Vec::with_capacity(values.len());
-                for v in values {
-                    vals.push(insert_value(v, &ex, &mut s, &[])?);
+                for (c, v) in values.iter().enumerate() {
+                    vals.push(insert_value(v, &ex, &mut s, &[], (*table, c))?);
                 }
                 let written = match upsert {
                     Some(up) => upsert_row(&ex, &mut s, *table, up, &mut vals, &mut HashSet::new())?,

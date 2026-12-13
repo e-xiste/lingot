@@ -94,7 +94,14 @@
 //! égalité `colonne = :p`, `colonne = session.user_id` ou une corrélation
 //! ne compte que si la colonne du côté de l'utilisateur est de confiance.
 //! (A), `colonne = session.user_id` sur la ligne écrite elle-même, reste
-//! admise sans condition : on n'y affirme rien d'une autre ligne.
+//! admise même si la colonne n'est pas de confiance (un compte désigné par
+//! celui qui contrôlait la ligne) : on n'y affirme rien d'une autre ligne.
+//! Sauf colonne **libre** (rapport n° 67, M2) : un `update` ou un `do
+//! update` y met un compte sous `unscoped (M)` sans rôle global prouvé.
+//! Quiconque appelle cette action s'inscrit dans la ligne d'un autre ; la
+//! colonne ne couvre alors aucune écriture, sinon l'inscrit réécrivait par
+//! (A) une autre colonne de compte (`set staff_id = session.user_id where
+//! client_id = session.user_id`), restée de confiance, et prenait la ligne.
 
 use crate::ir::*;
 use crate::roles::Globals;
@@ -151,6 +158,11 @@ pub struct Trust {
     /// Rôles globaux prouvés (12 décembre 2026, `roles::Globals`) : une
     /// branche de règle qui en exige un couvre toute écriture.
     pub(crate) global: Rc<Globals>,
+    /// Colonnes de compte *libres* (rapport n° 67, M2) : (table, colonne,
+    /// action). L'action y met un compte dans une ligne existante sous
+    /// `unscoped (table)`, sans rôle global prouvé : `colonne =
+    /// session.user_id` ne dit plus à qui est la ligne.
+    free: Vec<(usize, usize, String)>,
 }
 
 type Memo = RefCell<HashMap<(usize, usize, usize, u8), (bool, Vec<(usize, usize)>)>>;
@@ -226,6 +238,7 @@ impl Trust {
             missed: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             global: Rc::default(),
+            free: Vec::new(),
         }
     }
 
@@ -233,6 +246,7 @@ impl Trust {
     fn like(&self, schema: &Schema, value: bool) -> Trust {
         Trust {
             global: self.global.clone(),
+            free: self.free.clone(),
             ..Trust::with(schema, value)
         }
     }
@@ -246,7 +260,17 @@ impl Trust {
             missed: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             global: Rc::default(),
+            free: self.free.clone(),
         }
+    }
+
+    /// L'action qui rend la colonne de compte *libre* : elle y met un compte
+    /// dans une ligne qu'elle ne contrôle pas (`unscoped`), sans rôle global.
+    pub fn free_by(&self, table: usize, col: usize) -> Option<&str> {
+        self.free
+            .iter()
+            .find(|f| f.0 == table && f.1 == col)
+            .map(|f| f.2.as_str())
     }
 
     /// La colonne est-elle de confiance ? `id` l'est toujours.
@@ -969,6 +993,10 @@ struct Unsafe<'a> {
     value: Option<&'a CExpr>,
     /// Sous `unscoped`.
     unscoped: bool,
+    /// Un compte non nul écrit dans une ligne existante sous une dérogation
+    /// `unscoped (M)` que le rôle ne couvre pas : la colonne est *libre*
+    /// (rapport n° 67, M2).
+    free: bool,
     /// Un `update` ou un `do update` qui réattribue une ligne à un autre
     /// compte (rapport n° 36, MA).
     reassign: bool,
@@ -1050,16 +1078,30 @@ fn unsafe_writes<'a>(
         // G), dérogation ou non ; `unscoped (M)` n'y dit qu'une chose : les
         // porteurs du rôle écrivent les lignes les uns des autres. La valeur
         // écrite est jugée comme sans dérogation.
-        let exempt = act.unscoped.contains(&table) && !crate::writes::policy_global(schema, &act.policy, trust);
+        //
+        // Rapport n° 67 (M1) : de même pour un `update` qu'une forme
+        // ordinaire couvre déjà (au sens strict : pas par une colonne
+        // libre). La note « pair » propose `unscoped (M)` à une règle « le
+        // propriétaire, `or` un rôle » ; l'écrire ne doit rien retirer.
+        let exempt = act.unscoped.contains(&table)
+            && !crate::writes::policy_global(schema, &act.policy, trust)
+            && !(values.is_none()
+                && query.is_some_and(|q| {
+                    crate::writes::write_covered(schema, &act.policy, &made, act.params.len(), q, trust, true).is_ok()
+                }));
         let unscoped_update = values.is_none() && exempt;
         if let Some(u) = upsert.filter(|_| exempt) {
-            for col in u.sets.iter().map(|s| s.0).filter(|c| idcols.contains(c)) {
+            for (col, e) in u.sets.iter().filter(|s| idcols.contains(&s.0)) {
+                let col = *col;
                 out.push(Unsafe {
                     table,
                     col,
                     nth: k,
                     value: None,
                     unscoped: true,
+                    // Un compte mis dans la ligne trouvée, non contrôlée :
+                    // la colonne est libre (rapport n° 67, M2).
+                    free: id_domain(schema, table, col) == Some(TABLE_AUTH_USER) && !Val::E(e).is_null(),
                     reassign: false,
                     insert: false,
                     read: None,
@@ -1094,6 +1136,11 @@ fn unsafe_writes<'a>(
             let Some(d) = id_domain(schema, table, col) else { return };
             trust.missed.borrow_mut().clear();
             let reassign = others.is_none() && d == TABLE_AUTH_USER;
+            // Rapport n° 67 (M2) : la ligne n'est pas contrôlée et l'action y
+            // met un compte. Quiconque appelle l'action s'y inscrit (ou y
+            // inscrit qui il veut) : la colonne ne prouve plus rien, pas même
+            // par la forme (A) de `writes.rs`.
+            let free = exempt && reassign && !v.is_null();
             let ok = if reassign {
                 ctx.reassign_safe(v)
             } else {
@@ -1107,6 +1154,7 @@ fn unsafe_writes<'a>(
                         nth: k,
                         value: None,
                         unscoped: true,
+                        free,
                         reassign: false,
                         insert: false,
                         read: None,
@@ -1149,6 +1197,7 @@ fn unsafe_writes<'a>(
                 nth: k,
                 value,
                 unscoped: false,
+                free,
                 reassign,
                 insert: others.is_some(),
                 read,
@@ -1280,8 +1329,12 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String], 
     let mut round = 0;
     loop {
         let mut next = trust.ok.clone();
+        let mut free = trust.free.clone();
         for i in 0..sites.len() {
             for u in unsafe_writes(schema, sites, &perf, i, &trust) {
+                if u.free && !free.iter().any(|f| f.0 == u.table && f.1 == u.col) {
+                    free.push((u.table, u.col, sites[i].action.name.clone()));
+                }
                 next[u.table][u.col] = false;
                 let key = (i, u.nth, u.table, u.col);
                 if !first.iter().any(|f| f.0 == key) {
@@ -1290,10 +1343,12 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String], 
             }
         }
         round += 1;
-        // On ne fait que retirer : la suite décroît et s'arrête.
-        if next == trust.ok {
+        // On ne fait que retirer des colonnes de confiance et ajouter des
+        // colonnes libres : la suite est monotone et s'arrête.
+        if next == trust.ok && free.len() == trust.free.len() {
             break;
         }
+        trust.free = free;
         trust.ok = next;
         trust.memo.borrow_mut().clear();
     }
