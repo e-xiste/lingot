@@ -78,7 +78,9 @@ fn compact_returns_the_free_pages_and_keeps_the_rows() {
     assert!(o.status.success(), "{}", text(&o));
     let said = text(&o);
     assert!(
-        said.starts_with("data file `data/r.redb`: ") && said.contains(" bytes before, ") && said.contains(" freed), in "),
+        said.starts_with("data file `data/r.redb`: ")
+            && said.contains(" bytes before, ")
+            && said.contains(" freed), in "),
         "{said}"
     );
     assert!(said.contains(&format!("{had} bytes before")), "{said}");
@@ -141,10 +143,15 @@ fn ext_build_names_a_function_called_by_a_reserved_word() {
     assert!(!o.status.success());
     let said = text(&o);
     assert!(
-        said.contains("exports a function named `gen`, a reserved word of Rust: `lingot_kit::export!` cannot declare it"),
+        said.contains(
+            "exports a function named `gen`, a reserved word of Rust: `lingot_kit::export!` cannot declare it"
+        ),
         "{said}"
     );
-    assert!(said.contains("rename it in `src/lib.rs`") && said.contains("`make_gen`"), "{said}");
+    assert!(
+        said.contains("rename it in `src/lib.rs`") && said.contains("`make_gen`"),
+        "{said}"
+    );
     // `cargo` n'a pas tourné.
     assert!(!dir.0.join("app/ext-src/mb/target").exists());
 }

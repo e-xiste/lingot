@@ -3721,9 +3721,7 @@ fn check_writes(
             let (note, first) = trust.note(&c.schema, &culprits).unwrap_or_default();
             let (free_why, free_fix) = Some(strict)
                 .filter(|s| *s && note.is_empty())
-                .and_then(|_| {
-                    writes::free_note(&c.schema, trust, table, &writes::session_cols(&c.schema, query))
-                })
+                .and_then(|_| writes::free_note(&c.schema, trust, table, &writes::session_cols(&c.schema, query)))
                 .unwrap_or_default();
             let token_fix = format!("{free_fix}{token_fix}");
             let msg = format!(
@@ -3794,8 +3792,7 @@ fn check_writes(
                 .collect();
             let strict = writes::strict_sets(&c.schema, trust, table, &upsert.sets);
             let pass = |t: &authority::Trust| {
-                writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t, strict)
-                    .is_ok()
+                writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t, strict).is_ok()
             };
             if pass(trust) {
                 if let Some(bare) = &bare
@@ -3901,9 +3898,7 @@ fn check_writes(
                 used[i] = true;
                 // Rapport n° 67 (m1) : qui fixe le mot de passe d'un autre
                 // compte entre sous ce compte, porteur d'un rôle ou non.
-                if matches!(st, CStmt::SetPassword { .. })
-                    && !c.password_setters.iter().any(|s| s.0 == a.name.name)
-                {
+                if matches!(st, CStmt::SetPassword { .. }) && !c.password_setters.iter().any(|s| s.0 == a.name.name) {
                     let roles = if writes::policy_global(&c.schema, &act.policy, trust) {
                         writes::global_roles(&c.schema, &act.policy, trust)
                     } else {

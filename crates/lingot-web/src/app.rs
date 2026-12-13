@@ -6825,7 +6825,11 @@ impl App {
             Err(e @ ExecError::Bound(..)) => {
                 let why = bound_why(self.dev, &e).unwrap_or_default();
                 let code = exec_code(&e);
-                fail(code, None, why.strip_prefix(code).map_or("", |w| w.trim_start_matches([';', ' '])))
+                fail(
+                    code,
+                    None,
+                    why.strip_prefix(code).map_or("", |w| w.trim_start_matches([';', ' '])),
+                )
             }
             Err(ExecError::Unauthenticated) => login_needed(self.login_redirect(live)),
             Err(e) => refused(exec_page(&e, &action.name)),

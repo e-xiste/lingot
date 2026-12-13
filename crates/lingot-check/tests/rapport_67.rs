@@ -171,7 +171,10 @@ policy take: authenticated;"
         msg.contains("action `issue` issues the token of `cases.k2` on a row its policy does not control"),
         "{msg}"
     );
-    assert!(fix.starts_with("make the policy of `issue` control the row it updates"), "{fix}");
+    assert!(
+        fix.starts_with("make the policy of `issue` control the row it updates"),
+        "{fix}"
+    );
 }
 
 #[test]
@@ -185,7 +188,11 @@ policy promote: authenticated unscoped (cases);"
     ));
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].0, "E0305");
-    assert!(errs[0].1.starts_with("action `rename_case` updates rows of `cases`"), "{}", errs[0].1);
+    assert!(
+        errs[0].1.starts_with("action `rename_case` updates rows of `cases`"),
+        "{}",
+        errs[0].1
+    );
     assert!(errs[0].1.contains("`cases.staff_id` is not trusted"), "{}", errs[0].1);
 }
 
@@ -201,7 +208,11 @@ action swap() as begin update cases set title = 'seen' where client_id = session
 policy swap: authenticated;",
         recipe(1)
     ));
-    assert!(p.authority.iter().any(|a| a.table == "cases" && a.column == "staff_id" && a.trusted));
+    assert!(
+        p.authority
+            .iter()
+            .any(|a| a.table == "cases" && a.column == "staff_id" && a.trusted)
+    );
 }
 
 // --- M1 : la note « pair » ------------------------------------------------
@@ -254,7 +265,10 @@ fn the_silence_line_of_the_note_compiles_as_written() {
         .rsplit_once("say so: `")
         .and_then(|x| x.1.strip_suffix('`'))
         .expect("the silence line");
-    assert_eq!(line, "policy invite: (can_manage(:case_id) or is_staff()) unscoped (cases);");
+    assert_eq!(
+        line,
+        "policy invite: (can_manage(:case_id) or is_staff()) unscoped (cases);"
+    );
     let silenced = source.replace("policy invite: can_manage(:case_id) or is_staff();", line);
     assert_ne!(silenced, source);
     let p = ok(&silenced);
@@ -262,15 +276,17 @@ fn the_silence_line_of_the_note_compiles_as_written() {
     // Le jeton reste prouvé, `join_case` sans dérogation.
     assert_eq!(p.token_writes.len(), 1, "{:?}", p.token_writes);
     assert_eq!(p.token_writes[0].1, ["join_case"]);
-    assert!(p.authority.iter().any(|a| a.table == "cases" && a.column == "client_id" && a.trusted));
+    assert!(
+        p.authority
+            .iter()
+            .any(|a| a.table == "cases" && a.column == "client_id" && a.trusted)
+    );
 }
 
 #[test]
 fn the_silence_line_under_the_role_alone_compiles_too() {
-    let source = format!("{}{OPEN_CASE}", recipe(2)).replace(
-        "policy invite: can_manage(:case_id);",
-        "policy invite: is_staff();",
-    );
+    let source = format!("{}{OPEN_CASE}", recipe(2))
+        .replace("policy invite: can_manage(:case_id);", "policy invite: is_staff();");
     let p = ok(&source);
     let n = peer_notes(&p);
     assert_eq!(n.len(), 1, "{n:#?}");
@@ -341,7 +357,9 @@ fn the_proof_of_a_role_names_the_action_that_sets_the_password_of_another() {
     let plain = ok(&recipe(1));
     let text = report::access_text(&plain);
     assert!(
-        text.contains("global role proven: profiles.role = 'admin' (no action lets a user reach it without holding it;"),
+        text.contains(
+            "global role proven: profiles.role = 'admin' (no action lets a user reach it without holding it;"
+        ),
         "{text}"
     );
     let p = ok(&format!(
@@ -428,7 +446,9 @@ fn max_bytes_that_a_request_already_carries_is_refused() {
         assert_eq!(code, "E0209");
         assert_eq!(
             msg,
-            &format!("`max_bytes {n}` on column `body` opens nothing: the body of a request already carries 65536 bytes")
+            &format!(
+                "`max_bytes {n}` on column `body` opens nothing: the body of a request already carries 65536 bytes"
+            )
         );
         assert!(fix.contains("a number between 65537 and 16777216"), "{fix}");
     }
@@ -472,18 +492,50 @@ table docs (
 );
 view by_body() as select d.id, d.title from docs d where d.owner = session.user_id order by d.body, d.id limit 20;
 policy by_body: authenticated;");
-    let n: Vec<String> = notes(&p).into_iter().filter(|n| n.contains("enters each key")).collect();
+    let n: Vec<String> = notes(&p)
+        .into_iter()
+        .filter(|n| n.contains("enters each key"))
+        .collect();
     assert_eq!(n.len(), 2, "{n:#?}");
     assert!(
         n.iter().any(|x| x.starts_with("table `docs` keeps an index on (body) (a `unique` constraint), and `docs.body` is raised to 16777216 bytes by `max_bytes`")),
         "{n:#?}"
     );
     assert!(
-        n.iter().any(|x| x.contains("index on (owner, body) (deduced from the `where` and `order by`")),
+        n.iter()
+            .any(|x| x.contains("index on (owner, body) (deduced from the `where` and `order by`")),
         "{n:#?}"
     );
-    assert!(n[0].contains("a write holds the writer 0.8 s instead of 0.25 s"), "{}", n[0]);
+    assert!(
+        n[0].contains("a write holds the writer 0.8 s instead of 0.25 s"),
+        "{}",
+        n[0]
+    );
     // Une colonne au défaut, ou déclarée sous le défaut : pas de note.
-    let p = ok("table docs (id id primary key, body text max_bytes 262144, plain text, unique (body), unique (plain));");
+    let p =
+        ok("table docs (id id primary key, body text max_bytes 262144, plain text, unique (body), unique (plain));");
     assert!(notes(&p).iter().all(|n| !n.contains("enters each key")));
+}
+
+// --- m10 : la révocation que la recette propose -----------------------------
+
+#[test]
+fn the_revocation_of_the_recipe_compiles_and_keeps_the_token_proven() {
+    // Un lien survit à la perte de contrôle de son émetteur : l'action qui
+    // change le référent l'efface. La forme écrite dans la recette.
+    let text = include_str!("../../lingot-mcp/resources/recettes/roles.md");
+    assert!(
+        text.contains("`set staff_id = :s, invite = null, invite_until = null`"),
+        "the recipe names the revocation"
+    );
+    let p = ok(&format!(
+        "{}
+action reassign(case_id id, s id) as begin
+  update cases set staff_id = :s, invite = null, invite_until = null where id = :case_id;
+end;
+policy reassign: is_admin();",
+        recipe(2)
+    ));
+    assert_eq!(p.token_writes.len(), 1, "{:?}", p.token_writes);
+    assert_eq!(p.token_writes[0].1, ["join_case"]);
 }

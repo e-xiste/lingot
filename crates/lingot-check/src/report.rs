@@ -2668,7 +2668,9 @@ pub fn access_text(p: &Program) -> String {
     // 13 décembre 2026 : les colonnes `text` relevées par `max_bytes`.
     let raised = raised_columns(p);
     if !raised.is_empty() {
-        out.push_str("column limits (schema, `text` columns declared with `max_bytes`; a row is read and written whole)\n");
+        out.push_str(
+            "column limits (schema, `text` columns declared with `max_bytes`; a row is read and written whole)\n",
+        );
         for (col, n) in &raised {
             out.push_str(&format!(
                 "  {col} max_bytes = {n} (default {})\n",

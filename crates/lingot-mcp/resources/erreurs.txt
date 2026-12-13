@@ -138,7 +138,7 @@ table drafts (id id primary key, body varchar);
 --- good lingot
 table drafts (id id primary key, body text);
 # E0209 Définition de table invalide
-La première colonne est `id id primary key`. `references t(id)` vise la colonne `id` et exige `on delete cascade`, `on delete restrict` ou `on delete set null`. `max_bytes <n>` ne se pose que sur un `text`, entre 1048577 et 16777216 (`ref/donnees`) ; pour moins, `check length(:p) <= n`.
+La première colonne est `id id primary key`. `references t(id)` vise la colonne `id` et exige `on delete cascade`, `on delete restrict` ou `on delete set null`. `max_bytes <n>` : une fois, sur un `text`, entre 65537 et 16777216 (`ref/donnees`) ; pour moins, `check length(:p) <= n`.
 --- bad lingot
 table drafts (body text);
 --- good lingot
@@ -311,7 +311,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Rôle global prouvé (`can_manage(:id) or is_admin()`, `ref/acces`, recette `roles`) : il couvre toute écriture de qui le tient ; non prouvé, une seule erreur nomme l'action qui le laisse prendre et liste les actions. Compte (`auth_set_password`) : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : écrit sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Jeton prouvé (`update t set ..., invite = null where invite = :token and invite_until > now()`, conditions : `ref/acces`) : couvert sous toute règle, l'erreur nomme la condition qui manque. Sinon (stock, compteur) : `policy a: authenticated unscoped (notes);`, jamais par précaution (l'erreur donne la ligne à écrire). Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
+Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` (colonne libre : `ref/acces`) ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Rôle global prouvé (`can_manage(:id) or is_admin()`, `ref/acces`, recette `roles`) : il couvre toute écriture de qui le tient ; non prouvé, une seule erreur nomme l'action qui le laisse prendre et liste les actions. Compte (`auth_set_password`) : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : écrit sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Jeton prouvé (`update t set ..., invite = null where invite = :token and invite_until > now()`, conditions : `ref/acces`) : couvert sous toute règle, l'erreur nomme la condition qui manque. Sinon (stock, compteur) : `policy a: authenticated unscoped (notes);`, jamais par précaution (l'erreur donne la ligne à écrire). Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;

@@ -23,9 +23,7 @@ struct Resp {
 
 impl Resp {
     fn header(&self, name: &str) -> Option<&str> {
-        self.head
-            .lines()
-            .find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+        self.head.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
     }
 }
 
@@ -143,10 +141,18 @@ expose action claim as post \"/api/claim\";
 expose action promote as post \"/api/promote\";
 ";
     let dir = dir_of("attack", src);
-    let refused = lingot_web::load_program(&dir).err().expect("the source is refused");
+    let Err(refused) = lingot_web::load_program(&dir) else {
+        panic!("the source is refused")
+    };
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(refused.contains("error[E0305]: action `promote` updates rows of `cases`"), "{refused}");
-    assert!(refused.contains("action `claim`") && refused.contains("`unscoped (cases)`"), "{refused}");
+    assert!(
+        refused.contains("error[E0305]: action `promote` updates rows of `cases`"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("action `claim`") && refused.contains("`unscoped (cases)`"),
+        "{refused}"
+    );
     assert_eq!(refused.matches("error[").count(), 1, "{refused}");
     // Sans `promote`, la même application se charge : `claim` reste une
     // dérogation déclarée, `staff_id` une preuve.
@@ -182,7 +188,8 @@ async fn a_column_declared_under_the_default_receives_what_it_admits() {
     assert_eq!(plain.status, 413, "{}", plain.head);
     let why = plain.header("x-lingot-error").unwrap_or("");
     assert!(
-        why.contains("`max_bytes <n>`") && why.contains("a `text` column without `max_bytes` receives 65536 bytes by request"),
+        why.contains("`max_bytes <n>`")
+            && why.contains("a `text` column without `max_bytes` receives 65536 bytes by request"),
         "{why}"
     );
 }
@@ -211,7 +218,9 @@ async fn a_computed_text_follows_the_column_it_is_written_into() {
     assert_eq!(over.status, 400, "{}", over.head);
     let why = over.header("x-lingot-error").unwrap_or("");
     assert!(
-        why.starts_with("overflow; a computed text (`||`, `trim`, `upper`, `lpad`) of 262145 bytes or more exceeds 262144 bytes"),
+        why.starts_with(
+            "overflow; a computed text (`||`, `trim`, `upper`, `lpad`) of 262145 bytes or more exceeds 262144 bytes"
+        ),
         "{why}"
     );
     // Un `let` reste à 64 Kio, et la réponse dit la borne et les sorties.

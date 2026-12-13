@@ -974,7 +974,9 @@ pub fn upsert_covered(
             rhs,
         };
         // (A), sauf colonne libre (rapport n° 67, M2).
-        if (is_session_eq(schema, &e) && unfree(col)) || param_covers(schema, policy, created, nparams, &e, &mut why, trust) {
+        if (is_session_eq(schema, &e) && unfree(col))
+            || param_covers(schema, policy, created, nparams, &e, &mut why, trust)
+        {
             return Ok(());
         }
         // (E)
