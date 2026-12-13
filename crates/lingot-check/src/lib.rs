@@ -1057,6 +1057,7 @@ pub fn check(src: &SourceSet) -> Checked {
         authority: Vec::new(),
         global_roles: Vec::new(),
         token_writes: Vec::new(),
+        password_setters: Vec::new(),
         role_misses: Vec::new(),
         role_notes: Vec::new(),
         role_dups: Vec::new(),
@@ -1204,6 +1205,38 @@ pub fn check(src: &SourceSet) -> Checked {
     let authority = std::mem::take(&mut c.authority);
     let global_roles = std::mem::take(&mut c.global_roles);
     let token_writes = std::mem::take(&mut c.token_writes);
+    let password_setters = std::mem::take(&mut c.password_setters);
+    // Rapport n° 67 (m6) : un index qui porte une colonne `text` relevée.
+    // La valeur entière entre dans chaque clé : rien ne casse, mais le fil
+    // d'écriture est tenu trois fois plus longtemps. Une note, avec la
+    // mesure.
+    for t in &c.schema.tables {
+        if lingot_store::schema::history_base(&t.name).is_some() {
+            continue;
+        }
+        for ix in &t.indexes {
+            let Some((col, n)) = ix.cols.iter().find_map(|k| {
+                let col = &t.cols[k.col];
+                col.max_bytes
+                    .filter(|n| col.ty == ColType::Text && *n > lingot_store::rows::TEXT_MAX_BYTES)
+                    .map(|n| (col, n))
+            }) else {
+                continue;
+            };
+            let keys: Vec<&str> = ix.cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
+            c.role_notes.push(format!(
+                "table `{tn}` keeps an index on ({keys}) ({origin}), and `{tn}.{cn}` is raised to {n} bytes by `max_bytes`: the whole value enters each key of the index. Measured with 16 MiB values: a write holds the writer 0.8 s instead of 0.25 s, and the database stores the value twice. Sort or constrain on a short column instead (a title, a date, a digest of `{cn}` computed by an extension function and kept in its own column), and keep `{cn}` out of `unique (...)`, `order by` and `where`",
+                tn = t.name,
+                cn = col.name,
+                keys = keys.join(", "),
+                origin = if ix.unique {
+                    "a `unique` constraint"
+                } else {
+                    "deduced from the `where` and `order by` of a view or an action"
+                },
+            ));
+        }
+    }
     let mut role_notes: Vec<String> = Vec::new();
     for n in std::mem::take(&mut c.role_notes) {
         if !role_notes.contains(&n) {
@@ -1280,6 +1313,7 @@ pub fn check(src: &SourceSet) -> Checked {
             authority,
             global_roles,
             token_writes,
+            password_setters,
             role_notes,
             unguarded,
             unguarded_unneeded,
@@ -3515,21 +3549,28 @@ fn text_limit(c: &mut Compiler, cd: &ast::ColumnDecl, ty: ColType) -> Option<usi
             at,
             format!("`max_bytes` on column `{name}`, which is not a `text`"),
             format!(
-                "remove `max_bytes`: it only raises what a `text` column keeps (default {TEXT_MAX_BYTES} bytes); a `json` document keeps 65536 bytes, a `file` follows `[uploads] max_file_bytes`"
+                "remove `max_bytes`: it only sets what a `text` column keeps (default {TEXT_MAX_BYTES} bytes); a `json` document keeps 65536 bytes, a `file` follows `[uploads] max_file_bytes`"
             ),
         );
         return None;
     }
-    if n <= TEXT_MAX_BYTES as u64 {
+    // Rapport n° 67 (m2) : sous le défaut aussi, `max_bytes` est une
+    // déclaration utile. Une colonne `text` garde 1 Mio, mais le corps d'une
+    // requête s'arrête à 64 Kio : `max_bytes 262144` ouvre le corps de
+    // l'action qui la remplit (et la colonne ne garde pas plus). Seul un
+    // nombre que 64 Kio portent déjà ne change rien.
+    if n <= ir::BODY_DEFAULT_BYTES as u64 {
         c.err(
             "E0209",
             at,
             format!(
-                "`max_bytes {n}` on column `{name}` does not raise anything: a `text` column already keeps {TEXT_MAX_BYTES} bytes"
+                "`max_bytes {n}` on column `{name}` opens nothing: the body of a request already carries {} bytes",
+                ir::BODY_DEFAULT_BYTES
             ),
             format!(
-                "remove `max_bytes`, or write a number between {} and {TEXT_LIMIT_BYTES}; to accept less, validate in the action: `check length(:{name}) <= 2000 else 'too_long';`",
-                TEXT_MAX_BYTES + 1
+                "remove `max_bytes`, or write a number between {} and {TEXT_LIMIT_BYTES}: what the column keeps at most, and what a request may bring to it (a `text` column without `max_bytes` keeps {TEXT_MAX_BYTES} bytes, written by an import or an extension function, and receives {} bytes by request); to accept less, validate in the action: `check length(:{name}) <= 2000 else 'too_long';`",
+                ir::BODY_DEFAULT_BYTES + 1,
+                ir::BODY_DEFAULT_BYTES
             ),
         );
         return None;
@@ -3597,22 +3638,25 @@ fn check_writes(
         // ce même rôle. Une note par action ; `unscoped (table)` la fait
         // taire (et sert donc).
         let bare = (!trust.global.is_empty()).then(|| trust.without_roles());
-        let mut peer: Option<(usize, String, usize, &str, Option<usize>)> = None;
+        let mut peer: Option<(usize, writes::Peer, &str, Option<usize>)> = None;
         for st in stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
                 CStmt::Delete { table, query, .. } => ("deletes", *table, query),
                 _ => continue,
             };
-            let Err(why) = writes::write_covered(&c.schema, &act.policy, &created, nparams, query, trust) else {
-                let sets: &[(usize, CExpr)] = match st {
-                    CStmt::Update { sets, .. } => sets,
-                    _ => &[],
-                };
+            let sets: &[(usize, CExpr)] = match st {
+                CStmt::Update { sets, .. } => sets,
+                _ => &[],
+            };
+            // Rapport n° 67 (M2) : une colonne de compte libre ne couvre pas
+            // l'écriture d'une colonne identifiante.
+            let strict = writes::strict_sets(&c.schema, trust, table, sets);
+            let Err(why) = writes::write_covered(&c.schema, &act.policy, &created, nparams, query, trust, strict)
+            else {
                 if let Some(bare) = &bare
-                    && writes::write_covered(&c.schema, &act.policy, &created, nparams, query, bare).is_err()
-                    && let Some((role, col)) =
-                        writes::peer_write(&c.schema, &act.policy, table, sets, Some(query), trust)
+                    && writes::write_covered(&c.schema, &act.policy, &created, nparams, query, bare, strict).is_err()
+                    && let Some(found) = writes::peer_write(&c.schema, &act.policy, table, sets, Some(query), trust)
                 {
                     if let Some(i) = unscoped.iter().position(|t| *t == table) {
                         used[i] = true;
@@ -3622,8 +3666,11 @@ fn check_writes(
                             CExpr::Param(p) if q.slot == slot && q.col == 0 && *p < nparams => Some(*p),
                             _ => None,
                         });
-                        let took = sets.iter().any(|(k, e)| *k == col && matches!(e, CExpr::SessionUser));
-                        peer = Some((table, role, col, if took { "takes over" } else { verb }, key));
+                        let took = found.via.is_none()
+                            && sets
+                                .iter()
+                                .any(|(k, e)| *k == found.col && matches!(e, CExpr::SessionUser));
+                        peer = Some((table, found, if took { "takes over" } else { verb }, key));
                     }
                 }
                 continue;
@@ -3669,11 +3716,18 @@ fn check_writes(
             };
             let tn = c.schema.tables[table].name.clone();
             let culprits = trust.culprits(&c.schema, |t| {
-                writes::write_covered(&c.schema, &act.policy, &created, nparams, query, t).is_ok()
+                writes::write_covered(&c.schema, &act.policy, &created, nparams, query, t, strict).is_ok()
             });
             let (note, first) = trust.note(&c.schema, &culprits).unwrap_or_default();
+            let (free_why, free_fix) = Some(strict)
+                .filter(|s| *s && note.is_empty())
+                .and_then(|_| {
+                    writes::free_note(&c.schema, trust, table, &writes::session_cols(&c.schema, query))
+                })
+                .unwrap_or_default();
+            let token_fix = format!("{free_fix}{token_fix}");
             let msg = format!(
-                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}{note}{token_why}",
+                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}{note}{free_why}{token_why}",
                 a.name.name,
                 writes::detail(&c.schema, table, &why, &all_params)
             );
@@ -3738,19 +3792,20 @@ fn check_writes(
                     (k.col, v)
                 })
                 .collect();
+            let strict = writes::strict_sets(&c.schema, trust, table, &upsert.sets);
             let pass = |t: &authority::Trust| {
-                writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t).is_ok()
+                writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t, strict)
+                    .is_ok()
             };
             if pass(trust) {
                 if let Some(bare) = &bare
                     && !pass(bare)
-                    && let Some((role, col)) =
-                        writes::peer_write(&c.schema, &act.policy, table, &upsert.sets, None, trust)
+                    && let Some(found) = writes::peer_write(&c.schema, &act.policy, table, &upsert.sets, None, trust)
                 {
                     if let Some(i) = unscoped.iter().position(|t| *t == table) {
                         used[i] = true;
                     } else if peer.is_none() {
-                        peer = Some((table, role, col, "updates on conflict", None));
+                        peer = Some((table, found, "updates on conflict", None));
                     }
                 }
                 continue;
@@ -3768,27 +3823,58 @@ fn check_writes(
                 .iter()
                 .map(|k| t.cols[k.col].name.as_str())
                 .collect();
+            let keyed: Vec<usize> = key
+                .iter()
+                .filter(|k| {
+                    k.1.is_some_and(|v| {
+                        matches!(v, CExpr::SessionUser) || matches!(v, CExpr::Col { .. } if query.is_some())
+                    })
+                })
+                .map(|k| k.0)
+                .collect();
+            let (free_why, free_fix) = Some(strict)
+                .filter(|s| *s)
+                .and_then(|_| writes::free_note(&c.schema, trust, table, &keyed))
+                .unwrap_or_default();
             let msg = format!(
-                "action `{}` updates on conflict rows of `{}` found by `({})`, which its policy `{policy_text}` does not control{note}",
+                "action `{}` updates on conflict rows of `{}` found by `({})`, which its policy `{policy_text}` does not control{note}{free_why}",
                 a.name.name,
                 t.name,
                 cols.join(", ")
             );
             let fix = writes::upsert_fix(&c.schema, &a.name.name, rule_text, unscoped, table, upsert.index);
-            c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
+            c.err("E0305", a.name.span, msg, format!("{free_fix}{first}{fix}"));
             covered = false;
         }
-        if let Some((table, role, col, verb, key)) = peer {
+        if let Some((table, found, verb, key)) = peer {
             let t = &c.schema.tables[table];
-            let (tn, cn) = (t.name.as_str(), t.cols[col].name.as_str());
+            let tn = t.name.as_str();
+            let role = &found.role;
             let key = key.map_or("<the key>".to_string(), |p| format!(":{}", all_params[p].name));
-            c.role_notes.push(format!(
-                "action `{an}` ({}:{}) {verb} rows of `{tn}` under the global role `{role}` alone, and `{tn}.{cn}` names accounts that hold this role: a global role does not separate its holders, each of them writes the rows of the others. To separate them, require the owner of the row: `policy {an}: exists (select 1 from {tn} x where x.id = {key} and x.{cn} = session.user_id);` (add `or <a higher role>` for an administrator). If every holder may write every row of `{tn}`, say so: `policy {an}: {};`",
+            let at = format!(
+                "{}:{}",
                 c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
-                a.name.span.line,
-                writes::unscoped_with(&c.schema, rule_text, unscoped, table),
-                an = a.name.name,
-            ));
+                a.name.span.line
+            );
+            let silence = writes::unscoped_with(&c.schema, rule_text, unscoped, table);
+            let an = &a.name.name;
+            c.role_notes.push(match found.via {
+                None => {
+                    let cn = t.cols[found.col].name.as_str();
+                    format!(
+                        "action `{an}` ({at}) {verb} rows of `{tn}` under the global role `{role}` alone, and `{tn}.{cn}` names accounts that hold this role: a global role does not separate its holders, each of them writes the rows of the others. To separate them, require the owner of the row: `policy {an}: exists (select 1 from {tn} x where x.id = {key} and x.{cn} = session.user_id);` (add `or <a higher role>` for an administrator). If every holder may write every row of `{tn}`, say so: `policy {an}: {silence};`"
+                    )
+                }
+                // Rapport n° 67 (m8) : la ligne est rattachée à celle d'un
+                // pair par une référence.
+                Some((fk, parent)) => {
+                    let p = &c.schema.tables[parent];
+                    let (pn, cn, fkn) = (p.name.as_str(), p.cols[found.col].name.as_str(), t.cols[fk].name.as_str());
+                    format!(
+                        "action `{an}` ({at}) {verb} rows of `{tn}` under the global role `{role}` alone, and `{tn}.{fkn}` attaches them to a row of `{pn}`, whose `{pn}.{cn}` names accounts that hold this role: a global role does not separate its holders, each of them writes what is attached to the rows of the others. To separate them, require the owner of the row of `{pn}`: `policy {an}: exists (select 1 from {tn} y join {pn} x on x.id = y.{fkn} where y.id = {key} and x.{cn} = session.user_id);` (add `or <a higher role>` for an administrator). If every holder may write every row of `{tn}`, say so: `policy {an}: {silence};`"
+                    )
+                }
+            });
         }
         // Même règle pour le compte dont l'action change le mot de passe ou
         // révoque les jetons.
@@ -3813,6 +3899,18 @@ fn check_writes(
             }
             if let Some(i) = unscoped.iter().position(|t| *t == TABLE_AUTH_USER) {
                 used[i] = true;
+                // Rapport n° 67 (m1) : qui fixe le mot de passe d'un autre
+                // compte entre sous ce compte, porteur d'un rôle ou non.
+                if matches!(st, CStmt::SetPassword { .. })
+                    && !c.password_setters.iter().any(|s| s.0 == a.name.name)
+                {
+                    let roles = if writes::policy_global(&c.schema, &act.policy, trust) {
+                        writes::global_roles(&c.schema, &act.policy, trust)
+                    } else {
+                        Vec::new()
+                    };
+                    c.password_setters.push((a.name.name.clone(), roles));
+                }
                 continue;
             }
             c.err(
@@ -4363,7 +4461,9 @@ fn request_bound_holds_texts(
                 .sum();
             Some((a, room, files.saturating_add(a.body_bytes(schema))))
         })
-        .max_by_key(|x| x.2)
+        // La première action au plus grand corps : l'erreur nomme celle que
+        // l'auteur a écrite d'abord.
+        .reduce(|best, x| if x.2 > best.2 { x } else { best })
     else {
         return;
     };

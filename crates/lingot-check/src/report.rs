@@ -1929,10 +1929,16 @@ pub fn access_json(p: &Program) -> String {
     // Rapport n° 66 : les rôles globaux prouvés, et les actions qu'ils
     // couvrent. Un rôle global ne cloisonne pas ses porteurs entre eux.
     for (role, actions) in &p.global_roles {
+        let takers = password_takers(p, role);
         entries.push(format!(
-            "{{\"name\":{},\"kind\":\"global_role\",\"proven\":true,\"actions\":{}}}",
+            "{{\"name\":{},\"kind\":\"global_role\",\"proven\":true,\"actions\":{}{}}}",
             json_str(role),
-            json_list(actions)
+            json_list(actions),
+            if takers.is_empty() {
+                String::new()
+            } else {
+                format!(",\"reached_by_password\":{}", json_list(&takers))
+            }
         ));
     }
     // 13 décembre 2026 : les écritures couvertes par un jeton (`tokens.rs`).
@@ -2575,8 +2581,24 @@ pub fn access_text(p: &Program) -> String {
     // Rôles globaux prouvés (12 décembre 2026) : ils couvrent toute écriture
     // des actions qui les exigent.
     for (role, actions) in &p.global_roles {
+        // Rapport n° 67 (m1) : la preuve porte sur la colonne du rôle. Une
+        // action qui fixe le mot de passe d'un autre compte sous `unscoped
+        // (auth_user)` donne la session d'un porteur : la ligne la nomme.
+        let takers = password_takers(p, role);
+        let reach = if takers.is_empty() {
+            "no action lets a user reach it without holding it".to_string()
+        } else {
+            format!(
+                "no action writes it without holding it, BUT {} the password of any account under `unscoped (auth_user)`: whoever may call {} signs in as a holder",
+                match takers.as_slice() {
+                    [one] => format!("`{one}` sets"),
+                    many => format!("`{}` set", many.join("`, `")),
+                },
+                if takers.len() == 1 { "it" } else { "them" }
+            )
+        };
         out.push_str(&format!(
-            "  global role proven: {role} (no action lets a user reach it without holding it; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row (another holder's included) that these actions name: {}\n",
+            "  global role proven: {role} ({reach}; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row (another holder's included) that these actions name: {}\n",
             actions.join(", ")
         ));
     }
@@ -2646,7 +2668,7 @@ pub fn access_text(p: &Program) -> String {
     // 13 décembre 2026 : les colonnes `text` relevées par `max_bytes`.
     let raised = raised_columns(p);
     if !raised.is_empty() {
-        out.push_str("column limits (schema, `text` columns raised by `max_bytes`; a row is read and written whole)\n");
+        out.push_str("column limits (schema, `text` columns declared with `max_bytes`; a row is read and written whole)\n");
         for (col, n) in &raised {
             out.push_str(&format!(
                 "  {col} max_bytes = {n} (default {})\n",
@@ -3787,6 +3809,17 @@ pub fn extension_notes(p: &Program) -> Vec<String> {
 /// de `T` (rapport n° 63, m13) : une ligne par déclaration.
 /// Ligne de `lingot check` (rapport n° 66) : les rôles globaux prouvés et le
 /// nombre d'actions que chacun couvre. `None` sans rôle prouvé.
+/// Rapport n° 67 (m1) : les actions qui fixent le mot de passe d'un compte
+/// qu'elles ne contrôlent pas, sans exiger elles-mêmes le rôle `role` : qui
+/// les appelle entre sous le compte d'un porteur.
+pub fn password_takers(p: &Program, role: &str) -> Vec<String> {
+    p.password_setters
+        .iter()
+        .filter(|s| !s.1.iter().any(|r| r == role))
+        .map(|s| s.0.clone())
+        .collect()
+}
+
 pub fn global_roles_line(p: &Program) -> Option<String> {
     if p.global_roles.is_empty() {
         return None;
@@ -3802,8 +3835,26 @@ pub fn global_roles_line(p: &Program) -> Option<String> {
             )
         })
         .collect();
+    // Rapport n° 67 (m1) : la ligne n'affirme pas plus que la preuve.
+    let mut takers: Vec<String> = Vec::new();
+    for (role, _) in &p.global_roles {
+        for t in password_takers(p, role) {
+            if !takers.contains(&t) {
+                takers.push(t);
+            }
+        }
+    }
+    let caveat = if takers.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; reached without the role through `{}`, which set{} the password of any account under `unscoped (auth_user)`",
+            takers.join("`, `"),
+            if takers.len() == 1 { "s" } else { "" }
+        )
+    };
     Some(format!(
-        "global roles proven: {} (a holder writes any row these actions name; `lingot access` lists them)",
+        "global roles proven: {} (a holder writes any row these actions name; `lingot access` lists them{caveat})",
         each.join(", ")
     ))
 }

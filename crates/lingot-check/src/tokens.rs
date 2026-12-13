@@ -479,7 +479,10 @@ fn prove(
         let exempt = act.unscoped.contains(&table) && !writes::policy_global(schema, &act.policy, trust);
         let created = writes::created(&act.stmts);
         // Une émission : la variable du jeton, les colonnes écrites avec lui.
-        let mut emit = |p: usize, wrote: Vec<usize>| -> Option<(String, String)> {
+        // `covered` : l'émission est un `update` qu'une forme ordinaire
+        // couvre ; la dérogation n'y est alors qu'une déclaration (rapport
+        // n° 67, M1 : la ligne de silence de la note « pair »).
+        let mut emit = |p: usize, wrote: Vec<usize>, covered: bool| -> Option<(String, String)> {
             if act.policy == Policy::Operator {
                 return Some((
                     format!(
@@ -488,7 +491,7 @@ fn prove(
                     format!("issue the token in an action a user calls, whose policy controls the row of `{tn}`"),
                 ));
             }
-            if exempt {
+            if exempt && !covered {
                 return Some((
                     format!(
                         "action `{an}` issues the token of {k} under `unscoped ({tn})`: whoever may call it gets a token for any row"
@@ -607,7 +610,7 @@ fn prove(
                             let wrote = (1..values.len())
                                 .filter(|c| !matches!(&values[*c], InsertValue::Expr(e) if is_null(e)))
                                 .collect();
-                            if let Some(f) = token_let(act, e).and_then(|p| emit(p, wrote)) {
+                            if let Some(f) = token_let(act, e).and_then(|p| emit(p, wrote, false)) {
                                 return Some(f);
                             }
                         }
@@ -627,6 +630,25 @@ fn prove(
                     batch,
                     ..
                 } if *t == table => {
+                    // Rapport n° 67 (m9) : sous `unscoped`, l'action nomme
+                    // la ligne par ce jeton sans le consommer. Le même lien
+                    // resservirait : « usage unique » ne vaut plus pour la
+                    // colonne, la preuve tombe.
+                    if exempt
+                        && designation(schema, act, table, query).is_some_and(|d| d.0 == col)
+                        && !sets.iter().any(|(c, e)| *c == col && is_null(e))
+                        && writes::write_covered(schema, &act.policy, &created, act.params.len(), query, trust, true)
+                            .is_err()
+                    {
+                        return Some((
+                            format!(
+                                "action `{an}` names a row by {k} under `unscoped ({tn})` without consuming the token: the same link works again there, so the token is not single use"
+                            ),
+                            format!(
+                                "in `{an}`, consume and bound the token as the other action does (`set ..., {kn} = null where {kn} = :<token> and <expiry> > now()`) and remove `{tn}` from its `unscoped`; or name the row otherwise there"
+                            ),
+                        ));
+                    }
                     let Some((_, e)) = sets.iter().find(|s| s.0 == col) else {
                         continue;
                     };
@@ -640,16 +662,19 @@ fn prove(
                         return source(an, "`in batches`");
                     }
                     // 4. L'émission est couverte par une forme ordinaire.
-                    if !exempt
-                        && writes::write_covered(schema, &act.policy, &created, act.params.len(), query, trust).is_err()
-                    {
+                    // Une colonne de compte libre ne la couvre pas (rapport
+                    // n° 67, M2).
+                    let covered =
+                        writes::write_covered(schema, &act.policy, &created, act.params.len(), query, trust, true)
+                            .is_ok();
+                    if !exempt && !covered {
                         return Some((
                             format!("action `{an}` issues the token of {k} on a row its policy does not control"),
                             format!("make the policy of `{an}` control the row it updates"),
                         ));
                     }
                     let wrote = sets.iter().filter(|s| !is_null(&s.1)).map(|s| s.0).collect();
-                    if let Some(f) = emit(p, wrote) {
+                    if let Some(f) = emit(p, wrote, covered) {
                         return Some(f);
                     }
                 }

@@ -1411,6 +1411,18 @@ impl Globals {
                     .any(|h| h.0 == table && h.1 == c && h.2 == m && h.3 == r && h.4.iter().all(|v| s.contains(v))))
     }
 
+    /// Rapport n° 67 (M1) : le rôle `m.r` dans `s` est-il **au-dessus** de
+    /// comptes que la colonne `c` désigne ? Oui si un rôle plus large que
+    /// `s` s'y inscrit ou y lit « ses lignes » (`held`) : `staff` ou `admin`
+    /// tiennent des dossiers, `admin` seul passe la branche. Une règle
+    /// « le propriétaire, `or` ce rôle » est alors la forme que la note
+    /// conseille : il n'y a rien à lui reprocher.
+    pub(crate) fn above(&self, table: usize, c: usize, m: usize, r: usize, s: &[Value]) -> bool {
+        self.held
+            .iter()
+            .any(|h| h.0 == table && h.1 == c && h.2 == m && h.3 == r && !h.4.iter().all(|v| s.contains(v)))
+    }
+
     /// Le rôle `m.r` dans `s`, lisible.
     pub(crate) fn show_role(&self, schema: &Schema, m: usize, r: usize, s: &[Value]) -> String {
         show_test(

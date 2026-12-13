@@ -104,22 +104,24 @@ fn max_bytes_is_refused_where_it_means_nothing() {
             "{fix}"
         );
     }
-    // Qui ne relève rien : la limite n'est pas une validation.
-    for n in ["0", "2000", "1048576"] {
+    // Qui n'ouvre rien : la limite n'est pas une validation. Rapport n° 67
+    // (m2) : le seuil est le corps d'une requête (64 Kio), plus le défaut
+    // de la colonne (1 Mio). Entre les deux, `max_bytes` ouvre le corps.
+    for n in ["0", "2000", "65536"] {
         let (code, msg, fix) = refused(TOML, &notes(&format!("body text not null max_bytes {n}")));
         assert_eq!(code, "E0209");
         assert_eq!(
             msg,
             format!(
-                "`max_bytes {n}` on column `body` does not raise anything: a `text` column already keeps 1048576 bytes"
+                "`max_bytes {n}` on column `body` opens nothing: the body of a request already carries 65536 bytes"
             )
         );
         assert!(
-            fix.contains("between 1048577 and 16777216")
-                && fix.contains("check length(:body) <= 2000 else 'too_long';"),
+            fix.contains("between 65537 and 16777216") && fix.contains("check length(:body) <= 2000 else 'too_long';"),
             "{fix}"
         );
     }
+    ok(TOML, &notes("body text not null max_bytes 1048576"));
     // Au-dessus du plafond : la voie `file` est nommée.
     let (code, msg, fix) = refused(TOML, &notes("body text not null max_bytes 16777217"));
     assert_eq!(code, "E0209");
@@ -155,9 +157,10 @@ fn the_body_of_a_request_follows_the_column_it_fills() {
     };
     // Le paramètre écrit tel quel : 64 Kio, plus trois fois la colonne.
     assert_eq!(body("paste"), (4 << 20, 65_536 + 3 * (4 << 20)));
-    // Passé par un calcul (un texte calculé s'arrête à 64 Kio), ou écrit
-    // dans une colonne ordinaire : la borne de toujours.
-    assert_eq!(body("tidy"), (0, 65_536));
+    // Rapport n° 67 (m4) : pris dans le calcul de la valeur écrite, le
+    // paramètre ouvre le corps de même (le texte calculé suit la colonne).
+    assert_eq!(body("tidy"), (4 << 20, 65_536 + 3 * (4 << 20)));
+    // Écrit dans une colonne ordinaire : la borne de toujours.
     assert_eq!(body("retitle"), (0, 65_536));
     // Sans colonne relevée, rien ne change pour personne.
     let p = ok(TOML, &notes("body text not null"));
@@ -210,7 +213,7 @@ fn lingot_access_lists_the_raised_columns() {
     assert_eq!(report::raised_columns(&p), [("notes.body".to_string(), 4 << 20)]);
     let text = report::access_text(&p);
     assert!(
-        text.contains("column limits (schema, `text` columns raised by `max_bytes`; a row is read and written whole)\n  notes.body max_bytes = 4194304 (default 1048576)\n"),
+        text.contains("column limits (schema, `text` columns declared with `max_bytes`; a row is read and written whole)\n  notes.body max_bytes = 4194304 (default 1048576)\n"),
         "{text}"
     );
     let json = report::access_json(&p);

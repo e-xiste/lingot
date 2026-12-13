@@ -127,7 +127,7 @@ impl AsRef<[u8]> for ThroughBody {
 /// la déclaration qui la relève.
 fn body_limit_hint(limit: usize) -> String {
     format!(
-        "the body of this request is limited to {limit} bytes, sent without stalling; a `text` parameter written as is to a column declared `max_bytes <n>` widens it (65536 bytes, and three times the limit of the column)"
+        "the body of this request is limited to {limit} bytes, sent without stalling; a `text` parameter written to a column declared `max_bytes <n>` (as is, or inside the value: `trim(:body)`) widens it (65536 bytes, and three times the limit of the column); a `text` column without `max_bytes` receives 65536 bytes by request"
     )
 }
 
@@ -2235,7 +2235,7 @@ fn exec_status(e: &ExecError) -> StatusCode {
         // Rapport n° 61, M1 : la part d'appels d'extension de cet appelant
         // est dépensée pour la minute.
         ExecError::Failed(code) if code == "extension_rate_limited" => StatusCode::TOO_MANY_REQUESTS,
-        ExecError::BadCursor | ExecError::Failed(_) => StatusCode::BAD_REQUEST,
+        ExecError::BadCursor | ExecError::Failed(_) | ExecError::Bound(..) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -2247,7 +2247,23 @@ pub(crate) fn exec_code(e: &ExecError) -> &str {
         ExecError::NotFound => "not_found",
         ExecError::BadCursor => "invalid_cursor",
         ExecError::Failed(c) => c,
+        ExecError::Bound(c, _) => c,
         ExecError::Store(_) => "internal",
+    }
+}
+
+/// Rapport n° 67 (m3, m4) : la phrase d'une borne qui a cédé (la colonne, la
+/// clé `max_bytes` à relever, la sortie), pour l'en-tête `X-Lingot-Error` du
+/// mode `dev`. Servie, l'application ne rend que le code : son appelant n'a
+/// pas à lire le schéma ; la phrase est au journal du serveur.
+fn bound_why(dev: bool, e: &ExecError) -> Option<String> {
+    match e {
+        ExecError::Bound(code, why) if dev => {
+            let why = why.strip_prefix("lingot: ").unwrap_or(why);
+            let why = why.strip_prefix(code).map_or(why, |w| w.trim_start_matches([':', ' ']));
+            Some(format!("{code}; {why}"))
+        }
+        _ => None,
     }
 }
 
@@ -4491,6 +4507,7 @@ impl App {
             }
             Err(ExecError::Forbidden) => json_error(StatusCode::FORBIDDEN, "forbidden"),
             Err(ExecError::Failed(code)) => json_error(StatusCode::BAD_REQUEST, &code),
+            Err(ExecError::Bound(code, _)) => json_error(StatusCode::BAD_REQUEST, code),
             Err(e) => internal(
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
                 &exec_message(&e),
@@ -5330,6 +5347,10 @@ impl App {
                     // journal du serveur, pas dans la réponse (l'appelant
                     // d'une application n'a pas à la lire) ; l'essai dit
                     // où la trouver.
+                    // Rapport n° 67 (m3, m4) : la borne d'une colonne ou
+                    // d'un texte calculé se dit ici, l'essai est un outil
+                    // de développement.
+                    ExecError::Bound(_, why) => why.strip_prefix("lingot: ").unwrap_or(why).to_string(),
                     ExecError::Failed(code) if code == "too_costly" => {
                         "a bound gave way: the output of `lingot dev` names it on a line `too_costly:` (the `[extensions]` key to raise in lingot.toml and its cap, or the column that is too small)".to_string()
                     }
@@ -6383,6 +6404,7 @@ impl App {
             )?;
             Some(match e {
                 ExecError::Failed(code) => fail(&code, None, ""),
+                ExecError::Bound(code, _) => fail(code, None, ""),
                 e => refused(exec_page(&e, &action.name)),
             })
         };
@@ -6798,6 +6820,13 @@ impl App {
                 resp
             }
             Err(ExecError::Failed(code)) => fail(&code, action.field_of(&code), ""),
+            // Rapport n° 67 (m3) : en mode `dev`, la phrase de la borne suit
+            // le code dans `X-Lingot-Error`.
+            Err(e @ ExecError::Bound(..)) => {
+                let why = bound_why(self.dev, &e).unwrap_or_default();
+                let code = exec_code(&e);
+                fail(code, None, why.strip_prefix(code).map_or("", |w| w.trim_start_matches([';', ' '])))
+            }
             Err(ExecError::Unauthenticated) => login_needed(self.login_redirect(live)),
             Err(e) => refused(exec_page(&e, &action.name)),
         }
@@ -7299,7 +7328,13 @@ impl App {
                     StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
                     &code,
                 ),
-                (Err(e), _) => api_error(live, exec_status(&e), exec_code(&e)),
+                (Err(e), _) => {
+                    let resp = api_error(live, exec_status(&e), exec_code(&e));
+                    match bound_why(self.dev, &e) {
+                        Some(why) => mark(resp, &why),
+                        None => resp,
+                    }
+                }
             }
         }
     }

@@ -15,7 +15,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 /// Échec d'une exécution, tel que le serveur le traduit en statut HTTP.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum ExecError {
     /// Session requise (redirection vers la page de connexion, ou 401).
     Unauthenticated,
@@ -27,8 +27,37 @@ pub enum ExecError {
     BadCursor,
     /// Action ou vue arrêtée avec ce code (400, ou le statut de son `check`).
     Failed(String),
+    /// Une borne de taille a cédé (rapport n° 67, m3 et m4) : le code
+    /// (`too_costly`, `overflow`) et la phrase qui nomme la borne, la clé à
+    /// relever et la sortie. La phrase va au journal du serveur, et à la
+    /// réponse en mode `dev` ; jamais à l'appelant d'une application servie.
+    Bound(&'static str, String),
     Store(StoreError),
 }
+
+/// Deux échecs sont égaux quand ils s'arrêtent au même code : `Bound` est
+/// `Failed` avec la phrase qui l'explique, et la phrase ne change pas ce que
+/// l'appelant reçoit.
+impl PartialEq for ExecError {
+    fn eq(&self, other: &Self) -> bool {
+        use ExecError::*;
+        let code = |e: &ExecError| match e {
+            Failed(c) => Some(c.clone()),
+            Bound(c, _) => Some((*c).to_string()),
+            _ => None,
+        };
+        match (self, other) {
+            (Unauthenticated, Unauthenticated)
+            | (Forbidden, Forbidden)
+            | (NotFound, NotFound)
+            | (BadCursor, BadCursor) => true,
+            (Store(a), Store(b)) => a == b,
+            (a, b) => code(a).is_some() && code(a) == code(b),
+        }
+    }
+}
+
+impl Eq for ExecError {}
 
 impl From<StoreError> for ExecError {
     fn from(e: StoreError) -> Self {
@@ -120,6 +149,10 @@ pub struct Exec<'a, R: Reader> {
     /// Fuseau de l'application (`None` : UTC), pris une fois : `extract`,
     /// `date(...)` et `date ± interval` le lisent par ligne, sans verrou.
     tz: Option<Arc<Tz>>,
+    /// Borne d'un texte calculé (rapport n° 67, m4) : 64 Kio, ou la limite
+    /// de la colonne `text` pendant le calcul de la valeur qu'on y écrit
+    /// (`eval_into`).
+    text_cap: Cell<usize>,
     /// Lignes lues dans les tables.
     pub rows_read: Cell<u64>,
     /// Lignes que l'exécution peut lire : au-delà, elle échoue avec le code
@@ -483,18 +516,28 @@ fn json_read(read: &JsonRead, at: Option<&str>) -> Value {
 
 /// Texte calculé, dans la limite de taille : au-delà, même voie que le
 /// débordement d'un calcul.
-fn computed_text(s: String) -> Result<Value, ExecError> {
-    if s.len() > TEXT_MAX_BYTES {
-        return Err(overflow());
+fn computed_text(s: String, cap: usize) -> Result<Value, ExecError> {
+    if s.len() > cap {
+        return Err(text_overflow(s.len(), cap));
     }
     Ok(Value::Text(s.into()))
 }
 
+/// Rapport n° 67 (m4) : un texte calculé a passé sa borne. Avant, `overflow`
+/// sans un mot ; la phrase nomme la borne et les sorties.
+fn text_overflow(got: usize, cap: usize) -> ExecError {
+    let why = format!(
+        "lingot: overflow: a computed text (`||`, `trim`, `upper`, `lpad`) of {got} bytes or more exceeds {cap} bytes: a computed text is bounded by {TEXT_MAX_BYTES} bytes, or by the limit of the `text` column when the computation is the value written (`values (..., trim(:body))`, `set body = :a || :b`; `max_bytes` raises that limit). A `let` keeps {TEXT_MAX_BYTES} bytes: compute in the `values` or the `set`, write the parameter as is, or compute in an extension function"
+    );
+    eprintln!("{why}");
+    ExecError::Bound("overflow", why)
+}
+
 /// `lpad` : complète à gauche jusqu'à `width` caractères. Un texte déjà assez
 /// long est rendu tel quel, jamais tronqué (écart assumé avec PostgreSQL).
-fn lpad(t: Box<str>, width: u8, pad: char) -> Result<Value, ExecError> {
-    if t.len() > TEXT_MAX_BYTES {
-        return Err(overflow());
+fn lpad(t: Box<str>, width: u8, pad: char, cap: usize) -> Result<Value, ExecError> {
+    if t.len() > cap {
+        return Err(text_overflow(t.len(), cap));
     }
     // Au plus `width` caractères sont comptés.
     let have = t.chars().take(usize::from(width)).count();
@@ -505,7 +548,7 @@ fn lpad(t: Box<str>, width: u8, pad: char) -> Result<Value, ExecError> {
     let mut out = String::with_capacity(t.len() + missing * pad.len_utf8());
     out.extend(std::iter::repeat_n(pad, missing));
     out.push_str(&t);
-    computed_text(out)
+    computed_text(out, cap)
 }
 
 enum Acc {
@@ -550,6 +593,22 @@ fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], sort: &[SortKey]) {
 }
 
 impl<'a, R: Reader> Exec<'a, R> {
+    /// La valeur écrite dans la colonne `col` de `table` (rapport n° 67,
+    /// m4) : un texte calculé y suit la limite de la colonne, jamais moins
+    /// que 64 Kio. La mémoire reste bornée : chaque nœud de l'expression
+    /// tient au plus cette limite (16 Mio au plafond), la profondeur est
+    /// celle de la source, et une seule écriture s'exécute à la fois.
+    pub fn eval_into(&self, table: usize, col: usize, e: &CExpr, s: &mut Slots) -> Result<Value, ExecError> {
+        let c = &self.schema.tables[table].cols[col];
+        if c.ty != ColType::Text || matches!(e, CExpr::Param(_) | CExpr::Const(_)) {
+            return self.eval(e, s);
+        }
+        let before = self.text_cap.replace(c.text_limit().max(TEXT_MAX_BYTES));
+        let v = self.eval(e, s);
+        self.text_cap.set(before);
+        v
+    }
+
     pub fn new(schema: &'a Schema, r: &'a R, params: &'a [Value], user: Option<u64>, now: i64) -> Self {
         // Le seul verrou de l'exécution sur le fuseau.
         let tz = tz::current();
@@ -562,6 +621,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             now,
             today: tz::day_of(tz.as_deref(), now),
             tz,
+            text_cap: Cell::new(TEXT_MAX_BYTES),
             rows_read: Cell::new(0),
             budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
             json_bytes: Cell::new(0),
@@ -780,11 +840,11 @@ impl<'a, R: Reader> Exec<'a, R> {
             },
             CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
                 (_, Value::Null) => Value::Null,
-                (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase())?,
+                (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase(), self.text_cap.get())?,
                 (UnOp::Trim, Value::Text(t)) => {
                     let cut = t.trim();
-                    if cut.len() > TEXT_MAX_BYTES {
-                        return Err(overflow());
+                    if cut.len() > self.text_cap.get() {
+                        return Err(text_overflow(cut.len(), self.text_cap.get()));
                     }
                     // Rien à retirer : le texte est rendu sans copie.
                     if cut.len() == t.len() {
@@ -793,7 +853,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         Value::text(cut)
                     }
                 }
-                (UnOp::Lpad(width, pad), Value::Text(t)) => lpad(t, *width, *pad)?,
+                (UnOp::Lpad(width, pad), Value::Text(t)) => lpad(t, *width, *pad, self.text_cap.get())?,
                 // Lus dans la référence : le contenu n'est jamais chargé.
                 (UnOp::FileName, Value::File(f)) => Value::Text(f.name),
                 (UnOp::FileSize, Value::File(f)) => Value::Int(f.size as i64),
@@ -820,8 +880,8 @@ impl<'a, R: Reader> Exec<'a, R> {
                         null = true;
                     } else if !null {
                         self.write_text(&v, ty, &mut out);
-                        if out.len() > TEXT_MAX_BYTES {
-                            return Err(overflow());
+                        if out.len() > self.text_cap.get() {
+                            return Err(text_overflow(out.len(), self.text_cap.get()));
                         }
                     }
                 }

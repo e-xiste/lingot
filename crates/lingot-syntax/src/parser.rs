@@ -585,6 +585,15 @@ impl<'a> Parser<'a> {
                 let at = self.span();
                 self.bump();
                 let (n, _) = self.uint("a number of bytes")?;
+                // Rapport n° 67 (m5) : écrit deux fois, le dernier gagnait.
+                if col.max_bytes.is_some() {
+                    return self.fail(
+                        "E0209",
+                        at,
+                        format!("`max_bytes` is written twice on column `{}`", col.name.name),
+                        "keep one `max_bytes <n>`: the size the column keeps at most".into(),
+                    );
+                }
                 col.max_bytes = Some((n, at));
             } else if self.is_kw("primary") {
                 self.bump();

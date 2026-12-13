@@ -745,30 +745,69 @@ pub(crate) fn peer_write(
     sets: &[(usize, CExpr)],
     query: Option<&Query>,
     trust: &Trust,
-) -> Option<(String, usize)> {
+) -> Option<Peer> {
     let proofs = global_proofs(schema, policy, trust);
-    let tb = &schema.tables[table];
-    for c in 1..tb.cols.len() {
-        if crate::authority::id_domain(schema, table, c) != Some(TABLE_AUTH_USER) {
-            continue;
-        }
-        let free = query.is_some_and(|q| {
-            let slot = q.steps[0].slot;
-            top_terms(q).into_iter().any(
-                |t| matches!(t, CExpr::IsNull(x, false) if matches!(**x, CExpr::Col { slot: s, col } if s == slot && col == c)),
-            )
-        });
-        if free {
-            continue;
-        }
-        let takes = sets.iter().any(|(k, e)| *k == c && matches!(e, CExpr::SessionUser));
-        for (m, r, s) in &proofs {
-            if trust.global.peers(table, c, *m, *r, s, takes) {
-                return Some((trust.global.show_role(schema, *m, *r, s), c));
+    // Rapport n° 67 (M1) : la règle a une branche propriétaire (elle
+    // n'exige pas le rôle d'un bout à l'autre, et l'écriture est couverte).
+    let owner_branch = !policy_global(schema, policy, trust);
+    let own = |table: usize, sets: &[(usize, CExpr)], query: Option<&Query>| -> Option<(String, usize)> {
+        let tb = &schema.tables[table];
+        for c in 1..tb.cols.len() {
+            if crate::authority::id_domain(schema, table, c) != Some(TABLE_AUTH_USER) {
+                continue;
+            }
+            let free = query.is_some_and(|q| {
+                let slot = q.steps[0].slot;
+                top_terms(q).into_iter().any(
+                    |t| matches!(t, CExpr::IsNull(x, false) if matches!(**x, CExpr::Col { slot: s, col } if s == slot && col == c)),
+                )
+            });
+            if free {
+                continue;
+            }
+            let takes = sets.iter().any(|(k, e)| *k == c && matches!(e, CExpr::SessionUser));
+            for (m, r, s) in &proofs {
+                // Ce rôle est au-dessus des propriétaires : la règle est
+                // « le propriétaire, `or` un rôle plus élevé », la forme
+                // même que la note conseille.
+                if owner_branch && trust.global.above(table, c, *m, *r, s) {
+                    continue;
+                }
+                if trust.global.peers(table, c, *m, *r, s, takes) {
+                    return Some((trust.global.show_role(schema, *m, *r, s), c));
+                }
             }
         }
+        None
+    };
+    if let Some((role, col)) = own(table, sets, query) {
+        return Some(Peer { role, col, via: None });
     }
-    None
+    // Rapport n° 67 (m8) : une table fille. La ligne n'a pas de colonne de
+    // compte, mais une référence la rattache à une ligne dont la colonne de
+    // compte désigne des pairs (`notes.case_id` vers `cases.staff_id`) : le
+    // porteur écrit ce qui est rattaché au dossier d'un autre. Un seul
+    // saut, par une colonne `references` de la table écrite ; une chaîne
+    // plus longue n'est pas suivie (limite écrite, `docs/08`).
+    let tb = &schema.tables[table];
+    (1..tb.cols.len()).find_map(|c| {
+        let parent = domain(schema, table, c).filter(|d| *d != TABLE_AUTH_USER && *d != table)?;
+        let (role, col) = own(parent, &[], None)?;
+        Some(Peer {
+            role,
+            col,
+            via: Some((c, parent)),
+        })
+    })
+}
+
+/// Ce que `peer_write` a trouvé : le rôle lisible, la colonne de compte qui
+/// désigne des pairs, et, pour une table fille, la référence qui y mène
+/// (colonne de la table écrite, table parente où est la colonne de compte).
+pub(crate) struct Peer {
+    pub role: String,
+    pub col: usize,
+    pub via: Option<(usize, usize)>,
 }
 
 /// Une branche de la règle exige un rôle global qui n'est pas prouvé :
@@ -821,6 +860,7 @@ pub fn write_covered(
     nparams: usize,
     q: &Query,
     trust: &Trust,
+    strict: bool,
 ) -> Result<(), Uncovered> {
     // (G) : la règle exige un rôle global prouvé.
     if policy_global(schema, policy, trust) {
@@ -831,7 +871,10 @@ pub fn write_covered(
     // (A) : la ligne écrite porte elle-même `compte = session.user_id`.
     // (B) : un `exists` la relie à une ligne de l'utilisateur, par des
     // colonnes de confiance.
-    if eqs.iter().any(|e| e.slot == slot && is_session_eq(schema, e))
+    // `strict` (rapport n° 67, M2) : sauf colonne libre, où chacun s'inscrit.
+    if eqs
+        .iter()
+        .any(|e| e.slot == slot && is_session_eq(schema, e) && !(strict && trust.free_by(e.table, e.col).is_some()))
         || tied_steps(schema, q, &eqs, trust, false).contains(&slot)
     {
         return Ok(());
@@ -915,10 +958,12 @@ pub fn upsert_covered(
     key: &[(usize, Option<&CExpr>)],
     q: Option<&Query>,
     trust: &Trust,
+    strict: bool,
 ) -> Result<(), Uncovered> {
     if policy_global(schema, policy, trust) {
         return Ok(());
     }
+    let unfree = |col: usize| !(strict && trust.free_by(table, col).is_some());
     let mut why = Uncovered::default();
     for &(col, value) in key {
         let Some(rhs) = value else { continue };
@@ -928,8 +973,8 @@ pub fn upsert_covered(
             col,
             rhs,
         };
-        // (A)
-        if is_session_eq(schema, &e) || param_covers(schema, policy, created, nparams, &e, &mut why, trust) {
+        // (A), sauf colonne libre (rapport n° 67, M2).
+        if (is_session_eq(schema, &e) && unfree(col)) || param_covers(schema, policy, created, nparams, &e, &mut why, trust) {
             return Ok(());
         }
         // (E)
@@ -950,6 +995,7 @@ pub fn upsert_covered(
                 ..e
             };
             if is_session_eq(schema, &account)
+                && unfree(col)
                 && top_eqs(q)
                     .iter()
                     .any(|t| t.slot == *slot && t.col == *c2 && is_session_eq(schema, t))
@@ -959,6 +1005,48 @@ pub fn upsert_covered(
         }
     }
     Err(why)
+}
+
+/// Rapport n° 67 (M2) : l'écriture exige-t-elle la forme stricte de (A) ?
+/// Oui si elle met quelque chose dans une colonne identifiante de la ligne
+/// (une preuve pour d'autres règles), sauf à vider la colonne libre
+/// elle-même (`set client_id = null where client_id = session.user_id` :
+/// l'inscrit s'en va). Renommer ou supprimer par une colonne libre reste
+/// couvert : c'est ce que la dérogation a déclaré (chacun s'y inscrit).
+pub fn strict_sets(schema: &Schema, trust: &Trust, table: usize, sets: &[(usize, CExpr)]) -> bool {
+    sets.iter().any(|(c, e)| {
+        crate::authority::id_domain(schema, table, *c).is_some()
+            && !(matches!(e, CExpr::Const(Value::Null)) && trust.free_by(table, *c).is_some())
+    })
+}
+
+/// Rapport n° 67 (M2) : la ligne écrite n'est dite à l'utilisateur que par
+/// une colonne de compte libre. Rend la suite du message d'E0305 et le début
+/// de sa correction. `cols` : les colonnes de `table` comparées à
+/// `session.user_id` (le `where` d'un `update`, la clé d'un upsert).
+pub fn free_note(schema: &Schema, trust: &Trust, table: usize, cols: &[usize]) -> Option<(String, String)> {
+    let tn = &schema.tables[table].name;
+    let (col, by) = cols.iter().find_map(|c| trust.free_by(table, *c).map(|a| (*c, a)))?;
+    let cn = &schema.tables[table].cols[col].name;
+    Some((
+        format!(
+            ". `{tn}.{cn} = session.user_id` does not say whose row it is: action `{by}` writes an account into `{tn}.{cn}` under `unscoped ({tn})`, so whoever may call `{by}` puts an account on any row of `{tn}`"
+        ),
+        format!(
+            "make the policy of `{by}` control the row it updates and remove `{tn}` from its `unscoped` (a proven global role does: `policy {by}: is_staff();`, `lingot://recettes/roles`; so does a token: `lingot://erreurs/E0305`), then `{tn}.{cn}` names the user's rows again; or: "
+        ),
+    ))
+}
+
+/// Colonnes de la ligne écrite par `q` que son `where` égale à
+/// `session.user_id` au premier niveau.
+pub fn session_cols(schema: &Schema, q: &Query) -> Vec<usize> {
+    let slot = q.steps[0].slot;
+    top_eqs(q)
+        .iter()
+        .filter(|e| e.slot == slot && is_session_eq(schema, e))
+        .map(|e| e.col)
+        .collect()
 }
 
 /// Correction proposée pour une mise à jour sur conflit non couverte.

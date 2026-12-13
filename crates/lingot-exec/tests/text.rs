@@ -379,15 +379,20 @@ fn a_computed_text_over_the_size_limit_is_an_overflow() {
             ..Default::default()
         },
     );
-    app.act("grow_label", &[id(labelled), int(1 << 30)], Some(user))
-        .unwrap();
+    // Rapport n° 67 (m4) : le texte calculé dans le `set` suit la limite de
+    // la colonne où il s'écrit (1 Mio au défaut), plus les 64 Kio d'un
+    // calcul libre : 32 Kio doublent cinq fois, la sixième déborde.
+    for _ in 0..5 {
+        app.act("grow_label", &[id(labelled), int(1 << 30)], Some(user))
+            .unwrap();
+    }
     let before = app.fingerprint();
     assert_eq!(
         app.act("grow_label", &[id(labelled), int(1 << 30)], Some(user)),
         Err(overflow())
     );
     assert!(before == app.fingerprint(), "the overflowing action wrote something");
-    assert_eq!(app.view("my_messages", &[], user).unwrap().len(), 1);
+    assert_eq!(app.view("my_messages", &[], user).unwrap().len(), 5);
 }
 
 #[test]

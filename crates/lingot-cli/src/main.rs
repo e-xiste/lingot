@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -459,6 +459,7 @@ fn main() -> ExitCode {
             Err(code) => code,
         },
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
+        ["compact", app] => compact(app),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         ["export", app, folder] => backup::export(app, folder),
         ["backup", app, file] => backup::backup(app, file, args.iter().any(|a| a == "--skip-damaged")),
@@ -507,6 +508,56 @@ fn serve_on(app: &str, mode: lingot_web::Mode, takeover: bool, host: Option<std:
             ExitCode::from(1)
         }
     }
+}
+
+/// `lingot compact <app>` (rapport n° 67, m7) : serveur arrêté, rend au
+/// système les pages libres du fichier de données. Une ligne réécrite laisse
+/// sa version d'avant en pages libres, que redb réemploie sans jamais
+/// raccourcir le fichier : après des réécritures de valeurs larges
+/// (`max_bytes`), il pèse plusieurs fois ses données.
+fn compact(app: &str) -> ExitCode {
+    let started = std::time::Instant::now();
+    let program = match lingot_web::load_program(Path::new(app)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    // Le verrou de service : un serveur qui tient la base fait refuser la
+    // commande avant qu'elle ne l'ouvre.
+    let _lock = match lingot_web::data_lock(&program) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("lingot: {e}\n  fix: stop the server, run `lingot compact {app}`, start it again");
+            return ExitCode::from(1);
+        }
+    };
+    let store = match lingot_web::open_store(&program) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let data = Path::new(&program.config.data_path);
+    let size = || std::fs::metadata(data).map(|m| m.len()).unwrap_or(0);
+    let before = size();
+    if let Err(e) = store.compact() {
+        eprintln!(
+            "lingot: error[compact]: the data file was not compacted: {e}\n  fix: nothing is lost; check the free space of the disk (a compaction rewrites pages), then run `lingot compact {app}` again"
+        );
+        return ExitCode::from(1);
+    }
+    drop(store);
+    let after = size();
+    println!(
+        "data file `{}`: {before} bytes before, {after} after ({} freed), in {:.2} s",
+        data.display(),
+        before.saturating_sub(after),
+        started.elapsed().as_secs_f64()
+    );
+    ExitCode::SUCCESS
 }
 
 /// `lingot migrate <app> [--dry-run]` : affiche le plan qui mène la base au

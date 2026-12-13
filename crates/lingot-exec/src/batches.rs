@@ -713,6 +713,7 @@ pub struct Progress {
 fn code_of(e: &ExecError) -> &str {
     match e {
         ExecError::Failed(c) => c,
+        ExecError::Bound(c, _) => c,
         ExecError::BadCursor => "invalid_cursor",
         ExecError::Unauthenticated => "unauthenticated",
         ExecError::Forbidden => "forbidden",
