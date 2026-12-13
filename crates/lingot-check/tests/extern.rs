@@ -193,7 +193,7 @@ fn e0551_the_function_is_exported_with_the_declared_types() {
     assert_eq!(e.message, "module `ext/tarifs.wasm` exports no function `quota`");
     assert!(
         e.fix
-            .contains("(`import_report`, `listings_csv`, `parse_feed`, `quote`, `read_listings`, `stress`)"),
+            .contains("(`import_report`, `listings_csv`, `parse_feed`, `quote`, `read_listings`, `stress`, `week_label`)"),
         "{}",
         e.fix
     );
@@ -247,14 +247,15 @@ fn e0552_only_plain_values_cross_the_boundary() {
 
 #[test]
 fn e0553_a_call_is_the_whole_value_of_a_let_in_an_action() {
-    // Dans une vue : une fois par ligne, refusé.
+    // Dans une vue, hors de sa projection (13 décembre 2026 : la projection
+    // l'admet, voir `extern_views.rs`) : une fois par ligne lue, refusé.
     let view = format!(
-        "{QUOTE}\nview priced() as select q.id, quote(q.total, 1, 1, 'mid') as p from quotes q where q.owner = session.user_id limit 10;\npolicy priced: authenticated;"
+        "{QUOTE}\nview priced() as select q.id from quotes q where q.owner = session.user_id and quote(q.total, 1, 1, 'mid') > 0 limit 10;\npolicy priced: authenticated;"
     );
     let e = one(&with_module(&view), "E0553");
     assert!(
         e.message
-            .contains("is only called as the whole value of a `let` in an action"),
+            .contains("is called as the whole value of a `let` in an action, or as a whole selected column of a view"),
         "{}",
         e.message
     );

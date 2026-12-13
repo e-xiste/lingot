@@ -163,7 +163,8 @@ fn a_missing_or_mistyped_export_is_named() {
                 "parse_feed",
                 "quote",
                 "read_listings",
-                "stress"
+                "stress",
+                "week_label"
             ]
             .map(String::from)
             .to_vec()

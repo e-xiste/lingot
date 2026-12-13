@@ -193,6 +193,34 @@ fn listings_csv(doc: &str) -> Option<File> {
     Some(File::new("listings.csv", w.finish()))
 }
 
+// ---- (iv) Par ligne : une valeur calculée pour chaque ligne d'une vue ----
+
+/// Un montant lisible : `109360` donne `1 093,60 €` (espaces insécables).
+pub fn money(cents: i64) -> String {
+    let units = (cents.unsigned_abs() / 100).to_string();
+    let mut out = String::with_capacity(units.len() + 12);
+    if cents < 0 {
+        out.push('-');
+    }
+    for (i, c) in units.chars().enumerate() {
+        if i > 0 && (units.len() - i).is_multiple_of(3) {
+            out.push('\u{a0}');
+        }
+        out.push(c);
+    }
+    out.push_str(&format!(",{:02}\u{a0}€", cents.unsigned_abs() % 100));
+    out
+}
+
+/// `extern function week_label(base_cents int, season text) returns text` :
+/// le prix d'une semaine pour deux, mis en forme. La vue `my_offers`
+/// l'appelle pour chaque logement qu'elle rend : le barème reste dans le
+/// module, et rien n'est rangé qui serait à recalculer quand il change.
+/// Hors barème : `null`.
+fn week_label(base_cents: i64, season: &str) -> Option<String> {
+    stay_price(base_cents, 7, 2, season).map(money)
+}
+
 // ---- Essai des bornes ----
 
 /// `extern function stress(kind int) returns int` : les trois façons de mal
@@ -225,12 +253,23 @@ lingot_kit::export! {
     fn read_listings(doc: file) -> json;
     fn import_report(doc: file) -> file;
     fn listings_csv(doc: json) -> file;
+    fn week_label(base_cents: int, season: text) -> text;
     fn stress(kind: int) -> int;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_week_is_priced_and_formatted_for_each_row() {
+        assert_eq!(money(109_360), "1\u{a0}093,60\u{a0}€");
+        assert_eq!(money(5), "0,05\u{a0}€");
+        assert_eq!(money(-123_456_789), "-1\u{a0}234\u{a0}567,89\u{a0}€");
+        // 7 nuits à 100,00, haute saison, deux personnes : 140 × 7, moins 10 %.
+        assert_eq!(week_label(10_000, "high").as_deref(), Some("882,00\u{a0}€"));
+        assert_eq!(week_label(10_000, "spring"), None);
+    }
 
     #[test]
     fn quote_follows_the_rules() {

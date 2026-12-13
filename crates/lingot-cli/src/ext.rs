@@ -100,7 +100,11 @@ fn skeleton(name: &str) -> String {
 //!
 //!   extern function slug(title text) returns text from "{name}.wasm";
 //!
-//! and calls in an action: `let s = slug(:title);`.
+//! and calls in an action, `let s = slug(:title);`, or in a view, once per
+//! rendered row: `select slug(p.title) as slug from posts p ...` (plain
+//! values, no `file`; all the calls of one read share `[extensions]
+//! view_fuel`). Every function is pure, with nothing to declare: a `static`
+//! keeps nothing from a call to the next.
 //!
 //! | Lingot      | argument | result                              |
 //! |-------------|----------|-------------------------------------|
