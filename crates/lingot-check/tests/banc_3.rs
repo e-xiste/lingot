@@ -362,14 +362,12 @@ policy promote: authenticated unscoped (profiles);"
     assert_eq!(e.len(), 1, "{:#?}", r.errors);
     let (m, f) = (&e[0].message, &e[0].fix);
     assert!(
-        m.starts_with("3 write(s) are not covered: their policy counts on the global role `profiles.role = 'admin'`, which is not proven: action `promote` may write that role"),
+        m.starts_with("the writes of 3 action(s) are not covered: their policy counts on the global role `profiles.role = 'admin'`, which is not proven: action `promote` may write that role"),
         "{m}"
     );
-    for place in [
-        "action `rename` (app.lingot:",
-        "action `relabel` (app.lingot:",
-        "action `wipe` (app.lingot:",
-    ] {
+    // Rapport n° 66 : une entrée par action, rangée sous le fichier.
+    assert!(m.contains("Not covered: app.lingot: `rename` ("), "{m}");
+    for place in ["`rename` (", "`relabel` (", "`wipe` ("] {
         assert!(m.contains(place), "{m}");
     }
     assert!(

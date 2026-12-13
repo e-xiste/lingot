@@ -131,13 +131,13 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/roles",
-        3_500,
-        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes",
+        4_200,
+        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes. Rapport n° 66 : le jeton n'est rendu que pour un dossier sans client et expire, et la phrase « un rôle global ne cloisonne pas ses porteurs » ; sans elles la recette enseignait un jeton éternel et un filet absent",
     ),
     (
         "lingot://recettes/code",
-        2_200,
-        "la table, les deux actions et la forme qui compte un échec sans `check` : banc n° 3",
+        3_000,
+        "la table, les deux actions et la forme qui compte un échec sans `check` : banc n° 3. Rapport n° 66 : le plafond par compte et par fenêtre (un code vivant, délai avant le suivant, compteur gardé) et pourquoi `unique (owner)` et `set null` ; la version courte laissait deviner un code en 98 secondes",
     ),
     (
         "lingot://erreurs/E0305",

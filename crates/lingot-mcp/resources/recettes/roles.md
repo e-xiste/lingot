@@ -16,6 +16,7 @@ table cases (
   client_id id references auth_user(id) on delete set null,
   title text not null,
   invite text,
+  invite_until timestamp,
   unique (invite)
 );
 
@@ -50,6 +51,7 @@ policy set_role: is_admin() unscoped (profiles);
 - Prouvé : `unique (user_id)`, une seule colonne de compte, un rôle exigé qui n'est pas le défaut, et chaque action qui peut l'écrire l'exige (`set_role` ; son `unscoped (profiles)` dit que le rôle donné survit à qui l'a donné). `lingot access` : `global role proven`.
 - Premier administrateur : `lingot import` (`profiles.csv`) ou une action `operator`. Inscription : recette `comptes` (défaut `client`).
 - Reste à déclarer : `auth_set_password` d'un autre compte (`unscoped (auth_user)`).
+- Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_staff();`, chaque membre du personnel écrit les dossiers des autres. Cloisonner : `can_manage` (le référent, `or is_admin()`). `lingot check` le note quand `cases.staff_id` sert ailleurs de preuve ; voulu : `unscoped (cases)`.
 
 ## Compte d'un tiers : invitation
 
@@ -58,21 +60,23 @@ policy set_role: is_admin() unscoped (profiles);
 ```sql
 action invite(case_id id) as
 begin
+  let free = select count(*) from cases x where x.id = :case_id and x.client_id is null;
+  check :free = 1 else 'already_joined' status 409;
   let token = random_token();
-  update cases set invite = :token where id = :case_id and client_id is null;
+  update cases set invite = :token, invite_until = now() + interval '7 days' where id = :case_id;
   return :token as token;
 end;
 policy invite: can_manage(:case_id);
 
 action join_case(token text, email text, password text) as
 begin
-  let c = select x.id from cases x where x.invite = :token;
+  let c = select x.id from cases x where x.invite = :token and x.invite_until > now();
   check :c is not null else 'bad_token' status 404;
   let uid = auth_signup(:email, :password);
   insert into profiles (user_id) values (:uid);
-  update cases set client_id = :uid, invite = null where id = :c;
+  update cases set client_id = :uid, invite = null, invite_until = null where id = :c;
 end;
 policy join_case: public unscoped (cases);
 ```
 
-`unscoped (cases)` : la ligne est trouvée par le jeton, pas par le compte. `cases.client_id` n'est alors plus une preuve (`lingot access`) : une action du client qui écrit par elle déclare aussi `unscoped`.
+Le jeton n'est rendu que si le dossier attend un client, et vaut sept jours. `unscoped (cases)` : la ligne est trouvée par le jeton, pas par le compte. `cases.client_id` n'est alors plus une preuve (`lingot access`) : une action du client qui écrit par elle déclare aussi `unscoped`.

@@ -1265,3 +1265,24 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Intervalle d'un mois : `date_trunc('month', x + 31)` contourne ; un `interval '1 month'` demanderait une arithmétique de calendrier dans les bornes d'index.
 - `lingot access --json` : pas de clé pour le rôle global prouvé.
 - `demo/reservations` et `reference/reservations` gardent des dérogations que la preuve rend inutiles (notes de `lingot check`). La référence est gelée ; la démo la suit.
+
+## Contre-essai n° 66 : rôle global et pairs, code borné par compte, une erreur par cause (13 décembre 2026)
+
+**Fait.** Les deux constats moyens et les six mineurs du rapport n° 66. Décision : `docs/08-decisions.md`, même date.
+
+- M1 : `lingot check` nomme les rôles globaux prouvés (`global roles proven: ...`, `global_roles` en JSON et par l'outil MCP) et note l'action qui, sous le rôle seul, écrit la ligne d'un pair. `unscoped (table)` dit que c'est voulu. `lingot access --json` : entrée `global_role`. `ref/acces` et recette `roles` : une phrase.
+- M2 : recette `code` réécrite : un code par compte, pas de nouveau code avant dix minutes, compteur gardé. Essai de bout en bout sur le texte de la recette.
+- Mineurs : une E0305 au lieu de trois quand le rôle est écrit par un paramètre ; une écriture de rôle ne refuse que les épreuves qu'elle peut faire passer ; liste par action ; E0224 nomme le tirage ; l'invitation de la recette `roles` expire et ne se rend que pour un dossier sans client ; `timestamp` comparé à une `date` par `>=` et `<` ; note de `download ... or` à colonnes différentes.
+
+**Écarts à la spécification.** Aucun retrait. Ajouts dans `docs/02-langage-v0.md`, « Contre-essai n° 66 ». Un changement dans les colonnes de confiance : une écriture sous `unscoped (M)` reste jugée par sa valeur quand la règle exige d'un bout à l'autre un rôle global prouvé. Essai changé à dessein : `lingot-check/tests/banc_3.rs` (forme de la liste), deux plafonds de `CAPS`.
+
+**Mesures.** Liste d'un rôle non prouvé, trente actions : 3 846 octets → moins de 1 500 (essai). Erreurs pour un rôle écrit par un paramètre : 3 → 1. Recette `code` : 2 000 essais en dix secondes → cinq par compte et par dix minutes. Notes sur les applications du dépôt (`examples/*/app`, `demo/*/app`) : aucune ; `demo/reservations` reçoit la ligne `global roles proven` (`admin` : 5 actions ; `staff` ou `admin` : 2). Cœur MCP : 11 998 sur 12 000, inchangé.
+
+**Essais.** `lingot-check/tests/rapport_66.rs` (16), `lingot-web/tests/rapport_66.rs` (2), `lingot-mcp/tests/banc_3.rs` (assertions ajoutées). La suite navigateur n'a pas tourné (pas de Chrome sur cette machine) ; rien de l'interface n'est touché.
+
+**Questions ouvertes.**
+
+- `check ... status 429` : la recette `code` répond 409 faute de mieux. Admettre 429 (et `Retry-After` ?) est une décision de langage.
+- La note de pair se tait quand rien ne dit qui la colonne désigne (dossiers ouverts par le seul administrateur, pas de vue « mes dossiers »). Un critère plus large noterait `confirm_booking` de la démo ; à revoir si un banc montre le cas.
+- L'action qui donne le rôle demande encore deux tours (`is_admin()`, puis `unscoped (profiles)`) : la correction de la première erreur pourrait donner la ligne finale.
+

@@ -3534,11 +3534,11 @@ Rien n'en dispense : ni `unscoped`, ni une ligne fondatrice, ni une action lanc�
 
 Restent à déclarer, rôle prouvé ou non : `auth_set_password` et `auth_revoke_tokens` sur un autre compte (`unscoped (auth_user)` : seule l'identité désigne un compte), une ligne trouvée par un jeton (`public`), et l'action qui donne le rôle (`policy set_role: is_admin() unscoped (profiles);`, règle « rôle donné » du 7 décembre, inchangée).
 
-`lingot access` écrit, après les tables d'autorité : `global role proven: profiles.role = 'admin' (...); whoever holds it writes any row these actions name: rename_case, ...`. Le rapport JSON n'a pas encore de clé pour cela.
+`lingot access` écrit, après les tables d'autorité : `global role proven: profiles.role = 'admin' (...); whoever holds it writes any row (another holder's included) that these actions name: rename_case, ...`. Le rapport JSON porte une entrée par rôle prouvé (13 décembre 2026, ci-dessous).
 
 ### Une erreur par cause
 
-- Un rôle global **non prouvé** sur lequel comptent plusieurs écritures donne **une** E0305, à la position de la première : elle nomme le rôle, l'action qui le laisse prendre (ou la condition qui manque), la correction, puis la liste des écritures (« Not covered: ... »).
+- Un rôle global **non prouvé** sur lequel comptent plusieurs écritures donne **une** E0305, à la position de la première : elle nomme le rôle, l'action qui le laisse prendre (ou la condition qui manque), la correction, puis la liste des actions (« Not covered: ... » ; une entrée par action depuis le 13 décembre 2026).
 - Les refus d'un même rôle testé (règle du 7 décembre) qui partagent leur correction sont une erreur : « One cause, one correction: it also refuses the policy of ... ».
 - Le `fix` d'E0305 finit par `lingot://erreurs/E0305` au lieu d'énumérer toutes les formes.
 
@@ -3578,3 +3578,59 @@ Comme `load ... or` : deux à quatre vues, chacune avec ses arguments ; la premi
 ### Onglets dans une rangée `flex`
 
 `<nav ui="tabs">` et `<div ui="tabs">` enfants d'une rangée `flex` gardent leur largeur. La barre de liens n'est plus un conteneur de taille ; la forme à panneaux prend la place restante.
+
+## Contre-essai n° 66 : ajouts (13 décembre 2026)
+
+Le testeur a contre-essayé le banc n° 3. La preuve du rôle global tient ; ce qui suit dit ce qu'elle ne fait pas, et corrige sept points. Décision du même jour dans `docs/08-decisions.md`.
+
+### Un rôle global ne cloisonne pas ses porteurs
+
+`policy x: is_staff();` couvre toute écriture de l'action pour quiconque tient le rôle : un membre du personnel écrit donc la ligne d'un autre, et peut se l'attribuer (`update cases set staff_id = session.user_id where id = :id`). C'est la règle, et elle est maintenant dite trois fois.
+
+**La ligne de `lingot check`.** Après `ok: ...`, une ligne nomme les rôles prouvés et le nombre d'actions que chacun couvre :
+
+```
+global roles proven: profiles.role = 'admin' (5 actions), profiles.role in ('staff', 'admin') (2 actions) (a holder writes any row these actions name; `lingot access` lists them)
+```
+
+`lingot check --json` et l'outil MCP `lingot_check` portent `"global_roles":[{"role":"...","actions":5}]`. `lingot access --json` porte une entrée par rôle : `{"name":"profiles.role = 'admin'","kind":"global_role","proven":true,"actions":["rename_case", ...]}`.
+
+**La note.** Une note par action, quand les quatre conditions tiennent :
+
+1. un `update`, un `delete` ou une mise à jour sur conflit de l'action n'est couvert **que** par le rôle global : sans lui, la règle ne rattacherait pas la ligne au compte (`can_manage(:id) or is_admin()` rattache par sa première branche : pas de note pour le référent, et la note ne regarde que le rôle de la seconde) ;
+2. la table écrite a une colonne de compte par laquelle l'application dit ailleurs « cette ligne est à l'utilisateur » : `c.staff_id = session.user_id` dans l'`exists` d'une règle (vue ou action), ou au `where` d'un `update` ou d'un `delete` ;
+3. cette colonne désigne des **pairs** : une action dont la règle exige un rôle global compris dans celui de l'action y écrit `session.user_id` (le personnel ouvre ses dossiers), ou une vue réservée à un tel rôle y lit « ses lignes » (`where c.staff_id = session.user_id` sous `policy my_cases: is_staff();`), ou l'écriture jugée y met elle-même `session.user_id` (elle prend la ligne) ;
+4. le `where` ne porte pas `colonne is null` : prendre une ligne qui n'est à personne ne la prend à personne.
+
+Un rôle plus étroit que celui des porteurs inscrits n'en fait pas des pairs : l'administrateur (`role = 'admin'`) qui écrit le dossier d'un membre du personnel (`role in ('staff', 'admin')`) est au-dessus, pas à côté. Ni `demo/reservations`, ni la recette `roles` ne reçoivent de note.
+
+La note donne les deux sorties : cloisonner, `policy x: exists (select 1 from cases x where x.id = :id and x.staff_id = session.user_id);` (avec `or <rôle supérieur>` pour un administrateur) ; ou dire que c'est voulu, `policy x: is_staff() unscoped (cases);`. La dérogation n'est alors pas « inutile » (pas de note), et l'action est rangée sous « à relire d'abord » par `lingot access`.
+
+**`unscoped` sous un rôle prouvé.** Une écriture faite sous `unscoped (M)` écartait toujours la colonne des colonnes de confiance. Exception : quand la règle exige d'un bout à l'autre un rôle global prouvé, le rôle contrôle déjà la ligne ; la valeur écrite est jugée comme sans dérogation (`session.user_id` et `null` restent sûrs dans un `update`). Sans cela, faire taire la note aurait refusé les règles du référent.
+
+### Une erreur par cause, suite
+
+- Un rôle écrit par un paramètre sous `authenticated` donnait trois E0305 (l'écriture, la règle qui éprouve le rôle, l'écriture que ce rôle aurait couverte). Il en reste une : la règle refusée, avec la correction (`policy set_role: is_admin();`).
+- Une écriture de rôle ne retire sa preuve qu'aux épreuves que passe une valeur qu'elle peut mettre : `set role = case when :up then 'staff' else 'client' end` sous `authenticated` refuse `is_staff()`, pas `is_admin()`.
+- La liste d'un rôle non prouvé a une entrée par action, rangée par fichier : `Not covered: actions.lingot: `rename` (12), `wipe` (30)`.
+- E0224 nomme le tirage en cause : `random_code(6)` ou `random_token()`.
+
+### `timestamp` comparé à une `date`
+
+Un `timestamp` se compare à une `date` par `>=` et par `<` (dans l'autre sens : `date <= timestamp`, `date > timestamp`). La date vaut minuit de ce jour à l'heure de l'application, comme dans `date + interval`. Ce sont les deux seuls sens où « l'instant de minuit » et « le jour » disent la même chose.
+
+```sql
+where n.at >= date_trunc('month', :m) and n.at < date_trunc('month', date_trunc('month', :m) + 31)   -- le mois
+where n.at >= :d and n.at < :d + 1                                                                   -- le jour
+```
+
+`>`, `<=`, `=`, `<>` et `between` restent refusés (E0205) : « après ce jour » ou « jusqu'à ce jour » se lirait de deux façons. La correction donne les deux formes, et `date(x)` pour comparer des jours. La borne est une borne d'index ; `+ interval '0 seconds'` n'est plus nécessaire et reste admis.
+
+### `download ... or` : colonnes différentes
+
+Deux vues jointes par `or` dans un `download ... as csv` ou `through` dont les colonnes diffèrent (noms ou ordre) donnent une **note** de `lingot check` : le fichier change de forme selon l'appelant. Ce n'est pas une erreur : une colonne de plus pour l'administrateur peut être voulue.
+
+### Recettes
+
+- `code` : un seul code vivant par compte (`unique (owner)`), pas de nouveau code avant dix minutes (409), compteur gardé dans la fenêtre : cinq essais par compte et par dix minutes. `on delete set null` vers la ligne confirmée, pour que sa suppression n'efface pas le compteur.
+- `roles` : `invite` ne rend un jeton que si le dossier attend un client (409 sinon), et le jeton vaut sept jours.

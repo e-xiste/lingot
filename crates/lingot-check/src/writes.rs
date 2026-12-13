@@ -705,6 +705,72 @@ pub(crate) fn global_roles(schema: &Schema, policy: &Policy, trust: &Trust) -> V
     out
 }
 
+/// Les rôles globaux prouvés qu'exige une branche de la règle : (table,
+/// colonne, valeurs).
+fn global_proofs(schema: &Schema, policy: &Policy, trust: &Trust) -> Vec<(usize, usize, Vec<Value>)> {
+    fn go(schema: &Schema, e: &CExpr, trust: &Trust, out: &mut Vec<(usize, usize, Vec<Value>)>) {
+        if let Some(p) = trust.global.proof(schema, e) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+            return;
+        }
+        match e {
+            CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| go(schema, x, trust, out)),
+            CExpr::Exists { query, negated: false } => {
+                top_terms(query).into_iter().for_each(|x| go(schema, x, trust, out))
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Policy::Expr(e) = policy
+        && !trust.global.is_empty()
+    {
+        go(schema, e, trust, &mut out);
+    }
+    out
+}
+
+/// Rapport n° 66 (M1) : l'écriture d'une ligne de `table`, que seul un rôle
+/// global prouvé couvre, atteint-elle la ligne d'un **pair** ? Rend (rôle
+/// lisible, colonne de compte) si une colonne de compte de `table` désigne
+/// des porteurs de ce même rôle (`Globals::peers`). `sets` : les colonnes
+/// qu'un `update` écrit ; `query` : sa requête (`c is null` au premier
+/// niveau : la ligne n'est à personne, on ne la prend à personne).
+pub(crate) fn peer_write(
+    schema: &Schema,
+    policy: &Policy,
+    table: usize,
+    sets: &[(usize, CExpr)],
+    query: Option<&Query>,
+    trust: &Trust,
+) -> Option<(String, usize)> {
+    let proofs = global_proofs(schema, policy, trust);
+    let tb = &schema.tables[table];
+    for c in 1..tb.cols.len() {
+        if crate::authority::id_domain(schema, table, c) != Some(TABLE_AUTH_USER) {
+            continue;
+        }
+        let free = query.is_some_and(|q| {
+            let slot = q.steps[0].slot;
+            top_terms(q).into_iter().any(
+                |t| matches!(t, CExpr::IsNull(x, false) if matches!(**x, CExpr::Col { slot: s, col } if s == slot && col == c)),
+            )
+        });
+        if free {
+            continue;
+        }
+        let takes = sets.iter().any(|(k, e)| *k == c && matches!(e, CExpr::SessionUser));
+        for (m, r, s) in &proofs {
+            if trust.global.peers(table, c, *m, *r, s, takes) {
+                return Some((trust.global.show_role(schema, *m, *r, s), c));
+            }
+        }
+    }
+    None
+}
+
 /// Une branche de la règle exige un rôle global qui n'est pas prouvé :
 /// (épreuve, pourquoi, correction). Voir `roles::Globals::unproven`.
 pub(crate) fn policy_unproven(schema: &Schema, policy: &Policy, trust: &Trust) -> Option<(String, String, String)> {

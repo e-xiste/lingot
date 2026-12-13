@@ -127,32 +127,42 @@ pub(crate) fn rule(schema: &Schema, view: &View, trust: &Trust) -> Option<(Strin
 /// Tables à historique dont une action écrit une valeur tirée de
 /// `random_token()` : (table, action, colonne). L'historique garderait le
 /// jeton après son usage.
-pub(crate) fn tokens(schema: &Schema, actions: &[Option<Action>]) -> Vec<(usize, String, String)> {
+pub(crate) fn tokens(schema: &Schema, actions: &[Option<Action>]) -> Vec<(usize, String, String, String)> {
     let mut out = Vec::new();
     for a in actions.iter().flatten() {
-        let mut tainted: Vec<usize> = Vec::new();
+        let mut tainted: Vec<(usize, String)> = Vec::new();
         for st in &a.stmts {
-            let hit = |e: &CExpr, t: &[usize]| {
-                let mut found = false;
-                visit_expr(e, &mut |x| found |= matches!(x, CExpr::Param(i) if t.contains(i)));
+            // La source de la valeur : `random_token()` ou `random_code(n)`.
+            let hit = |e: &CExpr, t: &[(usize, String)]| {
+                let mut found: Option<String> = None;
+                visit_expr(e, &mut |x| {
+                    if let (None, CExpr::Param(i)) = (&found, x) {
+                        found = t.iter().find(|(p, _)| p == i).map(|(_, s)| s.clone());
+                    }
+                });
                 found
             };
             match st {
-                CStmt::LetToken { param } | CStmt::LetCode { param, .. } => tainted.push(*param),
-                CStmt::Let { param, expr } if hit(expr, &tainted) => tainted.push(*param),
+                CStmt::LetToken { param } => tainted.push((*param, "random_token()".to_string())),
+                CStmt::LetCode { param, digits } => tainted.push((*param, format!("random_code({digits})"))),
+                CStmt::Let { param, expr } => {
+                    if let Some(s) = hit(expr, &tainted) {
+                        tainted.push((*param, s));
+                    }
+                }
                 CStmt::InsertValues {
                     table, values, upsert, ..
                 } if schema.tables[*table].history.is_some() => {
                     for (c, v) in values.iter().enumerate() {
                         if let InsertValue::Expr(e) = v
-                            && hit(e, &tainted)
+                            && let Some(s) = hit(e, &tainted)
                         {
-                            out.push((*table, a.name.clone(), schema.tables[*table].cols[c].name.clone()));
+                            out.push((*table, a.name.clone(), schema.tables[*table].cols[c].name.clone(), s));
                         }
                     }
                     for (c, e) in upsert.iter().flat_map(|u| &u.sets) {
-                        if hit(e, &tainted) {
-                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone()));
+                        if let Some(s) = hit(e, &tainted) {
+                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone(), s));
                         }
                     }
                 }
@@ -164,20 +174,20 @@ pub(crate) fn tokens(schema: &Schema, actions: &[Option<Action>]) -> Vec<(usize,
                     ..
                 } if schema.tables[*table].history.is_some() => {
                     for (e, c) in query.project.iter().zip(cols) {
-                        if hit(e, &tainted) {
-                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone()));
+                        if let Some(s) = hit(e, &tainted) {
+                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone(), s));
                         }
                     }
                     for (c, e) in upsert.iter().flat_map(|u| &u.sets) {
-                        if hit(e, &tainted) {
-                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone()));
+                        if let Some(s) = hit(e, &tainted) {
+                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone(), s));
                         }
                     }
                 }
                 CStmt::Update { table, sets, .. } if schema.tables[*table].history.is_some() => {
                     for (c, e) in sets {
-                        if hit(e, &tainted) {
-                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone()));
+                        if let Some(s) = hit(e, &tainted) {
+                            out.push((*table, a.name.clone(), schema.tables[*table].cols[*c].name.clone(), s));
                         }
                     }
                 }

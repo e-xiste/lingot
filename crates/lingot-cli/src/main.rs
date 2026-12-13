@@ -236,6 +236,22 @@ fn main() -> ExitCode {
                     .filter(|j| !j.modules.is_empty() || !j.libraries.is_empty())
                     .collect();
                 let mut client_text = String::new();
+                // Rapport n° 66 : les rôles globaux prouvés, en une ligne.
+                if let Some(line) = report::global_roles_line(&p) {
+                    let each: Vec<String> = p
+                        .global_roles
+                        .iter()
+                        .map(|(role, actions)| {
+                            format!(
+                                "{{\"role\":{},\"actions\":{}}}",
+                                lingot_syntax::diag::json_str(role),
+                                actions.len()
+                            )
+                        })
+                        .collect();
+                    sheet_json.push_str(&format!(",\"global_roles\":[{}]", each.join(",")));
+                    client_text.push_str(&format!("\n{line}"));
+                }
                 if !heavy.is_empty() {
                     let q = lingot_syntax::diag::json_str;
                     let list = |v: &[String]| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(",");
