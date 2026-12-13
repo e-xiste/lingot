@@ -906,7 +906,14 @@ mod tests {
     /// Rapport n° 57, G1 : temps linéaire. Le coût en opérations de 64 Kio
     /// est au plus 4,5 fois celui de 16 Kio, sous `OPS_PER_CHAR` par
     /// caractère, sans que le budget serve ; et le temps mesuré (le
-    /// meilleur de trois) au plus 8 fois (quadratique : 16).
+    /// meilleur de trois) de 256 Kio au plus 64 fois celui de 16 Kio
+    /// (linéaire : 16, quadratique : 256).
+    ///
+    /// Le temps se comparait de 16 à 64 Kio sous un seuil de 8 (13 décembre
+    /// 2026). Le temps par octet double selon que les données tiennent ou
+    /// non dans le cache du processeur : un rendu linéaire donnait de 4 à
+    /// 8, et l'essai échouait une fois sur deux. Sur un écart de 16, ce
+    /// doublement laisse une marge de 2 de chaque côté du seuil.
     #[test]
     fn rendering_time_is_linear_from_16_to_64_kib() {
         let best = |s: &str| {
@@ -920,7 +927,8 @@ mod tests {
         };
         let small = pathological(16 * 1024);
         let large = pathological(64 * 1024);
-        for ((name, a), (_, b)) in small.iter().zip(&large) {
+        let larger = pathological(256 * 1024);
+        for (((name, a), (_, b)), (_, c)) in small.iter().zip(&large).zip(&larger) {
             let (_, sa) = counted(a);
             let (_, sb) = counted(b);
             assert!(!sa.exhausted && !sb.exhausted, "{name}: budget reached");
@@ -932,9 +940,9 @@ mod tests {
             );
             let ops = sb.ops as f64 / sa.ops as f64;
             assert!(ops < 4.5, "{name}: ops x{ops:.1}");
-            let (ta, tb) = (best(a), best(b));
+            let (ta, tc) = (best(a), best(c));
             // En dessous d'une milliseconde, le bruit domine.
-            assert!(tb < 0.001 || tb / ta < 8.0, "{name}: {ta:.4}s -> {tb:.4}s");
+            assert!(tc < 0.001 || tc / ta < 64.0, "{name}: {ta:.4}s -> {tc:.4}s");
         }
     }
 
