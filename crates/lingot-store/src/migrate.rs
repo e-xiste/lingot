@@ -1415,6 +1415,7 @@ mod tests {
             not_null,
             default: DefaultKind::None,
             references,
+            max_bytes: None,
         }
     }
 

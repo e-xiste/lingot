@@ -1286,3 +1286,28 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - La note de pair se tait quand rien ne dit qui la colonne désigne (dossiers ouverts par le seul administrateur, pas de vue « mes dossiers »). Un critère plus large noterait `confirm_booking` de la démo ; à revoir si un banc montre le cas.
 - L'action qui donne le rôle demande encore deux tours (`is_admin()`, puis `unscoped (profiles)`) : la correction de la première erreur pourrait donner la ligne finale.
 
+
+## `text` relevable par `max_bytes` ; invitation par jeton prouvée (13 décembre 2026)
+
+**Fait.** Deux décisions du porteur du projet. Détail : `docs/08-decisions.md`, deux entrées de même date.
+
+- A. `body text max_bytes <n>` dans le schéma relève la limite d'une colonne `text` (défaut 1 Mio, plafond 16 Mio). Trois refus sous E0209. Le corps d'une requête suit la colonne qu'un paramètre remplit tel quel (64 Kio + 3 × la limite), compté dans la mémoire des envois ; E0130 si `[uploads] max_request_bytes` passe dessous. Les refus nomment la limite, la déclaration, le plafond et la voie `file`. `lingot access` liste les colonnes relevées. `lingot import` juge désormais la taille d'un `text`.
+- B. Forme (T) d'E0305 (`crates/lingot-check/src/tokens.rs`) : une écriture désignée par `K = :token` est couverte sans `unscoped` quand huit conditions tiennent. E0305 nomme la condition qui manque, et propose la forme quand la ligne est trouvée par un jeton dans un `let`. `lingot access` : `token proven: ...`, entrée JSON `"kind": "token"`. Recette `roles` réécrite.
+
+**Écarts à la spécification.** Deux ajouts au langage, dans `docs/02-langage-v0.md`, « Décisions du 13 décembre 2026 » : la contrainte de colonne `max_bytes`, et la forme (T). Un changement de règle : `lingot import` refuse un `text` au-dessus de la limite de sa colonne (il ne jugeait pas la taille). Essais modifiés à dessein : `lingot-mcp/tests/banc_3.rs` (la recette n'a plus qu'un `unscoped`), le plafond de la fiche E0305 dans `CAPS` (1 500 → 1 700) ; `max_bytes: None` ajouté à la fonction `col` des essais du magasin.
+
+**Mesures.**
+
+- A, 4 cœurs, `--release` : à 16 Mio, écriture 128 ms, lecture d'une ligne 41 ms (JSON) ou 26 ms (page), vingt titres sans la colonne 85 ms, modifier une autre colonne 167 ms, huit lectures simultanées 105 Mio de mémoire en plus. À 64 Mio : 715 ms, 265 ms, 640 ms pour modifier un titre, 565 Mio pour huit lecteurs. D'où le plafond à 16 Mio. redb n'est pas la limite (64 Mio écrits et relus).
+- B : `unscoped` sur la copie du banc n° 3 : 10 tels qu'écrits, 2 une fois retirés ceux que le rôle prouvé couvre, 0 avec la forme (T). Recette `roles` : 2 → 1.
+- MCP : cœur 11 998 sur 12 000, inchangé. `ref/acces` 4 405 → 5 734, `ref/donnees` 2 022 → 2 532, recette `roles` 4 080 → 4 086, fiche E0305 1 476 → 1 661.
+
+**Essais.** `lingot-check/tests/capability.rs` (24 : acceptation, un refus par condition), `lingot-check/tests/text_limit.rs` (8), `lingot-store/tests/store.rs` (2 ajoutés), `lingot-cli/tests/decisions_13_decembre.rs` (2, de bout en bout sur le vrai binaire). La suite navigateur n'a pas tourné ; rien de l'interface n'est touché.
+
+**Questions ouvertes.**
+
+- Texte calculé : `trim(:body)` s'arrête à 64 Kio, même vers une colonne relevée. À lever si un banc le rencontre (borne de calcul par colonne cible).
+- Le fichier de données grossit de trois fois la donnée après vingt écritures de 16 Mio (1 025 Mio). Non cherché : à mesurer avec un compactage.
+- Mot de passe oublié par jeton : hors de la preuve (`auth_set_password` d'un compte lu). Une forme (T) pour `auth_user` demanderait de désigner le compte par le jeton dans l'appel même.
+- Jeton en clair dans la base : un hachage demanderait une fonction dans le langage.
+- `demo/reservations` et `reference/reservations` : inchangées.

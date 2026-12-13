@@ -47,19 +47,25 @@ fn the_roles_recipe_compiles_and_proves_its_role() {
     // `invite` ne rend un jeton que pour un dossier sans client, et le
     // jeton expire.
     assert!(
-        sql[1].contains("check :free = 1 else 'already_joined' status 409;"),
+        sql[1].contains("where id = :case_id and client_id is null;")
+            && sql[1].contains("check :n = 1 else 'already_joined' status 409;"),
         "{}",
         sql[1]
     );
     assert!(
-        sql[1].contains("x.invite = :token and x.invite_until > now()"),
+        sql[1].contains("where invite = :token and invite_until > now();"),
         "{}",
         sql[1]
     );
     // Une seule action du rôle déclare une dérogation, et la recette dit
-    // pourquoi ; l'invitation déclare la sienne.
+    // pourquoi. Depuis le 13 décembre 2026 l'invitation n'en déclare
+    // plus : le jeton est prouvé, et `lingot access` le nomme.
     let all = format!("{}{}", sql[0], sql[1]);
-    assert_eq!(all.matches("unscoped").count(), 2, "{all}");
+    assert_eq!(all.matches("unscoped").count(), 1, "{all}");
+    assert!(
+        access.contains("token proven: cases.invite (") && access.contains("without an account: join_case"),
+        "{access}"
+    );
     assert!(all.contains("policy rename_case: can_manage(:case_id);"));
     // Les deux formes à vues jointes par `or` que la recette nomme.
     program(format!(

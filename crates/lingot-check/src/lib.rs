@@ -26,6 +26,7 @@ pub mod pages;
 pub mod pickers;
 pub mod report;
 mod roles;
+mod tokens;
 pub mod ui;
 mod variants;
 mod writes;
@@ -1055,6 +1056,7 @@ pub fn check(src: &SourceSet) -> Checked {
         insert_target: None,
         authority: Vec::new(),
         global_roles: Vec::new(),
+        token_writes: Vec::new(),
         role_misses: Vec::new(),
         role_notes: Vec::new(),
         role_dups: Vec::new(),
@@ -1088,6 +1090,10 @@ pub fn check(src: &SourceSet) -> Checked {
         compile::build_searches(&mut c.schema, &searches);
         link_children(&mut c.schema);
         c.frozen = true;
+        // Les verdicts de la première passe sur les jetons sont provisoires
+        // (`tokens.rs`) : la seconde les rend tous.
+        c.token_writes.clear();
+        c.role_notes.clear();
         compile_units(&mut c, &d)
     };
 
@@ -1106,6 +1112,7 @@ pub fn check(src: &SourceSet) -> Checked {
     password_fields_are_secret(&mut actions, &templates);
     if let Some(cfg) = &config {
         request_bound_holds_images(&mut c, cfg, &actions, src.toml.as_deref(), toml_file as u32);
+        request_bound_holds_texts(&mut c, cfg, &actions, src.toml.as_deref(), toml_file as u32);
     }
 
     let (pages, apis, downloads, error_layouts) = pages::compile_pages(
@@ -1196,6 +1203,7 @@ pub fn check(src: &SourceSet) -> Checked {
 
     let authority = std::mem::take(&mut c.authority);
     let global_roles = std::mem::take(&mut c.global_roles);
+    let token_writes = std::mem::take(&mut c.token_writes);
     let mut role_notes: Vec<String> = Vec::new();
     for n in std::mem::take(&mut c.role_notes) {
         if !role_notes.contains(&n) {
@@ -1271,6 +1279,7 @@ pub fn check(src: &SourceSet) -> Checked {
             externs,
             authority,
             global_roles,
+            token_writes,
             role_notes,
             unguarded,
             unguarded_unneeded,
@@ -1365,6 +1374,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
         not_null,
         default: DefaultKind::None,
         references: None,
+        max_bytes: None,
     };
     let auth_cols = vec![
         col("id", ColType::Id, true),
@@ -1428,6 +1438,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                     not_null: true,
                     default: DefaultKind::None,
                     references: None,
+                    max_bytes: None,
                 });
                 continue;
             }
@@ -1455,6 +1466,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                     not_null: cd.not_null,
                     default: DefaultKind::None,
                     references: None,
+                    max_bytes: None,
                 });
                 continue;
             };
@@ -1546,6 +1558,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                 not_null: cd.not_null,
                 default,
                 references,
+                max_bytes: text_limit(c, cd, ty),
             });
         }
         if cols.is_empty() {
@@ -1555,6 +1568,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                 not_null: true,
                 default: DefaultKind::None,
                 references: None,
+                max_bytes: None,
             });
         }
         let types: Vec<ColType> = cols.iter().map(|x| x.ty).collect();
@@ -2209,6 +2223,13 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     // Les rôles globaux prouvés (`roles::Globals`) précèdent les colonnes de
     // confiance, qui en dépendent.
     let trust = authority::compute(&c.schema, &sites, c.files, globals);
+    // Jeton = capacité (`tokens.rs`) : les colonnes par lesquelles une
+    // écriture désigne sa ligne, jugées une fois, colonnes de confiance
+    // connues (l'émission d'un jeton est une écriture couverte).
+    let tokens = {
+        let vs: Vec<&View> = views.iter().flatten().collect();
+        tokens::compute(&c.schema, &vs, &sites, &trust, c.frozen)
+    };
     // Une vue d'historique : sa règle contrôle la ligne qu'elle lit
     // (`history.rs`).
     for (k, v) in views.iter_mut().enumerate() {
@@ -2323,7 +2344,7 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             Some(act) => {
                 let k = site_of.iter().position(|s| s == i);
                 let climbs = k.map_or_else(Vec::new, |k| roles.climbs(k));
-                check_writes(c, a, act, p, &trust, &guards, used, &climbs)
+                check_writes(c, a, act, p, &trust, &tokens, &guards, used, &climbs)
             }
             None => true,
         };
@@ -3480,6 +3501,56 @@ struct Pending {
     exempt: Vec<(usize, Span)>,
 }
 
+/// `max_bytes <n>` d'une colonne (13 décembre 2026) : la taille qu'une
+/// colonne `text` garde au plus, relevée au-delà du défaut
+/// (`rows::TEXT_MAX_BYTES`) jusqu'au plafond (`rows::TEXT_LIMIT_BYTES`).
+/// Tout autre type, ou un nombre hors de ces bornes : E0209.
+fn text_limit(c: &mut Compiler, cd: &ast::ColumnDecl, ty: ColType) -> Option<usize> {
+    use lingot_store::rows::{TEXT_LIMIT_BYTES, TEXT_MAX_BYTES};
+    let (n, at) = cd.max_bytes?;
+    let name = &cd.name.name;
+    if ty != ColType::Text {
+        c.err(
+            "E0209",
+            at,
+            format!("`max_bytes` on column `{name}`, which is not a `text`"),
+            format!(
+                "remove `max_bytes`: it only raises what a `text` column keeps (default {TEXT_MAX_BYTES} bytes); a `json` document keeps 65536 bytes, a `file` follows `[uploads] max_file_bytes`"
+            ),
+        );
+        return None;
+    }
+    if n <= TEXT_MAX_BYTES as u64 {
+        c.err(
+            "E0209",
+            at,
+            format!(
+                "`max_bytes {n}` on column `{name}` does not raise anything: a `text` column already keeps {TEXT_MAX_BYTES} bytes"
+            ),
+            format!(
+                "remove `max_bytes`, or write a number between {} and {TEXT_LIMIT_BYTES}; to accept less, validate in the action: `check length(:{name}) <= 2000 else 'too_long';`",
+                TEXT_MAX_BYTES + 1
+            ),
+        );
+        return None;
+    }
+    if n > TEXT_LIMIT_BYTES as u64 {
+        c.err(
+            "E0209",
+            at,
+            format!(
+                "`max_bytes {n}` on column `{name}` is above what a `text` column can keep: {TEXT_LIMIT_BYTES} bytes ({} MiB)",
+                TEXT_LIMIT_BYTES >> 20
+            ),
+            format!(
+                "write `max_bytes {TEXT_LIMIT_BYTES}` at most; a larger content is a `file` column (stored outside the row, served by `download`), which an extension function reads"
+            ),
+        );
+        return None;
+    }
+    Some(n as usize)
+}
+
 /// Contrôle des écritures (E0305) et des ingestions (E0409) d'une action
 /// compilée, une fois les colonnes de confiance connues. Rend faux si une
 /// erreur a été signalée.
@@ -3490,6 +3561,7 @@ fn check_writes(
     act: &Action,
     pending: &Pending,
     trust: &authority::Trust,
+    tokens: &tokens::Tokens,
     guards: &[authority::Guard],
     role_unscoped: &[usize],
     role_climbs: &[usize],
@@ -3556,17 +3628,52 @@ fn check_writes(
                 }
                 continue;
             };
+            // (T) : la ligne est désignée par un jeton prouvé (`tokens.rs`).
+            let token = tokens.judge(&c.schema, act, st);
+            if let tokens::Verdict::Covered { label } = &token {
+                if let Some(i) = unscoped.iter().position(|t| *t == table) {
+                    // La dérogation d'avant le 13 décembre 2026 : elle reste
+                    // valable (et listée), une note dit qu'elle ne sert plus.
+                    used[i] = true;
+                    let kept: Vec<&str> = unscoped
+                        .iter()
+                        .filter(|t| **t != table)
+                        .map(|t| c.schema.tables[*t].name.as_str())
+                        .collect();
+                    let line = if kept.is_empty() {
+                        format!("policy {}: {rule_text};", a.name.name)
+                    } else {
+                        format!("policy {}: {rule_text} unscoped ({});", a.name.name, kept.join(", "))
+                    };
+                    c.role_notes.push(format!(
+                        "action `{}` declares `unscoped ({})`, but the token that names the row now covers its write: write `{line}`; left there, the exemption stays listed under `review first` by `lingot access`, and what the action writes is not trusted as a proof",
+                        a.name.name, c.schema.tables[table].name
+                    ));
+                } else {
+                    match c.token_writes.iter_mut().find(|g| g.0 == *label) {
+                        Some(g) if g.1.contains(&act.name) => {}
+                        Some(g) => g.1.push(act.name.clone()),
+                        None => c.token_writes.push((label.clone(), vec![act.name.clone()])),
+                    }
+                }
+                continue;
+            }
             if let Some(i) = unscoped.iter().position(|t| *t == table) {
                 used[i] = true;
                 continue;
             }
+            let (token_why, token_fix) = match token {
+                tokens::Verdict::Refused { why, fix } => (format!(". {why}"), format!("{fix}; or: ")),
+                tokens::Verdict::Hint(fix) => (String::new(), format!("{fix}; or: ")),
+                _ => (String::new(), String::new()),
+            };
             let tn = c.schema.tables[table].name.clone();
             let culprits = trust.culprits(&c.schema, |t| {
                 writes::write_covered(&c.schema, &act.policy, &created, nparams, query, t).is_ok()
             });
             let (note, first) = trust.note(&c.schema, &culprits).unwrap_or_default();
             let msg = format!(
-                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}{note}",
+                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}{note}{token_why}",
                 a.name.name,
                 writes::detail(&c.schema, table, &why, &all_params)
             );
@@ -3595,7 +3702,7 @@ fn check_writes(
                 covered = false;
                 continue;
             }
-            c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
+            c.err("E0305", a.name.span, msg, format!("{token_fix}{first}{fix}"));
             covered = false;
         }
         // Une mise à jour sur conflit écrit une ligne existante : celle dont
@@ -4219,6 +4326,73 @@ fn request_bound_holds_images(
             a.name, cfg.max_image_input_bytes, cfg.max_request_bytes
         ),
         fix,
+    );
+}
+
+/// 13 décembre 2026 : une action qui remplit une colonne `text` relevée
+/// (`max_bytes`) reçoit un corps plus large que 64 Kio (`Action::body_bytes`,
+/// plus ses fichiers à leurs limites). `[uploads] max_request_bytes` reste la
+/// borne dure de tout corps : s'il ne tient pas ce corps, la valeur que la
+/// colonne admet serait refusée en chemin. E0130, sur la clé, avec la valeur
+/// qui convient.
+fn request_bound_holds_texts(
+    c: &mut Compiler,
+    cfg: &Config,
+    actions: &[Option<ir::Action>],
+    toml: Option<&str>,
+    toml_file: u32,
+) {
+    let schema = &c.schema;
+    let Some((a, room, need)) = actions
+        .iter()
+        .flatten()
+        .filter_map(|a| {
+            let room = a.text_room(schema);
+            if room == 0 {
+                return None;
+            }
+            let files: usize = (0..a.params.len())
+                .filter(|&i| a.params[i].ty == ColType::File)
+                .map(|i| {
+                    if a.image_side(i).is_some() {
+                        cfg.max_image_input_bytes
+                    } else {
+                        cfg.max_file_bytes
+                    }
+                })
+                .sum();
+            Some((a, room, files.saturating_add(a.body_bytes(schema))))
+        })
+        .max_by_key(|x| x.2)
+    else {
+        return;
+    };
+    if need <= cfg.max_request_bytes {
+        return;
+    }
+    let line = toml
+        .and_then(|t| {
+            let key = |k: &str| t.lines().position(|l| l.trim_start().starts_with(k));
+            key("max_request_bytes").or_else(|| key("[uploads]"))
+        })
+        .map_or(1, |n| n as u32 + 1);
+    let mib = need.div_ceil(1 << 20);
+    let name = a.name.clone();
+    c.err(
+        "E0130",
+        Span::new(toml_file, line, 1),
+        format!(
+            "action `{name}` fills `text` columns raised by `max_bytes` ({room} bytes) from its parameters: its request body goes up to {need} bytes (65536, three times those columns for the encoding of a form, and its files), more than `[uploads] max_request_bytes` = {}, the hard bound of a request body: a value the column admits would be refused on the way",
+            cfg.max_request_bytes
+        ),
+        if mib << 20 <= REQUEST_LIMIT_BYTES {
+            format!(
+                "in `[uploads]`, write `max_request_bytes = {}` ({mib} MiB); or lower `max_bytes` on the column",
+                mib << 20
+            )
+        } else {
+            format!("lower `max_bytes` on the column, or `max_file_bytes`: a request body is at most {REQUEST_LIMIT_BYTES} bytes")
+        },
     );
 }
 

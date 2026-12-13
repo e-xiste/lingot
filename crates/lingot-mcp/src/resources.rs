@@ -132,7 +132,7 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     (
         "lingot://recettes/roles",
         4_200,
-        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes. Rapport n° 66 : le jeton n'est rendu que pour un dossier sans client et expire, et la phrase « un rôle global ne cloisonne pas ses porteurs » ; sans elles la recette enseignait un jeton éternel et un filet absent",
+        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton prouvé (13 décembre 2026, sans `unscoped`) : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes. Rapport n° 66 : le jeton n'est rendu que pour un dossier sans client et expire, et la phrase « un rôle global ne cloisonne pas ses porteurs » ; sans elles la recette enseignait un jeton éternel et un filet absent",
     ),
     (
         "lingot://recettes/code",
@@ -141,8 +141,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://erreurs/E0305",
-        1_500,
-        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3",
+        1_700,
+        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation",
     ),
     (
         "lingot://erreurs/E0404",

@@ -123,6 +123,14 @@ impl AsRef<[u8]> for ThroughBody {
 }
 
 /// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
+/// Ce que dit un corps refusé pour sa taille ou sa lenteur : la borne, et
+/// la déclaration qui la relève.
+fn body_limit_hint(limit: usize) -> String {
+    format!(
+        "the body of this request is limited to {limit} bytes, sent without stalling; a `text` parameter written as is to a column declared `max_bytes <n>` widens it (65536 bytes, and three times the limit of the column)"
+    )
+}
+
 fn uploads_busy() -> Resp {
     let mut resp = error_why(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -156,6 +164,10 @@ pub struct Live {
     /// Nombre de paramètres `file` de chaque action : non nul, son formulaire
     /// est du `multipart/form-data`.
     action_files: Vec<usize>,
+    /// Octets admis pour le corps de chaque action, hors fichiers : 64 Kio,
+    /// ou plus quand elle remplit une colonne `text` relevée par `max_bytes`
+    /// (`Action::body_bytes`, 13 décembre 2026).
+    action_body: Vec<usize>,
     page_has_form: Vec<bool>,
     /// Chargements que lisent les modules client de chaque page (10
     /// décembre 2026) : eux seuls se relisent par `X-Lingot-Data`.
@@ -249,6 +261,7 @@ impl Live {
         let page_path_params = program.pages.iter().map(|p| path_params(&p.segs)).collect();
         let download_path_params = program.downloads.iter().map(|d| path_params(&d.segs)).collect();
         let action_files = program.actions.iter().map(|a| a.file_params()).collect();
+        let action_body = program.actions.iter().map(|a| a.body_bytes(&program.schema)).collect();
         let api_path_params = program
             .apis
             .iter()
@@ -320,6 +333,7 @@ impl Live {
             download_path_params,
             api_path_params,
             action_files,
+            action_body,
             page_has_form,
             page_data,
             module_actions,
@@ -4581,8 +4595,63 @@ impl App {
         r
     }
 
-    async fn body(req: Request<Incoming>) -> Result<Bytes, StatusCode> {
-        Self::body_within(req, MAX_BODY).await
+    /// Corps d'une action (13 décembre 2026). `limit` vaut 64 Kio, et le
+    /// corps est lu comme toujours ; ou plus, quand l'action remplit une
+    /// colonne `text` relevée par `max_bytes` : le corps est alors compté
+    /// dans le budget des envois (`uploads`), réservé au fil des octets
+    /// reçus, deux à la fois par compte ou par client, et tenu jusqu'à la
+    /// réponse par la garde rendue. 503 : le budget ou la part de
+    /// l'envoyeur sont pleins.
+    async fn action_body(
+        &self,
+        req: Request<Incoming>,
+        limit: usize,
+        user: Option<u64>,
+        peer: IpAddr,
+    ) -> Result<(Bytes, Option<crate::uploads::Upload<'_>>), StatusCode> {
+        if limit <= MAX_BODY {
+            return Ok((Self::body_within(req, MAX_BODY).await?, None));
+        }
+        let announced = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if announced.is_some_and(|n| n > limit as u64) {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let Some(mut upload) = self.uploads.start(user, peer, limit) else {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        let started = tokio::time::Instant::now();
+        let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
+        let mut body = Limited::new(req.into_body(), limit);
+        // Ce qui est reçu, pas ce qui est annoncé : rien n'est alloué
+        // d'avance pour une longueur annoncée.
+        let mut out = Vec::new();
+        loop {
+            // Même débit minimal qu'un envoi de fichier.
+            let deadline = crate::uploads::too_slow_after(started, out.len());
+            let wait = BODY_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            match tokio::time::timeout(wait, body.frame()).await {
+                Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
+                Ok(None) => {
+                    if let Some(phase) = phase {
+                        phase.received();
+                    }
+                    return Ok((Bytes::from(out), Some(upload)));
+                }
+                Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(Ok(frame))) => {
+                    if let Ok(data) = frame.into_data() {
+                        if upload.grow(out.len() + data.len()).await.is_err() {
+                            return Err(StatusCode::SERVICE_UNAVAILABLE);
+                        }
+                        out.extend_from_slice(&data);
+                    }
+                }
+            }
+        }
     }
 
     /// Lit un corps de `limit` octets au plus : au-delà, la lecture s'arrête.
@@ -5142,7 +5211,8 @@ impl App {
             .query()
             .and_then(parse_pairs)
             .and_then(|q| last(&q, "as").map(str::to_string));
-        let body = match Self::body(req).await {
+        // L'essai reçoit ce que le formulaire de l'action recevrait.
+        let body = match Self::body_within(req, live.action_body[idx]).await {
             Ok(b) => b,
             Err(s) => return refuse(s, body_code(s), "the body is `k=v&k=v`, URL-encoded"),
         };
@@ -5736,15 +5806,10 @@ impl App {
                 "this action needs a session",
             );
         }
-        let body = match Self::body(req).await {
+        let (body, _hold) = match self.action_body(req, live.action_body[idx], client.user, peer).await {
             Ok(b) => b,
-            Err(s) => {
-                return error_why(
-                    s,
-                    body_code(s),
-                    "a request body is limited to 64 KiB, sent without stalling",
-                );
-            }
+            Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
+            Err(s) => return error_why(s, body_code(s), &body_limit_hint(live.action_body[idx])),
         };
         let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
             return error_why(
@@ -6013,11 +6078,11 @@ impl App {
         // fois par compte (ou, sans session, par client), au plus le quart
         // du budget : un compte et ses cinquante sessions ne tiennent pas le
         // budget de tous (rapport n° 45).
+        // Les champs texte d'un formulaire à fichier : 64 Kio, ou la place
+        // des colonnes `text` relevées que l'action remplit.
+        let text_slack = MULTIPART_SLACK_BYTES.max(live.action_body[idx]);
         let mut upload = if nfiles > 0 {
-            match self
-                .uploads
-                .start(client.user, peer, files_bytes + MULTIPART_SLACK_BYTES)
-            {
+            match self.uploads.start(client.user, peer, files_bytes + text_slack) {
                 Some(u) => Some(u),
                 None => return uploads_busy(),
             }
@@ -6027,6 +6092,9 @@ impl App {
         // Au plus une partie par paramètre et par champ caché.
         let max_parts = action.params.len() + 4;
         let mut cut = false;
+        // Garde du budget des envois pour un corps sans fichier plus large
+        // que 64 Kio (`action_body`), tenue jusqu'à la réponse.
+        let _text_hold;
         // Les champs fichier reçus en flux sur le disque (magasin d'objets,
         // 10 décembre 2026), dans l'ordre du corps.
         let mut spooled: Vec<multipart::SpoolPart> = Vec::new();
@@ -6044,7 +6112,7 @@ impl App {
                 let csrf = parts.iter().find(|p| p.name == "_csrf" && p.filename.is_none());
                 file_cut && csrf.is_some_and(|p| self.csrf_ok(binding, p.data))
             };
-            let keep = files_bytes + MULTIPART_SLACK_BYTES;
+            let keep = files_bytes + text_slack;
             // Le contenu d'un fichier va sur le disque au fil des octets,
             // borné à sa taille admise ; le reste du corps (le squelette)
             // reste en mémoire et s'analyse comme avant.
@@ -6109,15 +6177,13 @@ impl App {
                 }
             }
         } else {
-            match Self::body(req).await {
-                Ok(b) => b,
-                Err(s) => {
-                    return error_why(
-                        s,
-                        body_code(s),
-                        "a request body is limited to 64 KiB, sent without stalling",
-                    );
+            match self.action_body(req, live.action_body[idx], client.user, peer).await {
+                Ok((b, hold)) => {
+                    _text_hold = hold;
+                    b
                 }
+                Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
+                Err(s) => return error_why(s, body_code(s), &body_limit_hint(live.action_body[idx])),
             }
         };
         // Champs texte, et parties fichier d'un corps `multipart`.
@@ -6830,6 +6896,8 @@ impl App {
             None
         };
         let pairs;
+        // Garde du budget des envois pour un corps large (`action_body`).
+        let _hold;
         let mut cursor = None;
         let mut limit = None;
         // `sort` d'une vue `sort (...)` (tranche 3) : une clé qu'elle déclare.
@@ -6922,10 +6990,30 @@ impl App {
             {
                 return unsupported();
             }
-            let body = match Self::body(req).await {
-                Ok(b) => b,
-                Err(s) => return api_error(live, s, body_code(s)),
+            // 13 décembre 2026 : une action qui remplit une colonne `text`
+            // relevée reçoit un corps plus large, compté dans le budget des
+            // envois ; `_hold` le tient jusqu'à la réponse.
+            let limit = if api.is_view {
+                MAX_BODY
+            } else {
+                live.action_body[api.target]
             };
+            let (body, hold) = match self.action_body(req, limit, user, peer).await {
+                Ok(b) => b,
+                Err(StatusCode::SERVICE_UNAVAILABLE) => {
+                    let mut resp = api_error(live, StatusCode::SERVICE_UNAVAILABLE, "busy");
+                    resp.headers_mut()
+                        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+                    return resp;
+                }
+                Err(s) => {
+                    return mark(
+                        api_error(live, s, body_code(s)),
+                        &format!("{}; {}", body_code(s), body_limit_hint(limit)),
+                    );
+                }
+            };
+            _hold = hold;
             let items = if body.is_empty() {
                 Vec::new()
             } else if !is_json {

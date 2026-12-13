@@ -15,14 +15,35 @@ pub(crate) fn write_error(e: WriteError) -> ExecError {
         WriteError::NotNull(..) | WriteError::BadId(..) => ExecError::Failed("invalid_param".into()),
         WriteError::TooCostly => ExecError::Failed("too_costly".into()),
         // Rapport n° 63, m5 : la borne passée se lit au journal du serveur.
-        WriteError::TooLarge(column, got, max) => {
-            eprintln!(
-                "lingot: too_costly: a value of {got} bytes does not fit the column `{column}`, which keeps {max} bytes at most: store less, or keep the content as a `file`"
-            );
+        // 13 décembre 2026 : pour un `text`, la ligne nomme la limite, la
+        // déclaration qui la relève, son plafond et la voie `file`.
+        WriteError::TooLarge(column, got, max, raisable) => {
+            eprintln!("{}", too_large(&column, got, max, raisable));
             ExecError::Failed("too_costly".into())
         }
         WriteError::Quota => ExecError::Failed("quota_exceeded".into()),
         WriteError::Store(e) => ExecError::Store(e),
+    }
+}
+
+/// La ligne du journal du serveur pour une valeur qu'une colonne ne garde
+/// pas (`too_costly`).
+pub fn too_large(column: &str, got: usize, max: usize, raisable: bool) -> String {
+    let limit = lingot_store::rows::TEXT_LIMIT_BYTES;
+    let name = column.rsplit('.').next().unwrap_or(column);
+    if !raisable {
+        format!(
+            "lingot: too_costly: a value of {got} bytes does not fit the column `{column}`, which keeps {max} bytes at most: store less, or keep the content as a `file`"
+        )
+    } else if got > limit {
+        format!(
+            "lingot: too_costly: a value of {got} bytes does not fit the column `{column}`, which keeps {max} bytes at most, and a `text` column never keeps more than {limit} (`max_bytes`): keep the content as a `file`, or store less"
+        )
+    } else {
+        format!(
+            "lingot: too_costly: a value of {got} bytes does not fit the column `{column}`, which keeps {max} bytes at most: raise the limit of the column in the schema, `{name} text max_bytes {}` (at most {limit}), or store less, or keep the content as a `file`",
+            got.next_power_of_two().clamp(max + 1, limit)
+        )
     }
 }
 

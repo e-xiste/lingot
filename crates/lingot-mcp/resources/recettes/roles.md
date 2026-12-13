@@ -60,23 +60,23 @@ policy set_role: is_admin() unscoped (profiles);
 ```sql
 action invite(case_id id) as
 begin
-  let free = select count(*) from cases x where x.id = :case_id and x.client_id is null;
-  check :free = 1 else 'already_joined' status 409;
   let token = random_token();
-  update cases set invite = :token, invite_until = now() + interval '7 days' where id = :case_id;
+  let n = update cases set invite = :token, invite_until = now() + interval '7 days'
+    where id = :case_id and client_id is null;
+  check :n = 1 else 'already_joined' status 409;
   return :token as token;
 end;
 policy invite: can_manage(:case_id);
 
 action join_case(token text, email text, password text) as
 begin
-  let c = select x.id from cases x where x.invite = :token and x.invite_until > now();
-  check :c is not null else 'bad_token' status 404;
   let uid = auth_signup(:email, :password);
   insert into profiles (user_id) values (:uid);
-  update cases set client_id = :uid, invite = null, invite_until = null where id = :c;
+  let n = update cases set client_id = :uid, invite = null, invite_until = null
+    where invite = :token and invite_until > now();
+  check :n = 1 else 'bad_token' status 404;
 end;
-policy join_case: public unscoped (cases);
+policy join_case: public;
 ```
 
-Le jeton n'est rendu que si le dossier attend un client, et vaut sept jours. `unscoped (cases)` : la ligne est trouvée par le jeton, pas par le compte. `cases.client_id` n'est alors plus une preuve (`lingot access`) : une action du client qui écrit par elle déclare aussi `unscoped`.
+Aucun `unscoped` : le jeton est **prouvé** (`ref/acces`), il nomme la ligne, se consomme dans l'instruction et vaut sept jours. Jeton faux : tout est défait, le compte aussi. La colonne `invite` ne se lit jamais (ni vue, ni `let`) : le lien se montre une fois, par `request.result.token` ; `c.invite is not null as invited` dit qu'une invitation court. `cases.client_id` reste une preuve pour les actions du client.

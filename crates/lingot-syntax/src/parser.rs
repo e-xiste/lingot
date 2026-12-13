@@ -578,9 +578,15 @@ impl<'a> Parser<'a> {
             not_null: false,
             default: None,
             references: None,
+            max_bytes: None,
         };
         loop {
-            if self.is_kw("primary") {
+            if self.is_kw("max_bytes") {
+                let at = self.span();
+                self.bump();
+                let (n, _) = self.uint("a number of bytes")?;
+                col.max_bytes = Some((n, at));
+            } else if self.is_kw("primary") {
                 self.bump();
                 self.expect_kw("key", "write `primary key`")?;
                 col.primary_key = true;

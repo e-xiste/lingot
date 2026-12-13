@@ -27,6 +27,7 @@ fn col(name: &str, ty: ColType, not_null: bool, references: Option<(usize, bool)
         not_null,
         default: DefaultKind::None,
         references: references.map(|(t, cascade)| (t, if cascade { OnDelete::Cascade } else { OnDelete::Restrict })),
+        max_bytes: None,
     }
 }
 
@@ -797,4 +798,114 @@ fn a_lagging_counter_never_overwrites_a_row() {
     assert!(matches!(res, Err(WriteError::Store(_))), "{res:?}");
     let r = store.read().unwrap();
     assert_eq!(row(&r, &s, 1, l).unwrap()[2], Value::text("first"));
+}
+
+/// 13 décembre 2026 : la limite d'une colonne `text` se relève par
+/// `max_bytes` ; baissée, elle ne rejuge pas une valeur qui ne change pas.
+#[test]
+fn a_text_column_keeps_what_its_limit_says() {
+    use lingot_store::rows::{TEXT_LIMIT_BYTES, TEXT_MAX_BYTES};
+    assert_eq!((TEXT_MAX_BYTES, TEXT_LIMIT_BYTES), (1 << 20, 16 << 20));
+    let (mut s, dir) = (schema(), tmp("text-limit"));
+    let store = open(&dir, &s);
+    let note = |w: &WriteTx, s: &Schema, item: u64, n: usize| {
+        insert_row(
+            w,
+            s,
+            3,
+            &mut [Value::Null, Value::Id(item), Value::text(&"x".repeat(n))],
+            false,
+        )
+    };
+    let i = store
+        .write(true, |w| -> Result<_, WriteError> {
+            let u = user(w, &s, "a@x.io")?.unwrap();
+            let l = list(w, &s, u, "courses")?.unwrap();
+            Ok(item(w, &s, l, "pain", None)?.unwrap())
+        })
+        .unwrap();
+    // Sans déclaration : 1 Mio, pas un octet de plus.
+    assert_eq!(s.tables[3].cols[2].text_limit(), TEXT_MAX_BYTES);
+    store
+        .write(true, |w| note(w, &s, i, TEXT_MAX_BYTES).map(|_| ()))
+        .unwrap();
+    let e = store
+        .write(true, |w| note(w, &s, i, TEXT_MAX_BYTES + 1).map(|_| ()))
+        .unwrap_err();
+    assert!(
+        matches!(&e, WriteError::TooLarge(c, got, max, true)
+            if &**c == "notes.body" && *got == TEXT_MAX_BYTES + 1 && *max == TEXT_MAX_BYTES),
+        "{e:?}"
+    );
+    // Relevée à 3 Mio : la même écriture passe, la suivante non.
+    s.tables[3].cols[2].max_bytes = Some(3 << 20);
+    let big = store.write(true, |w| note(w, &s, i, 3 << 20)).unwrap().unwrap();
+    let e = store
+        .write(true, |w| note(w, &s, i, (3 << 20) + 1).map(|_| ()))
+        .unwrap_err();
+    assert!(
+        matches!(&e, WriteError::TooLarge(_, _, max, true) if *max == 3 << 20),
+        "{e:?}"
+    );
+    // Baissée à 2 Mio : la ligne de 3 Mio se lit, une autre colonne
+    // s'écrit, la valeur elle-même ne se remplace que par une plus courte.
+    s.tables[3].cols[2].max_bytes = Some(2 << 20);
+    let r = store.read().unwrap();
+    let old = row(&r, &s, 3, big).unwrap();
+    drop(r);
+    assert!(matches!(&old[2], Value::Text(t) if t.len() == 3 << 20));
+    store
+        .write(true, |w| update_row(w, &s, 3, big, &old, &old.clone()))
+        .unwrap();
+    let mut longer = old.clone();
+    longer[2] = Value::text(&"y".repeat(3 << 20));
+    let e = store
+        .write(true, |w| update_row(w, &s, 3, big, &old, &longer))
+        .unwrap_err();
+    assert!(
+        matches!(&e, WriteError::TooLarge(_, _, max, true) if *max == 2 << 20),
+        "{e:?}"
+    );
+    let mut shorter = old.clone();
+    shorter[2] = Value::text(&"y".repeat(2 << 20));
+    store
+        .write(true, |w| update_row(w, &s, 3, big, &old, &shorter))
+        .unwrap();
+}
+
+#[test]
+fn import_refuses_a_text_over_the_limit_of_its_column() {
+    let mut s = schema();
+    let body = "z".repeat((1 << 20) + 1);
+    let files = [
+        ("auth_user.csv", "id,email,password\n1,a@x.io,p\n".to_string()),
+        ("lists.csv", "id,owner,name\n1,1,x\n".to_string()),
+        ("items.csv", "id,list,title,due,done\n1,1,t,,false\n".to_string()),
+        ("notes.csv", format!("id,item,body\n1,1,{body}\n")),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|f| (f.0, f.1.as_str())).collect();
+    let dir = tmp("import-text-limit");
+    let csv = write_csv(&dir, &files);
+    let store = open(&dir, &s);
+    let err = match import_dir(&store, &s, &csv, &fake_hash) {
+        Err(ImportError(m)) => m,
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    for part in [
+        "notes.csv:2",
+        "1048577 bytes",
+        "column `body`",
+        "1048576 bytes at most",
+        "`body text max_bytes <n>` (at most 16777216)",
+        "`file`",
+        "nothing was imported",
+    ] {
+        assert!(err.contains(part), "`{part}` is missing: {err}");
+    }
+    // La limite relevée dans le schéma : le même dossier s'importe.
+    s.tables[3].cols[2].max_bytes = Some(2 << 20);
+    let dir = tmp("import-text-limit-raised");
+    let csv = write_csv(&dir, &files);
+    let store = open(&dir, &s);
+    assert!(import_dir(&store, &s, &csv, &fake_hash).is_ok());
 }

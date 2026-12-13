@@ -5,7 +5,7 @@ Complète `lingot://spec` (lexique, types, une table et ses contraintes, `auth_u
 ## Types
 
 - `decimal(2)` : exact, recette `decimaux`. `json` : recette `json`.
-- `text` : 1 Mio au plus par colonne ; au-delà, l'écriture est refusée, code `too_costly`. Un contenu plus gros est un `file`.
+- `text` : 1 Mio au plus par colonne ; au-delà, l'écriture est refusée, code `too_costly`. Relever : `body text max_bytes 4194304` (16 Mio au plus, listé par `lingot access`). Le corps d'une requête suit : 64 Kio, plus trois fois la colonne relevée qu'un paramètre `text` remplit tel quel (`values (:body)`, `set body = :body` ; un calcul, `trim(:body)`, s'arrête à 64 Kio). Une ligne se lit et s'écrit entière : à 16 Mio, 40 ms pour la rendre, 4 ms par ligne parcourue même sans cette colonne. Baisser la limite ne touche pas les valeurs présentes ; seule une valeur nouvelle la respecte. Un contenu plus gros est un `file`.
 - Tri d'énumération : ordre déclaré. Énumération en paramètre : hors liste, 400.
 - Fichier (recettes `fichiers`, `stockage`) : type `file` (colonne, paramètre d'action, `<input type="file">`), lu par `f is [not] null`, `file_name(f)`, `file_size(f)`, `file_type(f)`, servi par `download "/f/{id}" (id id) from vue(id => :id);` ; `... as image;` l'affiche, `p file as image(1600)` la réduit (recette `images`).
 

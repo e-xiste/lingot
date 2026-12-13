@@ -227,6 +227,9 @@ pub struct Compiler<'a> {
     /// Rôles globaux prouvés et les actions dont ils couvrent les écritures
     /// (`roles::Globals`), pour `lingot access`.
     pub global_roles: Vec<(String, Vec<String>)>,
+    /// Écritures couvertes par un jeton (forme (T), `tokens.rs`) : (colonne
+    /// du jeton et ce qui la prouve, actions), pour `lingot access`.
+    pub token_writes: Vec<(String, Vec<String>)>,
     /// Écritures qu'un rôle global non prouvé aurait couvertes (banc n° 3) :
     /// une seule E0305 par cause. (rôle, pourquoi, correction, position,
     /// place touchée, table à déroger).

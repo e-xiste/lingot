@@ -17,7 +17,7 @@ Hors `operator`, `public` compris, le `where` de chaque `update` et `delete` por
 
 Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`. Un rôle éprouvé (`m.role = 'owner'`) s'écrit sous un rôle au moins égal, en créant chaque ligne comparée (`references`), ou au défaut ; donné par un membre, avec sa ligne en `references members(id) on delete cascade` (rétrograder, déplacer : `delete`) ou `unscoped`. Une règle lit les membres, pas une table remplie grâce à eux (sauf lien `on delete cascade`).
 
-Une écriture qui ne dépend pas de l'utilisateur (stock, compteur, ligne trouvée par un jeton) se déclare : `policy a: authenticated unscoped (stock);`. Jamais par précaution : l'erreur donne la ligne à écrire. Une vue qui lit une table sans le prédicat que les autres vues lui appliquent, à dessein : `policy stats: is_admin() unguarded (posts);` (la note de `lingot check` se tait, `lingot access` le rapporte). Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select`, un `id` sans `references`.
+Une écriture qui ne dépend pas de l'utilisateur (stock, compteur) se déclare : `policy a: authenticated unscoped (stock);`. Jamais par précaution : l'erreur donne la ligne à écrire. Une vue qui lit une table sans le prédicat que les autres vues lui appliquent, à dessein : `policy stats: is_admin() unguarded (posts);` (la note de `lingot check` se tait, `lingot access` le rapporte). Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 ## Rôle global prouvé (administrateur)
 
@@ -29,6 +29,18 @@ Une écriture qui ne dépend pas de l'utilisateur (stock, compteur, ligne trouv�
 
 Le premier titulaire vient de `lingot import` ou d'une action `operator`. `lingot access` écrit `global role proven: profiles.role = 'admin'` et les actions couvertes ; un `unscoped` devenu inutile est une note de `lingot check`. Non prouvé : **une seule** E0305 nomme l'action qui laisse prendre le rôle et liste les actions touchées.
 
-Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_staff();`, chacun écrit la ligne d'un autre. `lingot check` nomme les rôles prouvés (`global roles proven: ... (4 actions)`) et note l'action qui écrit ainsi une ligne dont une colonne de compte, preuve ailleurs (`c.staff_id = session.user_id`), désigne des porteurs du même rôle. Cloisonner : exiger le propriétaire (`exists (... x.staff_id = session.user_id) or is_admin()`) ; voulu : `unscoped (cases)`. Restent à déclarer : `auth_set_password` et `auth_revoke_tokens` d'un autre compte (`unscoped (auth_user)`), une ligne trouvée par un jeton. Recette `roles`.
+Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_staff();`, chacun écrit la ligne d'un autre. `lingot check` nomme les rôles prouvés (`global roles proven: ... (4 actions)`) et note l'action qui écrit ainsi une ligne dont une colonne de compte, preuve ailleurs (`c.staff_id = session.user_id`), désigne des porteurs du même rôle. Cloisonner : exiger le propriétaire (`exists (... x.staff_id = session.user_id) or is_admin()`) ; voulu : `unscoped (cases)`. Restent à déclarer : `auth_set_password` et `auth_revoke_tokens` d'un autre compte (`unscoped (auth_user)`). Recette `roles`.
+
+## Jeton prouvé (invitation, lien à usage unique)
+
+`update cases set client_id = :uid, invite = null where invite = :token and invite_until > now();` (ou `delete`) est couvert sans `unscoped`, sous toute règle, `public` compris : qui présente le jeton écrit, une fois, la ligne qu'il nomme. Prouvé quand :
+
+- `:token` est un paramètre `text` déclaré ; `invite` est `text`, sans défaut ni `references`, `unique (invite)` à elle seule, dans une table sans historique ;
+- la colonne ne reçoit que `null` ou un `let t = random_token();` de la même action (ni paramètre, ni `random_code`, ni calcul, ni copie, ni `do update`) ;
+- l'action qui tire le jeton contrôle la ligne (forme ordinaire ou rôle prouvé ; ni `unscoped` sur cette table, ni `schedule`/`then`, ni `in batches`), écrit l'échéance dans la même instruction, et n'emploie `:t` que là, dans `return` et dans `perform` ;
+- la colonne n'est jamais lue : ni `select`, ni tri, ni borne, ni `matches`, ni `returning`. Permis : `invite = :param` et `invite is [not] null` ;
+- l'écriture consomme le jeton (`invite = null`, ou `delete`) et borne l'échéance (`> now()` sur un `timestamp`, `>= today()` sur une `date`), au premier niveau du `where`.
+
+`lingot access` : `token proven: cases.invite (...)`. Une condition manque : E0305 la nomme. Reste à déclarer : `auth_set_password` par un jeton. Recette `roles`.
 
 Membres et rôles par conteneur : recette `partage`. Règle `operator` : recette `operateur`. Écrire pour d'autres comptes (notifier) : recette `mentions`.

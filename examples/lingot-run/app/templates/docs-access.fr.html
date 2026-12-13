@@ -92,10 +92,45 @@ policy set_role: is_admin() unscoped (profiles);</code></pre>
 <p>Les premiers titulaires viennent de <code>lingot import</code> ou d'une action <code>operator</code>. La règle reste jugée à chaque appel : la preuve dit seulement que ce contrôle suffit. <code>lingot access</code> écrit <code>global role proven: profiles.role = 'admin'</code> et les actions couvertes. Un rôle non prouvé donne une seule erreur E0305, qui nomme l'action qui le laisse prendre et liste les actions touchées.</p>
 <p><strong>Un rôle global ne cloisonne pas ses porteurs entre eux.</strong> Sous <code>policy x: is_staff();</code>, chaque membre du personnel écrit la ligne d'un autre, et peut se l'attribuer. <code>lingot check</code> nomme les rôles prouvés après sa ligne <code>ok:</code> (<code>global roles proven: profiles.role = 'admin' (5 actions)</code>) et note l'action qui écrit, sous le rôle seul, une ligne dont une colonne de compte sert ailleurs de preuve (<code>c.staff_id = session.user_id</code>) et désigne des porteurs du même rôle. Pour cloisonner, exigez le référent : <code>exists (select 1 from cases c where c.id = :id and c.staff_id = session.user_id) or is_admin()</code>. Si c'est voulu, dites-le : <code>policy x: is_staff() unscoped (cases);</code>. <code>lingot access --json</code> porte une entrée <code>"kind":"global_role"</code> par rôle prouvé, avec ses actions.</p>
 <ul>
-<li>Restent à déclarer : le mot de passe ou les jetons d'un autre compte (<code>unscoped (auth_user)</code>), une ligne trouvée par un jeton d'invitation, et l'action qui donne le rôle (<code>unscoped (profiles)</code>).</li>
+<li>Restent à déclarer : le mot de passe ou les jetons d'un autre compte (<code>unscoped (auth_user)</code>) et l'action qui donne le rôle (<code>unscoped (profiles)</code>).</li>
+<li>Une ligne désignée par un jeton d'invitation n'est plus à déclarer : voir <a href="#jeton-prouve">Jeton prouvé</a>.</li>
 <li>Une dérogation devenue inutile est une note de <code>lingot check</code>, avec la ligne <code>policy</code> à écrire.</li>
 <li>Un rôle par conteneur (<code>members.role</code> d'un carnet) n'est pas global : voir <a href="#roles">Colonnes de rôle</a>.</li>
 </ul>
+
+<h2 id="jeton-prouve">Jeton prouvé : l'invitation sans dérogation</h2>
+{{#code lingot}}
+action invite(case_id id) as
+begin
+  let token = random_token();
+  let n = update cases set invite = :token, invite_until = now() + interval '7 days'
+    where id = :case_id and client_id is null;
+  check :n = 1 else 'already_joined' status 409;
+  return :token as token;
+end;
+policy invite: can_manage(:case_id);
+
+action join_case(token text, email text, password text) as
+begin
+  let uid = auth_signup(:email, :password);
+  let n = update cases set client_id = :uid, invite = null, invite_until = null
+    where invite = :token and invite_until > now();
+  check :n = 1 else 'bad_token' status 404;
+end;
+policy join_case: public;
+{{/code}}
+<p>Une écriture dont le <code>where</code> désigne sa ligne par un jeton est couverte sans <code>unscoped</code>, sous toute règle, <code>public</code> comprise : qui présente le jeton écrit, une fois, la ligne qu'il nomme. <code>lingot check</code> le prouve quand huit conditions tiennent ; celle qui manque est nommée par E0305, avec sa correction.</p>
+<ul>
+<li><strong>Désignation</strong> : <code>invite = :token</code> au premier niveau du <code>where</code>, <code>:token</code> étant un paramètre <code>text</code> déclaré. Une ligne lue par le jeton dans un <code>let</code> puis écrite par son <code>id</code> n'est pas couverte : l'erreur propose la forme ci-dessus.</li>
+<li><strong>Une valeur, une ligne</strong> : colonne <code>text</code>, sans défaut ni <code>references</code>, <code>unique</code> à elle seule, dans une table sans historique.</li>
+<li><strong>Source</strong> : la colonne ne reçoit que <code>null</code> ou un <code>let t = random_token();</code> de la même action. Ni paramètre, ni <code>random_code</code>, ni calcul, ni copie.</li>
+<li><strong>Émission contrôlée</strong> : l'action qui pose le jeton contrôle la ligne (forme ordinaire ou rôle prouvé), sans <code>unscoped</code> sur cette table, et n'est pas lancée par le code.</li>
+<li><strong>Pas de copie</strong> : la variable du jeton ne va que dans la colonne, dans <code>return</code> et en argument de <code>perform</code>.</li>
+<li><strong>Jamais lue</strong> : ni vue, ni règle, ni action ne lit la colonne (projection, tri, borne, préfixe, <code>matches</code>, <code>returning</code>). Admis : <code>invite = :param</code> et <code>invite is [not] null</code>, pour dire qu'une invitation court. Le lien se montre donc une fois, par <code>request.result.token</code>.</li>
+<li><strong>Usage unique</strong> : l'écriture efface le jeton dans la même instruction (<code>invite = null</code>, ou <code>delete</code>).</li>
+<li><strong>Échéance</strong> : <code>invite_until &gt; now()</code> dans le <code>where</code>, et l'action qui pose le jeton écrit l'échéance avec lui.</li>
+</ul>
+<p><code>lingot access</code> nomme l'écriture couverte (<code>token proven: cases.invite (...)</code>, et une entrée <code>"kind": "token"</code> en JSON). Les colonnes écrites sous le jeton restent des preuves : une action du client qui passe par <code>cases.client_id</code> n'a pas à déclarer de dérogation à son tour. Un jeton faux défait toute l'action, le compte ouvert par <code>auth_signup</code> compris. Le mot de passe oublié par jeton reste une dérogation (<code>unscoped (auth_user)</code>).</p>
 
 <h2 id="autorite">Tables d'autorité</h2>
 <p>Une règle s'appuie souvent sur une table de membres : <code>can_edit</code> lit <code>members</code>. Cette table ne prouve quelque chose que si personne ne peut y écrire librement. Si une action laisse chacun s'inscrire dans n'importe quel carnet, <code>can_edit(:notebook_id)</code> ne contrôle plus rien.</p>
@@ -336,4 +371,4 @@ guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows o
 <li>Deux issues : une règle qui contrôle le paramètre (par la colonne de compte, ou par la table de membres), ou <code>public</code> si le contenu est vraiment public par lien. Un catalogue que tout compte peut lire est signalé aussi : c'est alors voulu, et la correction le dit.</li>
 <li>En JSON, le champ <code>guessable</code> de la vue : <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code> ; absent sans signalement. <code>lingot check</code> ne le refuse pas : c'est un point de relecture.</li>
 </ul>
-<p class="next"><a href="/docs/data/">Page suivante : Données et API</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#regles">Règles d'accès</a></li><li><a href="#ecritures">Contrôle des écritures</a></li><li><a href="#unscoped">Dérogation unscoped</a></li><li><a href="#role-global">Rôle global prouvé : l'administrateur sans dérogation</a></li><li><a href="#autorite">Tables d'autorité</a></li><li><a href="#depot">Insérer dans un conteneur gardé</a></li><li><a href="#roles">Colonnes de rôle</a></li><li><a href="#derives">Droits dérivés</a></li><li><a href="#donne">Rôle donné par un membre</a></li><li><a href="#comptes">Inscription et connexion dans une action</a></li><li><a href="#mot-de-passe">Mot de passe oublié ou changé</a></li><li><a href="#jetons">Jetons d'API</a></li><li><a href="#sessions">Sessions et limites de connexion</a></li><li><a href="#oidc">Connexion par un fournisseur d'identité (OIDC)</a></li><li><a href="#relire">Relire la sécurité</a></li></ul></nav></div>
+<p class="next"><a href="/docs/data/">Page suivante : Données et API</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#regles">Règles d'accès</a></li><li><a href="#ecritures">Contrôle des écritures</a></li><li><a href="#unscoped">Dérogation unscoped</a></li><li><a href="#role-global">Rôle global prouvé : l'administrateur sans dérogation</a></li><li><a href="#jeton-prouve">Jeton prouvé : l'invitation sans dérogation</a></li><li><a href="#autorite">Tables d'autorité</a></li><li><a href="#depot">Insérer dans un conteneur gardé</a></li><li><a href="#roles">Colonnes de rôle</a></li><li><a href="#derives">Droits dérivés</a></li><li><a href="#donne">Rôle donné par un membre</a></li><li><a href="#comptes">Inscription et connexion dans une action</a></li><li><a href="#mot-de-passe">Mot de passe oublié ou changé</a></li><li><a href="#jetons">Jetons d'API</a></li><li><a href="#sessions">Sessions et limites de connexion</a></li><li><a href="#oidc">Connexion par un fournisseur d'identité (OIDC)</a></li><li><a href="#relire">Relire la sécurité</a></li></ul></nav></div>
