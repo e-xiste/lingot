@@ -154,7 +154,16 @@ pub mod caps {
     pub const JSON_BYTES: (u64, u64) = (65_536, 16 << 20);
     /// Fichier passé à une fonction ou rendu par elle : de 1 Kio à 256 Mio.
     pub const FILE_BYTES: (u64, u64) = (1 << 10, 256 << 20);
+    /// Carburant d'une lecture de vue, pour ses appels par ligne : de
+    /// 100 000 à 1 milliard (moins d'une seconde d'un fil du serveur).
+    pub const VIEW_FUEL: (u64, u64) = (100_000, 1_000_000_000);
 }
+
+/// Carburant par défaut d'une lecture de vue pour ses appels par ligne (13
+/// décembre 2026) : 20 millions d'unités, environ 15 ms d'un cœur. C'est
+/// mille lignes d'une fonction courte (10 781 unités mesurées), ou une page
+/// de 50 lignes à 400 000 unités la ligne.
+pub const VIEW_FUEL: u64 = 20_000_000;
 
 /// Taille par défaut d'un fichier passé à une fonction ou rendu par elle :
 /// 2 Mio, la borne par défaut d'un fichier envoyé (`[uploads]
@@ -388,6 +397,18 @@ impl Module {
         store
     }
 
+    /// Carburant compté pour créer l'instance d'un appel par ligne (13
+    /// décembre 2026). L'interpréteur ne compte que les instructions du
+    /// module : une fonction de quatre instructions coûtait 4 unités et
+    /// 9,2 µs, le temps de créer son instance. Sans ce forfait, mille appels
+    /// tenaient un fil 10 ms pour 4 000 unités, hors de toute borne. Mesuré :
+    /// 5,7 µs pour une mémoire de départ de 128 Kio, 9,2 µs pour 1,1 Mio ;
+    /// à 1 339 unités la microseconde, 8 000 unités plus une par 256 octets
+    /// de mémoire déclarée.
+    pub fn instance_fuel(&self) -> u64 {
+        8_000 + self.declared_memory().unwrap_or(0) / 256
+    }
+
     pub fn sha256_hex(&self) -> String {
         self.sha256.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -465,6 +486,48 @@ impl Module {
             return Err(CallError::Memory.into());
         }
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(call_error)?;
+        Self::call_in(&mut store, &instance, name, sig, args, limits)
+    }
+
+    /// Mesure seulement (13 décembre 2026) : `n` appels dans **une** instance.
+    /// C'est ce que l'appel par ligne gagnerait à garder son instance
+    /// (0,8 µs contre 5,7 µs). Non retenu : l'instance garderait l'état du
+    /// module d'une ligne à la suivante, et sa mémoire ne se remet pas à
+    /// son état de départ (recopier l'image initiale laisse la taille de la
+    /// mémoire, que l'allocateur du module refait grandir à chaque appel
+    /// jusqu'à la borne ; les variables globales non exportées ne sont pas
+    /// atteignables).
+    #[doc(hidden)]
+    pub fn call_reusing(
+        &self,
+        name: &str,
+        sig: &Sig,
+        args: &[Arg<'_>],
+        limits: &Limits,
+        n: usize,
+    ) -> Result<(Ret, u64), CallError> {
+        let mut store = self.store(limits);
+        let instance = Instance::new(&mut store, &self.module, &[]).map_err(call_error)?;
+        let mut last = Err(CallError::Trap("no call".into()));
+        for _ in 0..n {
+            store.set_fuel(limits.fuel).map_err(internal)?;
+            last = Self::call_in(&mut store, &instance, name, sig, args, limits).map_err(|e| match e {
+                Inner::Call(e) => e,
+                Inner::Result(_) => CallError::Memory,
+            });
+        }
+        last
+    }
+
+    fn call_in(
+        store: &mut Store<Host>,
+        instance: &Instance,
+        name: &str,
+        sig: &Sig,
+        args: &[Arg<'_>],
+        limits: &Limits,
+    ) -> Result<(Ret, u64), Inner> {
+        let mut store = store;
         let memory = instance
             .get_memory(&store, "memory")
             .ok_or_else(|| CallError::Trap("no exported memory".into()))?;

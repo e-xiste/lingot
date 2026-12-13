@@ -563,6 +563,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             | "extensions.text_bytes"
             | "extensions.json_bytes"
             | "extensions.file_bytes"
+            | "extensions.view_fuel"
             | "extensions.caller_share_percent"
             | "extensions.caller_waiting" => {
                 use lingot_ext::caps;
@@ -605,6 +606,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         d.file_bytes as u64,
                         "size of a file passed to an extension function or returned by it",
                     ),
+                    "view_fuel" => (
+                        caps::VIEW_FUEL.0,
+                        caps::VIEW_FUEL.1,
+                        d.view_fuel,
+                        "fuel of one read of a view for its extension calls, one per rendered row",
+                    ),
                     "caller_share_percent" => (
                         1,
                         100,
@@ -626,6 +633,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         "text_bytes" => cfg.ext.text_bytes = n as usize,
                         "json_bytes" => cfg.ext.json_bytes = n as usize,
                         "file_bytes" => cfg.ext.file_bytes = n as usize,
+                        "view_fuel" => cfg.ext.view_fuel = n,
                         "caller_share_percent" => cfg.ext.caller_share_percent = n as u32,
                         _ => cfg.ext.caller_waiting = n as u32,
                     },
@@ -985,7 +993,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `caller_share_percent`, `caller_waiting`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1392,6 +1400,7 @@ const KEYS: &[&str] = &[
     "extensions.text_bytes",
     "extensions.json_bytes",
     "extensions.file_bytes",
+    "extensions.view_fuel",
     "extensions.caller_share_percent",
     "extensions.caller_waiting",
     "operator.token_env",

@@ -476,6 +476,9 @@ pub struct App {
 pub(crate) struct Trace {
     pub exec_us: u64,
     pub user: Option<u64>,
+    /// L'adresse du client : sans compte, c'est elle qui porte le débit des
+    /// appels d'extension faits par les vues (13 décembre 2026).
+    pub peer: Option<IpAddr>,
 }
 
 /// Attache le message interne d'une erreur 5xx à la réponse (jamais envoyé
@@ -843,6 +846,12 @@ pub(crate) struct Pin<'a> {
 fn mark(mut r: Resp, why: &str) -> Resp {
     if let Ok(v) = HeaderValue::from_str(why) {
         r.headers_mut().insert(ERROR_HEADER, v);
+    }
+    // La part d'appels d'extension de l'appelant est comptée par minute :
+    // toute réponse qui la dit épuisée (action, vue, page) dit quand revenir.
+    if why == "extension_rate_limited" && !r.headers().contains_key(header::RETRY_AFTER) {
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
     }
     r
 }
@@ -2607,6 +2616,43 @@ impl App {
         self.monitor.journal.flush();
     }
 
+    /// Les lectures de vues de `f` (synchrones), sous le compte de
+    /// l'appelant (13 décembre 2026). Une vue peut appeler une fonction
+    /// d'extension pour chaque ligne rendue : ces appels dépensent le même
+    /// débit par minute que ceux des actions (`[extensions]
+    /// budgets_per_minute`), par compte, sinon par adresse. Une lecture ne
+    /// dépense pas plus que ce qu'il reste ; à zéro, elle rend
+    /// `extension_rate_limited` sans appeler. L'opérateur n'a pas de débit.
+    /// `request` : toute la requête partage ce carburant (export en
+    /// plusieurs paquets), à la place de `view_fuel` par lecture. Sans
+    /// adresse connue, un appelant sans compte partage le compte de
+    /// l'adresse nulle. Rend aussi le carburant dépensé.
+    pub(crate) fn metered<T>(
+        &self,
+        program: &Program,
+        user: Option<u64>,
+        operator: bool,
+        peer: Option<IpAddr>,
+        request: Option<(u64, u64)>,
+        f: impl FnOnce() -> T,
+    ) -> (T, u64) {
+        // Une application sans module : rien à compter.
+        if program.externs.is_empty() {
+            return (f(), 0);
+        }
+        let unknown = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+        let who = crate::extgate::Caller::of(user, operator, peer.unwrap_or(unknown));
+        let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
+        let left = match who {
+            crate::extgate::Caller::Operator => u64::MAX,
+            _ => per_minute.saturating_sub(self.ext_gate.spent(who)),
+        };
+        let (out, cost) = lingot_exec::ext::metered(left, request, f);
+        let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
+        self.ext_gate.spend(who, cost.fuel, share);
+        (out, cost.fuel)
+    }
+
     /// Ouvre une lecture pour une requête qui a pris `program`. Refusée si
     /// la base a changé de schéma depuis (rechargement en mode `dev`) : ses
     /// lignes ne se décodent plus avec ce programme.
@@ -2834,7 +2880,9 @@ impl App {
                     limit: None,
                 })
                 .collect();
-            let (i, res) = run_view_first(&program.schema, &r, &calls, Caller::User(client.user), now, &spent);
+            let ((i, res), _) = self.metered(program, client.user, false, None, None, || {
+                run_view_first(&program.schema, &r, &calls, Caller::User(client.user), now, &spent)
+            });
             loads.push(match res {
                 Ok(mut res) if prepared[i].0.returns_one && !res.rows.is_empty() => {
                     LoadData::One(res.rows.swap_remove(0))
@@ -2983,7 +3031,10 @@ impl App {
                 self.in_layout(&live, live.program.fallback_layout, h, &path, r)
             }
         };
-        let mut trace = Trace::default();
+        let mut trace = Trace {
+            peer: Some(peer),
+            ..Trace::default()
+        };
         let request_id = self.monitor.journal.request_id();
         // Langue dans le chemin : `/en/docs` est la page `/docs` en anglais ;
         // seules les pages ont une adresse par langue.
@@ -3441,10 +3492,14 @@ impl App {
         segs: &[&str],
         query: &str,
         headers: &HeaderMap,
+        peer: IpAddr,
     ) -> Option<Resp> {
         let judge = || {
-            self.page_loads(live, idx, segs, query, headers, &mut Trace::default(), None)
-                .err()
+            let mut trace = Trace {
+                peer: Some(peer),
+                ..Trace::default()
+            };
+            self.page_loads(live, idx, segs, query, headers, &mut trace, None).err()
         };
         if self.block_reads {
             tokio::task::block_in_place(judge)
@@ -3606,17 +3661,19 @@ impl App {
             let (view, res) = if load.alts.is_empty() {
                 match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
                     Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
-                        let res = run_view_sharing(
-                            &program.schema,
-                            r,
-                            view,
-                            &args,
-                            caller,
-                            cursor.as_deref(),
-                            limit,
-                            now,
-                            &spent,
-                        );
+                        let (res, _) = self.metered(program, client.user, false, trace.peer, None, || {
+                            run_view_sharing(
+                                &program.schema,
+                                r,
+                                view,
+                                &args,
+                                caller,
+                                cursor.as_deref(),
+                                limit,
+                                now,
+                                &spent,
+                            )
+                        });
                         (view, seal_next(res, &key, name, sort_key, &args))
                     }
                     Err(_) if anon => return Err(self.login_redirect(live)),
@@ -3641,7 +3698,9 @@ impl App {
                         limit: *limit,
                     })
                     .collect();
-                let (i, res) = run_view_first(&program.schema, r, &calls, caller, now, &spent);
+                let ((i, res), _) = self.metered(program, client.user, false, trace.peer, None, || {
+                    run_view_first(&program.schema, r, &calls, caller, now, &spent)
+                });
                 let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
                 (*view, seal_next(res, key, name, sort_key, args))
             };
@@ -4481,7 +4540,9 @@ impl App {
         }
         let started = Instant::now();
         let arg = Value::Text(q.unwrap_or("").into());
-        let found = run_view(&program.schema, &r, view, &[arg], client.user, None, now);
+        let (found, _) = self.metered(program, client.user, false, Some(peer), None, || {
+            run_view(&program.schema, &r, view, &[arg], client.user, None, now)
+        });
         trace.exec_us = started.elapsed().as_micros() as u64;
         match found {
             Ok(res) => {
@@ -4566,6 +4627,8 @@ impl App {
             cursor: None,
             first: true,
             sent: 0,
+            peer,
+            ext_left: program.config.ext.fuel,
         };
         let max = program.config.max_export_rows;
         let started = Instant::now();
@@ -5725,6 +5788,7 @@ impl App {
         sent: &[(String, String)],
         status: StatusCode,
         error: Option<&str>,
+        peer: IpAddr,
     ) -> Option<Resp> {
         if !crate::text::location_ok(back) {
             return None;
@@ -5739,7 +5803,11 @@ impl App {
             sent,
             again: false,
         };
-        let mut resp = self.page(live, i, path, &segs, query, headers, &mut Trace::default(), Some(&pin));
+        let mut trace = Trace {
+            peer: Some(peer),
+            ..Trace::default()
+        };
+        let mut resp = self.page(live, i, path, &segs, query, headers, &mut trace, Some(&pin));
         if resp.status() != StatusCode::OK || !resp.headers().contains_key("x-lingot-fragment") {
             return None;
         }
@@ -6357,7 +6425,9 @@ impl App {
             // Rien n'a été écrit : une lecture neuve.
             if module {
                 let status = StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST);
-                if let Some(r) = self.module_reply(live, back, &headers, None, &payload, &pairs, status, Some(&why)) {
+                if let Some(r) =
+                    self.module_reply(live, back, &headers, None, &payload, &pairs, status, Some(&why), peer)
+                {
                     return r;
                 }
             }
@@ -6797,6 +6867,7 @@ impl App {
                         &pairs,
                         StatusCode::OK,
                         None,
+                        peer,
                     )
                 {
                     return r;
@@ -7159,7 +7230,9 @@ impl App {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
                     let c = opened(api.target);
-                    let res = run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now);
+                    let (res, _) = self.metered(program, user, api.operator, Some(peer), None, || {
+                        run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now)
+                    });
                     seal_next(
                         res,
                         &key_of(api.target),
@@ -7184,7 +7257,9 @@ impl App {
                         })
                         .collect();
                     let spent = std::cell::Cell::new(0u64);
-                    let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
+                    let ((i, res), _) = self.metered(program, user, api.operator, Some(peer), None, || {
+                        run_view_first(&program.schema, &r, &calls, caller, now, &spent)
+                    });
                     view = pick(targets[i]);
                     seal_next(
                         res,
@@ -7291,7 +7366,11 @@ impl App {
                                 Caller::User(user)
                             };
                             // L'horloge est relue : l'action vient d'écrire.
-                            run_view_sized(&program.schema, &r, view, &vargs, caller, None, None, self.clock.now())
+                            let now = self.clock.now();
+                            self.metered(program, user, api.operator, Some(peer), None, || {
+                                run_view_sized(&program.schema, &r, view, &vargs, caller, None, None, now)
+                            })
+                            .0
                         })
                     };
                     trace.exec_us = started.elapsed().as_micros() as u64;

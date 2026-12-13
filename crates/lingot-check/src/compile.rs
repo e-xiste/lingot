@@ -209,6 +209,11 @@ pub struct Compiler<'a> {
     pub effects: Vec<crate::effects::Sig>,
     /// Fonctions d'extension déclarées (`extern function`), par nom.
     pub externs: HashMap<String, std::sync::Arc<crate::ir::ExtFn>>,
+    /// La requête compilée ensuite est celle d'une vue : sa projection
+    /// peut appeler une fonction d'extension, une fois par ligne rendue (13
+    /// décembre 2026). Consommé par la requête ; jamais hérité par une
+    /// sous-requête ni par la requête d'une action.
+    pub ext_view: bool,
     /// Fonctions d'extension déclarées et refusées (module ou signature),
     /// avec leur type de résultat s'il se lit : leurs appels ne sont pas
     /// signalés une seconde fois (rapport n° 61, m2).
@@ -371,6 +376,19 @@ const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = 
 
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
+/// E0553, appel d'extension hors de ses deux places.
+fn ext_misplaced(name: &str) -> String {
+    format!(
+        "extension function `{name}` is called as the whole value of a `let` in an action, or as a whole selected column of a view"
+    )
+}
+
+fn ext_misplaced_fix(name: &str) -> String {
+    format!(
+        "in an action, write `let v = {name}(...);` then use `:v`; in a view, write `select {name}(x.col) as v` (one call per rendered row). It is refused in `where`, `order by`, `group by`, subqueries, `values` and inside other expressions: there it would run once per row read, not per row rendered, and no index could serve it. To filter or sort on the result, store it: `let v = {name}(:x);` then `update ... set col = :v` in an action, and filter on `col`"
+    )
+}
+
 /// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes
 /// comprises : chaque sous-expression, à toute profondeur (rapport n° 38 :
 /// `case`, calculs, `||`, fonctions, lectures `json_*` en étaient exclus, et
@@ -399,7 +417,7 @@ pub fn any_child(e: &CExpr, f: &dyn Fn(&CExpr) -> bool, fq: &dyn Fn(&Query) -> b
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => f(a) || f(b),
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().any(f),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(f),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| f(c) || f(v)) || f(els),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => fq(query),
         CExpr::Const(_)
@@ -491,7 +509,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
             slots_of(a, out);
             slots_of(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| slots_of(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| slots_of(x, out)),
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 slots_of(c, out);
@@ -555,7 +573,9 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(a, out);
             expr_tables(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_tables(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| expr_tables(x, out))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 expr_tables(c, out);
@@ -2513,14 +2533,7 @@ impl<'a> Compiler<'a> {
                 None
             }
             _ if self.externs.contains_key(name) || self.broken_externs.contains_key(name) => {
-                self.err(
-                    "E0553",
-                    e.span,
-                    format!("extension function `{name}` is only called as the whole value of a `let` in an action"),
-                    format!(
-                        "write `let v = {name}(...);` as a statement of an action, then use `:v`; an extension call runs once per statement, never once per row, and is refused in views, conditions, `values` and inside other expressions"
-                    ),
-                );
+                self.err("E0553", e.span, ext_misplaced(name), ext_misplaced_fix(name));
                 None
             }
             _ => {
@@ -3373,6 +3386,7 @@ impl<'a> Compiler<'a> {
             _ => ViewScan::No,
         };
         let paged_view = std::mem::take(&mut self.paged_view) && mode == SelMode::View;
+        let ext_view = std::mem::take(&mut self.ext_view) && mode == SelMode::View;
         // Vue de téléchargement : `returns one`, une colonne `file` seule.
         let file_view = std::mem::take(&mut self.file_view) && mode == SelMode::View && sel.items.len() == 1;
         let mut conjs: Vec<Conj> = Vec::new();
@@ -3568,6 +3582,13 @@ impl<'a> Compiler<'a> {
                 _ => None,
             };
             let src = item.map_or(&o.expr, |i| &sel.items[i].expr);
+            if let ExprKind::Call { name, .. } = &src.kind
+                && self.externs.contains_key(name)
+            {
+                self.err("E0553", o.expr.span, ext_misplaced(name), ext_misplaced_fix(name));
+                ok = false;
+                continue;
+            }
             let mut key = OrderKey {
                 e: None,
                 rank: false,
@@ -4140,6 +4161,28 @@ impl<'a> Compiler<'a> {
                         continue;
                     };
                     (CExpr::Scalar(Box::new(q)), Ty::Scalar(ty), nullable)
+                } else if let ExprKind::Call {
+                    name,
+                    args,
+                    star,
+                    filter,
+                } = &item.expr.kind
+                    && ext_view
+                    && (self.externs.contains_key(name) || self.broken_externs.contains_key(name))
+                {
+                    // Une fonction dont le module ou la signature est déjà
+                    // refusé : pas de seconde erreur.
+                    let Some(func) = self.externs.get(name).cloned() else {
+                        ok = false;
+                        continue;
+                    };
+                    let odd = *star || filter.is_some();
+                    let Some(t) = self.view_extern(unit, scopes, penv, &item.expr, &func, args, odd, &mut aggs) else {
+                        ok = false;
+                        continue;
+                    };
+                    cols.push((t.ty, t.nullable));
+                    (t.e, Ty::Scalar(func.ret), t.nullable)
                 } else {
                     let hint = if mode == SelMode::InsertSelect {
                         hints.get(i).copied()
@@ -5234,6 +5277,126 @@ impl<'a> Compiler<'a> {
             unit.text_lets.push((param, lits));
         }
         Some(CStmt::Let { param, expr: t.e })
+    }
+
+    /// `select f(x.col, :p) as nom` dans la projection d'une vue (13
+    /// décembre 2026) : un appel par ligne rendue. Les arguments sont des
+    /// expressions de la ligne (ou de son groupe), du type déclaré, sans
+    /// sous-requête ; ni argument ni résultat `file`.
+    #[allow(clippy::too_many_arguments)]
+    fn view_extern(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        call: &Expr,
+        func: &std::sync::Arc<crate::ir::ExtFn>,
+        args: &[Expr],
+        odd: bool,
+        aggs: &mut Vec<AggSpec>,
+    ) -> Option<Typed> {
+        let shape = format!(
+            "write `select {}({}) as <name>`",
+            func.name,
+            func.params
+                .iter()
+                .map(|p| format!("<{} {}>", p.0, self.tname(p.1)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if func.ret == ColType::File || func.params.iter().any(|p| p.1 == ColType::File) {
+            self.err(
+                "E0553",
+                call.span,
+                format!(
+                    "extension function `{}` takes or returns a `file`: it is not called once per row of a view",
+                    func.name
+                ),
+                format!(
+                    "a view calls a function of plain values (`int`, `decimal(s)`, `bool`, `text`, `json`); to build a file from the rows of a view, serve it on demand: `download \"/exports/report\" () from <view>() through {};`",
+                    func.name
+                ),
+            );
+            return None;
+        }
+        if odd || args.len() != func.params.len() {
+            self.err(
+                "E0553",
+                call.span,
+                format!(
+                    "extension function `{}` takes {} argument{}, found {}",
+                    func.name,
+                    func.params.len(),
+                    if func.params.len() == 1 { "" } else { "s" },
+                    args.len()
+                ),
+                shape,
+            );
+            return None;
+        }
+        let mut out = Vec::with_capacity(args.len());
+        let mut nullable = false;
+        let mut ok = true;
+        for (arg, (pname, pty)) in args.iter().zip(&func.params) {
+            if matches!(
+                arg.kind,
+                ExprKind::Array(_) | ExprKind::Scalar(_) | ExprKind::Exists { .. }
+            ) {
+                self.err(
+                    "E0553",
+                    arg.span,
+                    format!("argument `{pname}` of `{}` is a subquery", func.name),
+                    "pass a column, a parameter or a calculation on them; join the table to pass one of its columns",
+                );
+                ok = false;
+                continue;
+            }
+            let mut slot = Some(&mut *aggs);
+            let Some(t) = self.expr(unit, scopes, penv, arg, Some(*pty), &mut slot) else {
+                ok = false;
+                continue;
+            };
+            let mut tables = BTreeSet::new();
+            expr_tables(&t.e, &mut tables);
+            if !tables.is_empty() {
+                self.err(
+                    "E0553",
+                    arg.span,
+                    format!("argument `{pname}` of `{}` is a subquery", func.name),
+                    "pass a column, a parameter or a calculation on them; join the table to pass one of its columns",
+                );
+                ok = false;
+                continue;
+            }
+            if t.ty.is_some_and(|ty| ty != *pty) {
+                let found = t.ty.map(|ty| self.tname(ty)).unwrap_or_default();
+                self.err(
+                    "E0553",
+                    arg.span,
+                    format!(
+                        "argument `{pname}` of `{}` is a `{}`, found a `{found}`",
+                        func.name,
+                        self.tname(*pty)
+                    ),
+                    format!("{shape}; change the argument or the type declared by the `extern function`"),
+                );
+                ok = false;
+                continue;
+            }
+            nullable |= t.nullable || t.ty.is_none();
+            out.push(t.e);
+        }
+        if !ok {
+            return None;
+        }
+        // Un `text` ou un `json` peut revenir `null` ; un nombre ou un
+        // booléen ne l'est que si un argument l'est (pas d'appel alors).
+        let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json);
+        Some(Typed {
+            e: CExpr::Ext(func.clone(), out),
+            ty: Some(func.ret),
+            nullable,
+        })
     }
 
     /// `let nom = f(args);`, `f` étant une `extern function` : types des
@@ -6793,7 +6956,7 @@ pub(crate) fn varies(e: &CExpr) -> bool {
         | CExpr::Distance(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
-        CExpr::Concat(v) => v.iter().any(varies),
+        CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(varies),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| varies(c) || varies(v)) || varies(els),
         _ => false,
     }
@@ -6826,6 +6989,10 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Concat(v) => CExpr::Concat(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Ext(f, v) => CExpr::Ext(
+            f.clone(),
+            v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?,
+        ),
         CExpr::Case(whens, els) => CExpr::Case(
             whens
                 .iter()
@@ -6929,7 +7096,9 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
             visit_expr_ref(a, f);
             visit_expr_ref(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| visit_expr_ref(x, f)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| visit_expr_ref(x, f))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 visit_expr_ref(c, f);
@@ -7014,7 +7183,7 @@ pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
             visit_expr(a, f);
             visit_expr(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| visit_expr(x, f)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| visit_expr(x, f)),
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 visit_expr(c, f);

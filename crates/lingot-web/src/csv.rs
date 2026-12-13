@@ -254,6 +254,7 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot)
                     let code = match &stop {
                         Stop::TooLarge => "export_too_large".to_string(),
                         Stop::View(ExecError::Failed(c)) => c.clone(),
+                        Stop::View(ExecError::Bound(c, _)) => (*c).to_string(),
                         Stop::View(ExecError::Forbidden | ExecError::Unauthenticated) => "policy".into(),
                         Stop::View(_) => "export_failed".into(),
                     };
@@ -357,6 +358,12 @@ pub struct Job {
     pub first: bool,
     /// Lignes envoyées.
     pub sent: u64,
+    /// L'adresse du client : sans compte, elle porte le débit des appels
+    /// d'extension que la vue fait par ligne.
+    pub peer: std::net::IpAddr,
+    /// Carburant qu'il reste à l'export pour ces appels : tous ses paquets
+    /// partagent `[extensions] fuel`, la borne d'une action.
+    pub ext_left: u64,
 }
 
 /// Erreur d'un paquet : celle de la vue, ou la borne des lignes dépassée.
@@ -384,17 +391,21 @@ impl Job {
         let now = app.clock.at(lingot_store::value::now_micros());
         // Une ligne de plus que la borne : savoir qu'il y en a trop.
         let size = CHUNK_ROWS.min(max.saturating_sub(self.sent) + 1);
-        let ViewResult { rows, next_cursor, .. } = lingot_exec::run_view_export(
-            &program.schema,
-            &r,
-            view,
-            &self.args,
-            self.user,
-            self.cursor.as_deref(),
-            size,
-            now,
-        )
-        .map_err(Stop::View)?;
+        let budget = (self.ext_left, program.config.ext.fuel);
+        let (read, spent) = app.metered(program, self.user, false, Some(self.peer), Some(budget), || {
+            lingot_exec::run_view_export(
+                &program.schema,
+                &r,
+                view,
+                &self.args,
+                self.user,
+                self.cursor.as_deref(),
+                size,
+                now,
+            )
+        });
+        self.ext_left = self.ext_left.saturating_sub(spent);
+        let ViewResult { rows, next_cursor, .. } = read.map_err(Stop::View)?;
         drop(r);
         if self.sent + rows.len() as u64 > max {
             return Err(Stop::TooLarge);

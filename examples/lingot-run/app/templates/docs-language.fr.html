@@ -163,7 +163,7 @@ end;
 <ul>
 <li><strong>Bac à sable.</strong> Le module n'importe rien : ni réseau, ni disque, ni base, ni horloge, ni aléa, et rien ne survit d'un appel au suivant. Tout ce qui lit ou écrit reste dans la source, sous ses règles d'accès. Un module qui importe quoi que ce soit est refusé par <code>lingot check</code> (E0550).</li>
 <li><strong>Types à la frontière</strong> : <code>int</code>, <code>decimal(s)</code>, <code>bool</code>, <code>text</code>, <code>json</code>, <code>file</code>. <code>lingot check</code> compare chaque déclaration aux exports du module (E0551) et donne la signature Rust attendue.</li>
-<li><strong>Deux places d'appel</strong> : <code>let v = f(args);</code> dans une action, et <code>download ... through f</code> pour un export (plus bas). Ailleurs : E0553. Un argument <code>null</code> donne <code>null</code> sans appel.</li>
+<li><strong>Trois places d'appel</strong> : <code>let v = f(args);</code> dans une action, une colonne d'une vue (<a href="#extensions-vues">un appel par ligne rendue</a>), et <code>download ... through f</code> pour un export (plus bas). Ailleurs : E0553. Un argument <code>null</code> donne <code>null</code> sans appel.</li>
 <li><strong>Où l'appel s'exécute.</strong> Si ses arguments ne viennent que des paramètres de l'action, l'appel se fait avant la transaction, hors du fil d'écriture : un module lent ne retarde aucune autre écriture. Si un argument vient d'une lecture de l'action, l'appel se fait dans la transaction. <code>lingot explain &lt;app&gt; &lt;action&gt;</code> dit lequel.</li>
 <li><strong>Bornes par défaut</strong>, par action : 100 millions d'unités de carburant pour les appels faits avant la transaction, autant pour ceux faits dedans (75 ms au plus sur notre machine de mesure), 32 Mio de mémoire, 4 tables de 65 536 éléments, un résultat <code>text</code> d'1 Mio, <code>json</code> de 65 536 octets, <code>file</code> de 2 Mio. Au-delà, l'action est défaite et rend <code>too_costly</code> (400) ; une panique du module ou un résultat mal formé rend <code>extension_failed</code> (500). Le serveur continue.</li>
 <li><strong>Débit.</strong> La règle de l'action est jugée avant tout appel : un appelant qu'elle refuse ne fait rien tourner. Chaque compte (chaque adresse pour un anonyme) dispose de 30 budgets entiers par minute, comptés en carburant réellement dépensé ; au-delà, <code>429 extension_rate_limited</code>. Un appelant ne tient qu'une part des fils de calcul, et un seul appel à la fois dans la transaction.</li>
@@ -203,6 +203,28 @@ download "/exports/listings.csv" () from all_my_listings() through listings_csv;
 {{/code}}
 <p>La vue répond sous sa règle d'accès ; sa réponse, en JSON (<code>&#123;"rows": [...]&#125;</code>, toutes les pages), passe par la fonction, qui rend le fichier. Un appelant que la règle écarte ne fait rien tourner. L'appel se fait hors du fil d'écriture, sous le carburant et le débit des extensions ; rien n'est rangé. C'est la forme d'« appel depuis une vue » que Lingot admet : un appel par requête. Un appel par ligne, dans l'expression d'une vue, n'existe pas : calculez à l'écriture et rangez le résultat dans une colonne.</p>
 
+<h3 id="extensions-vues">Appel par ligne, dans une vue</h3>
+<p>Une valeur que la source n'écrit pas, calculée pour chaque ligne affichée : un prix selon un barème, un montant mis en forme, une note. La fonction est une colonne de la vue.</p>
+{{#code lingot}}
+extern function week_label(base_cents int, season text) returns text from "tarifs.wasm";
+
+view my_offers() as
+  select l.id, l.reference, l.title, week_label(l.base_cents, l.season) as week
+  from listings l
+  where l.owner = session.user_id
+  order by l.reference, l.id
+  page 20;
+{{/code}}
+<ul>
+<li><strong>Place.</strong> Une colonne entière du <code>select</code> d'une vue, nommée par <code>as</code>. Dans <code>where</code>, <code>order by</code>, <code>group by</code>, une sous-requête ou une autre expression : E0553. Pour filtrer ou trier sur la valeur, une action la calcule (<code>let v = f(...)</code>) et la range dans une colonne.</li>
+<li><strong>Arguments.</strong> Colonnes, paramètres, constantes, calculs, agrégats d'une vue groupée, aux types de la déclaration. Pas de <code>file</code>. Un argument <code>null</code> donne <code>null</code> sans appel.</li>
+<li><strong>Rien à déclarer pour la pureté.</strong> Un module n'a ni horloge, ni aléa, ni écriture, et chaque appel reçoit une instance neuve : une fonction rend toujours le même résultat pour les mêmes arguments, et rien ne passe d'une ligne à l'autre ni d'un visiteur à l'autre.</li>
+<li><strong>Coût.</strong> Un appel par ligne rendue, après <code>limit</code> et la page : 20 appels pour une page de 20, quelle que soit la taille de la table. Sur notre machine de mesure : 10 µs par ligne au moins, 15 µs pour mettre un montant en forme, 190 µs pour noter un texte de 1 Kio. Une page de 20 lignes à deux appels passe de 0,05 ms à 0,7 ms.</li>
+<li><strong>Bornes.</strong> Tous les appels d'une lecture partagent <code>[extensions] view_fuel</code> (20 millions d'unités, relevable jusqu'à 1 milliard). Au-delà : <code>too_costly</code> (400), et la lecture entière est refusée, jamais une page partielle. Une panique sur une ligne : <code>extension_failed</code> (500). Chaque visiteur dépense le même compte par minute que pour les actions ; épuisé : <code>429 extension_rate_limited</code>.</li>
+<li><strong>Visible.</strong> <code>lingot check</code> annonce le nombre d'appels d'une lecture au plus, et prévient si une lecture pleine ne tient pas dans la borne. <code>lingot explain</code> montre l'appel ; <code>lingot access</code> liste les vues qui appellent un module.</li>
+<li><strong>Partout où une vue se lit</strong> : page, zone <code>lingot-live</code>, API, export <code>download ... as csv</code> (un appel par ligne exportée, tout l'export sous <code>[extensions] fuel</code>).</li>
+</ul>
+
 <h3 id="extensions-bornes">Bornes déclarées</h3>
 <p>Une application relève ou abaisse ses bornes dans <code>lingot.toml</code>, sous un plafond dur ; <code>lingot access</code> liste ce qui s'écarte du défaut.</p>
 {{#code toml}}
@@ -213,7 +235,7 @@ memory_bytes = 33554432  # mémoire d'un appel (plafond 1 Gio)
 json_bytes = 2097152     # résultat json (défaut 65 536, plafond 16 Mio)
 file_bytes = 2097152     # fichier en argument ou en résultat (plafond 256 Mio)
 {{/code}}
-<p>Aussi : <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. Un nombre s'écrit avec des <code>_</code> (<code>fuel = 2_000_000_000</code>). Repère mesuré : lire un CSV de 10 000 lignes coûte 157 ms et 900 millions d'unités.</p>
+<p>Aussi : <code>view_fuel</code> (les appels d'une lecture d'une vue), <code>text_bytes</code>, <code>caller_share_percent</code>, <code>caller_waiting</code>, <code>budgets_per_minute</code>. Un nombre s'écrit avec des <code>_</code> (<code>fuel = 2_000_000_000</code>). Repère mesuré : lire un CSV de 10 000 lignes coûte 157 ms et 900 millions d'unités.</p>
 <p>Une borne passée répond <code>too_costly</code> ; la sortie du serveur nomme la borne, sa valeur, la clé à relever et son plafond, et la réponse d'un <code>download ... through</code> porte la même phrase. <code>lingot check</code> note des bornes qui se contredisent (<code>file_bytes</code> au-dessus de <code>memory_bytes</code>, d'un quota ou de la taille d'un envoi). Relever <code>fuel</code> ne donne pas plus de temps du fil d'écriture : le carburant dépensé dans la transaction a son compte par appelant, de <code>budgets_per_minute</code> fois 100 millions d'unités par minute. Un fichier en cours de rangement compte dans les quotas dès qu'il est admis, et une requête coupée ne laisse aucun objet. Un <code>download ... through</code> juge le débit de l'appelant avant de lire la vue ; la mémoire des exports en cours est bornée (<code>503 busy</code> au-delà).</p>
 
 <h3 id="extensions-kit">Écrire le module : le kit</h3>

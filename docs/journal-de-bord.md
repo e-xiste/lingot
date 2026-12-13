@@ -1336,3 +1336,32 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - `lingot compact` ne rend qu'une partie de la place (368 Mio restants pour trois lignes, soit 105 Mio à 35 Mio la ligne) : la compaction de redb ne déplace pas tout. Non mesuré : ce que rend un `backup` suivi d'un `restore` sur ce même fichier.
 - La note « pair » ne suit qu'une référence. Une chaîne (pièce jointe d'une note d'un dossier) reste muette.
 - m1 nomme toute action qui fixe le mot de passe d'un autre, même une réinitialisation par lien bien faite : prouver ce lien (un jeton prouvé qui couvre `auth_set_password`) retirerait la dernière dérogation de la recette.
+
+## Appel d'une fonction d'extension par ligne, dans une vue (13 décembre 2026)
+
+**Fait.** Décision du porteur du projet : l'appel d'une fonction d'extension par ligne s'ouvre dans une vue. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- `select f(x.col, :p) as nom from ...` : une colonne entière de la projection d'une vue. Refusé ailleurs (E0553 : `where`, `order by`, `group by`, sous-requête, autre expression, règle, requête d'une action ; fonction à `file`), avec la sortie dans la correction (ranger la valeur par une action). `download ... through` sur une telle vue : E0605.
+- Pureté : une règle, rien à déclarer. Un module n'importe rien et chaque appel a une instance neuve.
+- Appels différés après le tri, `limit` et la page : 20 appels pour une page de 20 sur 100 000 lignes.
+- Clé nouvelle `[extensions] view_fuel` (20 millions, de 100 000 à 1 milliard) : tous les appels d'une lecture. Forfait d'instance par appel (8 000 unités plus la mémoire déclarée / 256). Export CSV sous `fuel`. Débit : le compte par minute des actions. `too_costly`, `extension_failed`, `extension_rate_limited` (avec `Retry-After: 60`) : lecture entière refusée.
+- `lingot check` annonce les appels d'une lecture au plus et note une lecture pleine qui ne tient pas dans la borne ; `lingot access` et `lingot explain` montrent l'appel.
+- Tous les chemins : page, mise en page, zone `lingot-live`, API, sélecteur, export CSV.
+- Exemple (`week_label`, vue `my_offers`), en-tête du kit, squelette de `lingot ext new`, recette MCP `extensions-vues`.
+
+**Écarts à la spécification.** Ajout à `docs/02-langage-v0.md` : section « Appel par ligne dans une vue », clé `view_fuel`. Changement de règle : E0553 ne refuse plus l'appel dans la projection d'une vue. Trois essais modifiés à dessein, listés dans la décision.
+
+**Mesures** (4 cœurs, `release`).
+
+- Par ligne : 9,7 µs et 12 356 unités (fonction triviale) ; 14,8 µs et 33 409 (montant mis en forme) ; 190 µs et 826 530 (note d'un texte de 1 Kio).
+- Page de 20 lignes par HTTP, deux appels par ligne : 0,046 ms → 0,714 ms (médiane). Export CSV de 1 000 lignes : 0,226 ms → 25,5 ms.
+- 8 clients, page de 20 lignes : 24 924 pages/s sans appel, 3 064 avec ; 11 998 sans appel pendant que 4 clients exportent.
+- Instance : neuve 5,7 µs l'appel ; réutilisée sans remise à zéro 0,84 µs (fuit d'une ligne à l'autre) ; remise à zéro de la mémoire : échec, la mémoire ne rétrécit pas.
+- Ressources MCP : `lingot://spec` 11 990 octets (plafond 12 000) ; `recettes/extensions-vues` 2 211 (plafond déclaré 2 300) ; `recettes/extensions` 2 788 ; fiches E0553 1 103, E0605 1 019.
+
+**Questions ouvertes.**
+
+- Une instance réutilisable sans fuite diviserait le coût par ligne par dix pour une fonction courte. Elle demande une remise à l'état de départ que wasmi 2.0.5 n'offre pas (taille de la mémoire, globales non exportées). À revoir si l'interpréteur évolue, ou par une instance par lecture remise à zéro côté module (un export `lingot_reset`), ce qui confierait l'isolement au module : écarté ici.
+- Le forfait d'instance est calé sur cette machine. Le compter par mesure de temps le rendrait dépendant de la charge ; le garder en unités le garde reproductible.
+- Filtrer ou trier sur une valeur calculée passe par une colonne rangée. Si un banc montre que des agents butent dessus, une colonne « calculée à l'écriture » déclarée dans la table serait la suite.
+

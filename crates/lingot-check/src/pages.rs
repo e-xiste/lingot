@@ -1779,6 +1779,26 @@ fn through_download(
         );
         return None;
     }
+    // 13 décembre 2026 : une vue qui appelle un module par ligne ne passe
+    // pas ensuite par un autre appel. Les lignes seraient calculées deux
+    // fois par des bornes différentes (`view_fuel` par paquet, puis `fuel`).
+    if let Some((col, g)) = view.row_calls().first() {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "download \"{}\" passes view `{}` through `{}`, but the view already calls `{}` for each row (column `{col}`)",
+                d.path, view.name, f.name, g.name
+            ),
+            format!(
+                "`{}` receives every row of the view: compute the value there, and read a view that selects plain columns; or export the view as it is, `download \"{}.csv\" () from {}() as csv;`",
+                f.name,
+                d.path.trim_end_matches(".csv"),
+                view.name
+            ),
+        );
+        return None;
+    }
     if view.policy == Policy::Operator {
         c.err(
             "E0306",

@@ -330,6 +330,9 @@ fn main() -> ExitCode {
                 // entre elles ; m13 : `unguarded` déclaré sans besoin.
                 let mut ext_notes = report::extension_notes(&p);
                 ext_notes.extend(report::unneeded_unguarded_notes(&p));
+                // 13 décembre 2026 : les vues qui appellent un module par
+                // ligne, et le nombre d'appels d'une lecture au plus.
+                ext_notes.extend(report::view_call_lines(&p));
                 if !ext_notes.is_empty() {
                     let each: Vec<String> = ext_notes.iter().map(|n| lingot_syntax::diag::json_str(n)).collect();
                     sheet_json.push_str(&format!(",\"check_notes\":[{}]", each.join(",")));

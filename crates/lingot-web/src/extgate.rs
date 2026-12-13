@@ -278,6 +278,37 @@ impl ExtGate {
     }
 }
 
+impl ExtGate {
+    /// Inscrit au compte de `caller` le carburant que ses lectures de vues
+    /// ont dépensé en appels par ligne (13 décembre 2026). Une lecture se
+    /// fait sur le fil de la requête, sans place à prendre : elle est
+    /// bornée par `view_fuel`, et le débit de la minute est le même compte
+    /// que celui des actions.
+    pub fn spend(&self, caller: Caller, fuel: u64, rule: Share) {
+        if caller == Caller::Operator || fuel == 0 {
+            return;
+        }
+        let now = self.minute();
+        let mut map = self.lock();
+        if map.len() >= SWEEP_FLOOR {
+            map.retain(|_, e| e.inside > 0 || e.minute == now);
+        }
+        let share = (self.cores * rule.percent as usize / 100).clamp(1, self.cores);
+        let e = map.entry(caller).or_insert_with(|| Entry {
+            minute: now,
+            spent: 0,
+            tx_spent: 0,
+            inside: 0,
+            early: Arc::new(Semaphore::new(share)),
+            tx: Arc::new(Semaphore::new(1)),
+        });
+        if e.minute != now {
+            (e.minute, e.spent, e.tx_spent) = (now, 0, 0);
+        }
+        e.spent = e.spent.saturating_add(fuel);
+    }
+}
+
 impl Pass {
     /// Inscrit `fuel` unités au compte de l'appelant.
     pub fn charge(&self, fuel: u64) {

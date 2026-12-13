@@ -54,6 +54,10 @@ extern function import_report(doc file) returns file
   from "tarifs.wasm";
 extern function listings_csv(doc json) returns file
   from "tarifs.wasm";
+-- Appelée par une vue, une fois par ligne rendue : des valeurs simples en
+-- argument et en résultat, jamais un `file`.
+extern function week_label(base_cents int, season text) returns text
+  from "tarifs.wasm";
 
 view my_listings() as
   select l.id, l.reference, l.title, l.base_cents, l.season
@@ -146,6 +150,19 @@ view all_my_listings() as
   order by l.reference, l.id
   page 500;
 
+-- (v) Appel par ligne : le prix d'une semaine pour deux, calculé par le
+-- module pour chaque logement rendu (20 appels pour une page de 20, quel que
+-- soit le nombre de logements). Le barème n'est écrit qu'une fois, dans le
+-- module ; rien n'est rangé qu'il faudrait recalculer quand il change.
+-- L'appel est une colonne entière de la projection : ni `where`, ni
+-- `order by`. `lingot check` annonce le nombre d'appels d'une lecture.
+view my_offers() as
+  select l.id, l.reference, l.title, week_label(l.base_cents, l.season) as week
+  from listings l
+  where l.owner = session.user_id
+  order by l.reference, l.id
+  page 20;
+
 -- Essai des bornes : l'action écrit une ligne, puis le module tourne sans
 -- fin (1), réclame de la mémoire sans fin (2) ou panique (3). L'action est
 -- défaite : la ligne n'existe pas.
@@ -167,9 +184,11 @@ policy my_imports: authenticated;
 policy import_doc: authenticated;
 policy import_report_file: authenticated;
 policy all_my_listings: authenticated;
+policy my_offers: authenticated;
 
 expose view my_listings as get "/api/listings";
 expose view my_quotes as get "/api/quotes";
+expose view my_offers as get "/api/offers";
 expose action quote_stay as post "/api/quotes" status 201;
 expose action import_feed as post "/api/feed";
 expose action try_stress as post "/api/stress";
@@ -177,6 +196,9 @@ expose action try_stress as post "/api/stress";
 download "/imports/{id}/file" (id id) from import_doc(id => :id);
 download "/imports/{id}/report" (id id) from import_report_file(id => :id);
 download "/exports/listings.csv" () from all_my_listings() through listings_csv;
+-- Un export CSV d'une vue qui appelle le module : un appel par ligne
+-- exportée, tous sous `[extensions] fuel`.
+download "/exports/offers.csv" () from my_offers() as csv;
 
 page "/login" () render "login.html";
 page "/signup" () render "signup.html";
@@ -184,4 +206,5 @@ page "/" ()
   load listings = my_listings()
   load quotes = my_quotes()
   load imports = my_imports()
+  load offers = my_offers()
   render "home.html";

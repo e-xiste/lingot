@@ -247,7 +247,9 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_scans(p, x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| expr_scans(p, x, out))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 expr_scans(p, c, out);
@@ -1270,6 +1272,7 @@ pub fn settings(p: &Program) -> Vec<Setting> {
     num("[extensions] text_bytes", e.text_bytes as u64, d.text_bytes as u64);
     num("[extensions] json_bytes", e.json_bytes as u64, d.json_bytes as u64);
     num("[extensions] file_bytes", e.file_bytes as u64, d.file_bytes as u64);
+    num("[extensions] view_fuel", e.view_fuel, d.view_fuel);
     num(
         "[extensions] caller_share_percent",
         u64::from(e.caller_share_percent),
@@ -1430,7 +1433,20 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             reads_others: Vec::new(),
             batched: Vec::new(),
             ingests: Vec::new(),
-            extensions: Vec::new(),
+            // Appels par ligne (13 décembre 2026) : la colonne, la
+            // fonction, et le nombre d'appels d'une lecture au plus.
+            extensions: v
+                .row_calls()
+                .iter()
+                .map(|(col, f)| {
+                    format!(
+                        "{} from ext/{} as `{col}`, once per rendered row (at most {} per read)",
+                        f.name,
+                        f.module_name,
+                        v.rows_max()
+                    )
+                })
+                .collect(),
             upserts: Vec::new(),
             or_routes: or_routes(p, vi),
             scope: Some(view_scope(p, v)),
@@ -1786,7 +1802,8 @@ pub fn access_json(p: &Program) -> String {
             } else {
                 format!("{unscoped},\"ingests\":{}", json_list(&e.ingests))
             };
-            // `extensions` n'apparaît que pour une action qui appelle un module.
+            // `extensions` n'apparaît que pour une action ou une vue qui
+            // appelle un module.
             let unscoped = if e.extensions.is_empty() {
                 unscoped
             } else {
@@ -2056,12 +2073,76 @@ fn extern_callers(p: &Program, f: &ExtFn) -> Vec<String> {
         })
         .map(|a| a.name.clone())
         .chain(
+            p.views
+                .iter()
+                .filter(|v| v.row_calls().iter().any(|(_, x)| x.name == f.name))
+                .map(|v| format!("view {} (per row)", v.name)),
+        )
+        .chain(
             p.downloads
                 .iter()
                 .filter(|d| d.through.as_ref().is_some_and(|x| x.name == f.name))
                 .map(|d| format!("get {}", d.path)),
         )
         .collect()
+}
+
+/// Une ligne par vue qui appelle un module par ligne (13 décembre 2026) :
+/// les fonctions, le nombre d'appels d'une lecture au plus, la borne de
+/// carburant et ce qu'elle laisse à chaque appel si toutes les lignes sont
+/// rendues. Puis une ligne par export CSV d'une telle vue : ses appels se
+/// comptent par ligne exportée, sous le carburant d'une action. Rendues par
+/// `lingot check`, `lingot access` et l'outil `lingot_check`.
+pub fn view_call_lines(p: &Program) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in &p.views {
+        let calls = v.row_calls();
+        let Some((_, first)) = calls.first() else { continue };
+        let mut names: Vec<&str> = calls.iter().map(|(_, f)| f.name.as_str()).collect();
+        names.dedup();
+        let max = v.calls_max();
+        // Le forfait d'une instance, par appel : ce qu'une page pleine
+        // coûte avant la première instruction du module.
+        let floor: u64 = calls.iter().map(|(_, f)| f.module.instance_fuel()).sum::<u64>() * v.rows_max();
+        out.push(format!(
+            "view `{}` calls {} once per rendered row: at most {max} call{} per read, under `[extensions] view_fuel` ({} units, {} per call when every row is rendered; a call costs {} units before its first instruction)",
+            v.name,
+            names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+            if max == 1 { "" } else { "s" },
+            first.view_fuel,
+            first.view_fuel / max.max(1),
+            first.module.instance_fuel()
+        ));
+        if floor > first.view_fuel {
+            out.push(format!(
+                "view `{}` cannot render a full read: its {max} calls cost {floor} units before any instruction, over `[extensions] view_fuel` ({} units); such a read stops with `too_costly`: render fewer rows (`limit`, `page`), raise `view_fuel` in lingot.toml (at most {}), or compute the value in an action and store it in a column",
+                v.name,
+                first.view_fuel,
+                lingot_ext::caps::VIEW_FUEL.1
+            ));
+        }
+    }
+    for d in &p.downloads {
+        let v = &p.views[d.view];
+        let calls = v.row_calls();
+        let (Some(_), Some((_, first))) = (&d.csv, calls.first()) else {
+            continue;
+        };
+        // Ce que la borne laisse exporter au mieux : chaque appel coûte au
+        // moins le forfait de son instance.
+        let per_row: u64 = calls.iter().map(|(_, f)| f.module.instance_fuel()).sum();
+        out.push(format!(
+            "get {} exports view `{}` as CSV: {} call{} per exported row, all under `[extensions] fuel` ({} units for the whole export: fewer than {} rows, past which it stops with `too_costly`; raise `fuel`, at most {})",
+            d.path,
+            v.name,
+            calls.len(),
+            if calls.len() == 1 { "" } else { "s" },
+            first.limits.fuel,
+            first.limits.fuel / per_row.max(1),
+            lingot_ext::caps::FUEL.1
+        ));
+    }
+    out
 }
 
 /// Taille du résultat d'une fonction, au plus : celle de son type.
@@ -2097,6 +2178,9 @@ fn extensions_text(p: &Program) -> String {
     for note in extension_notes(p) {
         out.push_str(&format!("  note: {note}\n"));
     }
+    for line in view_call_lines(p) {
+        out.push_str(&format!("  {line}\n"));
+    }
     let mut seen: Vec<&str> = Vec::new();
     for first in &p.externs {
         let m = first.module_name.as_str();
@@ -2130,7 +2214,7 @@ fn extensions_text(p: &Program) -> String {
                 f.tx_fuel,
                 f.limits.memory_bytes >> 20,
                 if callers.is_empty() {
-                    "no action, no route".to_string()
+                    "no action, no view, no route".to_string()
                 } else {
                     callers.join(", ")
                 }
@@ -2942,6 +3026,10 @@ pub struct Explain {
     /// Un accès n'est borné par aucune égalité, et la vue le déclare par
     /// `scan (...)`.
     pub declared_scan: bool,
+    /// Appels d'extension par lecture, au plus : un par ligne rendue et par
+    /// colonne calculée. `None` : la vue (ou l'action) n'en fait pas par
+    /// ligne.
+    pub ext_calls_bound: Option<u64>,
 }
 
 struct Ex<'a> {
@@ -3005,7 +3093,9 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| collect_expr_slots(x, slots))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 collect_expr_slots(c, slots);
@@ -3121,6 +3211,11 @@ impl Ex<'_> {
                 }
             }
             CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
+            CExpr::Ext(f, v) => format!(
+                "{}({})",
+                f.name,
+                v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(", ")
+            ),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {
                     CExpr::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
@@ -3181,7 +3276,9 @@ impl Ex<'_> {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
-            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+                v.iter().for_each(|x| self.sub(x, params, depth))
+            }
             CExpr::Case(whens, els) => {
                 for (c, v) in whens {
                     self.sub(c, params, depth);
@@ -3504,6 +3601,23 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         ex.sub(&k.cond, &v.params, 1);
     }
     ex.query(&v.query, &v.params, 0);
+    // Appels par ligne : après le tri, `limit` et la page, sur les seules
+    // lignes rendues.
+    for (e, f) in v.query.project.iter().zip(&v.out) {
+        if let CExpr::Ext(func, _) = e {
+            let text = ex.expr(e, &v.params);
+            ex.line(
+                0,
+                format!(
+                    "Call {text} as {} (ext/{}): once per rendered row, after `limit` and the page; at most {} per read, all under view_fuel {}",
+                    f.name,
+                    func.module_name,
+                    v.rows_max(),
+                    func.view_fuel
+                ),
+            );
+        }
+    }
     // `sort (...)` (tranche 3) : le plan de chaque tri que l'appelant peut
     // choisir, chacun avec son index.
     for (key, sv) in &v.sorts {
@@ -3527,6 +3641,7 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
             !scans.is_empty()
         },
         declared_scan: v.declared_scan(),
+        ext_calls_bound: Some(v.calls_max()).filter(|n| *n > 0),
     })
 }
 
@@ -3716,12 +3831,13 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
         rows_read_bound: ingest_bound(a),
         full_scan: a.policy == Policy::Operator && !scans.is_empty(),
         declared_scan: false,
+        ext_calls_bound: None,
     })
 }
 
 pub fn explain_json(e: &Explain) -> String {
     format!(
-        "{{\"plan\":{},\"indexes\":{},\"rows_read_bound\":{}{}}}",
+        "{{\"plan\":{},\"indexes\":{},\"rows_read_bound\":{}{}{}}}",
         json_list(&e.plan),
         json_list(&e.indexes),
         e.rows_read_bound
@@ -3733,7 +3849,10 @@ pub fn explain_json(e: &Explain) -> String {
             ",\"declared_scan\":true"
         } else {
             ""
-        }
+        },
+        e.ext_calls_bound
+            .map(|n| format!(",\"extension_calls_bound\":{n}"))
+            .unwrap_or_default()
     )
 }
 
@@ -3753,6 +3872,9 @@ pub fn explain_text(e: &Explain) -> String {
         None if e.declared_scan => "rows read at most: the whole table (declared scan)\n".to_string(),
         None => "rows read at most: bounded by the index prefix (data dependent)\n".to_string(),
     });
+    if let Some(n) = e.ext_calls_bound {
+        out.push_str(&format!("extension calls at most: {n} per read\n"));
+    }
     out
 }
 

@@ -148,7 +148,7 @@ Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Ling
 
 Application entière : `lingot://exemples/notes`, avant ta première application.
 
-Par type d'application, à lire d'abord :
+Par type d'application :
 
 - Réseau social, messagerie : `fil`, `mentions`, `direct`, `images`, `recherche`.
 - Outil interne, CRUD : `ecran-crud`, `tableau`, `partage`, `exports`.
@@ -174,10 +174,10 @@ Recettes, selon le besoin :
 
 - Comptes : `recettes/auth`, `recettes/comptes` (profil, rôle), `recettes/mot-de-passe`, `recettes/code` (usage unique), `recettes/oidc`.
 - Partage : `recettes/partage` ; rôles : `recettes/roles` ; notifier d'autres comptes : `recettes/mentions`.
-- Listes : `recettes/pagination`, `recettes/listes` (`scan`, `contains`), `recettes/agregats`, `recettes/collections` (`array`), `recettes/fil` (fil d'actualité), `recettes/creneaux` (`generate_series`), `recettes/verifications` (`check` de vue).
+- Listes : `recettes/pagination`, `recettes/listes` (`scan`, `contains`), `recettes/agregats`, `recettes/collections` (`array`), `recettes/fil`, `recettes/creneaux` (`generate_series`), `recettes/verifications` (`check` de vue).
 - Recherche : `recettes/recherche` (plein texte), `recettes/geo`.
 - Types : `recettes/decimaux`, `recettes/json`, `recettes/fonctions` (type rendu, noms pris), `recettes/historique`.
-- Écritures : `recettes/upsert`, `recettes/lots` (`in batches`), `recettes/flux` (`json_each`), `recettes/effets` (appel HTTP), `recettes/extensions`, `recettes/extensions-kit`, `recettes/extensions-fichiers`, `recettes/extensions-module`.
+- Écritures : `recettes/upsert`, `recettes/lots` (`in batches`), `recettes/flux` (`json_each`), `recettes/effets` (appel HTTP), `recettes/extensions`, `recettes/extensions-kit`, `recettes/extensions-fichiers`, `recettes/extensions-module`, `recettes/extensions-vues`.
 - Gabarits : `recettes/formulaires` (erreur, saisie rendue), `recettes/gabarits` (partiel à argument, `{{date}}`, `{{links}}`), `recettes/gabarit-commun` (utilisateur courant), `recettes/formulaire-direct`, `recettes/direct` (`lingot-live`, bouton d'action sans rechargement), `recettes/traductions`, `recettes/site` (site public, cache), `recettes/modules-client` (JavaScript).
 - Fichiers : `recettes/fichiers`, `recettes/images`, `recettes/stockage`, `recettes/exports` (CSV, impression).
 - API : `recettes/api`, `recettes/api-contrat`.

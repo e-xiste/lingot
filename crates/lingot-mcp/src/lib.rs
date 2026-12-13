@@ -155,6 +155,7 @@ impl Server {
         let ext_notes: Vec<String> = res.program.as_ref().map_or_else(Vec::new, |p| {
             let mut notes = report::extension_notes(p);
             notes.extend(report::unneeded_unguarded_notes(p));
+            notes.extend(report::view_call_lines(p));
             notes
         });
         if let Some(p) = &res.program

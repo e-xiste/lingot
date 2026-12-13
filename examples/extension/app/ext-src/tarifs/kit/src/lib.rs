@@ -30,6 +30,14 @@
 //! arguments. A panic stops the call (`extension_failed`); the action is
 //! undone.
 //!
+//! Every exported function is therefore pure, with nothing more to declare:
+//! same arguments, same result. A function of plain values (no `file`) is
+//! also called by a view, once per rendered row:
+//! `select quote(l.base_cents, 2, l.season) as price from listings l ...`.
+//! Keep such a function short: all the calls of one read share
+//! `[extensions] view_fuel`. A `static` keeps nothing from a row to the
+//! next. A panic on one row fails the whole read.
+//!
 //! The calling convention, for a module written without this kit (any
 //! language compiled to `wasm32-unknown-unknown`): the module exports
 //! `memory` and `lingot_alloc(i32) -> i32`, imports nothing and has no start

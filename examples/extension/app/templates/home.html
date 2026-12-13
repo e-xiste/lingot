@@ -20,6 +20,13 @@
   </tr>
   {{/each}}
 </table>
+<h2>Une semaine pour deux</h2>
+<ul>
+  {{#each offers.rows as o}}
+  <li>{{o.reference}}, {{o.title}} : {{#if o.week}}{{o.week}}{{else}}hors barème{{/if}}</li>
+  {{/each}}
+</ul>
+<p><a href="/exports/offers.csv" download>Exporter les offres (CSV)</a></p>
 <h2>Flux du partenaire (CSV)</h2>
 <form lingot-action="import_feed" lingot-then="/">
   <label>reference,title,price,season <textarea name="csv" rows="6" cols="60"></textarea></label>

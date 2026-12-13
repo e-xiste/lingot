@@ -1049,6 +1049,7 @@ pub fn check(src: &SourceSet) -> Checked {
         in_where: 0,
         view_scan: compile::ViewScan::No,
         paged_view: false,
+        ext_view: false,
         effects: Vec::new(),
         externs: HashMap::new(),
         broken_externs: HashMap::new(),
@@ -2685,6 +2686,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     // pour ne pas ajouter une erreur de parcours.
     c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
     c.paged_view = v.page.is_some();
+    c.ext_view = true;
     c.history_from = true;
     c.search_view = true;
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
@@ -2693,6 +2695,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.file_view = false;
     c.view_scan = compile::ViewScan::No;
     c.paged_view = false;
+    c.ext_view = false;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
     let checks = checks?;

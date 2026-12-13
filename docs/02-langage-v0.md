@@ -3211,7 +3211,7 @@ end;
 - **Module.** `ext/tarifs.wasm`, à côté de `lingot.toml` : un module WebAssembly de 16 Mio au plus, qui exporte sa mémoire (`memory`), n'importe rien et n'a pas de fonction de démarrage (E0550). Nom simple : minuscules, chiffres, `_`, `-`, puis `.wasm`. Un lien symbolique n'est pas lu. La chaîne de construction (Rust et sa cible) vit sur la machine de qui écrit l'application ; le `.wasm` est un artefact de l'application, livré avec elle.
 - **Types à la frontière** : `int`, `decimal(s)`, `bool`, `text`, `json`, `file`, en paramètre et en résultat. Tout autre type, ou une valeur par défaut, est une E0552. Un `id` ne passe pas : un module ne nomme jamais une ligne.
 - **Contrôle à la vérification** : la fonction est exportée sous le nom déclaré, avec `i64` pour `int` et `decimal(s)`, `i32` pour `bool`, deux `i32` (adresse, longueur) pour `text`, `json` et `file` ; un résultat `text`, `json` ou `file` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text`, un `json` ou un `file` demande l'export `lingot_alloc(i32) -> i32`. Sinon E0551, dont la correction donne la signature Rust.
-- **Appel** : toute la valeur d'un `let` d'une action, `let v = f(args);`, ou la fonction d'une route `download ... through f` ; nulle part ailleurs (E0553) : ni vue, ni condition, ni `values`. Arguments : le nombre et les types déclarés, sans lecture de table. Un argument `null` donne `null` sans appel. Un résultat `text`, `json` ou `file` peut être `null` ; un nombre ou un booléen ne l'est que si un argument peut l'être. Après `check :v is not null else '...'`, `:v` n'est plus nul. Le nom partage l'espace des fonctions et des prédicats (E0207).
+- **Appel** : toute la valeur d'un `let` d'une action, `let v = f(args);`, la fonction d'une route `download ... through f`, ou, depuis le 13 décembre 2026, une colonne entière de la projection d'une vue (« Appel par ligne dans une vue », plus bas) ; nulle part ailleurs (E0553) : ni condition, ni `values`, ni `where`, ni `order by`. Arguments : le nombre et les types déclarés, sans lecture de table. Un argument `null` donne `null` sans appel. Un résultat `text`, `json` ou `file` peut être `null` ; un nombre ou un booléen ne l'est que si un argument peut l'être. Après `check :v is not null else '...'`, `:v` n'est plus nul. Le nom partage l'espace des fonctions et des prédicats (E0207).
 - **Où l'appel s'exécute.** Chaque appel reçoit une instance neuve : aucun état d'un appel au suivant, ni horloge, ni aléa. Deux cas, que `lingot explain <app> <action>` affiche :
   - **avant la transaction**, hors du fil d'écriture, quand les arguments ne dépendent que de l'entrée de l'action : ses paramètres déclarés, des constantes, `session.user_id`, des calculs sur eux, le résultat d'un appel fait lui-même avant la transaction. Un module lent ne retarde alors aucune autre écriture. Le résultat est celui qu'un appel dans la transaction aurait rendu (le module est une fonction pure) ; l'ordre des `check` et des codes d'erreur de l'action est inchangé ;
   - **dans la transaction**, quand un argument vient d'une lecture (`let x = select ...`, `returning`), de `now()` ou d'un appel fait dans la transaction. Les autres écritures attendent la fin de l'appel : à garder court.
@@ -3278,6 +3278,7 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 |---|---|---|---|---|
 | `fuel` | 100 000 000 | 1 000 000 | 10 000 000 000 | Carburant d'une action pour ses appels faits avant la transaction, et d'un appel `download ... through`. Un budget de débit vaut `fuel`. |
 | `transaction_fuel` | 100 000 000 | 1 000 000 | 1 000 000 000 | Carburant d'une action pour ses appels faits dans la transaction : le temps où elle retient le fil d'écriture. |
+| `view_fuel` | 20 000 000 | 100 000 | 1 000 000 000 | Carburant d'une lecture d'une vue pour tous ses appels par ligne (13 décembre 2026). |
 | `memory_bytes` | 33 554 432 | 2 097 152 | 1 073 741 824 | Mémoire linéaire d'un appel. |
 | `text_bytes` | 1 048 576 | 1 024 | 67 108 864 | Taille d'un résultat `text`. |
 | `json_bytes` | 65 536 | 65 536 | 16 777 216 | Taille d'un résultat `json`. |
@@ -3287,6 +3288,33 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 | `budgets_per_minute` | 30 | 1 | 100 000 | Budgets (`fuel`) qu'un appelant dépense par minute. |
 
 Hors de ces bornes : E0130, dont la correction donne le défaut et le plafond. Les bornes valent pour toute l'application, pas par fonction : le carburant se compte par action, et un seul endroit se relit. Relever `transaction_fuel` allonge l'attente des autres écritures ; relever `fuel` ne coûte qu'aux fils de calcul et au débit de l'appelant. Repère mesuré : lire un CSV de 10 000 lignes coûte environ 900 millions d'unités (155 ms).
+
+### Appel par ligne dans une vue (13 décembre 2026)
+
+```lingot
+extern function week_label(base_cents int, season text) returns text from "tarifs.wasm";
+
+view my_offers() as
+  select l.id, l.reference, l.title, week_label(l.base_cents, l.season) as week
+  from listings l
+  where l.owner = session.user_id
+  order by l.reference, l.id
+  page 20;
+```
+
+- **Place.** Une colonne entière de la projection de la requête de tête d'une vue, nommée par `as` (E0206 sinon). Refusé, E0553 : dans `where`, `order by` (y compris par l'alias de la colonne, et `sort (...)`), `group by`, une sous-requête, un `array(...)`, à l'intérieur d'une autre expression (`upper(f(x))`), dans la règle d'accès, dans la requête d'une action (`let x = select f(...)`, `insert ... select f(...)`). La correction dit la sortie : calculer la valeur dans une action (`let v = f(...)`), la ranger dans une colonne, filtrer ou trier sur la colonne. Raison : hors de la projection, l'appel se ferait pour chaque ligne **lue**, pas pour chaque ligne rendue, et aucun index ne le servirait.
+- **Arguments.** Toute expression de la ligne : colonnes, paramètres de la vue, constantes, calculs, `session.user_id`, agrégats d'une vue groupée (`quote(sum(l.base_cents), 1, 1, l.season)`). Pas de sous-requête. Le type exact de la déclaration. Une fonction qui prend ou rend un `file` ne s'appelle pas par ligne (E0553). Un argument `null` rend `null` sans appel ; le résultat est nullable comme dans une action.
+- **Pureté : une règle, pas un mot.** Rien ne se déclare. Toute fonction d'un module est pure par construction : le module n'importe rien (ni horloge, ni aléa, ni écriture, ni réseau : E0550), n'a pas de fonction de démarrage, et chaque appel reçoit une instance neuve. Une variable `static` du module ne garde rien d'une ligne à la suivante, ni d'un appelant à un autre.
+- **Coût proportionnel aux lignes rendues.** Les arguments sont évalués à la lecture de la ligne ; les appels se font après le tri, `limit` et la page. Une page de 20 lignes sur une table de 100 000 fait 20 appels par colonne calculée. Toute vue est bornée (E0402) : le nombre d'appels d'une lecture au plus est `lignes rendues au plus × colonnes calculées`.
+- **Bornes.**
+  - `[extensions] view_fuel` (20 000 000 d'unités par défaut, de 100 000 à 1 000 000 000) : le carburant de tous les appels d'une lecture de la vue. Un appel seul reste borné par `fuel`, et par `memory_bytes`, `text_bytes`, `json_bytes`.
+  - Chaque appel compte, en plus des instructions du module, le forfait de son instance : 8 000 unités, plus une par 256 octets de mémoire que le module déclare au départ (8 512 pour le module de l'exemple). L'interpréteur ne compte que les instructions : sans ce forfait, une fonction de quatre instructions coûtait 4 unités et 9,7 µs.
+  - Dépassement : `too_costly` (400), la lecture entière est refusée, jamais une page partielle ; la sortie du serveur nomme la fonction, la borne, la clé à relever et son plafond. Piège du module sur une ligne : `extension_failed` (500), lecture entière refusée.
+  - Débit : le compte par minute de l'appelant (le compte, sinon l'adresse ; `budgets_per_minute` × `fuel`), celui des actions. Épuisé : `extension_rate_limited` (429, `Retry-After: 60`), avant tout appel. Une lecture qui échoue est comptée pour tout son budget restant.
+- **Chemins de lecture.** Page (`load`), mise en page (`layout ... load`), zone `lingot-live` (la page est rejouée par sa route), API (`expose view`), sélecteur (`reference`), export `download ... as csv`. L'export fait un appel par ligne exportée et par colonne calculée ; tous ses paquets partagent `[extensions] fuel`. Refusé à la vérification : `download ... through f` sur une vue qui appelle déjà par ligne (E0605, la correction donne `as csv`).
+- **Sécurité.** La règle d'accès de la vue est jugée avant tout appel. Le module ne reçoit que les valeurs des arguments écrits dans la vue, pour des lignes que la règle laisse lire.
+- **Ce que disent les outils.** `lingot check` : une note par vue, « at most N calls per read, under `[extensions] view_fuel` », le forfait d'un appel, et une seconde note quand une lecture pleine ne tient pas dans la borne (`cannot render a full read`) ; une note par export CSV, avec le nombre de lignes que `fuel` laisse exporter au mieux. `lingot access` : la vue sous `called by: view <nom> (per row)`, et sous la vue `extension: f from ext/m.wasm as `col`, once per rendered row (at most N per read)` ; en JSON, la clé `extensions` de la vue et `callers` de la fonction. `lingot explain <app> <vue>` : une étape `Call f(args) as col`, et `extension calls at most: N per read` (`extension_calls_bound` en JSON).
+- **Repères mesurés** (4 cœurs, `release`) : 9,7 µs et 12 356 unités par ligne pour une fonction triviale ; 14,8 µs et 33 400 unités pour mettre un montant en forme ; 190 µs et 826 530 unités pour noter un texte de 1 Kio. Par défaut, une lecture tient donc environ 1 600 appels triviaux, 600 mises en forme ou 24 notes d'un texte de 1 Kio.
 
 ### Écrire le module : le kit (11 décembre 2026)
 
