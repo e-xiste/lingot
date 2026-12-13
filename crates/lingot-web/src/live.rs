@@ -524,7 +524,7 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     // sans droit observerait le rythme des écritures de ses tables. Cela
     // coûte les lectures d'un rendu de la page, sans bâtir le HTML.
     if let Some((i, segs)) = &found
-        && let Some(refusal) = app.page_refusal(&live, *i, segs, asked_query, req.headers())
+        && let Some(refusal) = app.page_refusal(&live, *i, segs, asked_query, req.headers(), client)
     {
         // La page renverrait à la connexion : pas de redirection pour un
         // flux, le refus d'une session absente.

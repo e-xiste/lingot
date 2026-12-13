@@ -652,13 +652,12 @@ pub(crate) fn view_call(
             Some((_, total)) => ("fuel", total, lingot_ext::caps::FUEL.1, "export"),
             None => ("view_fuel", func.view_fuel, lingot_ext::caps::VIEW_FUEL.1, "read of the view"),
         };
-        ExecError::Bound(
-            "too_costly",
-            format!(
-                "the calls of `{}` (ext/{}) for this {what} spent `[extensions] {key}` ({units} units): raise `{key}` in lingot.toml (at most {cap}), render fewer rows, or compute the value once in an action and store it in a column",
-                func.name, func.module_name
-            ),
-        )
+        let why = format!(
+            "lingot: too_costly: the calls of `{}` (ext/{}) for this {what} spent `[extensions] {key}` ({units} units): raise `{key}` in lingot.toml (at most {cap}), render fewer rows, or compute the value once in an action and store it in a column",
+            func.name, func.module_name
+        );
+        eprintln!("{why}");
+        ExecError::Bound("too_costly", why)
     };
     if own == 0 {
         return fail(spent_bound());
@@ -679,15 +678,16 @@ pub(crate) fn view_call(
         // Le débit de l'appelant a cédé avant la borne de la lecture.
         Err(Failure::TooCostly(Over::Fuel)) if caller < own => fail(ExecError::Failed("extension_rate_limited".into())),
         Err(Failure::TooCostly(Over::Fuel)) => fail(spent_bound()),
-        Err(Failure::TooCostly(bound)) => fail(ExecError::Bound(
-            "too_costly",
-            format!(
-                "extension function `{}` (ext/{}), called by a view: {}",
+        Err(Failure::TooCostly(bound)) => {
+            let why = format!(
+                "lingot: too_costly: extension function `{}` (ext/{}), called by a view: {}",
                 func.name,
                 func.module_name,
                 bound.why(func, false)
-            ),
-        )),
+            );
+            eprintln!("{why}");
+            fail(ExecError::Bound("too_costly", why))
+        }
         Err(Failure::Failed(why)) => {
             eprintln!(
                 "lingot: view: extension function {} (ext/{}) failed: {why}",
