@@ -56,6 +56,17 @@ view fragile() as
   select i.id, boom(i.n) as b from items i where i.owner = session.user_id order by i.id limit 100;
 view exported() as
   select i.id, twice(i.n) as double from items i where i.owner = session.user_id order by i.id page 50;
+view bare() as
+  select i.id, i.n, i.cents from items i where i.owner = session.user_id order by i.id page 20 max 1000;
+view doubled() as
+  select i.id, i.n, twice(i.n) as double from items i
+  where i.owner = session.user_id order by i.id page 20 max 1000;
+view amounts() as
+  select i.id, i.n, amount(i.cents, 'EUR') as price from items i
+  where i.owner = session.user_id order by i.id page 20 max 1000;
+view scored() as
+  select i.id, i.n, score(i.note) as s from items i
+  where i.owner = session.user_id order by i.id page 20 max 1000;
 action add(n int, cents int, label text, note text) as
 begin
   insert into items (n, cents, label, note) values (:n, :cents, :label, :note);
@@ -68,6 +79,10 @@ policy one: authenticated;
 policy noted: authenticated;
 policy fragile: authenticated;
 policy exported: authenticated;
+policy bare: authenticated;
+policy doubled: authenticated;
+policy amounts: authenticated;
+policy scored: authenticated;
 policy add: authenticated;
 page \"/login\" () render \"login.html\";
 ";
@@ -146,7 +161,11 @@ fn a_page_of_twenty_rows_out_of_100_000_makes_twenty_calls() {
     // la machine ni de ce qui a tourné avant.
     let (_, again) = read(&app, "paged", &[], Some(user), None);
     assert_eq!(again, cost);
-    assert!(cost.fuel > 0 && cost.fuel < 20 * 20_000, "{} fuel for 20 calls", cost.fuel);
+    assert!(
+        cost.fuel > 0 && cost.fuel < 20 * 20_000,
+        "{} fuel for 20 calls",
+        cost.fuel
+    );
 }
 
 /// Un tri en mémoire lit toutes les lignes de l'appelant ; les appels ne se
@@ -289,14 +308,17 @@ fn fill_one(app: &App, user: u64, n: i64) {
 /// relève par déclaration.
 #[test]
 fn the_fuel_of_a_read_is_declared_and_bounds_the_sum_of_its_calls() {
-    // 100 000 unités : la borne basse. Quelques lignes passent, 50 non.
+    // 100 000 unités : la borne basse. Une ligne passe (trois appels), 50 non.
     let low = format!("{TOML}[extensions]\nview_fuel = 100000\n");
     let (app, user) = app_with("extv-low", &low);
-    fill(&app, user, 3);
+    fill(&app, user, 1);
     let (res, cost) = read(&app, "priced", &[text("EUR")], Some(user), None);
-    assert_eq!(res.unwrap().rows.len(), 3);
+    assert_eq!(res.unwrap().rows.len(), 1);
     assert!(cost.fuel < 100_000);
-    fill(&app, user, 47);
+    // Chaque appel compte au moins le forfait de son instance.
+    let module = &app.p.externs[0].module;
+    assert!(cost.fuel > 3 * module.instance_fuel(), "{cost:?}");
+    fill(&app, user, 49);
     let (res, cost) = read(&app, "priced", &[text("EUR")], Some(user), None);
     let err = res.unwrap_err();
     assert_eq!(err, failed("too_costly"));
@@ -321,7 +343,11 @@ fn a_read_spends_the_share_of_its_caller_and_stops_with_it() {
     fill(&app, user, 40);
     let v = &app.p.views[app.p.view("paged").unwrap()];
     let r = app.store.read().unwrap();
-    let run = |left: u64| metered(left, None, || run_view(&app.p.schema, &r, v, &[], Some(user), None, now()));
+    let run = |left: u64| {
+        metered(left, None, || {
+            run_view(&app.p.schema, &r, v, &[], Some(user), None, now())
+        })
+    };
     let (res, full) = run(u64::MAX);
     assert_eq!(res.unwrap().rows.len(), 20);
     // Plus rien pour la minute : refus avant le premier appel.
@@ -374,4 +400,71 @@ fn the_packets_of_an_export_share_the_fuel_of_the_request() {
         panic!("{err:?}")
     };
     assert!(why.contains("this export spent `[extensions] fuel`"), "{why}");
+}
+
+/// Mesure, hors suite :
+/// `cargo test -p lingot-exec --release --test extension_views -- --ignored --nocapture measure`.
+/// Le coût par ligne (µs, carburant) d'une fonction triviale et de deux
+/// réalistes, sur une page de 20 lignes et sur 1 000 lignes.
+#[test]
+#[ignore]
+fn measure() {
+    let big = format!("{TOML}[extensions]\nview_fuel = 1000000000\n");
+    let (app, user) = app_with("extv-measure", &big);
+    // Un texte de 1 Kio par ligne, pour `score`.
+    let mut body = String::new();
+    while body.len() < 1024 {
+        body.push_str("Le logement est calme et la vue porte loin. Une cuisine, des livres et un jardin. ");
+    }
+    body.truncate(1024);
+    let a = &app.p.actions[app.p.action("add").unwrap()];
+    app.store
+        .write(false, |w| {
+            for n in 1..=2_000i64 {
+                let params = vec![Value::Int(n), Value::Int(n * 1_234_567), text("x"), text(&body)];
+                run_action(&app.p.schema, w, a, params, Some(user), now())?;
+            }
+            Ok::<(), ExecError>(())
+        })
+        .unwrap();
+    let r = app.store.read().unwrap();
+    let mut base = [0f64; 2];
+    for (name, what) in [
+        ("bare", "no call"),
+        ("doubled", "twice(n): trivial"),
+        ("amounts", "amount(cents, 'EUR'): format an amount"),
+        ("scored", "score(note): score a text of 1 KiB"),
+    ] {
+        let v = &app.p.views[app.p.view(name).unwrap()];
+        for (k, rows) in [20u64, 1000].into_iter().enumerate() {
+            let rounds = if rows == 20 { 2_000 } else { 100 };
+            let mut cost = Metered::default();
+            let t = std::time::Instant::now();
+            for _ in 0..rounds {
+                let (res, c) = metered(u64::MAX, None, || {
+                    lingot_exec::run_view_sized(
+                        &app.p.schema,
+                        &r,
+                        v,
+                        &[],
+                        lingot_exec::Caller::User(Some(user)),
+                        None,
+                        Some(rows),
+                        now(),
+                    )
+                });
+                assert_eq!(res.unwrap().rows.len() as u64, rows);
+                cost = c;
+            }
+            let us = t.elapsed().as_secs_f64() * 1e6 / rounds as f64;
+            if name == "bare" {
+                base[k] = us;
+            }
+            println!(
+                "{what:42} {rows:>5} rows: {us:>9.1} µs per read, {:>6.2} µs and {:>7} fuel per row for the call",
+                (us - base[k]) / rows as f64,
+                cost.fuel / rows
+            );
+        }
+    }
 }

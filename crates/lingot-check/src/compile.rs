@@ -573,7 +573,9 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(a, out);
             expr_tables(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| expr_tables(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| expr_tables(x, out))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 expr_tables(c, out);
@@ -5336,7 +5338,10 @@ impl<'a> Compiler<'a> {
         let mut nullable = false;
         let mut ok = true;
         for (arg, (pname, pty)) in args.iter().zip(&func.params) {
-            if matches!(arg.kind, ExprKind::Array(_) | ExprKind::Scalar(_) | ExprKind::Exists { .. }) {
+            if matches!(
+                arg.kind,
+                ExprKind::Array(_) | ExprKind::Scalar(_) | ExprKind::Exists { .. }
+            ) {
                 self.err(
                     "E0553",
                     arg.span,
@@ -7091,7 +7096,9 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
             visit_expr_ref(a, f);
             visit_expr_ref(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| visit_expr_ref(x, f)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| visit_expr_ref(x, f))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 visit_expr_ref(c, f);

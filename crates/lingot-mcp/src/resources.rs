@@ -230,9 +230,14 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "la convention nue reste documentée à côté du kit, `file` compris",
     ),
     (
+        "lingot://recettes/extensions-vues",
+        2_300,
+        "l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture",
+    ),
+    (
         "lingot://erreurs/E0553",
         1_400,
-        "les deux règles du type `file` s'ajoutent à la place de l'appel",
+        "les deux règles du type `file` s'ajoutent à la place de l'appel ; la seconde place, colonne d'une vue : 13 décembre 2026",
     ),
     (
         "lingot://erreurs/E0605",
@@ -552,6 +557,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "extensions-fichiers",
         "Fichier passé à un module, fichier produit rangé dans une colonne file, export d'une vue par download ... through",
         include_str!("../resources/recettes/extensions-fichiers.md"),
+    ),
+    (
+        "extensions-vues",
+        "Fonction d'extension appelée par ligne dans une vue : select f(x.col, :p) as v, place admise, coût par ligne rendue, view_fuel",
+        include_str!("../resources/recettes/extensions-vues.md"),
     ),
     (
         "extensions-module",

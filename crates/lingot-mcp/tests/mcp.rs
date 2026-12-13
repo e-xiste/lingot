@@ -63,10 +63,12 @@ fn every_resource_answers_and_fits_its_budget() {
     // `extensions-kit` et `extensions-fichiers`, 66 → 68 (changement délibéré).
     // Banc n° 3 (12 décembre 2026) : recettes `roles` et `code`, 68 → 70
     // (changement délibéré).
+    // Appel d'extension par ligne (13 décembre 2026) : recette
+    // `extensions-vues`, 70 → 71 (changement délibéré).
     assert_eq!(
         items.len(),
-        70,
-        "core, example, catalog, classes, eight references, fifty-eight recipes"
+        71,
+        "core, example, catalog, classes, eight references, fifty-nine recipes"
     );
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));

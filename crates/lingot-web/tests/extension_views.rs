@@ -30,6 +30,8 @@ view fragile() as
   select i.id, boom(i.n) as b from items i order by i.id limit 100 scan (items);
 view plain() as
   select i.id, i.n from items i order by i.id limit 5 scan (items);
+view bare() as
+  select i.id, i.n, i.cents from items i order by i.id page 20 scan (items);
 action seed(first int, last int) as
 begin
   insert into items (n, cents)
@@ -38,12 +40,15 @@ end;
 policy listed: public;
 policy fragile: public;
 policy plain: public;
+policy bare: public;
 policy seed: public;
 expose view listed as get \"/api/items\";
 expose view fragile as get \"/api/fragile\";
 expose view plain as get \"/api/plain\";
 expose action seed as post \"/api/seed\";
 download \"/exports/items.csv\" () from listed() as csv;
+download \"/exports/bare.csv\" () from bare() as csv;
+page \"/bare\" () load items = bare() render \"bare.html\";
 page \"/login\" () render \"login.html\";
 page \"/\" () load items = listed() render \"home.html\";
 page \"/fragile\" () load items = fragile() render \"fragile.html\";
@@ -53,6 +58,8 @@ const LOGIN: &str =
     "<form lingot-action=\"auth_login\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>";
 const HOME: &str = "<!doctype html><html lang=\"en\"><head><title>Items</title></head><body><h1>Items</h1>\
 <ul lingot-live>{{#each items.rows as i}}<li>{{i.n}}: {{i.double}}, {{i.price}}</li>{{/each}}</ul></body></html>";
+const BARE: &str = "<!doctype html><html lang=\"en\"><head><title>Items</title></head><body><h1>Items</h1>\
+<ul>{{#each items.rows as i}}<li>{{i.n}}: {{i.cents}}</li>{{/each}}</ul></body></html>";
 const FRAGILE: &str = "<!doctype html><html lang=\"en\"><head><title>Fragile</title></head><body><h1>Fragile</h1>\
 <ul>{{#each items.rows as i}}<li>{{i.b}}</li>{{/each}}</ul></body></html>";
 
@@ -79,6 +86,7 @@ async fn start(name: &str, extensions: &str) -> Served {
     std::fs::write(dir.join("templates/login.html"), LOGIN).unwrap();
     std::fs::write(dir.join("templates/home.html"), HOME).unwrap();
     std::fs::write(dir.join("templates/fragile.html"), FRAGILE).unwrap();
+    std::fs::write(dir.join("templates/bare.html"), BARE).unwrap();
     std::fs::copy(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../lingot-ext/fixtures/lignes.wasm"),
         dir.join("ext/lignes.wasm"),
@@ -143,7 +151,9 @@ async fn seed(port: u16, first: i64, last: i64) {
 /// page de 20 lignes sur 2 500 fait 40 appels, pas 5 000.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_page_an_api_route_and_a_csv_export_render_the_computed_columns() {
-    let s = start("paths", "").await;
+    // 2 500 lignes à deux appels : au-delà du carburant d'un export par
+    // défaut (100 millions d'unités), relevé par déclaration.
+    let s = start("paths", "[extensions]\nfuel = 400000000\n").await;
     for k in 0..3 {
         seed(s.port, k * 1000 + 1, (k * 1000 + 1000).min(2500)).await;
     }
@@ -160,7 +170,13 @@ async fn a_page_an_api_route_and_a_csv_export_render_the_computed_columns() {
         json.contains("\"n\":1,\"double\":2,\"price\":\"12 345,67 EUR\""),
         "{json}"
     );
-    let cursor = json.split("\"next_cursor\":\"").nth(1).unwrap().split('"').next().unwrap();
+    let cursor = json
+        .split("\"next_cursor\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
     let (status, next) = send(s.port, "GET", &format!("/api/items?cursor={cursor}"), "").await;
     assert_eq!(status, 200, "{next}");
     assert!(next.contains("\"n\":21,\"double\":42,"), "{next}");
@@ -172,7 +188,11 @@ async fn a_page_an_api_route_and_a_csv_export_render_the_computed_columns() {
     assert_eq!(lines.len(), 2501, "{}", &csv[..200.min(csv.len())]);
     assert_eq!(lines[0].trim_start_matches('\u{feff}'), "id,n,double,price");
     assert!(lines[1].ends_with(",1,2,\"12 345,67 EUR\""), "{}", lines[1]);
-    assert!(lines[2500].ends_with(",2500,5000,\"30 864 175,00 EUR\""), "{}", lines[2500]);
+    assert!(
+        lines[2500].ends_with(",2500,5000,\"30 864 175,00 EUR\""),
+        "{}",
+        lines[2500]
+    );
 }
 
 /// Une zone `lingot-live` : la page est rejouée par sa route ordinaire, et
@@ -221,7 +241,10 @@ async fn a_fault_on_one_row_fails_the_read_with_a_named_error_on_every_path() {
     let (status, head, html) = send_as(s.port, "192.0.2.1", "GET", "/fragile", "").await;
     assert_eq!(status, 500, "{html}");
     assert!(!html.contains("<li>"), "no partial page: {html}");
-    assert!(head.contains("extension_failed") || html.contains("extension_failed"), "{head}\n{html}");
+    assert!(
+        head.contains("extension_failed") || html.contains("extension_failed"),
+        "{head}\n{html}"
+    );
     // Les autres vues répondent.
     assert_eq!(send(s.port, "GET", "/api/plain", "").await.0, 200);
     assert_eq!(send(s.port, "GET", "/", "").await.0, 200);
@@ -233,9 +256,9 @@ async fn a_fault_on_one_row_fails_the_read_with_a_named_error_on_every_path() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fuel_of_a_read_gives_too_costly_and_is_raised_by_declaration() {
     let low = start("low", "[extensions]\nview_fuel = 100000\n").await;
-    seed(low.port, 1, 3).await;
+    seed(low.port, 1, 2).await;
     assert_eq!(send(low.port, "GET", "/api/items", "").await.0, 200);
-    seed(low.port, 4, 40).await;
+    seed(low.port, 3, 40).await;
     assert_eq!(
         send(low.port, "GET", "/api/items", "").await,
         (400, "{\"error\":{\"code\":\"too_costly\"}}".into())
@@ -259,7 +282,7 @@ async fn the_fuel_of_a_read_gives_too_costly_and_is_raised_by_declaration() {
     assert!(body.contains("too_costly") && !body.contains("EUR"), "{body}");
     assert_eq!(send(tight.port, "GET", "/", "").await.0, 200);
     drop(tight);
-    let raised = start("raised", "[extensions]\nview_fuel = 1000000\n").await;
+    let raised = start("raised", "[extensions]\nview_fuel = 2000000\n").await;
     seed(raised.port, 1, 40).await;
     assert_eq!(send(raised.port, "GET", "/api/items", "").await.0, 200);
     assert_eq!(send(raised.port, "GET", "/", "").await.0, 200);
@@ -277,7 +300,7 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
     let greedy = "198.51.100.7";
     let (mut served, mut refused) = (0, 0);
     for _ in 0..200 {
-        let (status, _, body) = send_as(s.port, greedy, "GET", "/", "").await;
+        let (status, head, body) = send_as(s.port, greedy, "GET", "/", "").await;
         match status {
             200 => {
                 assert_eq!(refused, 0, "once refused, refused for the minute");
@@ -285,6 +308,7 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
             }
             429 => {
                 assert!(!body.contains("<li>"), "{body}");
+                assert!(head.to_ascii_lowercase().contains("retry-after: 60"), "{head}");
                 refused += 1;
             }
             other => panic!("{other}: {body}"),
@@ -292,11 +316,12 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
     }
     assert!(served >= 5 && refused >= 100, "{served} served, {refused} refused");
     // L'API du même client : le même compte.
-    let (status, _, body) = send_as(s.port, greedy, "GET", "/api/items", "").await;
+    let (status, head, body) = send_as(s.port, greedy, "GET", "/api/items", "").await;
     assert_eq!(
         (status, body.as_str()),
         (429, "{\"error\":{\"code\":\"extension_rate_limited\"}}")
     );
+    assert!(head.to_ascii_lowercase().contains("retry-after: 60"), "{head}");
     // L'export aussi.
     assert_eq!(send_as(s.port, greedy, "GET", "/exports/items.csv", "").await.0, 429);
     // Ce client lit toujours ce qui n'appelle aucun module.
@@ -306,4 +331,90 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
     assert_eq!(status, 200, "{html}");
     assert_eq!(html.matches("<li>").count(), 20);
     assert_eq!(send_as(s.port, "203.0.113.50", "GET", "/api/items", "").await.0, 200);
+}
+
+/// Mesure, hors suite :
+/// `cargo test -p lingot-web --release --test extension_views -- --ignored --nocapture measure`.
+/// Une page de 20 lignes et un export de 1 000 lignes, avec et sans appel ;
+/// puis le débit de lecture à 8 clients, une connexion par requête. Le
+/// client tourne dans le même processus, sur les mêmes cœurs : les chiffres
+/// se comparent entre eux, pas à un banc externe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn measure() {
+    let s = start(
+        "measure",
+        "[extensions]\nfuel = 10000000000\nbudgets_per_minute = 100000\n",
+    )
+    .await;
+    seed(s.port, 1, 1000).await;
+    for (what, path, rounds) in [
+        ("page of 20 rows, no call", "/bare", 500),
+        ("page of 20 rows, 2 calls per row", "/", 500),
+        ("CSV of 1000 rows, no call", "/exports/bare.csv", 30),
+        ("CSV of 1000 rows, 2 calls per row", "/exports/items.csv", 30),
+    ] {
+        let mut times = Vec::new();
+        for _ in 0..rounds {
+            let t = std::time::Instant::now();
+            let (status, body) = send(s.port, "GET", path, "").await;
+            assert_eq!(status, 200, "{body}");
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{what:36} median {:>7.3} ms, p95 {:>7.3} ms",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100]
+        );
+    }
+    for (what, path) in [
+        ("no call", "/bare"),
+        ("2 calls per row", "/"),
+        ("no call, while 4 clients export", "/bare"),
+    ] {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut exports = Vec::new();
+        if what.contains("export") {
+            for _ in 0..4 {
+                let (port, stop) = (s.port, stop.clone());
+                exports.push(tokio::spawn(async move {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        send(port, "GET", "/exports/items.csv", "").await;
+                    }
+                }));
+            }
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut all = Vec::new();
+        for k in 0..8 {
+            let port = s.port;
+            let who = format!("203.0.113.{k}");
+            all.push(tokio::spawn(async move {
+                let mut times = Vec::new();
+                while std::time::Instant::now() < until {
+                    let t = std::time::Instant::now();
+                    let (status, _, _) = send_as(port, &who, "GET", path, "").await;
+                    assert_eq!(status, 200);
+                    times.push(t.elapsed().as_secs_f64() * 1e3);
+                }
+                times
+            }));
+        }
+        let mut times = Vec::new();
+        for t in all {
+            times.extend(t.await.unwrap());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for e in exports {
+            let _ = e.await;
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "8 clients, page of 20 rows, {what:32} {:>6.0} pages/s, median {:>6.2} ms, p99 {:>6.2} ms",
+            times.len() as f64 / 5.0,
+            times[times.len() / 2],
+            times[times.len() * 99 / 100]
+        );
+    }
 }

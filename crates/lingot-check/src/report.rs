@@ -247,7 +247,9 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| expr_scans(p, x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| expr_scans(p, x, out))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 expr_scans(p, c, out);
@@ -2099,14 +2101,26 @@ pub fn view_call_lines(p: &Program) -> Vec<String> {
         let mut names: Vec<&str> = calls.iter().map(|(_, f)| f.name.as_str()).collect();
         names.dedup();
         let max = v.calls_max();
+        // Le forfait d'une instance, par appel : ce qu'une page pleine
+        // coûte avant la première instruction du module.
+        let floor: u64 = calls.iter().map(|(_, f)| f.module.instance_fuel()).sum::<u64>() * v.rows_max();
         out.push(format!(
-            "view `{}` calls {} once per rendered row: at most {max} call{} per read, under `[extensions] view_fuel` ({} units, {} per call when every row is rendered)",
+            "view `{}` calls {} once per rendered row: at most {max} call{} per read, under `[extensions] view_fuel` ({} units, {} per call when every row is rendered; a call costs {} units before its first instruction)",
             v.name,
             names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
             if max == 1 { "" } else { "s" },
             first.view_fuel,
-            first.view_fuel / max.max(1)
+            first.view_fuel / max.max(1),
+            first.module.instance_fuel()
         ));
+        if floor > first.view_fuel {
+            out.push(format!(
+                "view `{}` cannot render a full read: its {max} calls cost {floor} units before any instruction, over `[extensions] view_fuel` ({} units); such a read stops with `too_costly`: render fewer rows (`limit`, `page`), raise `view_fuel` in lingot.toml (at most {}), or compute the value in an action and store it in a column",
+                v.name,
+                first.view_fuel,
+                lingot_ext::caps::VIEW_FUEL.1
+            ));
+        }
     }
     for d in &p.downloads {
         let v = &p.views[d.view];
@@ -2114,13 +2128,18 @@ pub fn view_call_lines(p: &Program) -> Vec<String> {
         let (Some(_), Some((_, first))) = (&d.csv, calls.first()) else {
             continue;
         };
+        // Ce que la borne laisse exporter au mieux : chaque appel coûte au
+        // moins le forfait de son instance.
+        let per_row: u64 = calls.iter().map(|(_, f)| f.module.instance_fuel()).sum();
         out.push(format!(
-            "get {} exports view `{}` as CSV: {} call{} per exported row, all under `[extensions] fuel` ({} units for the whole export)",
+            "get {} exports view `{}` as CSV: {} call{} per exported row, all under `[extensions] fuel` ({} units for the whole export: fewer than {} rows, past which it stops with `too_costly`; raise `fuel`, at most {})",
             d.path,
             v.name,
             calls.len(),
             if calls.len() == 1 { "" } else { "s" },
-            first.limits.fuel
+            first.limits.fuel,
+            first.limits.fuel / per_row.max(1),
+            lingot_ext::caps::FUEL.1
         ));
     }
     out
@@ -3074,7 +3093,9 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| collect_expr_slots(x, slots))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 collect_expr_slots(c, slots);
@@ -3255,7 +3276,9 @@ impl Ex<'_> {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
-            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+                v.iter().for_each(|x| self.sub(x, params, depth))
+            }
             CExpr::Case(whens, els) => {
                 for (c, v) in whens {
                     self.sub(c, params, depth);

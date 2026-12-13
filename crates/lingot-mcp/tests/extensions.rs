@@ -89,3 +89,60 @@ fn the_module_recipe_writes_the_function_the_other_recipe_declares() {
     assert_eq!(blocks(&module, "toml").len(), 1);
     assert!(module.contains("--target wasm32-unknown-unknown"));
 }
+
+/// Recette `extensions-vues` (13 décembre 2026) : son bloc passe la
+/// vérification avec le module de l'exemple, et ce qu'elle annonce (un appel
+/// par ligne rendue, la borne) est ce que la vérification calcule.
+#[test]
+fn the_per_row_recipe_compiles_and_says_what_check_announces() {
+    let text = resources::read("lingot://recettes/extensions-vues").unwrap();
+    let sql = blocks(&text, "sql");
+    assert_eq!(sql.len(), 1);
+    let module = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/extension/app/ext/tarifs.wasm"
+    ))
+    .unwrap();
+    let tables = "
+table listings (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  title text not null,
+  base_cents int not null,
+  season text not null
+);
+page \"/login\" () render \"login.html\";
+";
+    let res = check(&SourceSet {
+        toml: Some(
+            "name = \"stays\"\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/s.redb\"\n"
+                .into(),
+        ),
+        files: vec![("app.lingot".into(), format!("{tables}\n{}", sql[0]))],
+        templates: vec![(
+            "login.html".into(),
+            "<form lingot-action=\"auth_login\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>"
+                .into(),
+        )],
+        exts: vec![("tarifs.wasm".into(), module)],
+        ..Default::default()
+    });
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let v = &p.views[p.view("my_offers").unwrap()];
+    assert_eq!(v.calls_max(), 20);
+    // Les chiffres de la recette sont ceux du programme.
+    assert_eq!(p.config.ext.view_fuel, 20_000_000);
+    assert!(text.contains("20 000 000 d'unités, plafond 1 000 000 000"), "{text}");
+    assert!(p.externs[0].module.instance_fuel() >= 8_000);
+    assert!(text.contains("8 000 unités au moins"), "{text}");
+    let notes = lingot_check::report::view_call_lines(&p);
+    assert!(notes[0].contains("at most 20 calls per read"), "{notes:?}");
+    for code in ["E0553", "E0605"] {
+        assert!(text.contains(code), "{code}");
+        assert!(resources::read(&format!("lingot://erreurs/{code}")).is_some(), "{code}");
+    }
+    // Les deux recettes voisines y renvoient.
+    let call = resources::read("lingot://recettes/extensions").unwrap();
+    assert!(call.contains("lingot://recettes/extensions-vues"));
+}

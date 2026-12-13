@@ -5274,3 +5274,108 @@ Aucune.
 - m1 : toute action qui fixe le mot de passe d'un autre sans exiger le rôle est nommée, y compris une réinitialisation par lien bien faite ; Lingot ne prouve pas ce lien-là (`auth_set_password` par jeton reste une dérogation).
 
 **Face à l'objectif.** *Rapidité* : l'agent lit le refus là où il écrit la faute (E0305 nomme l'action `unscoped`, `overflow` et `too_costly` nomment la borne et la clé dans la réponse du mode `dev`) ; une note qui accusait la règle conseillée ne lui fait plus chercher une faute absente. *Coût* : `max_bytes 262144` s'écrit en une fois, au lieu de l'aller-retour « 413, puis E0209, puis 1 048 577 » ; la ligne de silence de la note compile telle quelle. *Performance* : rien ne change pour une application qui ne déclare rien ; un corps ne s'élargit que sur déclaration, la mémoire d'un anonyme reste à +0 ; un index sur une colonne de 16 Mio est signalé avec son coût. *Capacité* : une application qui chaînait une dérogation et la forme (A) pour écrire une preuve est refusée ; la sortie est toujours écrite (rôle prouvé, jeton prouvé, ou `unscoped` sur la seconde action, qui retire alors la preuve au lieu de la fausser). La règle a été resserrée, pas élargie, quand la mesure a montré qu'elle refusait une application honnête (banc n° 3) : un agent ne reste pas bloqué.
+
+## Appel d'une fonction d'extension par ligne, dans une vue (13 décembre 2026)
+
+Décision du porteur du projet : ouvrir l'appel d'une fonction d'extension par ligne dans une vue, comme une capacité, à condition que son coût ne soit payé que par les vues qui l'emploient, borné et visible. Jusqu'ici E0553 le refusait partout hors d'un `let` d'action. Le besoin : une valeur que la source n'écrit pas (prix selon un barème, montant mis en forme, note d'un texte), affichée dans une liste, sans la ranger dans une colonne qu'il faudrait recalculer quand la règle change.
+
+### Ce qui est ouvert
+
+`select f(x.col, :param) as nom from ...` : l'appel est **une colonne entière de la projection de la requête de tête d'une vue**. Arguments : toute expression de la ligne (colonnes, paramètres, constantes, calculs, agrégats d'une vue groupée), aux types exacts de la déclaration, sans sous-requête. Types admis : ceux de la frontière, sauf `file`. Un argument `null` rend `null` sans appel.
+
+Tous les chemins de lecture le servent : page, mise en page, zone `lingot-live`, API, sélecteur `reference`, export `download ... as csv`.
+
+### Ce qui est refusé, et pourquoi
+
+| Forme | Code | Raison | Sortie donnée par la correction |
+|---|---|---|---|
+| Appel dans `where`, `order by` (alias compris, `sort (...)`), `group by` | E0553 | L'appel se ferait pour chaque ligne lue, pas pour chaque ligne rendue ; aucun index ne le sert ; la borne ne serait plus le nombre de lignes rendues mais la taille de la table. | Calculer dans une action, ranger dans une colonne, filtrer ou trier dessus. |
+| Appel dans une sous-requête, un `array(...)`, une autre expression (`upper(f(x))`), une règle d'accès | E0553 | Le nombre d'appels d'une lecture cesse d'être `lignes × colonnes`, lisible d'un coup d'œil ; dans une règle, l'accès dépendrait d'un code hors de la source vérifiée. | Idem ; pour composer, le module rend la valeur finale. |
+| Appel dans la requête d'une action (`let x = select f(...)`, `insert ... select f(...)`) | E0553 | Une action a déjà sa place d'appel (`let v = f(...)`) et ses deux comptes de carburant. | `let v = f(...)`. |
+| Fonction qui prend ou rend un `file` | E0553 | Un fichier par ligne : des Mio par appel, et un résultat `file` se range, ce qu'une lecture ne fait pas. | `download ... through f`, ou une action. |
+| `download ... through f` sur une vue qui appelle déjà par ligne | E0605 | Deux appels emboîtés sous deux bornes : qui dépasse ? | `download ... as csv`. |
+
+Aucune de ces formes n'est un mur : chacune a sa voie, écrite dans la correction.
+
+### Pureté : une règle, pas un mot
+
+Trois formes ont été pesées : un mot dans la déclaration (`extern pure function`), un mot dans le kit (`pure fn`), ou rien. Retenu : **rien à déclarer**. Une fonction d'un module est pure par construction, et c'était déjà vrai : le module n'importe rien (E0550 : ni horloge, ni aléa, ni écriture, ni réseau), n'a pas de fonction de démarrage, et chaque appel reçoit une instance neuve. Un mot `pure` n'aurait rien prouvé de plus que la vérification du module, et aurait fait deux classes de fonctions dont l'une n'existe pas. Le kit (`lingot_kit::export!`) ne change pas de syntaxe ; son en-tête et le squelette de `lingot ext new` disent la règle et la forme de l'appel dans une vue.
+
+Ce que la règle ne dit pas : une fonction peut paniquer selon son argument. C'est une fonction pure partielle ; la lecture échoue alors, entière.
+
+### Exécution
+
+- **Appel différé.** Les arguments sont évalués à la lecture de la ligne et suivent les clés de tri ; les appels se font après le tri, `limit` et la page (`ext_columns`, `crates/lingot-exec/src/eval.rs`). Preuve : `a_page_of_twenty_rows_out_of_100_000_makes_twenty_calls` (100 000 lignes, 20 rendues, 20 appels, 21 lignes lues) ; `a_sort_in_memory_and_a_group_call_only_for_the_rows_kept` pour un tri en mémoire et une vue groupée.
+- **Instance : neuve à chaque appel.** Mesuré sur `quote` (10 781 unités) : instance neuve, 5,7 µs l'appel ; une seule instance réutilisée sans remise à zéro, 0,84 µs, mais un `static` du module passe alors d'une ligne à la suivante et d'un appelant à l'autre. La variante sûre, remise de la mémoire à son image de départ entre deux appels, **échoue** : restaurer les octets ne rend pas la taille de la mémoire (wasmi ne sait pas la réduire), l'allocateur du module la regrandit à chaque appel jusqu'à la borne, et les variables globales non exportées restent hors d'atteinte. La seule forme qui ne fuit rien est l'instance neuve : elle est gardée. `Module::call_reusing` reste, caché de la documentation, pour refaire la mesure.
+- **Hors du fil d'écriture.** Une vue se lit sur un fil de lecture ; les appels s'y font. Mesuré : 8 clients qui lisent une page sans appel pendant que 4 autres exportent en boucle 1 000 lignes à deux appels : 11 998 pages par seconde, p99 5,2 ms (24 924 et 4,6 ms sans les exports : les exports prennent leurs cœurs, rien ne se bloque).
+- **Piège sur une ligne** : la lecture entière échoue, `extension_failed` (500). Jamais de page partielle.
+
+### Bornes, et leurs clés
+
+- **`[extensions] view_fuel`**, clé nouvelle : le carburant de tous les appels d'une lecture d'une vue. Défaut 20 000 000 (15 ms d'un cœur à 1 339 millions d'unités par seconde), plancher 100 000, plafond dur 1 000 000 000 (0,75 s). Les clés existantes ne convenaient pas : `fuel` (100 millions, relevé à des milliards par qui lit un gros fichier) aurait donné 75 ms et plus à chaque lecture de page. Un appel seul reste sous `fuel`, `memory_bytes`, `text_bytes`, `json_bytes`.
+- **Forfait d'instance.** wasmi ne compte que les instructions du module. Une fonction de quatre instructions coûtait 4 unités et 9,7 µs : mille appels tenaient un fil 10 ms pour 4 000 unités, hors de toute borne. Chaque appel par ligne compte donc en plus `8 000 + mémoire déclarée / 256` unités (`Module::instance_fuel` ; 8 512 pour le module de l'exemple, 12 352 pour le module d'essai et sa mémoire de 1,1 Mio), calé sur la mesure : 5,7 µs pour 128 Kio de mémoire de départ, 9,2 µs pour 1,1 Mio. Les appels d'une action ne le comptent pas : un par instruction, leur nombre est écrit dans la source.
+- **Export CSV** : tous les paquets d'un export partagent `[extensions] fuel` (la clé d'un `download ... through`). Par défaut, moins de 11 750 lignes à un appel ; au plafond (10 milliards), moins de 1,17 million. `lingot check` écrit ce nombre.
+- **Dépassement** : `too_costly` (400), avec dans la sortie du serveur la fonction, la borne, sa valeur, la clé et son plafond. Dans un export déjà commencé, la réponse est coupée et la coupure journalisée avec le code ; dépassé dès le premier paquet, l'export répond 400.
+- **Débit par appelant : le compte des actions.** Mesure du risque : une page de 20 lignes à deux appels coûte 0,67 ms de calcul ; rafraîchie en boucle par 8 clients, elle tient les 4 cœurs (3 064 pages par seconde). Un compteur séparé aurait fait une clé de plus pour le même bien (du temps de calcul de module). Retenu : les appels d'une vue dépensent le compte par minute existant (`budgets_per_minute` × `fuel`, par compte, sinon par bloc d'adresses ; l'opérateur à part), soit par défaut 3 milliards d'unités, 2,2 s d'un cœur par minute et par appelant. Épuisé : `extension_rate_limited` (429, `Retry-After: 60`) avant tout appel ; un appelant dont le reste est sous le budget de la lecture est arrêté à son reste. Une lecture qui échoue est comptée pour tout son budget restant. Les vues sans appel ne sont pas touchées (essai `a_caller_that_loops_on_a_page_spends_its_own_share_only`).
+- **Visible.** `lingot check` : une note par vue (appels d'une lecture au plus, borne, part par appel, forfait), une seconde quand une lecture pleine ne peut pas tenir dans `view_fuel`, une par export CSV. Toute vue est déjà bornée (E0402), donc le nombre d'appels existe toujours : il n'y a pas de vue « non bornée » à refuser. `lingot access` (texte et `--json`) liste les vues qui appellent un module ; `lingot explain` montre l'appel et `extension calls at most`.
+
+### Sécurité
+
+La règle d'accès de la vue est jugée avant tout appel (essai `the_policy_is_judged_first_and_a_null_argument_makes_no_call`). Le module ne reçoit que les valeurs des arguments écrits dans la projection, pour des lignes que la vue rend. Rien ne passe d'une ligne à l'autre ni d'un appelant à l'autre : instance neuve (essai `nothing_goes_from_a_row_to_the_next_nor_from_a_caller_to_another`, avec deux fonctions qui gardent un compteur et leur dernier argument dans un `static`). Pas d'`unsafe`.
+
+### Mesures
+
+Machine du banc (4 cœurs), binaire `release`. Module d'essai `crates/lingot-ext/fixtures/lignes.wasm`.
+
+| Fonction | Par ligne | Carburant par ligne (forfait compris) |
+|---|---|---|
+| `twice(n)` : triviale (quatre instructions) | 9,7 µs | 12 356 |
+| `amount(cents, 'EUR')` : « 12 345,67 EUR » | 14,8 µs | 33 409 |
+| `score(note)` : lisibilité d'un texte de 1 Kio | 190 µs | 826 530 |
+
+Lecture seule (sans HTTP), page de 20 lignes : 6,7 µs sans appel ; 202 µs (`twice`), 303 µs (`amount`), 3,8 ms (`score`). 1 000 lignes : 0,34 ms sans appel ; 10,0 ms, 15,2 ms, 192 ms.
+
+Par HTTP, vue à deux appels par ligne (`twice` et `amount`), client dans le même processus :
+
+| Mesure | Sans appel | Avec appels |
+|---|---|---|
+| Page de 20 lignes, médiane (p95) | 0,046 ms (0,106) | 0,714 ms (1,164) |
+| Export CSV de 1 000 lignes, médiane (p95) | 0,226 ms (0,294) | 25,5 ms (28,1) |
+| 8 clients, page de 20 lignes | 24 924 pages/s, p99 4,6 ms | 3 064 pages/s, p99 8,3 ms |
+
+Le prix est net : seize fois une page sans appel, cent fois un export. Il est payé par la vue qui appelle, et par elle seule.
+
+### Exemple, kit, squelette
+
+`examples/extension/app` : la fonction `week_label(base_cents int, season text) returns text` (le prix d'une semaine pour deux, mis en forme), la vue `my_offers` (`page 20`), sa liste sur la page d'accueil, la route `get /api/offers` et l'export `/exports/offers.csv`. Le module passe de 6 à 7 fonctions (71 783 octets). En-tête du kit et squelette de `lingot ext new` mis à jour ; la copie du kit dans l'exemple suit.
+
+### Essais
+
+Nouveaux : `crates/lingot-check/tests/extern_views.rs` (7 : forme admise, refus, types, `through`, rapport, `view_fuel`), `crates/lingot-exec/tests/extension_views.rs` (8, plus une mesure hors suite), `crates/lingot-web/tests/extension_views.rs` (5 de bout en bout : page, API et export ; zone `lingot-live` ; faute sur une ligne ; carburant d'une lecture ; débit par appelant ; plus une mesure hors suite), `crates/lingot-mcp/tests/extensions.rs` (la recette `extensions-vues`).
+
+**Modifiés à dessein** (changement de règle) :
+
+- `crates/lingot-check/tests/extern.rs` : `e0553_a_call_is_the_whole_value_of_a_let_in_an_action` essayait l'appel dans la projection d'une vue, désormais admis ; il essaie l'appel dans un `where`, et le nouveau message (« ... or as a whole selected column of a view »). `e0551_the_function_is_exported_with_the_declared_types` : la liste des fonctions du module de l'exemple compte `week_label`.
+- `crates/lingot-ext/tests/host.rs` : même liste, dans `a_missing_or_mistyped_export_is_named`.
+- `crates/lingot-mcp/tests/mcp.rs` : 70 ressources → 71 (recette `extensions-vues`).
+
+### Ressources MCP
+
+- `lingot://spec` : 11 990 octets pour 12 000 (11 998 avant). L'index cite `recettes/extensions-vues` (29 octets) ; sortis : « , à lire d'abord » et « (fil d'actualité) » (36 octets).
+- `lingot://recettes/extensions-vues`, nouvelle : 2 211 octets, plafond déclaré 2 300 (la place, les arguments, la pureté, le coût, la borne, le débit et les chemins tiennent en une lecture).
+- `lingot://recettes/extensions` : 2 788 (plafond 2 900, inchangé). Fiches E0553 : 1 103 ; E0605 : 1 019 (plafond 1 400, inchangé).
+
+### Dépendances
+
+Aucune.
+
+### Limites
+
+- Pas d'appel dans `where`, `order by`, `group by` : filtrer ou trier sur une valeur calculée demande de la ranger par une action. C'est la limite voulue ; elle se rediscute si un cas réel montre que la colonne rangée ne suffit pas.
+- Instance neuve à chaque appel : 5,7 à 9,7 µs incompressibles par ligne. Une réutilisation sûre demanderait que l'interpréteur sache remettre une instance à son état de départ (mémoire, taille, globales) : wasmi 2.0.5 ne l'offre pas.
+- Le forfait d'instance est une estimation calée sur cette machine, pas une mesure par appel.
+- Un chargement de mise en page (`layout ... load`) qui dépasse `view_fuel` refuse la page entière, contrairement au budget de lecture ordinaire qui laisse ce chargement vide : un contenu calculé manquant sans le dire serait une page partielle.
+- Export : au-delà de 1,17 million de lignes à un appel, même au plafond de `fuel`, l'export s'arrête. Voie : ranger la valeur.
+- Mesures de débit prises avec un client dans le même processus : elles se comparent entre elles, pas à un banc externe.
+
+**Face à l'objectif.** *Rapidité* : l'agent écrit une colonne, `f(x.col) as nom`, là où il aurait écrit une colonne de plus, une action de recalcul et sa planification ; les refus (E0553, E0605) disent la sortie dans leur correction, et `lingot check` annonce le coût avant le premier lancement. *Coût* : aucun mot nouveau à apprendre (la pureté est une règle déjà tenue), une seule clé nouvelle, une recette de 2,2 Kio ; le cœur de la documentation ne grossit pas. *Performance* : défavorable pour la vue qui appelle, et dit en chiffres (0,05 ms → 0,7 ms la page de 20 lignes, 10 à 190 µs par ligne) ; nul pour les autres vues, qui ne passent par aucun code nouveau à l'exécution au-delà d'un test de présence. Le coût suit les lignes rendues, pas la table. *Capacité* : une capacité de plus, sans mur : chaque forme refusée a sa voie (colonne rangée par une action, `as csv`), chaque borne se relève par déclaration jusqu'à un plafond dur écrit.

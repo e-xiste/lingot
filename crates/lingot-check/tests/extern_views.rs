@@ -118,7 +118,9 @@ fn e0553_no_call_in_where_order_by_group_by_or_a_subquery() {
     for (what, decl) in [
         (
             "where",
-            format!("view v() as select l.id from listings l where l.owner = session.user_id and {call} = 'x' limit 10;\npolicy v: authenticated;"),
+            format!(
+                "view v() as select l.id from listings l where l.owner = session.user_id and {call} = 'x' limit 10;\npolicy v: authenticated;"
+            ),
         ),
         ("order by", view("l.id", &format!("order by {call} limit 10"))),
         (
@@ -142,7 +144,7 @@ fn e0553_no_call_in_where_order_by_group_by_or_a_subquery() {
         ),
         (
             "policy",
-            format!("view v() as select l.id from listings l where l.owner = session.user_id limit 10;\npolicy v: week_label(1, 'mid') = 'x';"),
+            "view v() as select l.id from listings l where l.owner = session.user_id limit 10;\npolicy v: week_label(1, 'mid') = 'x';".to_string(),
         ),
         (
             "sort (...)",
@@ -158,14 +160,15 @@ fn e0553_no_call_in_where_order_by_group_by_or_a_subquery() {
         );
         let e = errs.iter().find(|e| e.code == "E0553").unwrap();
         assert!(
-            e.message
-                .contains("or as a whole selected column of a view"),
+            e.message.contains("or as a whole selected column of a view"),
             "{what}: {}",
             e.message
         );
         // La correction dit d'écrire la valeur dans une colonne et de filtrer dessus.
         assert!(
-            e.fix.contains("select week_label(x.col) as v") && e.fix.contains("store it") && e.fix.contains("filter on `col`"),
+            e.fix.contains("select week_label(x.col) as v")
+                && e.fix.contains("store it")
+                && e.fix.contains("filter on `col`"),
             "{what}: {}",
             e.fix
         );
@@ -185,7 +188,13 @@ fn e0553_arguments_and_result_are_plain_values_of_the_declared_types() {
     );
     assert!(e.fix.contains("download"), "{}", e.fix);
     // Nombre et types des arguments.
-    let e = one(&app(&view("l.id, week_label(l.base_cents) as week", "order by l.id limit 10")), "E0553");
+    let e = one(
+        &app(&view(
+            "l.id, week_label(l.base_cents) as week",
+            "order by l.id limit 10",
+        )),
+        "E0553",
+    );
     assert_eq!(e.message, "extension function `week_label` takes 2 arguments, found 1");
     assert!(
         e.fix
@@ -194,10 +203,16 @@ fn e0553_arguments_and_result_are_plain_values_of_the_declared_types() {
         e.fix
     );
     let e = one(
-        &app(&view("l.id, week_label(l.title, l.season) as week", "order by l.id limit 10")),
+        &app(&view(
+            "l.id, week_label(l.title, l.season) as week",
+            "order by l.id limit 10",
+        )),
         "E0553",
     );
-    assert_eq!(e.message, "argument `base_cents` of `week_label` is a `int`, found a `text`");
+    assert_eq!(
+        e.message,
+        "argument `base_cents` of `week_label` is a `int`, found a `text`"
+    );
     // Un argument ne lit pas une autre table.
     let e = one(
         &app(&view(
@@ -208,7 +223,13 @@ fn e0553_arguments_and_result_are_plain_values_of_the_declared_types() {
     );
     assert_eq!(e.message, "argument `base_cents` of `week_label` is a subquery");
     // Sans nom, comme toute expression projetée.
-    one(&app(&view("l.id, week_label(l.base_cents, l.season)", "order by l.id limit 10")), "E0206");
+    one(
+        &app(&view(
+            "l.id, week_label(l.base_cents, l.season)",
+            "order by l.id limit 10",
+        )),
+        "E0206",
+    );
 }
 
 /// Une action ne gagne rien : l'appel y reste la valeur entière d'un `let`.
@@ -229,7 +250,9 @@ fn e0553_the_query_of_an_action_does_not_call_per_row() {
 fn e0605_a_view_that_calls_per_row_is_not_read_through_another_function() {
     let v = "view offers() as select l.id, week_label(l.base_cents, l.season) as week from listings l where l.owner = session.user_id order by l.id page 100;\npolicy offers: authenticated;";
     let e = one(
-        &app(&format!("{v}\ndownload \"/exports/offers\" () from offers() through listings_csv;")),
+        &app(&format!(
+            "{v}\ndownload \"/exports/offers\" () from offers() through listings_csv;"
+        )),
         "E0605",
     );
     assert!(
@@ -239,7 +262,9 @@ fn e0605_a_view_that_calls_per_row_is_not_read_through_another_function() {
         e.message
     );
     assert!(e.fix.contains("as csv"), "{}", e.fix);
-    let ok = check(&app(&format!("{v}\ndownload \"/exports/offers.csv\" () from offers() as csv;")));
+    let ok = check(&app(&format!(
+        "{v}\ndownload \"/exports/offers.csv\" () from offers() as csv;"
+    )));
     assert!(ok.errors.is_empty(), "{:#?}", ok.errors);
 }
 
@@ -250,11 +275,30 @@ fn check_access_and_explain_show_the_calls_and_their_bound() {
     // `lingot check` : le nombre d'appels d'une lecture au plus.
     let lines = report::view_call_lines(&p);
     assert_eq!(
-        lines,
+        lines.iter().map(|l| l.as_str()).collect::<Vec<_>>(),
         [
-            "view `offers` calls `week_label`, `quote` once per rendered row: at most 40 calls per read, under `[extensions] view_fuel` (20000000 units, 500000 per call when every row is rendered)",
-            "get /exports/offers.csv exports view `offers` as CSV: 2 calls per exported row, all under `[extensions] fuel` (100000000 units for the whole export)",
+            &format!(
+                "view `offers` calls `week_label`, `quote` once per rendered row: at most 40 calls per read, under `[extensions] view_fuel` (20000000 units, 500000 per call when every row is rendered; a call costs {} units before its first instruction)",
+                p.externs[0].module.instance_fuel()
+            ),
+            &format!(
+                "get /exports/offers.csv exports view `offers` as CSV: 2 calls per exported row, all under `[extensions] fuel` (100000000 units for the whole export: fewer than {} rows, past which it stops with `too_costly`; raise `fuel`, at most 10000000000)",
+                100_000_000 / (2 * p.externs[0].module.instance_fuel())
+            ),
         ]
+    );
+    // Une page pleine qui ne tient pas dans la borne : dit à la vérification.
+    let wide = "view wide() as select l.id, week_label(l.base_cents, l.season) as week, quote(l.base_cents, 2, 2, l.season) as two from listings l where l.owner = session.user_id order by l.id page 20 max 1000;\npolicy wide: authenticated;";
+    let low = format!("{TOML}[extensions]\nview_fuel = 1000000\n");
+    let q = check(&app_with(&low, wide)).program.unwrap();
+    let notes = report::view_call_lines(&q);
+    assert_eq!(notes.len(), 2, "{notes:#?}");
+    assert!(
+        notes[1].starts_with("view `wide` cannot render a full read: its 2000 calls cost ")
+            && notes[1].contains("over `[extensions] view_fuel` (1000000 units)")
+            && notes[1].contains("raise `view_fuel`"),
+        "{}",
+        notes[1]
     );
     // `lingot access`, texte et JSON.
     let text = report::access_text(&p);

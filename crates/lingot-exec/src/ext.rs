@@ -555,7 +555,8 @@ fn convert(func: &ExtFn, ret: Ret) -> Result<Value, Failure> {
 // rien d'une ligne ne passe à la suivante, ni d'un appelant à l'autre.
 //
 // Trois bornes, toutes en carburant (une unité par instruction, la même
-// sur toute machine) :
+// sur toute machine ; plus, par appel, le forfait de son instance,
+// `Module::instance_fuel`) :
 //
 // - **la lecture** : `[extensions] view_fuel` pour tous les appels d'une
 //   lecture de vue. Au-delà : `too_costly`, la lecture entière échoue ;
@@ -647,10 +648,18 @@ pub(crate) fn view_call(
     if caller == 0 {
         return Err(ExecError::Failed("extension_rate_limited".into()));
     }
+    // Le forfait de l'instance : le temps de la créer, que l'interpréteur
+    // ne compte pas (`Module::instance_fuel`).
+    let base = func.module.instance_fuel();
     let spent_bound = || {
         let (key, units, cap, what) = match request {
             Some((_, total)) => ("fuel", total, lingot_ext::caps::FUEL.1, "export"),
-            None => ("view_fuel", func.view_fuel, lingot_ext::caps::VIEW_FUEL.1, "read of the view"),
+            None => (
+                "view_fuel",
+                func.view_fuel,
+                lingot_ext::caps::VIEW_FUEL.1,
+                "read of the view",
+            ),
         };
         let why = format!(
             "lingot: too_costly: the calls of `{}` (ext/{}) for this {what} spent `[extensions] {key}` ({units} units): raise `{key}` in lingot.toml (at most {cap}), render fewer rows, or compute the value once in an action and store it in a column",
@@ -659,11 +668,16 @@ pub(crate) fn view_call(
         eprintln!("{why}");
         ExecError::Bound("too_costly", why)
     };
-    if own == 0 {
-        return fail(spent_bound());
+    if own.min(caller) <= base {
+        return fail(if caller < own {
+            ExecError::Failed("extension_rate_limited".into())
+        } else {
+            spent_bound()
+        });
     }
-    match call(func, args, own.min(caller)) {
+    match call(func, args, own.min(caller) - base) {
         Ok((v, used)) => {
+            let used = used + base;
             if request.is_none() {
                 read_left.set(Some(own - used));
             }

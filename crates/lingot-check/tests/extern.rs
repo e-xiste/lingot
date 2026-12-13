@@ -192,8 +192,9 @@ fn e0551_the_function_is_exported_with_the_declared_types() {
     let e = one(&with_module(&QUOTE.replace("quote(", "quota(")), "E0551");
     assert_eq!(e.message, "module `ext/tarifs.wasm` exports no function `quota`");
     assert!(
-        e.fix
-            .contains("(`import_report`, `listings_csv`, `parse_feed`, `quote`, `read_listings`, `stress`, `week_label`)"),
+        e.fix.contains(
+            "(`import_report`, `listings_csv`, `parse_feed`, `quote`, `read_listings`, `stress`, `week_label`)"
+        ),
         "{}",
         e.fix
     );

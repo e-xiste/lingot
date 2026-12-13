@@ -397,6 +397,18 @@ impl Module {
         store
     }
 
+    /// Carburant compté pour créer l'instance d'un appel par ligne (13
+    /// décembre 2026). L'interpréteur ne compte que les instructions du
+    /// module : une fonction de quatre instructions coûtait 4 unités et
+    /// 9,2 µs, le temps de créer son instance. Sans ce forfait, mille appels
+    /// tenaient un fil 10 ms pour 4 000 unités, hors de toute borne. Mesuré :
+    /// 5,7 µs pour une mémoire de départ de 128 Kio, 9,2 µs pour 1,1 Mio ;
+    /// à 1 339 unités la microseconde, 8 000 unités plus une par 256 octets
+    /// de mémoire déclarée.
+    pub fn instance_fuel(&self) -> u64 {
+        8_000 + self.declared_memory().unwrap_or(0) / 256
+    }
+
     pub fn sha256_hex(&self) -> String {
         self.sha256.iter().map(|b| format!("{b:02x}")).collect()
     }

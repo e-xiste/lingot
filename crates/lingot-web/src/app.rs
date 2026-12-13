@@ -847,6 +847,12 @@ fn mark(mut r: Resp, why: &str) -> Resp {
     if let Ok(v) = HeaderValue::from_str(why) {
         r.headers_mut().insert(ERROR_HEADER, v);
     }
+    // La part d'appels d'extension de l'appelant est comptée par minute :
+    // toute réponse qui la dit épuisée (action, vue, page) dit quand revenir.
+    if why == "extension_rate_limited" && !r.headers().contains_key(header::RETRY_AFTER) {
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+    }
     r
 }
 
@@ -3493,8 +3499,7 @@ impl App {
                 peer: Some(peer),
                 ..Trace::default()
             };
-            self.page_loads(live, idx, segs, query, headers, &mut trace, None)
-                .err()
+            self.page_loads(live, idx, segs, query, headers, &mut trace, None).err()
         };
         if self.block_reads {
             tokio::task::block_in_place(judge)
@@ -6420,7 +6425,9 @@ impl App {
             // Rien n'a été écrit : une lecture neuve.
             if module {
                 let status = StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST);
-                if let Some(r) = self.module_reply(live, back, &headers, None, &payload, &pairs, status, Some(&why), peer) {
+                if let Some(r) =
+                    self.module_reply(live, back, &headers, None, &payload, &pairs, status, Some(&why), peer)
+                {
                     return r;
                 }
             }
