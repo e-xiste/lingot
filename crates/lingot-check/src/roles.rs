@@ -652,6 +652,10 @@ pub struct Bad {
     pub kind: Kind,
     pub text: String,
     pub fix: String,
+    /// Rapport n° 66 : les épreuves que passe une valeur que l'écriture
+    /// peut mettre (`None` : toutes). Seules ces épreuves ne prouvent plus
+    /// rien : un compte qui se fait `'staff'` ne passe pas `role = 'admin'`.
+    pub(crate) passes: Option<Vec<Accept>>,
 }
 
 /// La faute d'une écriture de rôle.
@@ -727,6 +731,17 @@ impl Roles {
         out
     }
 
+    /// Les tables où l'action écrit un rôle sans en tenir un qui l'égale
+    /// (`Kind::Climb`, sans dérogation) : la règle de chaque unité qui
+    /// éprouve ce rôle est refusée, avec la correction (rapport n° 66).
+    pub fn climbs(&self, site: usize) -> Vec<usize> {
+        self.bad
+            .iter()
+            .filter(|b| b.site == site && !b.by_unscoped && b.kind == Kind::Climb)
+            .map(|b| b.table)
+            .collect()
+    }
+
     /// Les tables dont `unscoped` couvre une écriture de rôle de l'action.
     pub fn unscoped_used(&self, site: usize) -> Vec<usize> {
         self.bad
@@ -753,19 +768,23 @@ impl Roles {
         let mut fixes: Vec<&str> = Vec::new();
         let mut names = Vec::new();
         for (m, r) in cols {
+            // Une écriture ne retire sa preuve qu'aux épreuves que passe une
+            // valeur qu'elle peut mettre (rapport n° 66).
+            let hit = |b: &Bad, t: &Test| b.passes.as_ref().is_none_or(|p| p.contains(&t.accept));
+            let mine: Vec<&Test> = tests.iter().filter(|t| t.table == m && t.col == r).collect();
             let all: Vec<&Bad> = self
                 .bad
                 .iter()
-                .filter(|b| !b.by_unscoped && b.table == m && b.col == r)
+                .filter(|b| !b.by_unscoped && b.table == m && b.col == r && mine.iter().any(|t| hit(b, t)))
                 .collect();
             if all.is_empty() {
                 continue;
             }
             let tb = &schema.tables[m];
             let n = format!("`{}.{}`", tb.name, tb.cols[r].name);
-            let shown: Vec<String> = tests
+            let shown: Vec<String> = mine
                 .iter()
-                .filter(|t| t.table == m && t.col == r)
+                .filter(|t| all.iter().any(|b| hit(b, t)))
                 .map(|t| format!("`{}`", show_test(schema, t)))
                 .collect();
             let mut parts = Vec::new();
@@ -1242,6 +1261,14 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
 #[derive(Default, Debug)]
 pub struct Globals {
     cols: Vec<GlobalCol>,
+    /// Colonnes de compte par lesquelles une règle, ou le `where` d'une
+    /// écriture, dit « cette ligne est à l'utilisateur » (rapport n° 66) :
+    /// (table, colonne).
+    owned: Vec<(usize, usize)>,
+    /// Colonnes de compte qui reçoivent `session.user_id` sous une règle
+    /// qui exige un rôle global : (table, colonne, table du rôle, colonne
+    /// du rôle, valeurs exigées). Le compte ainsi inscrit porte ce rôle.
+    held: Vec<(usize, usize, usize, usize, Vec<Value>)>,
 }
 
 impl GlobalCol {
@@ -1366,6 +1393,36 @@ impl Globals {
         }
     }
 
+    /// Rapport n° 66 : un rôle global ne cloisonne pas ses porteurs entre
+    /// eux. La colonne de compte `c` de `table` désigne-t-elle des **pairs**
+    /// de qui tient le rôle (`m.r` dans `s`) ? Oui si l'application compte
+    /// ailleurs sur elle pour dire à qui est la ligne (`owned`), et si un
+    /// porteur d'un rôle compris dans `s` s'y inscrit ou y lit « ses
+    /// lignes » par une vue réservée à ce rôle (`held`), ou si l'écriture
+    /// jugée y met elle-même `session.user_id` (`takes`). Un rôle plus
+    /// large que `s` (`staff` ou `admin` pour une action d'`admin`) ne fait
+    /// pas des pairs : l'administrateur est au-dessus.
+    pub(crate) fn peers(&self, table: usize, c: usize, m: usize, r: usize, s: &[Value], takes: bool) -> bool {
+        self.owned.contains(&(table, c))
+            && (takes
+                || self
+                    .held
+                    .iter()
+                    .any(|h| h.0 == table && h.1 == c && h.2 == m && h.3 == r && h.4.iter().all(|v| s.contains(v))))
+    }
+
+    /// Le rôle `m.r` dans `s`, lisible.
+    pub(crate) fn show_role(&self, schema: &Schema, m: usize, r: usize, s: &[Value]) -> String {
+        show_test(
+            schema,
+            &Test {
+                table: m,
+                col: r,
+                accept: Accept::Only(s.to_vec()),
+            },
+        )
+    }
+
     /// Le rôle global prouvé d'une règle, lisible : `profiles.role = 'admin'`.
     pub(crate) fn shown(&self, schema: &Schema, e: &CExpr) -> Option<String> {
         let (table, col, s) = self.proof(schema, e)?;
@@ -1419,7 +1476,9 @@ fn global_requires(schema: &Schema, e: &CExpr, m: usize, r: usize) -> Option<Acc
 
 /// Les colonnes de rôle global de l'application et leurs écritures (voir
 /// `Globals`).
-pub fn globals(schema: &Schema, policies: &[&Policy], sites: &[Site]) -> Globals {
+/// `reads` : la règle et la requête de chaque vue (rapport n° 66 : une vue
+/// « mes lignes » réservée à un rôle dit qui la colonne de compte désigne).
+pub fn globals(schema: &Schema, policies: &[&Policy], sites: &[Site], reads: &[(&Policy, &Query)]) -> Globals {
     let mut tests: Vec<Test> = Vec::new();
     for p in policies {
         if let Policy::Expr(e) = p {
@@ -1527,7 +1586,142 @@ pub fn globals(schema: &Schema, policies: &[&Policy], sites: &[Site]) -> Globals
             writes,
         });
     }
-    Globals { cols }
+    // Rapport n° 66 : à qui sont les lignes, et qui s'y inscrit.
+    let mut owned: Vec<(usize, usize)> = Vec::new();
+    fn owners(schema: &Schema, e: &CExpr, out: &mut Vec<(usize, usize)>, depth: u8) {
+        match e {
+            CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| owners(schema, x, out, depth)),
+            CExpr::Exists { query, negated: false } if depth < 4 => {
+                for q in top_eqs(query).iter().filter(|q| q.col != 0 && is_session_eq(schema, q)) {
+                    if !out.contains(&(q.table, q.col)) {
+                        out.push((q.table, q.col));
+                    }
+                }
+                top_terms(query)
+                    .into_iter()
+                    .for_each(|x| owners(schema, x, out, depth + 1));
+            }
+            _ => {}
+        }
+    }
+    for p in policies {
+        if let Policy::Expr(e) = p {
+            owners(schema, e, &mut owned, 0);
+        }
+    }
+    let mut held: Vec<(usize, usize, usize, usize, Vec<Value>)> = Vec::new();
+    // Une vue que sa règle réserve à un rôle global et qui lit « mes
+    // lignes » (`where c.staff_id = session.user_id`) : la colonne désigne
+    // des porteurs de ce rôle.
+    for (policy, query) in reads {
+        let Policy::Expr(e) = policy else { continue };
+        for g in &cols {
+            let Some(Accept::Only(v)) = global_requires(schema, e, g.table, g.col) else {
+                continue;
+            };
+            if v.is_empty() {
+                continue;
+            }
+            for q in top_eqs(query)
+                .iter()
+                .filter(|q| q.col != 0 && q.table != g.table && is_session_eq(schema, q))
+            {
+                let h = (q.table, q.col, g.table, g.col, v.clone());
+                if !held.contains(&h) {
+                    held.push(h);
+                }
+            }
+        }
+    }
+    for s in sites {
+        let act = s.action;
+        if act.policy == Policy::Operator {
+            continue;
+        }
+        let roles: Vec<(usize, usize, Vec<Value>)> = match &act.policy {
+            Policy::Expr(e) => cols
+                .iter()
+                .filter_map(|g| match global_requires(schema, e, g.table, g.col) {
+                    Some(Accept::Only(v)) if !v.is_empty() => Some((g.table, g.col, v)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for st in &act.stmts {
+            let mut takes: Vec<(usize, usize)> = Vec::new();
+            let account = |t: usize, c: usize| c != 0 && id_domain(schema, t, c) == Some(TABLE_AUTH_USER);
+            match st {
+                CStmt::Update { table, sets, query, .. } => {
+                    let slot = query.steps[0].slot;
+                    for q in top_eqs(query)
+                        .iter()
+                        .filter(|q| q.slot == slot && q.col != 0 && is_session_eq(schema, q))
+                    {
+                        if !owned.contains(&(q.table, q.col)) {
+                            owned.push((q.table, q.col));
+                        }
+                    }
+                    for (c, e) in sets {
+                        if account(*table, *c) && matches!(e, CExpr::SessionUser) {
+                            takes.push((*table, *c));
+                        }
+                    }
+                }
+                CStmt::Delete { query, .. } => {
+                    let slot = query.steps[0].slot;
+                    for q in top_eqs(query)
+                        .iter()
+                        .filter(|q| q.slot == slot && q.col != 0 && is_session_eq(schema, q))
+                    {
+                        if !owned.contains(&(q.table, q.col)) {
+                            owned.push((q.table, q.col));
+                        }
+                    }
+                }
+                CStmt::InsertValues {
+                    table,
+                    values: vals,
+                    upsert,
+                    ..
+                }
+                | CStmt::InsertSelect {
+                    table,
+                    defaults: vals,
+                    upsert,
+                    ..
+                } => {
+                    let q = match st {
+                        CStmt::InsertSelect { query, .. } => Some(query),
+                        _ => None,
+                    };
+                    for c in 1..schema.tables[*table].cols.len() {
+                        if account(*table, c)
+                            && (matches!(vals.get(c), Some(InsertValue::SessionUser))
+                                || matches!(inserted(vals, q, c), Some(CExpr::SessionUser)))
+                        {
+                            takes.push((*table, c));
+                        }
+                    }
+                    for (c, e) in upsert.iter().flat_map(|u| &u.sets) {
+                        if account(*table, *c) && matches!(e, CExpr::SessionUser) {
+                            takes.push((*table, *c));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for (t, c) in takes {
+                for (m, r, v) in &roles {
+                    let h = (t, c, *m, *r, v.clone());
+                    if !held.contains(&h) {
+                        held.push(h);
+                    }
+                }
+            }
+        }
+    }
+    Globals { cols, owned, held }
 }
 
 /// Les droits d'un ensemble de valeurs : les épreuves de `M.r` qui en
@@ -1862,6 +2056,7 @@ fn judge(
         kind: Kind::Climb,
         text,
         fix,
+        passes: Some(need.iter().map(|&k| tests[k].accept.clone()).collect()),
     })
 }
 
@@ -2132,6 +2327,7 @@ fn given(
             kind: Kind::Given,
             text,
             fix,
+            passes: None,
         });
     };
     for (i, w, how) in judged {

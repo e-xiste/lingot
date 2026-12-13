@@ -4983,3 +4983,67 @@ Cœur `lingot://spec` : 11 998 octets sur 12 000, inchangé (les deux recettes e
 Aucune dépendance nouvelle, aucun `unsafe`.
 
 **Face à l'objectif.** Rapidité : l'agent d'une application à rôles écrit `policy a: can_manage(:id);` et s'arrête là ; dix des dix-sept erreurs du banc étaient des E0305, et celles qui restent arrivent une par cause, avec la ligne à écrire. Compter un essai, tirer un code, borner un mois, joindre deux exports : une ligne chacun, au lieu d'un contournement cherché dans quatre recettes. Coût : moins d'allers-retours avec `lingot check`, et une recette de bout en bout à lire au lieu de quatre ; en contrepartie la documentation grossit d'environ 9 000 octets hors du cœur, lus seulement par qui en a besoin, et le cœur ne bouge pas. Performance : rien à l'exécution pour la preuve (elle est faite à la compilation, la règle était déjà jugée) ; `download ... or` juge une règle de plus dans le pire cas ; la feuille de style gagne deux déclarations. Capacité : rien n'est retiré. Une application qui compilait compile, `unscoped` reste la voie de sortie pour tout ce que la preuve ne couvre pas, et le refus qui demeure (mot de passe d'un autre compte, jeton) garde la sienne. Le point défavorable : la règle E0305 a une forme de plus à comprendre pour qui relit le compilateur, et une preuve fausse ouvrirait une écriture ; d'où les quatre conditions strictes, les essais de refus (rôle qu'on se donne, compte déplacé, défaut, deux colonnes de compte) et le mot de passe laissé hors de la preuve.
+
+## Contre-essai n° 66 : un rôle global ne cloisonne pas ses porteurs ; code borné par compte ; une erreur par cause (13 décembre 2026)
+
+Rapport n° 66 du testeur, contre-essai du banc n° 3 (le fichier n'est pas dans le dépôt ; ses constats sont repris ici). La preuve du rôle global tient : aucune écriture n'est possible sans le rôle. Deux constats moyens, six mineurs. Essais : `crates/lingot-check/tests/rapport_66.rs` (16), `crates/lingot-web/tests/rapport_66.rs` (2, de bout en bout avec de vrais comptes), `crates/lingot-mcp/tests/banc_3.rs` (assertions ajoutées).
+
+### M1. Le rôle global prouvé et les pairs
+
+Constat : `policy x: is_staff();` couvre, sans erreur ni note, toute écriture désignée par un paramètre. Un membre du personnel renomme puis s'attribue le dossier d'un autre (`update cases set staff_id = session.user_id where id = :id`), le vrai référent passe à 403, et `cases.staff_id` reste de confiance. L'ancien binaire refusait par E0305. C'est conforme à la règle du 12 décembre et listé par `lingot access` ; mais le filet entre pairs avait disparu en silence.
+
+Décision : la règle ne change pas (le rôle couvre), elle se dit.
+
+- `lingot check` écrit, après la ligne `ok:`, une ligne `global roles proven: profiles.role = 'admin' (5 actions), profiles.role in ('staff', 'admin') (2 actions) (...)`. La sortie commence toujours par `ok:` ; aucun outil du dépôt ne lit cette ligne par motif (vérifié : `scripts/`, `demo/Dockerfile`, les essais). `--json` et l'outil MCP `lingot_check` portent `global_roles`.
+- Une **note** par action, dans le seul cas où des pairs se marchent dessus. Critère, quatre conditions décidables : (1) l'écriture (`update`, `delete`, mise à jour sur conflit) n'est couverte que par le rôle, ce qu'on sait en rejugeant la règle sans aucun rôle global ; (2) la table a une colonne de compte par laquelle une règle, ou le `where` d'une écriture, dit ailleurs « cette ligne est à l'utilisateur » ; (3) cette colonne désigne des porteurs d'un rôle compris dans celui de l'action : une action sous un tel rôle y écrit `session.user_id`, une vue réservée à un tel rôle y lit « ses lignes », ou l'écriture jugée y met elle-même `session.user_id` ; (4) le `where` ne porte pas `colonne is null`.
+- La note dit comment cloisonner (la règle par propriétaire, écrite en entier) et comment la faire taire : `unscoped (table)`, la forme qui existe. Elle veut déjà dire « cette action écrit des lignes que la règle ne rattache pas à l'appelant, et son auteur en répond » : c'est exactement le cas. Elle range l'action sous « à relire d'abord » dans `lingot access`, ce qui est sa place.
+- `lingot access --json` : une entrée `{"name": "<rôle>", "kind": "global_role", "proven": true, "actions": [...]}` par rôle prouvé. Le texte dit « another holder's included ».
+- `ref/acces` et la recette `roles` : « un rôle global ne cloisonne pas ses porteurs entre eux », avec les deux sorties.
+
+Pourquoi ce critère et pas un plus large. « L'action écrit une ligne qui porte un compte » aurait noté `confirm_booking` de `demo/reservations` (tout le personnel confirme toute réservation : voulu, et `bookings.staff_id` n'y est la preuve de rien). « L'action écrit sous un rôle une ligne qu'une règle rattache ailleurs à un compte » aurait noté l'administrateur de la recette `roles` qui clôt le dossier d'un membre du personnel : il est au-dessus, pas à côté. D'où la condition 3 et son inclusion : le rôle de qui s'inscrit dans la colonne doit être **compris** dans celui de l'action (`staff ou admin` n'est pas compris dans `admin`). Vérifié sur les applications du dépôt : aucune note de cette sorte sur `demo/*`, `examples/*`, ni sur la recette (essai).
+
+Changement dans `authority.rs`, nécessaire à la forme de silence : une écriture sous `unscoped (M)` écartait toujours la colonne écrite des colonnes de confiance. Avec `policy take: is_staff() unscoped (cases);`, `cases.staff_id` cessait donc d'être une preuve, et la règle du référent (`can_manage`) était refusée : faire taire la note cassait l'application. Exception posée : quand la règle exige d'un bout à l'autre un rôle global prouvé (`writes::policy_global`), la ligne est contrôlée par le rôle, dérogation ou non ; la valeur écrite est jugée comme sans dérogation. Ce n'est pas un relâchement : c'est l'état d'avant la dérogation, celui que le testeur a observé (`staff_id` de confiance après la prise). Une règle dont une seule branche exige le rôle garde la règle stricte.
+
+Écarté : refuser (E0305) l'écriture d'un pair. Ce serait défaire la décision du 12 décembre pour le rôle intermédiaire, et rendre neuf `unscoped` à l'application du banc. Écarté aussi : une déclaration nouvelle (`peers (cases)`) ; `unscoped` dit déjà la chose et le relecteur le connaît.
+
+### M2. Recette `code` : le plafond par compte et par fenêtre
+
+Constat : `ask_code` remettait `tries` à 0 et rien ne limitait ses appels : 2 000 essais en dix secondes, un code à quatre chiffres deviné en 98 secondes.
+
+Décision : la recette est réécrite, sans construction nouvelle. Un seul code vivant par compte (`unique (owner)`, non `(owner, order_id)` : sinon chaque ligne à confirmer rouvrait cinq essais) ; `ask_code` refuse (409 `code_already_sent`) tant que le code a moins de dix minutes, et ne remet le compteur à zéro qu'ensuite ; `order_id ... on delete set null` au lieu de `cascade`, pour que supprimer la ligne confirmée n'efface pas le compteur ; un bon code supprime sa ligne. Borne : cinq essais par compte et par dix minutes, quel que soit le nombre de demandes. Essai de bout en bout sur le texte même de la recette (`include_str!`) : quarante tours « demander, essayer », quarante refus, le compteur ne redescend jamais, le bon code ne vaut plus rien ; puis, fenêtre ramenée à deux secondes, le code suivant se demande et agit.
+
+Le statut est 409 et non 429 : un `check` ne rend que 400, 403, 404, 409 ou 422. Admettre 429 est une question de langage, hors de ce lot ; notée au journal.
+
+### Mineurs
+
+- **Trois E0305 pour une cause** (le rapport en comptait deux). Un rôle écrit par un paramètre sous `authenticated` donnait : l'écriture de `set_role` non contrôlée, la règle qui éprouve le rôle refusée, et l'écriture que ce rôle aurait couverte. Les trois ont la même correction (`policy set_role: is_admin();`). Il reste la deuxième. La première n'est retenue que si l'erreur « rôle testé » nomme bien l'action ; la troisième n'est plus dite pour une action dont la règle vient d'être refusée.
+- **`case` qui accuse à tort.** Une écriture de rôle fautive refusait toute règle qui éprouvait la colonne, quelles que soient les valeurs. Elle ne refuse plus que les épreuves que passe une valeur qu'elle peut mettre (`Bad::passes`). Juste par la même récurrence que la règle du 7 décembre, épreuve par épreuve : l'ensemble des comptes qui passent une épreuve ne grandit que par une écriture d'une valeur qui la passe.
+- **Liste par action.** `Not covered: actions.lingot: `a` (12), `b` (30)` : une entrée par action, le fichier dit une fois. Trente actions de deux écritures : moins de 1 500 octets, message et correction, contre 3 846 pour trente écritures.
+- **E0224** nomme `random_code(6)` ou `random_token()`, selon le tirage.
+- **Recette `roles`.** `invite` vérifie que le dossier attend un client avant de tirer le jeton (409 sinon) et pose `invite_until` à sept jours ; `join_case` l'exige.
+- **`timestamp` et `date`.** Choix : admettre la comparaison là où elle n'a qu'un sens, plutôt que documenter `+ interval '0 seconds'`. Un `timestamp` se compare à une `date` par `>=` et `<` (et en miroir) : la date vaut minuit local, et « l'instant » et « le jour » disent alors la même chose. `>`, `<=`, `=`, `<>`, `between` restent E0205, avec les formes à écrire : c'est là qu'un agent se tromperait (« jusqu'au 31 » exclut-il le 31 ?). La conversion est celle de `date + interval` (`DayLocal` puis `FromLocal`) : rien de nouveau à l'exécution, et la borne reste une borne d'index (essai sur le plan).
+- **`download ... or`** : une note quand les vues d'un `as csv` ou `through` n'ont pas les mêmes colonnes. Pas une erreur : une colonne de plus pour un public peut être voulue. Pas de forme de silence : la note est unique et la sortie est de donner les mêmes colonnes.
+
+### Essais modifiés (règle changée à dessein)
+
+- `crates/lingot-check/tests/banc_3.rs`, `one_error_per_cause_when_the_role_is_not_proven` : le message commence par « the writes of 3 action(s) » au lieu de « 3 write(s) », et les places sont `` `rename` (ligne) `` sous le nom du fichier.
+- `crates/lingot-mcp/tests/banc_3.rs` : assertions ajoutées (recette sans note, jeton borné, code par compte), aucune retirée.
+- `crates/lingot-mcp/src/resources.rs`, `CAPS` : recette `roles` 3 500 → 4 200, recette `code` 2 200 → 3 000, chacune avec sa raison.
+- Aucun essai de `acceptance/`, `reference/`, `poc/`, `examples/notes/` n'est touché.
+
+### Poids de la documentation MCP
+
+Cœur `lingot://spec` : 11 998 octets sur 12 000, inchangé (rien n'y entre). `ref/acces` 3 915 → 4 405 ; `ref/expressions` 2 331 → 2 483 ; recette `roles` 3 459 → 4 080 ; recette `code` 2 158 → 2 914 ; fiche E0305 : « écritures » devient « actions », rien de plus (elle est à 20 octets de son plafond ; la phrase sur les porteurs est dans `ref/acces`). La fiche E0205 n'a pas la place (989 octets sur 1 000) : la comparaison `timestamp`/`date` est dite par la correction de l'erreur et par `ref/expressions`.
+
+### Limites qui restent
+
+- La note ne voit pas un pair quand rien ne dit qui la colonne désigne : dossiers ouverts par l'administrateur seul (`staff_id = :staff`), aucune vue « mes dossiers » réservée au rôle, et une action de personnel qui écrit sans prendre. Le critère est étroit à dessein ; la ligne `global roles proven` et `lingot access` restent le filet général.
+- La note ne regarde pas un `insert` déposé dans une ligne gardée, ni `auth_set_password`.
+- `download ... or` : la note compare les noms et l'ordre des colonnes, pas leurs types.
+- `check ... status 429` n'existe pas : la recette répond 409.
+- Après `policy set_role: is_admin();`, la règle « rôle donné » demande encore `unscoped (profiles)` au tour suivant : deux allers-retours pour l'action qui donne le rôle, comme avant.
+
+Aucune dépendance nouvelle, aucun `unsafe`.
+
+**Face à l'objectif.** Rapidité : l'agent ne lit rien de plus pour écrire ; il reçoit une ligne par `lingot check` qui nomme ses rôles, et une note seulement quand deux endroits de son application se contredisent (une preuve par `staff_id` ici, une écriture qui l'ignore là), avec les deux lignes `policy` à choisir. Borner un mois s'écrit comme on le pense. Coût : trois erreurs de même cause deviennent une, la liste d'un rôle non prouvé tient en trois fois moins d'octets ; la documentation grossit d'environ 2 100 octets hors du cœur, lus par qui écrit des rôles ou un code. Performance : rien à l'exécution ; la vérification rejuge, pour les seules actions couvertes par un rôle, leurs écritures sans le rôle (quelques microsecondes par action). Capacité : rien n'est retiré, aucune application qui compilait n'est refusée (la note n'est pas une erreur, et la comparaison de dates n'admet que du nouveau) ; la sortie de la note est une forme qui existait. Le point défavorable : la note est un critère de plus à comprendre, elle peut se taire à tort (limites ci-dessus), et l'exception d'`authority.rs` ajoute un cas à la règle des colonnes de confiance ; elle est bornée à la règle qui exige le rôle d'un bout à l'autre, et un essai montre que la colonne reste jugée par sa valeur.
+

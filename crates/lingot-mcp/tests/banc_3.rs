@@ -39,6 +39,23 @@ fn the_roles_recipe_compiles_and_proves_its_role() {
         access.contains("global role proven: profiles.role = 'admin'"),
         "{access}"
     );
+    // Rapport n° 66 : la recette cloisonne le personnel par `can_manage` ;
+    // aucune note sur les porteurs du rôle, ni aucune autre.
+    let notes = lingot_check::report::unneeded_unguarded_notes(&p);
+    assert!(notes.is_empty(), "{notes:#?}");
+    assert!(text.contains("ne cloisonne pas ses porteurs"), "{text}");
+    // `invite` ne rend un jeton que pour un dossier sans client, et le
+    // jeton expire.
+    assert!(
+        sql[1].contains("check :free = 1 else 'already_joined' status 409;"),
+        "{}",
+        sql[1]
+    );
+    assert!(
+        sql[1].contains("x.invite = :token and x.invite_until > now()"),
+        "{}",
+        sql[1]
+    );
     // Une seule action du rôle déclare une dérogation, et la recette dit
     // pourquoi ; l'invitation déclare la sienne.
     let all = format!("{}{}", sql[0], sql[1]);
@@ -78,6 +95,16 @@ predicate owns_order(order_id id) as
 {}\n{PAGE}",
         sql[0]
     ));
+    // Rapport n° 66 : un code par compte, pas de nouveau code dans la
+    // fenêtre, et la référence dit qu'un rôle global ne cloisonne pas.
+    assert!(
+        sql[0].contains("unique (owner)") && sql[0].contains("status 409"),
+        "{}",
+        sql[0]
+    );
+    assert!(!sql[0].contains("unique (owner, order_id)"), "{}", sql[0]);
+    let acces = resources::read("lingot://ref/acces").unwrap();
+    assert!(acces.contains("ne cloisonne pas ses porteurs"), "{acces}");
     // La fiche du champ renvoie à la recette.
     let sheet = resources::read("lingot://ui/composants/inputotp").unwrap();
     assert!(

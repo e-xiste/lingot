@@ -770,6 +770,33 @@ pub fn compile_pages(
             }
             seen.push(v.name.as_str());
         }
+        // Rapport n° 66 : des vues de colonnes différentes donnent un
+        // fichier dont l'en-tête change selon l'appelant. Une note : ce
+        // peut être voulu (l'administrateur voit une colonne de plus).
+        if (d.csv || d.through.is_some()) && !d.alts.is_empty() {
+            let cols = |name: &str| {
+                views
+                    .iter()
+                    .flatten()
+                    .find(|v| v.name == name)
+                    .map(|v| v.out.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            };
+            if let Some(first) = cols(&d.view.name) {
+                for (v, _) in &d.alts {
+                    if let Some(other) = cols(&v.name).filter(|o| *o != first) {
+                        c.role_notes.push(format!(
+                            "download \"{}\" joins views `{}` ({}) and `{}` ({}) by `or`: their columns differ, so the file changes shape with the caller; give them the same columns in the same order, or keep it if each audience has its own file",
+                            d.path,
+                            d.view.name,
+                            first.join(", "),
+                            v.name,
+                            other.join(", ")
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
     }
     // Rang du téléchargement de la première vue du `or` en cours.
     let mut primary: Option<usize> = None;

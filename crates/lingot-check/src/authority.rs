@@ -66,7 +66,11 @@
 //! n° 36, MA).
 //!
 //! Une écriture faite dans une action qui porte `unscoped (M)` n'est jamais
-//! sûre : l'auteur a renoncé au contrôle de `M`.
+//! sûre : l'auteur a renoncé au contrôle de `M`. Exception (rapport n° 66) :
+//! une règle qui exige d'un bout à l'autre un rôle global prouvé contrôle
+//! déjà la ligne ; la dérogation n'y est qu'une déclaration (« les porteurs
+//! du rôle écrivent les lignes les uns des autres ») et la valeur est jugée
+//! comme sans elle.
 //!
 //! **Point fixe.** « Sûre » dépend des colonnes de confiance (une règle
 //! contrôle `:p` à travers elles). On calcule le **plus grand** point fixe :
@@ -230,6 +234,18 @@ impl Trust {
         Trust {
             global: self.global.clone(),
             ..Trust::with(schema, value)
+        }
+    }
+
+    /// Les mêmes colonnes de confiance, sans aucun rôle global : pour savoir
+    /// si une écriture n'est couverte **que** par le rôle (rapport n° 66).
+    pub(crate) fn without_roles(&self) -> Trust {
+        Trust {
+            ok: self.ok.clone(),
+            bad: Vec::new(),
+            missed: RefCell::new(Vec::new()),
+            memo: RefCell::new(HashMap::new()),
+            global: Rc::default(),
         }
     }
 
@@ -1026,8 +1042,15 @@ fn unsafe_writes<'a>(
         // rapport de `lingot access`. La valeur écrite par un `update` reste
         // jugée : non sûre, c'est une ligne déplacée (conteneur gardé), et
         // l'écriture est décrite par sa valeur.
-        let unscoped_update = values.is_none() && act.unscoped.contains(&table);
-        if let Some(u) = upsert.filter(|_| act.unscoped.contains(&table)) {
+        //
+        // Rapport n° 66 : sauf si la règle exige d'un bout à l'autre un rôle
+        // global prouvé. La ligne est alors contrôlée par le rôle (forme
+        // G), dérogation ou non ; `unscoped (M)` n'y dit qu'une chose : les
+        // porteurs du rôle écrivent les lignes les uns des autres. La valeur
+        // écrite est jugée comme sans dérogation.
+        let exempt = act.unscoped.contains(&table) && !crate::writes::policy_global(schema, &act.policy, trust);
+        let unscoped_update = values.is_none() && exempt;
+        if let Some(u) = upsert.filter(|_| exempt) {
             for col in u.sets.iter().map(|s| s.0).filter(|c| idcols.contains(c)) {
                 out.push(Unsafe {
                     table,

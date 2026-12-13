@@ -1910,6 +1910,15 @@ pub fn access_json(p: &Program) -> String {
                 .map_or(String::new(), |w| format!(",\"why\":{}", json_str(w)))
         ));
     }
+    // Rapport n° 66 : les rôles globaux prouvés, et les actions qu'ils
+    // couvrent. Un rôle global ne cloisonne pas ses porteurs entre eux.
+    for (role, actions) in &p.global_roles {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"global_role\",\"proven\":true,\"actions\":{}}}",
+            json_str(role),
+            json_list(actions)
+        ));
+    }
     for m in client_modules(p) {
         let reads: Vec<String> = m
             .reads
@@ -2536,7 +2545,7 @@ pub fn access_text(p: &Program) -> String {
     // des actions qui les exigent.
     for (role, actions) in &p.global_roles {
         out.push_str(&format!(
-            "  global role proven: {role} (no action lets a user reach it without holding it; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row these actions name: {}\n",
+            "  global role proven: {role} (no action lets a user reach it without holding it; first holders come from `lingot import` or an `operator` action); whoever holds it writes any row (another holder's included) that these actions name: {}\n",
             actions.join(", ")
         ));
     }
@@ -3726,6 +3735,29 @@ pub fn extension_notes(p: &Program) -> Vec<String> {
 
 /// `unguarded (T)` déclaré sur une vue qui garde chacune de ses lectures
 /// de `T` (rapport n° 63, m13) : une ligne par déclaration.
+/// Ligne de `lingot check` (rapport n° 66) : les rôles globaux prouvés et le
+/// nombre d'actions que chacun couvre. `None` sans rôle prouvé.
+pub fn global_roles_line(p: &Program) -> Option<String> {
+    if p.global_roles.is_empty() {
+        return None;
+    }
+    let each: Vec<String> = p
+        .global_roles
+        .iter()
+        .map(|(role, actions)| {
+            format!(
+                "{role} ({} action{})",
+                actions.len(),
+                if actions.len() == 1 { "" } else { "s" }
+            )
+        })
+        .collect();
+    Some(format!(
+        "global roles proven: {} (a holder writes any row these actions name; `lingot access` lists them)",
+        each.join(", ")
+    ))
+}
+
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
     let mut out: Vec<String> = p.role_notes.clone();
     out.extend(

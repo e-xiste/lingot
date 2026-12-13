@@ -1057,6 +1057,7 @@ pub fn check(src: &SourceSet) -> Checked {
         global_roles: Vec::new(),
         role_misses: Vec::new(),
         role_notes: Vec::new(),
+        role_dups: Vec::new(),
         history_from: false,
         search_view: false,
         search_here: false,
@@ -1173,17 +1174,17 @@ pub fn check(src: &SourceSet) -> Checked {
     };
 
     // Un historique ne garde jamais un jeton tiré par `random_token()`.
-    for (table, action, col) in history::tokens(&c.schema, &actions) {
+    for (table, action, col, source) in history::tokens(&c.schema, &actions) {
         let name = c.schema.tables[table].name.clone();
         if let Some(t) = d.tables.iter().find(|t| t.name.name == name) {
             c.err(
                 "E0224",
                 t.history.unwrap_or(t.name.span),
                 format!(
-                    "table `{name}` keeps a history, and action `{action}` writes a value from `random_token()` into `{name}.{col}`: the history would keep the token after it is used"
+                    "table `{name}` keeps a history, and action `{action}` writes a value from `{source}` into `{name}.{col}`: the history would keep it after it is used"
                 ),
                 format!(
-                    "keep the token in a table without history (`table {name}_tokens (...)`, joined by its `id`), or remove `with history` from `{name}`"
+                    "keep the value of `{source}` in a table without history (`table {name}_tokens (...)`, joined by its `id`), or remove `with history` from `{name}`"
                 ),
             );
         }
@@ -2202,7 +2203,8 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             .map(|v| &v.policy)
             .chain(sites.iter().map(|s| &s.action.policy))
             .collect();
-        roles::globals(&c.schema, &policies, &sites)
+        let reads: Vec<(&Policy, &Query)> = views.iter().flatten().map(|v| (&v.policy, &v.query)).collect();
+        roles::globals(&c.schema, &policies, &sites, &reads)
     };
     // Les rôles globaux prouvés (`roles::Globals`) précèdent les colonnes de
     // confiance, qui en dépendent.
@@ -2318,7 +2320,11 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     for (i, a, p) in &pending {
         let used: &[usize] = role_unscoped.iter().find(|r| r.0 == *i).map_or(&[], |r| r.1.as_slice());
         let ok = match &actions[*i] {
-            Some(act) => check_writes(c, a, act, p, &trust, &guards, used),
+            Some(act) => {
+                let k = site_of.iter().position(|s| s == i);
+                let climbs = k.map_or_else(Vec::new, |k| roles.climbs(k));
+                check_writes(c, a, act, p, &trust, &guards, used, &climbs)
+            }
             None => true,
         };
         if !ok {
@@ -2338,6 +2344,8 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         .collect();
     // Banc n° 3 : une erreur par cause. Les unités refusées pour la même
     // écriture de rôle (même correction) sont listées dans la première.
+    // Positions des actions refusées ici (rapport n° 66).
+    let mut told: Vec<Span> = Vec::new();
     let mut causes: Vec<(Span, String, String, Vec<String>)> = Vec::new();
     let mut cause = |span: Span, msg: String, fix: String, unit: String| match causes.iter_mut().find(|x| x.2 == fix) {
         Some(x) => x.3.push(unit),
@@ -2357,7 +2365,14 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         let Some((r, dr)) = refused.next() else { continue };
         for (msg, fix) in [r, dr].into_iter().filter(|r| !r.0.is_empty()) {
             cause(a.name.span, msg, fix, format!("action `{}`", a.name.name));
+            told.push(a.name.span);
             actions[i] = None;
+        }
+    }
+    let said: Vec<String> = causes.iter().map(|x| x.2.clone()).collect();
+    for (span, msg, fix, name) in std::mem::take(&mut c.role_dups) {
+        if !said.iter().any(|f| f.contains(&format!("in action `{name}`"))) {
+            c.err("E0305", span, msg, fix);
         }
     }
     for (span, msg, fix, others) in causes {
@@ -2373,26 +2388,49 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     }
     // Les écritures qu'un rôle global non prouvé aurait couvertes : une
     // erreur par rôle et par raison, avec la liste des places.
+    // Rapport n° 66 : une action dont la règle vient d'être refusée pour ce
+    // même rôle (« rôle testé », ci-dessus) a déjà son erreur et sa
+    // correction : la même cause ne se dit pas deux fois. Et une entrée par
+    // action, non par écriture, rangée par fichier.
     let mut misses = std::mem::take(&mut c.role_misses);
+    misses.retain(|m| !told.contains(&m.span));
     while !misses.is_empty() {
         let first = misses.remove(0);
-        let mut places = vec![first.place.clone()];
+        let mut places = vec![(first.span, first.action.clone())];
         misses.retain(|m| {
             let same = m.role == first.role && m.why == first.why;
-            if same && !places.contains(&m.place) {
-                places.push(m.place.clone());
+            if same && !places.iter().any(|p| p.0 == m.span) {
+                places.push((m.span, m.action.clone()));
             }
             !same
         });
+        let mut by_file: Vec<(u32, Vec<String>)> = Vec::new();
+        for (span, name) in &places {
+            let entry = format!("`{name}` ({})", span.line);
+            match by_file.iter_mut().find(|f| f.0 == span.file) {
+                Some(f) => f.1.push(entry),
+                None => by_file.push((span.file, vec![entry])),
+            }
+        }
+        let listed: Vec<String> = by_file
+            .iter()
+            .map(|(file, names)| {
+                format!(
+                    "{}: {}",
+                    c.files.get(*file as usize).map_or("?", |f| f.as_str()),
+                    names.join(", ")
+                )
+            })
+            .collect();
         c.err(
             "E0305",
             first.span,
             format!(
-                "{} write(s) are not covered: their policy counts on the global role `{}`, which is not proven: {}. Not covered: {}",
+                "the writes of {} action(s) are not covered: their policy counts on the global role `{}`, which is not proven: {}. Not covered: {}",
                 places.len(),
                 first.role,
                 first.why,
-                places.join("; ")
+                listed.join("; ")
             ),
             format!(
                 "{}: the role is then proven and covers each write as written; or add `unscoped (<table written>)` to the policy of an action whose author answers for it. Detail: `lingot://erreurs/E0305`, recipe `lingot://recettes/roles`",
@@ -3445,6 +3483,7 @@ struct Pending {
 /// Contrôle des écritures (E0305) et des ingestions (E0409) d'une action
 /// compilée, une fois les colonnes de confiance connues. Rend faux si une
 /// erreur a été signalée.
+#[allow(clippy::too_many_arguments)]
 fn check_writes(
     c: &mut Compiler,
     a: &ast::ActionDecl,
@@ -3453,6 +3492,7 @@ fn check_writes(
     trust: &authority::Trust,
     guards: &[authority::Guard],
     role_unscoped: &[usize],
+    role_climbs: &[usize],
 ) -> bool {
     let stmts = &act.stmts;
     let nparams = act.params.len();
@@ -3480,6 +3520,12 @@ fn check_writes(
         }
     } else {
         let created = writes::created(stmts);
+        // Rapport n° 66 (M1) : une écriture que seul un rôle global couvre,
+        // sur une ligne dont une colonne de compte désigne des porteurs de
+        // ce même rôle. Une note par action ; `unscoped (table)` la fait
+        // taire (et sert donc).
+        let bare = (!trust.global.is_empty()).then(|| trust.without_roles());
+        let mut peer: Option<(usize, String, usize, &str, Option<usize>)> = None;
         for st in stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
@@ -3487,6 +3533,27 @@ fn check_writes(
                 _ => continue,
             };
             let Err(why) = writes::write_covered(&c.schema, &act.policy, &created, nparams, query, trust) else {
+                let sets: &[(usize, CExpr)] = match st {
+                    CStmt::Update { sets, .. } => sets,
+                    _ => &[],
+                };
+                if let Some(bare) = &bare
+                    && writes::write_covered(&c.schema, &act.policy, &created, nparams, query, bare).is_err()
+                    && let Some((role, col)) =
+                        writes::peer_write(&c.schema, &act.policy, table, sets, Some(query), trust)
+                {
+                    if let Some(i) = unscoped.iter().position(|t| *t == table) {
+                        used[i] = true;
+                    } else if peer.is_none() {
+                        let slot = query.steps[0].slot;
+                        let key = writes::top_eqs(query).iter().find_map(|q| match q.rhs {
+                            CExpr::Param(p) if q.slot == slot && q.col == 0 && *p < nparams => Some(*p),
+                            _ => None,
+                        });
+                        let took = sets.iter().any(|(k, e)| *k == col && matches!(e, CExpr::SessionUser));
+                        peer = Some((table, role, col, if took { "takes over" } else { verb }, key));
+                    }
+                }
                 continue;
             };
             if let Some(i) = unscoped.iter().position(|t| *t == table) {
@@ -3506,23 +3573,28 @@ fn check_writes(
             // Banc n° 3 : la règle compte sur un rôle global qui n'est pas
             // prouvé. Une erreur par cause, rendue après toutes les actions.
             if let Some((role, why, fix)) = writes::policy_unproven(&c.schema, &act.policy, trust) {
-                let place = format!(
-                    "action `{}` ({}:{}) {verb} `{tn}`",
-                    a.name.name,
-                    c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
-                    a.name.span.line
-                );
                 c.role_misses.push(compile::RoleMiss {
                     role,
                     why,
                     fix,
                     span: a.name.span,
-                    place,
+                    action: a.name.name.clone(),
                 });
                 covered = false;
                 continue;
             }
             let fix = writes::fix(&c.schema, &a.name.name, rule_text, unscoped, table, &why, &all_params);
+            // Rapport n° 66 : l'action écrit un rôle sans en tenir un. La
+            // règle de chaque unité qui éprouve ce rôle est refusée avec la
+            // correction (`policy a: is_admin();`), qui couvre aussi cette
+            // écriture : une cause, une erreur. Dite seulement si l'autre
+            // ne l'est pas.
+            if role_climbs.contains(&table) {
+                c.role_dups
+                    .push((a.name.span, msg, format!("{first}{fix}"), a.name.name.clone()));
+                covered = false;
+                continue;
+            }
             c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
             covered = false;
         }
@@ -3563,6 +3635,17 @@ fn check_writes(
                 writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t).is_ok()
             };
             if pass(trust) {
+                if let Some(bare) = &bare
+                    && !pass(bare)
+                    && let Some((role, col)) =
+                        writes::peer_write(&c.schema, &act.policy, table, &upsert.sets, None, trust)
+                {
+                    if let Some(i) = unscoped.iter().position(|t| *t == table) {
+                        used[i] = true;
+                    } else if peer.is_none() {
+                        peer = Some((table, role, col, "updates on conflict", None));
+                    }
+                }
                 continue;
             }
             let (note, first) = trust
@@ -3587,6 +3670,18 @@ fn check_writes(
             let fix = writes::upsert_fix(&c.schema, &a.name.name, rule_text, unscoped, table, upsert.index);
             c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
             covered = false;
+        }
+        if let Some((table, role, col, verb, key)) = peer {
+            let t = &c.schema.tables[table];
+            let (tn, cn) = (t.name.as_str(), t.cols[col].name.as_str());
+            let key = key.map_or("<the key>".to_string(), |p| format!(":{}", all_params[p].name));
+            c.role_notes.push(format!(
+                "action `{an}` ({}:{}) {verb} rows of `{tn}` under the global role `{role}` alone, and `{tn}.{cn}` names accounts that hold this role: a global role does not separate its holders, each of them writes the rows of the others. To separate them, require the owner of the row: `policy {an}: exists (select 1 from {tn} x where x.id = {key} and x.{cn} = session.user_id);` (add `or <a higher role>` for an administrator). If every holder may write every row of `{tn}`, say so: `policy {an}: {};`",
+                c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
+                a.name.span.line,
+                writes::unscoped_with(&c.schema, rule_text, unscoped, table),
+                an = a.name.name,
+            ));
         }
         // Même règle pour le compte dont l'action change le mot de passe ou
         // révoque les jetons.
@@ -3767,20 +3862,12 @@ fn check_writes(
             continue;
         }
         if let Some((role, why, fix)) = writes::policy_unproven(&c.schema, &act.policy, trust) {
-            let place = format!(
-                "action `{}` ({}:{}) puts a row into `{}` of a row of `{}` it names",
-                a.name.name,
-                c.files.get(a.name.span.file as usize).map_or("?", |f| f.as_str()),
-                a.name.span.line,
-                c.schema.tables[dep.table].name,
-                c.schema.tables[d].name
-            );
             c.role_misses.push(compile::RoleMiss {
                 role,
                 why,
                 fix,
                 span: a.name.span,
-                place,
+                action: a.name.name.clone(),
             });
             covered = false;
             continue;

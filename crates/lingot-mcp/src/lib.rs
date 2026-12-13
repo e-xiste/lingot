@@ -171,6 +171,20 @@ impl Server {
             out.pop();
             out.push_str(&format!(",\"notes\":[{}]}}", notes.join(",")));
         }
+        // Rapport n° 66 : les rôles globaux prouvés et le nombre d'actions
+        // que chacun couvre.
+        if let Some(p) = &res.program
+            && !p.global_roles.is_empty()
+            && out.ends_with('}')
+        {
+            let each: Vec<String> = p
+                .global_roles
+                .iter()
+                .map(|(role, actions)| format!("{{\"role\":{},\"actions\":{}}}", json_str(role), actions.len()))
+                .collect();
+            out.pop();
+            out.push_str(&format!(",\"global_roles\":[{}]}}", each.join(",")));
+        }
         tool_result(&out, false)
     }
 

@@ -234,6 +234,10 @@ pub struct Compiler<'a> {
     /// `unscoped` qu'un rôle global prouvé rend inutile : une note de
     /// `lingot check`, pas une erreur (les applications d'avant compilent).
     pub role_notes: Vec<String>,
+    /// Rapport n° 66 : E0305 d'une écriture de la table de rôle, retenue
+    /// tant que l'erreur « rôle testé » de la même cause n'est pas connue :
+    /// (position, message, correction, action).
+    pub role_dups: Vec<(lingot_syntax::Span, String, String, String)>,
     /// La prochaine requête planifiée est celle d'une vue : sa première
     /// table peut être un historique, `from history(t) h`. Consommé à
     /// l'entrée de `select` : jamais hérité par une jointure ou une
@@ -1087,7 +1091,7 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::Cmp(op, l, r) => {
-                let (a, b) = self.pair(unit, scopes, penv, l, r, aggs)?;
+                let (a, b) = self.pair(unit, scopes, penv, l, r, Some(*op), aggs)?;
                 Some(Typed {
                     e: CExpr::Cmp(*op, Box::new(a.e), Box::new(b.e)),
                     ty: Some(ColType::Bool),
@@ -1198,8 +1202,8 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::Between(x, lo, hi) => {
-                let (a, l) = self.pair(unit, scopes, penv, x, lo, aggs)?;
-                let (a2, h) = self.pair(unit, scopes, penv, x, hi, aggs)?;
+                let (a, l) = self.pair(unit, scopes, penv, x, lo, None, aggs)?;
+                let (a2, h) = self.pair(unit, scopes, penv, x, hi, None, aggs)?;
                 Some(Typed {
                     e: CExpr::And(vec![
                         CExpr::Cmp(CmpOp::Ge, Box::new(a.e), Box::new(l.e)),
@@ -1643,6 +1647,14 @@ impl<'a> Compiler<'a> {
     }
 
     /// Compile les deux côtés d'une comparaison et vérifie leurs types.
+    ///
+    /// Rapport n° 66 : un `timestamp` se compare à une `date` par `>=` et
+    /// par `<` (`date <= timestamp`, `date > timestamp`), les deux seuls
+    /// sens où « l'instant » et « le jour » disent la même chose : la date
+    /// vaut minuit de ce jour à l'heure de l'application. `>`, `<=`, `=` et
+    /// `between` restent refusés : « après ce jour » ou « jusqu'à ce jour »
+    /// se lirait de deux façons. `op` : `None` pour `between`.
+    #[allow(clippy::too_many_arguments)]
     fn pair(
         &mut self,
         unit: &mut Unit,
@@ -1650,9 +1662,10 @@ impl<'a> Compiler<'a> {
         penv: &PEnv,
         l: &Expr,
         r: &Expr,
+        op: Option<CmpOp>,
         aggs: &mut Option<&mut Vec<AggSpec>>,
     ) -> Option<(Typed, Typed)> {
-        let (mut a, b) = if lit_kind(l) && !lit_kind(r) {
+        let (mut a, mut b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs)?;
             if self.json_refused(b.ty, r.span, "comparison") || self.scale_clash(l, r, b.ty) {
                 return None;
@@ -1686,6 +1699,22 @@ impl<'a> Compiler<'a> {
         if let (Some(ColType::Int), Some(ColType::Decimal(s))) = (a.ty, b.ty) {
             a = self.promote(unit, a, s);
         }
+        let midnight = |t: Typed| Typed {
+            e: CExpr::Unary(UnOp::FromLocal, Box::new(CExpr::Unary(UnOp::DayLocal, Box::new(t.e)))),
+            ty: Some(ColType::Timestamp),
+            nullable: t.nullable,
+        };
+        match (a.ty, b.ty, op) {
+            (Some(ColType::Timestamp), Some(ColType::Date), Some(CmpOp::Ge | CmpOp::Lt)) => {
+                unit.arith = true;
+                b = midnight(b);
+            }
+            (Some(ColType::Date), Some(ColType::Timestamp), Some(CmpOp::Le | CmpOp::Gt)) => {
+                unit.arith = true;
+                a = midnight(a);
+            }
+            _ => {}
+        }
         if a.ty != b.ty {
             let (ta, tb) = (self.tname(a.ty?), self.tname(b.ty?));
             self.err(
@@ -1700,6 +1729,11 @@ impl<'a> Compiler<'a> {
                         if x < y { &ta } else { &tb },
                         x.max(y)
                     )
+                } else if matches!(
+                    (a.ty, b.ty),
+                    (Some(ColType::Timestamp), Some(ColType::Date)) | (Some(ColType::Date), Some(ColType::Timestamp))
+                ) {
+                    "a `timestamp` compares to a `date` by `>=` and `<` only (the date counts as its local midnight): the whole day `d` is `x >= d and x < d + 1`, a month `x >= date_trunc('month', d) and x < date_trunc('month', date_trunc('month', d) + 31)`; `>`, `<=`, `=` and `between` would read two ways (the instant or the day): write `date(x)` to compare days".to_string()
                 } else if a.ty == Some(ColType::Bool) || b.ty == Some(ColType::Bool) {
                     // Banc n° 1 : `only(t, 'abc') = t`. Le côté `bool` est
                     // déjà la condition.
@@ -7332,5 +7366,6 @@ pub struct RoleMiss {
     pub why: String,
     pub fix: String,
     pub span: lingot_syntax::Span,
-    pub place: String,
+    /// Nom de l'action : une entrée par action dans l'erreur (rapport n° 66).
+    pub action: String,
 }
