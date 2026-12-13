@@ -354,7 +354,9 @@ pub fn key_bucket(key: &[u8]) -> Option<u64> {
 /// Les lignes d'une valeur de paquet : `(id, poids)`, de l'`id` le plus
 /// grand au plus petit.
 pub fn bucket_entries(bucket: u64, val: &[u8]) -> impl Iterator<Item = (u64, u8)> + '_ {
-    val.chunks_exact(2)
+    val.as_chunks::<2>()
+        .0
+        .iter()
         .map(move |e| ((bucket << BUCKET_BITS) | u64::from(e[0]), e[1]))
 }
 
@@ -379,7 +381,7 @@ pub fn end_of(p: &[u8]) -> Option<Vec<u8>> {
 /// Place `(octet bas, poids)` dans une valeur de paquet, à son rang, ou
 /// remplace le poids. Rend `false` si l'entrée y était déjà, avec ce poids.
 fn bucket_put(val: &mut Vec<u8>, low: u8, weight: u8) -> bool {
-    let at = val.chunks_exact(2).position(|e| e[0] <= low);
+    let at = val.as_chunks::<2>().0.iter().position(|e| e[0] <= low);
     match at {
         Some(i) if val[2 * i] == low => {
             if val[2 * i + 1] == weight {
@@ -398,7 +400,7 @@ fn bucket_put(val: &mut Vec<u8>, low: u8, weight: u8) -> bool {
 /// Retire l'octet bas `low` d'une valeur de paquet. Rend `false` s'il n'y
 /// était pas.
 fn bucket_del(val: &mut Vec<u8>, low: u8) -> bool {
-    match val.chunks_exact(2).position(|e| e[0] == low) {
+    match val.as_chunks::<2>().0.iter().position(|e| e[0] == low) {
         Some(i) => {
             val.drain(2 * i..2 * i + 2);
             true
@@ -623,7 +625,7 @@ fn flush(w: &WriteTx, tree: usize, lists: &mut Lists, ordered: bool) -> Result<(
     let mut val = Vec::new();
     for (base, mut list) in all {
         // Les plus récentes d'abord, comme dans un paquet.
-        list.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        list.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
         let mut i = 0;
         while i < list.len() {
             let bucket = bucket_of(list[i].0);

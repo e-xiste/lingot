@@ -89,7 +89,7 @@ pub fn evaluate(cfg: &MonitorAlerts, s: &Series, last: u64, jobs: u64, state: &m
             .iter()
             .flat_map(|(_, v)| v)
             .fold((0, 0), |(r, e), v| (r + v[series::REQUESTS], e + v[series::ERRORS_5XX]));
-        let pct = if req > 0 { err * 100 / req } else { 0 };
+        let pct = (err * 100).checked_div(req).unwrap_or(0);
         let over = req >= MIN_REQUESTS_RATE && pct >= u64::from(t);
         if state.judge("error_rate", over) {
             out.push(Change {

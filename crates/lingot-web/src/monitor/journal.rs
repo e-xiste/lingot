@@ -1178,7 +1178,7 @@ pub fn search(dir: &Path, f: &Filter, deadline: Option<Instant>) -> Results {
     for prefix in [EVENTS, JOURNAL] {
         scan(dir, prefix, f, deadline, &mut r);
     }
-    r.found.sort_by(|a, b| b.ts.cmp(&a.ts));
+    r.found.sort_by_key(|a| std::cmp::Reverse(a.ts));
     r.found.truncate(f.limit);
     r
 }

@@ -332,6 +332,8 @@ impl Trust {
         // ligne, la cause est souvent dans la colonne voisine.
         let mut related: Vec<(usize, usize)> = culprits.to_vec();
         for &(t, _) in culprits {
+            // `c` indexe trois structures à la fois : la boucle par rang reste la plus lisible.
+            #[allow(clippy::needless_range_loop)]
             for c in 1..schema.tables[t].cols.len() {
                 if id_domain(schema, t, c).is_some() && !self.ok[t][c] && !related.contains(&(t, c)) {
                     related.push((t, c));

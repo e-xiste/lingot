@@ -538,7 +538,7 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     }
     let mut follow = Follow {
         page,
-        path: Some(asked_path.to_string()).filter(|_| app.dev && asked.is_some()),
+        path: (app.dev && asked.is_some()).then_some(asked_path.to_string()),
         session,
     };
     drop(live);

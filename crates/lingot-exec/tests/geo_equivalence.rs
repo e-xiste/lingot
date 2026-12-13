@@ -217,7 +217,7 @@ fn naive(model: &Model, q: &Q) -> Vec<(u64, i64)> {
                 }
             }
             if view == "near_new" {
-                found.sort_by(|a, b| b.1.cmp(&a.1));
+                found.sort_by_key(|a| std::cmp::Reverse(a.1));
             } else {
                 found.sort();
             }
@@ -239,7 +239,7 @@ fn naive(model: &Model, q: &Q) -> Vec<(u64, i64)> {
                     found.push((id, 0));
                 }
             }
-            found.sort_by(|a, b| b.0.cmp(&a.0));
+            found.sort_by_key(|a| std::cmp::Reverse(a.0));
             found
         }
     }

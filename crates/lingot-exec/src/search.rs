@@ -137,7 +137,7 @@ fn read_all<R: Reader>(ex: &Exec<'_, R>, tree: usize, start: &[u8]) -> Result<Ve
     if let Some(e) = failure {
         return Err(e);
     }
-    out.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    out.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     out.dedup_by(|later, kept| {
         if later.0 == kept.0 {
             kept.1 += later.1;

@@ -3654,7 +3654,6 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn page(
         &self,
         live: &Live,

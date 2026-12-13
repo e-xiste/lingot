@@ -219,7 +219,7 @@ fn naive(p: &Program, model: &Model, book: Option<i64>, q: &str, ranked: bool) -
     if ranked {
         found.sort_by(|a, b| b.cmp(a));
     } else {
-        found.sort_by(|a, b| b.1.cmp(&a.1));
+        found.sort_by_key(|a| std::cmp::Reverse(a.1));
     }
     found.into_iter().map(|(_, id)| id).collect()
 }

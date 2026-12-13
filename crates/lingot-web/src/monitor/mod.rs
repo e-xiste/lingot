@@ -630,7 +630,7 @@ impl Monitor {
     /// Les erreurs gardées, la plus récente d'abord.
     pub fn errors(&self) -> Vec<ErrorEntry> {
         let mut v = self.errors.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        v.sort_by(|a, b| b.last.cmp(&a.last));
+        v.sort_by_key(|a| std::cmp::Reverse(a.last));
         v
     }
 
@@ -639,7 +639,7 @@ impl Monitor {
     pub fn slow(&self) -> Vec<SlowEntry> {
         let slow = self.slow.lock().unwrap_or_else(|p| p.into_inner());
         let mut v: Vec<SlowEntry> = slow.cur.iter().chain(&slow.prev).cloned().collect();
-        v.sort_by(|a, b| b.total_us.cmp(&a.total_us));
+        v.sort_by_key(|a| std::cmp::Reverse(a.total_us));
         v.truncate(SLOW_KEEP);
         v
     }

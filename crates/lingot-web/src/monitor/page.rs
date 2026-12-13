@@ -1226,7 +1226,7 @@ pub fn html(app: &App, live: &Live, range: Range) -> String {
         row.push_str("</td></tr>");
         rows.push((wreq.max(s.requests()), row));
     }
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.0));
     if rows.is_empty() {
         o.push_str("<p class=\"empty\">No request yet.</p>");
     } else {
@@ -1247,7 +1247,7 @@ pub fn html(app: &App, live: &Live, range: Range) -> String {
             codes.push((r.name.to_string(), c, n));
         }
     }
-    codes.sort_by(|a, b| b.2.cmp(&a.2));
+    codes.sort_by_key(|a| std::cmp::Reverse(a.2));
     if codes.is_empty() {
         o.push_str("<p class=\"empty\">No failure code.</p>");
     } else {

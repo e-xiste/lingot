@@ -68,10 +68,7 @@ fn links(text: &str) -> Vec<String> {
         let Some(mut rest) = rest.strip_prefix(" `") else {
             continue;
         };
-        loop {
-            let Some((name, tail)) = rest.split_once('`') else {
-                break;
-            };
+        while let Some((name, tail)) = rest.split_once('`') {
             out.push(format!("lingot://recettes/{name}"));
             // Une parenthèse d'explication peut suivre le nom.
             let tail = match tail.strip_prefix(" (") {

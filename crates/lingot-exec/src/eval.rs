@@ -1520,7 +1520,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                     found.push((id, 0));
                 }
             })?;
-            found.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            found.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
             for &(id, d) in &found {
                 if let Some(false) = emit(id, d, s)? {
                     return Ok(false);
