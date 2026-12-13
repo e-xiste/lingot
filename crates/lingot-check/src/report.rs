@@ -1206,6 +1206,22 @@ pub struct Setting {
     pub default: String,
 }
 
+/// Les colonnes `text` dont le schéma relève la limite par `max_bytes` (13
+/// décembre 2026) : (`table.colonne`, octets). Un réglage hors défaut, que
+/// `lingot access` liste avec ceux de `lingot.toml`.
+pub fn raised_columns(p: &Program) -> Vec<(String, usize)> {
+    p.schema
+        .tables
+        .iter()
+        .filter(|t| lingot_store::schema::history_base(&t.name).is_none())
+        .flat_map(|t| {
+            t.cols
+                .iter()
+                .filter_map(move |c| c.max_bytes.map(|n| (format!("{}.{}", t.name, c.name), n)))
+        })
+        .collect()
+}
+
 /// Les réglages de sécurité que l'application a changés.
 pub fn settings(p: &Program) -> Vec<Setting> {
     let c = &p.config;
@@ -1919,6 +1935,14 @@ pub fn access_json(p: &Program) -> String {
             json_list(actions)
         ));
     }
+    // 13 décembre 2026 : les écritures couvertes par un jeton (`tokens.rs`).
+    for (token, actions) in &p.token_writes {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"token\",\"proven\":true,\"actions\":{}}}",
+            json_str(token),
+            json_list(actions)
+        ));
+    }
     for m in client_modules(p) {
         let reads: Vec<String> = m
             .reads
@@ -1986,6 +2010,13 @@ pub fn access_json(p: &Program) -> String {
             json_str(s.name),
             s.value,
             s.default
+        ));
+    }
+    for (col, n) in raised_columns(p) {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"setting\",\"value\":{n},\"default\":{}}}",
+            json_str(&format!("{col} max_bytes")),
+            lingot_store::rows::TEXT_MAX_BYTES
         ));
     }
     format!("[{}]", entries.join(","))
@@ -2549,6 +2580,14 @@ pub fn access_text(p: &Program) -> String {
             actions.join(", ")
         ));
     }
+    // Jeton = capacité (13 décembre 2026) : les écritures dont la ligne est
+    // désignée par un jeton prouvé.
+    for (token, actions) in &p.token_writes {
+        out.push_str(&format!(
+            "  token proven: {token}; whoever presents the token writes, once, the row it names, without an account: {}\n",
+            actions.join(", ")
+        ));
+    }
     let routes = routes(p);
     out.push_str("routes\n");
     let width = routes
@@ -2602,6 +2641,17 @@ pub fn access_text(p: &Program) -> String {
                 ),
                 _ => format!("  {} = {} (default {})\n", s.name, s.value, s.default),
             });
+        }
+    }
+    // 13 décembre 2026 : les colonnes `text` relevées par `max_bytes`.
+    let raised = raised_columns(p);
+    if !raised.is_empty() {
+        out.push_str("column limits (schema, `text` columns raised by `max_bytes`; a row is read and written whole)\n");
+        for (col, n) in &raised {
+            out.push_str(&format!(
+                "  {col} max_bytes = {n} (default {})\n",
+                lingot_store::rows::TEXT_MAX_BYTES
+            ));
         }
     }
     out.push_str(&client_text(p));

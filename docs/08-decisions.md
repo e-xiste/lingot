@@ -5047,3 +5047,151 @@ Aucune dépendance nouvelle, aucun `unsafe`.
 
 **Face à l'objectif.** Rapidité : l'agent ne lit rien de plus pour écrire ; il reçoit une ligne par `lingot check` qui nomme ses rôles, et une note seulement quand deux endroits de son application se contredisent (une preuve par `staff_id` ici, une écriture qui l'ignore là), avec les deux lignes `policy` à choisir. Borner un mois s'écrit comme on le pense. Coût : trois erreurs de même cause deviennent une, la liste d'un rôle non prouvé tient en trois fois moins d'octets ; la documentation grossit d'environ 2 100 octets hors du cœur, lus par qui écrit des rôles ou un code. Performance : rien à l'exécution ; la vérification rejuge, pour les seules actions couvertes par un rôle, leurs écritures sans le rôle (quelques microsecondes par action). Capacité : rien n'est retiré, aucune application qui compilait n'est refusée (la note n'est pas une erreur, et la comparaison de dates n'admet que du nouveau) ; la sortie de la note est une forme qui existait. Le point défavorable : la note est un critère de plus à comprendre, elle peut se taire à tort (limites ci-dessus), et l'exception d'`authority.rs` ajoute un cas à la règle des colonnes de confiance ; elle est bornée à la règle qui exige le rôle d'un bout à l'autre, et un essai montre que la colonne reste jugée par sa valeur.
 
+
+## Une colonne `text` relève sa limite par déclaration : `max_bytes` (13 décembre 2026)
+
+Décision du porteur du projet : la limite d'1 Mio d'une colonne `text` (rapport n° 63, m6) reste le défaut et devient relevable par déclaration, avec un plafond dur. C'est le critère du 10 décembre : un budget est une valeur par défaut, pas un mur.
+
+### Forme retenue
+
+`body text max_bytes 4194304` : une contrainte de colonne, dans le schéma, à toute place parmi les autres. Entier, en octets, de 1 048 577 à 16 777 216.
+
+Pourquoi par colonne et dans le schéma, et pas une clé de `lingot.toml` : la limite est une propriété de la donnée, comme `not null` ; l'agent qui lit la table la voit ; elle ne relève que la colonne qui en a besoin (une clé globale aurait relevé toutes les colonnes `text` de l'application, donc aussi le titre et l'adresse). Pourquoi `max_bytes <n>` et pas `text(4194304)` : `decimal(2)` a déjà la forme parenthésée avec un autre sens (une échelle), et le mot dit l'unité. Pourquoi des octets en clair, sans `4MiB` : la spécification n'a pas de suffixe d'unité, et tous les réglages de `lingot.toml` sont en octets.
+
+Pas de code d'erreur nouveau : E0209 (définition de table invalide) porte les trois refus, chacun avec sa sortie.
+
+- Sur un autre type que `text` : « remove `max_bytes` », avec la borne de `json` et celle de `file`.
+- Un nombre qui ne relève rien (jusqu'à 1 048 576 compris) : refusé. `max_bytes 2000` se lirait comme une validation, et ce n'en est pas une (le refus serait `too_costly`, sans code propre à l'application) ; la correction donne `check length(:body) <= 2000 else 'too_long';`.
+- Au-dessus du plafond : « a larger content is a `file` column ».
+
+### Le plafond : 16 Mio, mesuré
+
+redb n'est pas la limite : une valeur de 64 Mio s'écrit et se relit (mesuré, binaire compilé avec un plafond provisoire de 256 Mio). La limite est le modèle : **une ligne se lit et s'écrit entière**. Mesures sur la machine du dépôt (4 cœurs, binaire `--release`, `lingot dev`, base neuve par taille, 20 lignes par taille, 6 à 64 Mio), meilleure de cinq :
+
+| Taille de la colonne | Écriture (module) | Lecture d'une ligne, JSON | Lecture, page HTML | Liste de 20 titres, colonne non sélectionnée | Modifier une autre colonne | 8 lectures simultanées, mémoire en plus |
+|---|---|---|---|---|---|---|
+| 1 Mio | 73 ms (premier appel du module compris) | 1,7 ms | 1,0 ms | 1,1 ms | 5,8 ms | 4 Mio |
+| 4 Mio | 28 ms | 7,1 ms | 4,4 ms | 3,8 ms | 15 ms | 52 Mio |
+| 16 Mio | 128 ms | 41 ms | 26 ms | 85 ms | 167 ms | 105 Mio |
+| 64 Mio | 715 ms | 265 ms | 208 ms | 197 ms (6 lignes) | 640 ms | 565 Mio |
+
+Autres relevés à 16 Mio : une petite écriture lancée pendant trois grosses attend 554 ms en médiane (un seul fil d'écriture) ; le fichier de données pèse 51 Mio par ligne après 20 écritures (1 025 Mio relevés, soit trois fois la donnée ; cause non cherchée) ; un formulaire qui colle 16 Mio d'un texte en partie accentué (corps de 23 Mo) est reçu et rangé en 458 ms ; une recherche plein texte sur la colonne ajoute 20 ms à l'écriture (vocabulaire répétitif du module d'essai : ce n'est pas un pire cas).
+
+**Ce que coûte une lecture de vue sur une colonne relevée.** Environ 2,5 ms par Mio et par ligne pour la rendre en JSON (1,6 ms en HTML), et à peu près autant de mémoire que la valeur, par lecture en cours. Surtout : la vue qui **ne sélectionne pas** la colonne paie quand même la lecture de la ligne, 4 ms par ligne de 16 Mio (85 ms pour vingt titres, contre 1 ms à 1 Mio). Et une action qui modifie une autre colonne de la ligne réécrit la valeur : 167 ms à 16 Mio, pendant lesquels aucune autre écriture ne passe.
+
+Le plafond se lit dans ce tableau. À 16 Mio, tout reste sous 200 ms et huit lectures simultanées tiennent dans 105 Mio : un serveur modeste le porte. À 64 Mio, modifier un titre prend 640 ms de fil d'écriture, une lecture 265 ms, et huit lecteurs 565 Mio : c'est le moment où le contenu doit sortir de la ligne, ce que fait une colonne `file` (rangée hors de la ligne, servie en flux, bornée par `[uploads]`). 16 Mio est aussi sous la borne par défaut d'un corps de requête (32 Mio) pour un texte ordinaire. Le plafond n'est pas relevable : au-delà, la voie existe et elle est nommée dans chaque message.
+
+### Cohérence avec les bornes voisines
+
+Règle tenue : une valeur que la colonne admet n'est pas refusée en chemin par une autre borne sans un message qui nomme la clé à relever.
+
+- **Corps d'une requête (formulaire, `multipart`, API JSON).** Il était borné à 65 536 octets hors fichiers. Une action dont un paramètre `text` déclaré est écrit tel quel dans une colonne relevée reçoit 65 536 + 3 × la limite de la colonne (`Action::body_bytes`) ; trois, parce que le codage d'un formulaire triple au pire chaque octet. Au-dessus de 65 536 octets le corps est compté dans la mémoire des envois et tenu au débit minimal d'un envoi (`action_body`), comme un fichier : un gros corps ne se met pas en attente sans compte. Refus : 413 `body_too_large`, avec la borne et la déclaration (page d'erreur ; en-tête `x-lingot-error` pour l'API, dont le corps ne porte que le code).
+- **`[uploads] max_request_bytes`.** Si le corps d'une action dépasse cette clé, `lingot check` refuse (E0130), nomme l'action, les nombres, et donne la valeur à écrire. Conséquence assumée : une colonne au plafond (16 Mio) remplie par un formulaire demande 48 Mio + 64 Kio de corps, donc `max_request_bytes = 51380224` ; l'erreur le dit au premier `lingot check`.
+- **`[extensions] text_bytes`.** Le résultat `text` d'un module va jusqu'à 64 Mio par cette clé ; il entre dans la colonne jusqu'à sa limite. Les deux messages `too_costly` nomment chacun sa borne.
+- **Texte calculé.** `trim(:body)`, `||`, `replace` s'arrêtent à 65 536 octets (`overflow`), inchangé. Une colonne relevée se remplit par un paramètre écrit tel quel ou par un module. C'est une limite, notée plus bas.
+- **Import, export, sauvegarde.** `lingot export`, `backup`, `restore` copient sans juger. `lingot import` ne jugeait pas la taille d'un `text` : il la juge désormais par la limite de la colonne, refuse le dossier entier et nomme fichier, ligne, colonne, limite et `max_bytes`. C'est un changement de règle : un import pouvait jusque-là ranger une valeur de plus d'1 Mio que nulle action n'aurait pu écrire.
+- **Recherche plein texte.** `matches` sur une colonne relevée fonctionne ; l'index est écrit dans la transaction de l'écriture.
+- **API JSON en lecture.** Une vue rend la valeur entière ; le budget de poids d'une page est un défaut relevable, inchangé.
+
+### Migration : relever, puis baisser
+
+La limite n'entre ni dans le modèle de migration ni dans l'empreinte du schéma (`ColumnDef::max_bytes` est une règle d'écriture). Vérifié de bout en bout (`lingot-cli/tests/decisions_13_decembre.rs`) et dans le magasin (`lingot-store/tests/store.rs`) :
+
+- Relever : aucun `lingot migrate`, effet au démarrage suivant.
+- Baisser sous des valeurs présentes : rien n'est tronqué ni refusé au démarrage. Les valeurs plus longues se lisent entières. La ligne qui en porte une s'écrit encore si cette valeur ne change pas (`check_not_null` ne rejuge que les valeurs qui changent) : sinon, baisser une limite aurait gelé toutes les lignes qui la dépassaient, titre compris. Une valeur nouvelle doit tenir dans la limite du jour.
+- Un export pris avant la baisse ne se réimporte pas après elle : le refus nomme la colonne et `max_bytes`.
+
+Écarté : refuser de baisser une limite sous la plus grande valeur présente. Il aurait fallu parcourir la table au démarrage, et l'agent serait bloqué par des données qu'il ne voit pas. Écarté aussi : tronquer.
+
+### Essais
+
+`lingot-check/tests/text_limit.rs` (8 : formes acceptées, trois refus E0209, E0130, borne du corps, rapport d'accès, historique, pas de migration), `lingot-store/tests/store.rs` (2 ajoutés : limite par colonne et valeur inchangée ; import), `lingot-cli/tests/decisions_13_decembre.rs` (bout en bout : module, formulaire de 6 Mo, API JSON, 413 nommé, export, limite baissée, import refusé puis admis, limite retirée puis relevée).
+
+Essais modifiés : `crates/lingot-store/tests/store.rs` et le module d'essai de `crates/lingot-store/src/migrate.rs`, où la fonction `col` qui construit un `ColumnDef` reçoit le champ `max_bytes: None` ; aucune assertion changée.
+
+### Limites qui restent
+
+- Un texte calculé s'arrête à 64 Kio : une action ne peut pas `trim` un texte de 4 Mio avant de le ranger.
+- Un corps JSON dont le contenu est fait de caractères de contrôle (`\u00XX`, six octets pour un) dépasse le facteur trois : 413, avec la borne nommée. Un texte ordinaire tient largement.
+- Le coût d'une ligne large pèse sur toute vue qui la parcourt. Une table à colonne relevée gagne à être lue par son `id`, et ses listes à passer par une table voisine ; le rapport d'accès le rappelle (« a row is read and written whole »), il ne le vérifie pas.
+- La mesure de la recherche plein texte n'est pas un pire cas.
+
+Aucune dépendance nouvelle, aucun `unsafe`.
+
+**Face à l'objectif.** Rapidité : l'agent qui a besoin d'un grand texte (article, journal, export collé) écrit deux mots dans son schéma au lieu de monter une colonne `file`, sa route `download` et sa lecture ; les trois refus donnent la ligne à écrire. Coût : quelques phrases dans `ref/donnees` (510 octets), rien dans le cœur ; un aller-retour de plus quand la colonne au plafond est remplie par un formulaire (`max_request_bytes`), dit par l'erreur. Performance : rien ne change pour une application qui ne déclare rien (même borne, même chemin du corps) ; qui relève paie le tableau ci-dessus, et le plafond est posé là où ce coût reste sous 200 ms. Capacité : un mur tombe, et il en reste un à 16 Mio avec sa voie de sortie nommée ; le texte calculé au-delà de 64 Kio reste fermé, c'est la limite à lever si un banc la rencontre.
+
+## Jeton = capacité : l'invitation par jeton est prouvée, sans `unscoped` (13 décembre 2026)
+
+Décision du porteur du projet, sur la proposition du journal de bord (banc n° 3, question ouverte) : la vérification statique prouve la forme « invitation par jeton » au lieu de demander une dérogation. Contrainte : ne rien affaiblir, et dans le doute rester strict (la forme non prouvée garde `unscoped`).
+
+### Ce que la dérogation coûtait
+
+Sur la copie de l'application du banc n° 3 : dix `unscoped` écrits par l'agent ; huit que le rôle prouvé (12 décembre) rend inutiles ; deux qui restaient, tous deux dus à l'invitation. Le premier sur `register` (la ligne est trouvée par le jeton). Le second par contagion : `clients.user_id`, écrite sous dérogation, cessait d'être une preuve, et l'action du client qui note son rendez-vous devait déclarer `unscoped (appointments)` à son tour. Deux actions rangées sous « à relire d'abord » pour une forme que toute application à comptes tiers écrit.
+
+### La forme (T) et sa preuve
+
+Une écriture `update` ou `delete` est couverte quand sa ligne est désignée par `K = :p` et que huit conditions tiennent (`crates/lingot-check/src/tokens.rs`). Pour chacune, l'attaque qu'elle ferme et l'essai de refus qui la montre (`crates/lingot-check/tests/capability.rs`).
+
+| | Condition | Attaque fermée | Essai |
+|---|---|---|---|
+| 1 | `K = :p` au premier niveau du `where`, sur la ligne écrite ; `:p` paramètre `text` déclaré | Une valeur lue ailleurs (`let t = select ...`) désigne la ligne : ce n'est pas l'appelant qui présente le jeton. La ligne lue par le jeton puis écrite par son `id` : rien ne lie l'écriture au jeton ni ne le consomme | `a_token_that_is_not_a_declared_parameter_names_nothing`, `a_row_found_by_the_token_in_a_let_is_not_covered_and_the_fix_gives_the_form` |
+| 2 | `K` : `text`, sans défaut ni `references`, `unique (K)` seule, table de l'application sans historique | Un même jeton sur plusieurs lignes ouvre toutes ces lignes ; un défaut fait naître chaque ligne avec un jeton connu ; l'historique garde le jeton après usage | `a_token_column_must_be_unique_by_itself`, `a_token_column_has_no_default`, `a_token_is_never_kept_by_a_history` (E0224, règle existante) |
+| 3 | `K` ne reçoit que `null` ou la variable d'un `let t = random_token();` de la même action | Jeton choisi par un paramètre (`1234`), code court (`random_code(6)` : un million d'essais sur une action `public`), jeton calculé ou recopié, jeton posé par `do update` | `a_token_chosen_by_a_parameter_is_refused`, `a_short_code_is_not_a_token`, `a_token_copied_from_another_column_or_computed_is_refused`, `a_token_written_on_conflict_is_refused` |
+| 4 | L'émission par `update` est couverte par une forme ordinaire ; ni `unscoped` sur cette table, ni `schedule`/`then`, ni `in batches` | Tout compte tire un jeton pour le dossier de son choix puis s'y inscrit ; une action sans utilisateur ouvre une ligne que personne ne contrôle | `a_token_issued_under_unscoped_is_refused`, `a_token_issued_by_an_action_the_code_launches_is_refused` |
+| 5 | La variable du jeton ne va que dans `K`, `return` et `perform` ; l'effet ne la passe pas à sa suite | Une copie dans une colonne que les vues montrent (`title = :token`), dans une autre table, ou rendue par un effet à une action `operator` qui l'écrit | `a_token_kept_in_a_second_column_is_refused`, `a_token_sent_by_an_effect_is_covered_unless_the_effect_hands_it_on` |
+| 6 | `K` n'est jamais lue, sauf `K = :param` et `K is [not] null` | Qui lit le jeton s'en sert : projection, tri (l'ordre des jetons), préfixe (`starts_with` : le jeton se devine caractère par caractère), borne (dichotomie), calcul, comparaison à une colonne qu'un autre remplit, règle d'accès, `let ... = select`, `set title = invite`, `returning` | `a_token_that_anything_reads_is_refused` (neuf lectures), `a_token_returned_by_returning_is_refused` |
+| 7 | L'écriture efface le jeton dans la même instruction (`K = null`, ou `delete`), sans `in batches` | Le lien resservirait : un second porteur du même lien (boîte partagée, historique du navigateur) prend la ligne | `a_token_that_is_not_consumed_is_refused` |
+| 8 | `E > now()` (ou `>=`) au premier niveau du `where`, et chaque émission écrit `E` avec le jeton | Un lien retrouvé trois ans plus tard ; une échéance ancienne restée dans la ligne garde un jeton neuf en vie ; une comparaison qui ne borne rien (`<`, `is not null`, sous un `or`) | `a_token_without_expiry_is_refused`, `an_issue_that_does_not_set_the_expiry_is_refused` |
+
+Pourquoi c'est juste. La règle E0305 demande que la ligne écrite soit rattachée à qui écrit. Ici elle est rattachée à qui a **reçu** le jeton, et la chaîne tient : le jeton sort d'un tirage que personne ne devine (3) ; il n'est posé que par quelqu'un qui contrôle la ligne (4) ; il ne quitte l'action qui le tire que par sa réponse et par un effet (5) et ne se relit jamais (6) ; il nomme une ligne au plus (2) ; il ne sert qu'une fois (7) et dans un délai que l'émetteur a fixé (8). Le porteur du jeton est donc quelqu'un à qui un contrôleur de la ligne l'a remis : c'est une délégation, à usage unique. La désignation dans l'instruction même (1) évite la fenêtre entre « lire par le jeton » et « écrire par l'`id` ».
+
+Conséquence pour les colonnes de confiance (`authority.rs`), sans changement de code : une écriture couverte par (T) est une écriture contrôlée, comme sous les formes A à G ; la valeur qu'elle écrit est jugée comme partout (le `:uid` d'`auth_signup`, `session.user_id`). `cases.client_id` reste donc une preuve, et la seconde dérogation du banc disparaît (`the_account_column_written_under_the_token_stays_a_proof`, qui montre aussi le refus sous l'ancienne dérogation).
+
+Cas stricts à dessein :
+
+- Une table sans aucune émission dans l'application (jetons posés par `lingot import` ou une action `operator` appelée par son jeton) est admise, et le rapport le dit : `issued by lingot import or an operator action`. L'opérateur est de confiance par définition.
+- `auth_set_password` d'un compte trouvé par un jeton (mot de passe oublié) **n'est pas couvert** : l'écriture vise `auth_user` par une valeur lue, la forme (T) ne s'y applique pas. `unscoped (auth_user)` reste exigé (`a_password_reset_by_token_still_needs_its_exemption`).
+- Une première passe de compilation ne connaît pas encore l'index qui porte l'échéance : son verdict est provisoire et jeté ; la seconde passe, qui suit toujours une première sans erreur, juge tout (`Tokens::frozen`).
+
+### Ce que l'agent voit
+
+- E0305, quand la ligne est désignée par un jeton mais qu'une condition manque : la phrase habituelle, puis « the row is named by the token `invite = :token`, which does not cover the write: … », et la correction de cette condition en tête des autres.
+- E0305, quand la ligne est trouvée par un jeton dans un `let` puis écrite par son `id` (la forme de la recette d'avant) : la correction commence par la forme prouvée, écrite avec les noms de l'application.
+- Une dérogation d'avant reste valable ; `lingot check` note qu'elle ne sert plus et donne la ligne `policy` à écrire (`an_exemption_written_before_the_proof_still_compiles_with_a_note`).
+- `lingot access` : `token proven: cases.invite (random_token(), never read, single use, until cases.invite_until; issued by invite); whoever presents the token writes, once, the row it names, without an account: join_case`, à côté des rôles globaux prouvés ; `--json` : `{"name": ..., "kind": "token", "proven": true, "actions": [...]}`.
+
+### Mesure
+
+| | `unscoped` avant | après |
+|---|---|---|
+| Copie de l'application du banc n° 3, telle qu'écrite par l'agent | 10 | |
+| La même, les huit dérogations que le rôle prouvé couvre retirées (notes de `lingot check`) | 2 | 0 |
+| Recette `roles` | 2 | 1 (`set_role`, qui donne le rôle) |
+
+La copie du banc a demandé cinq changements : une colonne `invite_until`, l'émission qui pose l'échéance et rend le jeton, `register` réécrite en une instruction, la vue qui ne lit plus le jeton (`c.invite_token is not null as invited`), le gabarit qui montre le lien par `request.result.token`. L'application d'origine (`essais/banc-3/app`) n'est pas touchée.
+
+Bout en bout sur le vrai binaire (`lingot-cli/tests/decisions_13_decembre.rs`) : un autre compte ne tire pas de jeton ; jeton faux, vide ou absent refusés, et le compte ouvert par `auth_signup` dans la même transaction n'existe pas (l'adresse reste libre) ; bon jeton, une fois ; rejoué, refusé, y compris quand l'échéance de la ligne court encore ; jeton échu refusé ; un jeton neuf remplace l'ancien.
+
+### Essais modifiés (règle changée à dessein)
+
+- `crates/lingot-mcp/tests/banc_3.rs`, `the_roles_recipe_compiles_and_proves_its_role` : la recette n'a plus qu'un `unscoped` (deux avant), `invite` borne par le `where` de son `update` (au lieu d'un `check :free = 1`), `join_case` écrit par le jeton (au lieu de `let c = select ...`), et le rapport d'accès porte `token proven`.
+- `crates/lingot-mcp/src/resources.rs`, `CAPS` : fiche E0305 1 500 → 1 700, avec sa raison.
+- Aucun essai de `acceptance/`, `reference/`, `poc/`, `examples/notes/` n'est touché.
+
+### Poids de la documentation MCP
+
+Cœur `lingot://spec` : 11 998 octets sur 12 000, inchangé (rien n'y entre). `ref/acces` 4 405 → 5 734 (plafond 6 000) : la section « Jeton prouvé ». `ref/donnees` 2 022 → 2 532. Recette `roles` 4 080 → 4 086 (plafond 4 200) : l'invitation réécrite, de même longueur. Fiches : E0305 1 476 → 1 661 (plafond relevé à 1 700), E0209 501 → 628, E0130 1 047 → 1 139.
+
+### Limites qui restent
+
+- Le lien ne se montre qu'une fois (la colonne ne se lit pas) : perdu, il se retire à nouveau, et le neuf remplace l'ancien. C'est le prix de la condition 6, et c'est aussi ce qu'on attend d'un secret.
+- Le jeton en clair dans la base : la preuve dit qui peut le lire par l'application (personne), pas qui lit le fichier. Le stocker haché demanderait une fonction de hachage dans le langage.
+- Le jeton passé à un effet est gardé en base avec le travail (sept jours, recette `effets`), hors de la colonne prouvée ; aucune vue de l'application ne lit cette file.
+- Un jeton dans l'adresse d'une page (`/join?token=...`) entre dans le journal des requêtes ; la recette le garde, comme tout lien d'invitation.
+- La durée de vie est celle que l'émetteur écrit : `now() + interval '100 years'` est accepté.
+- Mot de passe oublié par jeton : non couvert, voir plus haut.
+- Une base remplie avant ce jour peut porter des jetons qui ne viennent pas de `random_token()` : la preuve parle du code, pas des données déjà là.
+
+Aucune dépendance nouvelle, aucun `unsafe`.
+
+**Face à l'objectif.** Rapidité : l'agent qui écrit une invitation n'a plus à comprendre pourquoi sa règle `public` est refusée ni à déclarer, puis à propager, une dérogation ; la recette donne la forme, et l'erreur la donne avec ses propres noms quand il part de l'autre. Coût : deux `unscoped` de moins par application à comptes tiers, donc deux lignes de moins sous « à relire d'abord » pour le relecteur ; 1 329 octets de plus dans `ref/acces`, lus par qui écrit des règles, rien dans le cœur. Performance : à l'exécution, une instruction au lieu de deux lectures et une écriture ; la vérification ajoute une passe sur les seules applications qui désignent une ligne par un paramètre `text`. Capacité : rien n'est retiré (`unscoped` reste pour toute forme que la preuve ne reconnaît pas), et une contrainte s'ajoute pour qui veut la preuve : la colonne du jeton ne se relit pas. Défavorable sur un point, dit plus haut : le lien ne se remontre pas.

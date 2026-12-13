@@ -135,6 +135,19 @@ pub struct ColumnDef {
     /// Table référencée et comportement à la suppression de la ligne
     /// référencée.
     pub references: Option<(usize, OnDelete)>,
+    /// `max_bytes <n>` sur une colonne `text` (13 décembre 2026) : octets
+    /// que la colonne garde au plus, à la place de `rows::TEXT_MAX_BYTES`.
+    /// `None` : le défaut. C'est une règle d'écriture, pas une forme de
+    /// stockage : elle n'entre ni dans l'empreinte du schéma ni dans le
+    /// modèle de migration.
+    pub max_bytes: Option<usize>,
+}
+
+impl ColumnDef {
+    /// Octets qu'une valeur `text` de cette colonne peut peser.
+    pub fn text_limit(&self) -> usize {
+        self.max_bytes.unwrap_or(crate::rows::TEXT_MAX_BYTES)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +244,7 @@ pub fn history_columns(base: &TableDef) -> Vec<ColumnDef> {
             not_null: i != 3,
             default: DefaultKind::None,
             references: None,
+            max_bytes: None,
         })
         .collect();
     cols.extend(base.cols.iter().skip(1).map(|c| ColumnDef {
@@ -239,6 +253,8 @@ pub fn history_columns(base: &TableDef) -> Vec<ColumnDef> {
         not_null: false,
         default: DefaultKind::None,
         references: None,
+        // L'historique garde ce que la table a gardé.
+        max_bytes: c.max_bytes,
     }));
     cols
 }

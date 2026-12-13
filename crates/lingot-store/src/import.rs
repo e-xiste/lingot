@@ -515,6 +515,18 @@ fn import_table(
                             col.name
                         )));
                     }
+                    // 13 décembre 2026 : un `text` importé tient la limite
+                    // de sa colonne, comme celui qu'une action écrit.
+                    Some(Value::Text(t)) if col.ty == ColType::Text && t.len() > col.text_limit() => {
+                        return Err(ImportError(format!(
+                            "{file}:{line}: a value of {} bytes does not fit the column `{}`, which keeps {} bytes at most: raise the limit in the schema with `{} text max_bytes <n>` (at most {}), or keep the content as a `file`; nothing was imported",
+                            t.len(),
+                            col.name,
+                            col.text_limit(),
+                            col.name,
+                            crate::rows::TEXT_LIMIT_BYTES
+                        )));
+                    }
                     Some(v) => v,
                     None => {
                         return Err(ImportError(format!(

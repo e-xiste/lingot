@@ -27,8 +27,10 @@ pub enum WriteError {
     /// Une suppression entraîne plus de `CASCADE_MAX` lignes dépendantes.
     TooCostly,
     /// Une valeur dépasse ce qu'une colonne garde (rapport n° 63, m5 et
-    /// m6) : `table.colonne`, octets reçus, octets admis. Code `too_costly`.
-    TooLarge(Box<str>, usize, usize),
+    /// m6) : `table.colonne`, octets reçus, octets admis ; vrai pour une
+    /// colonne `text`, dont la limite se relève par `max_bytes` (13 décembre
+    /// 2026). Code `too_costly`.
+    TooLarge(Box<str>, usize, usize, bool),
     /// Un fichier dépasserait un quota du magasin (`[storage] max_bytes`,
     /// `max_account_bytes`) : code `quota_exceeded`.
     Quota,
@@ -133,11 +135,17 @@ pub fn bump_counter(w: &WriteTx, t: &TableDef, max_id: u64) -> Result<(), StoreE
     Ok(())
 }
 
-/// Octets qu'une colonne `text` garde au plus : 1 Mio, la borne par défaut
-/// du résultat `text` d'une fonction d'extension (rapport n° 63, m6).
+/// Octets qu'une colonne `text` garde par défaut : 1 Mio, la borne par
+/// défaut du résultat `text` d'une fonction d'extension (rapport n° 63, m6).
+/// Une colonne le relève par `max_bytes <n>` (`ColumnDef::max_bytes`).
 pub const TEXT_MAX_BYTES: usize = 1 << 20;
 
-fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteError> {
+/// Plafond de `max_bytes` : 16 Mio. Voir `docs/08-decisions.md`, 13 décembre
+/// 2026, pour la mesure (une ligne est lue et écrite entière ; au-delà, le
+/// contenu est un `file`, rangé hors de la ligne).
+pub const TEXT_LIMIT_BYTES: usize = 16 << 20;
+
+fn check_not_null(t: &TableDef, ti: usize, vals: &[Value], old: Option<&[Value]>) -> Result<(), WriteError> {
     for (c, col) in t.cols.iter().enumerate().skip(1) {
         if col.not_null && vals[c].is_null() {
             return Err(WriteError::NotNull(ti, c));
@@ -162,6 +170,7 @@ fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteEr
                 format!("{}.{}", t.name, col.name).into(),
                 doc.len(),
                 lingot_syntax::json::DOC_MAX_BYTES,
+                false,
             ));
         }
         // Rapport n° 63, m6 : même garde pour `text`. Un appelant n'envoie
@@ -169,14 +178,22 @@ fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteEr
         // jusqu'à `[extensions] text_bytes`, 64 Mio au plafond. Une ligne
         // garde au plus `TEXT_MAX_BYTES` par colonne (la borne par défaut
         // d'un résultat) : au-delà, le contenu est un fichier.
+        //
+        // 13 décembre 2026 : la borne est celle de la colonne (`max_bytes`).
+        // `old` : la ligne d'avant, pour un `update`. Une valeur inchangée
+        // n'est pas rejugée : après une limite rabaissée, une ligne qui la
+        // dépasse se lit toujours et ses autres colonnes s'écrivent ; seule
+        // une nouvelle valeur doit tenir la limite.
         if let Value::Text(text) = &vals[c]
             && col.ty == ColType::Text
-            && text.len() > TEXT_MAX_BYTES
+            && text.len() > col.text_limit()
+            && old.is_none_or(|o| o.get(c) != Some(&vals[c]))
         {
             return Err(WriteError::TooLarge(
                 format!("{}.{}", t.name, col.name).into(),
                 text.len(),
-                TEXT_MAX_BYTES,
+                col.text_limit(),
+                true,
             ));
         }
     }
@@ -407,7 +424,7 @@ pub fn insert_row(
     on_conflict_nothing: bool,
 ) -> Result<Option<u64>, WriteError> {
     let t = &s.tables[ti];
-    check_not_null(t, ti, vals)?;
+    check_not_null(t, ti, vals, None)?;
     for (c, v) in vals.iter().enumerate().skip(1) {
         check_fk(w, s, ti, c, v)?;
     }
@@ -493,7 +510,7 @@ pub fn conflict_id(
 /// Contrôle une ligne proposée sans l'écrire : `not null` et clés
 /// étrangères, comme `insert_row` avant toute écriture.
 pub fn check_row(w: &WriteTx, s: &Schema, ti: usize, vals: &[Value]) -> Result<(), WriteError> {
-    check_not_null(&s.tables[ti], ti, vals)?;
+    check_not_null(&s.tables[ti], ti, vals, None)?;
     for (c, v) in vals.iter().enumerate().skip(1) {
         check_fk(w, s, ti, c, v)?;
     }
@@ -503,7 +520,7 @@ pub fn check_row(w: &WriteTx, s: &Schema, ti: usize, vals: &[Value]) -> Result<(
 /// Remplace une ligne. `old` et `new` sont les valeurs décodées, `id` compris.
 pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], new: &[Value]) -> Result<(), WriteError> {
     let t = &s.tables[ti];
-    check_not_null(t, ti, new)?;
+    check_not_null(t, ti, new, Some(old))?;
     for c in 1..t.cols.len() {
         if old[c] != new[c] {
             check_fk(w, s, ti, c, &new[c])?;

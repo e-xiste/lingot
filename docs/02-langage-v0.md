@@ -3337,7 +3337,7 @@ Rapport : `essais/rapport-testeur-63.md`. Ce qui change dans le contrat ; la dé
 
 L'un ou l'autre épuisé : `extension_rate_limited` (429). `budgets_per_minute` relève les deux. `lingot access` écrit les deux comptes.
 
-**`too_costly` nomme sa borne.** La réponse d'une action garde son code seul ; la sortie d'erreur du serveur porte une ligne `lingot: action <a>: extension function <f> (ext/<m>): too_costly: ...` qui nomme la borne passée, sa valeur, la clé `[extensions]` à relever et son plafond (`fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`). `lingot try` renvoie à cette ligne. Une route `download ... through` écrit la même phrase dans sa réponse. Un résultat `json` plus large que `json_bytes` est `too_costly` (c'était `extension_failed` entre une et quatre fois la borne) ; plus de 32 niveaux d'imbrication reste `extension_failed` : ce n'est pas une borne relevable. Une valeur de plus d'1 Mio (1 048 576 octets) n'entre pas dans une colonne `text` : `too_costly`, avec la colonne nommée au journal ; `text_bytes` relevé sert à lire ou découper un texte large, pas à le ranger tel quel (un contenu large est un `file`).
+**`too_costly` nomme sa borne.** La réponse d'une action garde son code seul ; la sortie d'erreur du serveur porte une ligne `lingot: action <a>: extension function <f> (ext/<m>): too_costly: ...` qui nomme la borne passée, sa valeur, la clé `[extensions]` à relever et son plafond (`fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`). `lingot try` renvoie à cette ligne. Une route `download ... through` écrit la même phrase dans sa réponse. Un résultat `json` plus large que `json_bytes` est `too_costly` (c'était `extension_failed` entre une et quatre fois la borne) ; plus de 32 niveaux d'imbrication reste `extension_failed` : ce n'est pas une borne relevable. Une valeur de plus d'1 Mio (1 048 576 octets) n'entre pas dans une colonne `text` : `too_costly`, avec la colonne nommée au journal ; `text_bytes` relevé sert à lire ou découper un texte large, pas à le ranger tel quel (un contenu large est un `file`). Depuis le 13 décembre 2026 la colonne relève sa limite par `max_bytes` (voir « Décisions du 13 décembre 2026 »).
 
 **Nom d'un fichier produit.** La ligne de nom se lit jusqu'à 4 096 octets (1 024 avant) ; le nom est ensuite nettoyé et réduit comme celui d'un fichier envoyé. Le kit garde les 255 derniers caractères d'un nom plus long (l'extension reste).
 
@@ -3532,7 +3532,7 @@ Un test de rôle est **global** quand son `exists` lit une ligne attachée au se
 
 Rien n'en dispense : ni `unscoped`, ni une ligne fondatrice, ni une action lancée par `then` ou `schedule`. Sont hors du compte, parce qu'ils ne sont pas un utilisateur : une action `operator` et `lingot import`, d'où viennent les premiers titulaires.
 
-Restent à déclarer, rôle prouvé ou non : `auth_set_password` et `auth_revoke_tokens` sur un autre compte (`unscoped (auth_user)` : seule l'identité désigne un compte), une ligne trouvée par un jeton (`public`), et l'action qui donne le rôle (`policy set_role: is_admin() unscoped (profiles);`, règle « rôle donné » du 7 décembre, inchangée).
+Restent à déclarer, rôle prouvé ou non : `auth_set_password` et `auth_revoke_tokens` sur un autre compte (`unscoped (auth_user)` : seule l'identité désigne un compte), une ligne trouvée par un jeton (`public` ; depuis le 13 décembre 2026 la forme prouvée (T) la couvre, voir « Jeton prouvé »), et l'action qui donne le rôle (`policy set_role: is_admin() unscoped (profiles);`, règle « rôle donné » du 7 décembre, inchangée).
 
 `lingot access` écrit, après les tables d'autorité : `global role proven: profiles.role = 'admin' (...); whoever holds it writes any row (another holder's included) that these actions name: rename_case, ...`. Le rapport JSON porte une entrée par rôle prouvé (13 décembre 2026, ci-dessous).
 
@@ -3634,3 +3634,55 @@ Deux vues jointes par `or` dans un `download ... as csv` ou `through` dont les c
 
 - `code` : un seul code vivant par compte (`unique (owner)`), pas de nouveau code avant dix minutes (409), compteur gardé dans la fenêtre : cinq essais par compte et par dix minutes. `on delete set null` vers la ligne confirmée, pour que sa suppression n'efface pas le compteur.
 - `roles` : `invite` ne rend un jeton que si le dossier attend un client (409 sinon), et le jeton vaut sept jours.
+
+## Décisions du 13 décembre 2026 : `text` relevable, jeton prouvé
+
+### `max_bytes` : la limite d'une colonne `text`
+
+Une colonne `text` garde 1 048 576 octets (1 Mio). Le schéma relève cette limite, colonne par colonne :
+
+```sql
+table notes (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  body text not null max_bytes 4194304
+);
+```
+
+- `max_bytes <entier>` est une contrainte de colonne, à toute place parmi les autres (`not null`, `default`, `references`). Elle ne se pose que sur un `text`, et vaut de 1 048 577 à 16 777 216 (16 Mio, le plafond). Hors de là : E0209, avec la sortie (un nombre plus petit n'est pas une validation : `check length(:body) <= 2000 else 'too_long';` ; plus grand : une colonne `file`).
+- Une écriture au-dessus de la limite est refusée, code `too_costly`. La ligne écrite dans la sortie d'erreur nomme la colonne, la taille, la limite, la déclaration qui la relève, son plafond et la voie `file`.
+- **Le corps d'une requête suit.** Un corps sans fichier reste borné à 65 536 octets, sauf pour une action dont un paramètre `text` déclaré est écrit **tel quel** dans une colonne relevée (`values (:body)`, `set body = :body`, `do update set body = :body`) : sa borne est 65 536 + trois fois la limite de la colonne (le codage d'un formulaire triple au pire). Elle vaut pour le formulaire, le corps `multipart` et l'API JSON. Au-dessus de 65 536 octets, le corps est compté dans la mémoire des envois (`[uploads]`) et soumis au débit minimal d'un envoi ; refusé, la réponse 413 dit la borne et la déclaration (page d'erreur, ou en-tête `x-lingot-error` d'une réponse d'API). Si cette borne dépasse `[uploads] max_request_bytes`, `lingot check` refuse (E0130) et donne la valeur à écrire : une valeur que la colonne admet n'est jamais refusée en chemin sans que la clé soit nommée.
+- Un texte **calculé** (`trim(:body)`, `||`, `replace`) s'arrête toujours à 65 536 octets (`overflow`) : une colonne relevée se remplit par un paramètre écrit tel quel ou par le résultat d'une fonction d'extension (`[extensions] text_bytes`, jusqu'à 64 Mio).
+- **Ce n'est pas une migration.** La limite est une règle d'écriture : elle n'entre ni dans le modèle ni dans l'empreinte du schéma. La relever vaut aussitôt. La baisser ne touche aucune ligne : les valeurs plus longues restent, se lisent entières, et la ligne qui les porte s'écrit encore tant que cette valeur ne change pas ; une valeur nouvelle tient dans la limite du jour. `lingot import` refuse en entier un dossier dont une valeur dépasse la limite de sa colonne, et nomme le fichier, la ligne, la colonne et `max_bytes`. `lingot export`, `backup` et `restore` ne connaissent pas la limite.
+- `lingot access` liste les colonnes relevées (`column limits`, et en JSON une entrée `{"name": "notes.body max_bytes", "kind": "setting", "value": ..., "default": 1048576}`).
+- **Coût.** Une ligne se lit et s'écrit entière : une vue qui parcourt des lignes paie leur taille même sans sélectionner la colonne, et modifier une autre colonne réécrit la valeur. Mesures : `docs/08-decisions.md`, même date.
+
+### Jeton prouvé : forme (T) d'E0305
+
+Une écriture (`update`, `delete`) dont le `where` désigne sa ligne par un jeton est couverte sans `unscoped`, sous toute règle, `public` comprise :
+
+```sql
+action join_case(token text, email text, password text) as
+begin
+  let uid = auth_signup(:email, :password);
+  let n = update cases set client_id = :uid, invite = null, invite_until = null
+    where invite = :token and invite_until > now();
+  check :n = 1 else 'bad_token' status 404;
+end;
+policy join_case: public;
+```
+
+La preuve tient à huit conditions, toutes exigées ; celle qui manque est nommée par E0305, avec sa correction.
+
+1. **Désignation.** `K = :p` au premier niveau du `where`, sur la ligne écrite ; `:p` est un paramètre `text` déclaré de l'action.
+2. **Une valeur, une ligne.** `K` est une colonne `text` d'une table de l'application, sans défaut ni `references`, `unique (K)` à elle seule. La table n'a pas d'historique (E0224).
+3. **Source.** Toute écriture de `K` y met `null`, ou la variable d'un `let t = random_token();` de la même action. Ni paramètre, ni `random_code`, ni calcul, ni autre colonne, ni `insert ... select`, ni `on conflict ... do update`. Une action `operator` appelée par son seul jeton n'est pas jugée.
+4. **Émission contrôlée.** L'action qui pose le jeton par `update` contrôle la ligne par une forme ordinaire (ou un rôle global prouvé) ; elle ne déclare pas `unscoped` sur cette table, n'est pas lancée par le code (`schedule`, `then`), n'écrit pas `in batches`.
+5. **Pas de copie.** La variable du jeton ne sert qu'à remplir `K`, dans `return` et en argument de `perform` ; l'effet ne la passe pas à sa suite (`then`, `else`).
+6. **Jamais lue.** Aucune vue, règle ni action ne lit `K` : ni projection, ni tri, ni borne, ni préfixe, ni `matches`, ni `returning`, ni comparaison à une autre colonne. Deux lectures sont admises : `K = :param` (un paramètre déclaré) et `K is [not] null`.
+7. **Usage unique.** L'écriture couverte efface le jeton dans la même instruction (`K = null` dans son `set`, ou `delete`), sans `in batches`.
+8. **Échéance.** Le `where` porte au premier niveau `E > now()` (ou `>=` ; `E >= today()` pour une `date`), `E` étant une colonne de la même ligne ; chaque émission écrit `E` dans l'instruction qui pose le jeton.
+
+`lingot access` nomme l'écriture : `token proven: cases.invite (random_token(), never read, single use, until cases.invite_until; issued by invite); ...: join_case`, et en JSON `{"name": ..., "kind": "token", "proven": true, "actions": [...]}`. Une action couverte n'est pas rangée sous « à relire d'abord », et les colonnes qu'elle écrit restent des preuves (jugées par leur valeur, comme sous toute forme d'E0305). Une dérogation `unscoped` écrite avant cette forme reste valable ; `lingot check` note qu'elle ne sert plus.
+
+La ligne trouvée par le jeton dans un `let` puis écrite par son `id` n'est pas couverte : entre les deux instructions rien ne lie l'écriture au jeton. E0305 propose alors la forme ci-dessus. `auth_set_password` d'un compte trouvé par un jeton reste une dérogation (`unscoped (auth_user)`).

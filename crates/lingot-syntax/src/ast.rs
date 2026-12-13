@@ -82,6 +82,11 @@ pub struct ColumnDecl {
     pub not_null: bool,
     pub default: Option<Expr>,
     pub references: Option<Reference>,
+    /// `max_bytes <n>` (13 décembre 2026) : la taille qu'une colonne `text`
+    /// garde au plus, relevée au-delà du défaut. Le nombre écrit et la
+    /// position de `max_bytes` ; le compilateur juge le type et les bornes
+    /// (E0229).
+    pub max_bytes: Option<(u64, Span)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

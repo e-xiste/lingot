@@ -1698,7 +1698,74 @@ pub struct Action {
     pub images: Vec<(usize, u32)>,
 }
 
+/// Octets de corps accordés à une action pour un octet de colonne `text`
+/// relevée (`max_bytes`) qu'un de ses paramètres remplit : un formulaire
+/// `application/x-www-form-urlencoded` écrit un octet hors ASCII en trois
+/// (`%C3`), un corps JSON un caractère en `\uXXXX`.
+pub const TEXT_BODY_FACTOR: usize = 3;
+
+/// Corps d'une requête sans fichier ni colonne relevée : 64 Kio.
+pub const BODY_DEFAULT_BYTES: usize = 65_536;
+
 impl Action {
+    /// Place que les colonnes `text` relevées (`max_bytes`, 13 décembre
+    /// 2026) demandent au corps de la requête : pour chaque paramètre `text`
+    /// déclaré que l'action écrit **tel quel** dans une telle colonne
+    /// (`values (:body)`, `set body = :body`, `do update set`), la limite de
+    /// la colonne (la plus grande s'il en remplit plusieurs). Un paramètre
+    /// passé par un calcul (`trim(:body)`, `||`) n'y compte pas : un texte
+    /// calculé s'arrête à 65 536 octets (`overflow`).
+    pub fn text_room(&self, schema: &Schema) -> usize {
+        let mut room: Vec<(usize, usize)> = Vec::new();
+        let mut note = |table: usize, col: usize, e: &CExpr| {
+            let (CExpr::Param(p), Some(c)) = (e, schema.tables[table].cols.get(col)) else {
+                return;
+            };
+            let Some(max) = c.max_bytes.filter(|_| c.ty == ColType::Text && *p < self.params.len()) else {
+                return;
+            };
+            match room.iter_mut().find(|r| r.0 == *p) {
+                Some(r) => r.1 = r.1.max(max),
+                None => room.push((*p, max)),
+            }
+        };
+        for st in &self.stmts {
+            match st {
+                CStmt::InsertValues {
+                    table, values, upsert, ..
+                } => {
+                    for (col, v) in values.iter().enumerate() {
+                        if let InsertValue::Expr(e) = v {
+                            note(*table, col, e);
+                        }
+                    }
+                    for (col, e) in upsert.iter().flat_map(|u| &u.sets) {
+                        note(*table, *col, e);
+                    }
+                }
+                CStmt::InsertSelect { table, upsert, .. } => {
+                    for (col, e) in upsert.iter().flat_map(|u| &u.sets) {
+                        note(*table, *col, e);
+                    }
+                }
+                CStmt::Update { table, sets, .. } => {
+                    for (col, e) in sets {
+                        note(*table, *col, e);
+                    }
+                }
+                _ => {}
+            }
+        }
+        room.iter().map(|r| r.1).sum()
+    }
+
+    /// Octets admis pour le corps d'une requête qui appelle cette action,
+    /// hors fichiers : 64 Kio, plus trois fois la place de ses colonnes
+    /// relevées (`text_room`, `TEXT_BODY_FACTOR`).
+    pub fn body_bytes(&self, schema: &Schema) -> usize {
+        BODY_DEFAULT_BYTES + TEXT_BODY_FACTOR * self.text_room(schema)
+    }
+
     /// Côté du carré de réduction du paramètre de rang `i`, s'il est déclaré
     /// `as image(n)`.
     pub fn image_side(&self, i: usize) -> Option<u32> {
@@ -2280,6 +2347,10 @@ pub struct Program {
     /// Rôles globaux prouvés (12 décembre 2026) : (épreuve, actions dont
     /// une branche de la règle l'exige et dont elle couvre les écritures).
     pub global_roles: Vec<(String, Vec<String>)>,
+    /// Écritures couvertes par un jeton (13 décembre 2026, `tokens.rs`) :
+    /// (colonne du jeton et ce qui la prouve, actions qui écrivent la ligne
+    /// qu'il désigne).
+    pub token_writes: Vec<(String, Vec<String>)>,
     /// Notes de `lingot check` : `unscoped` qu'un rôle global prouvé rend
     /// inutile.
     pub role_notes: Vec<String>,

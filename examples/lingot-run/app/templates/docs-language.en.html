@@ -16,7 +16,7 @@
 <tr><th><code>id</code></th><td>unsigned integer, 64 bits</td><td><code>42</code></td></tr>
 <tr><th><code>int</code></th><td>signed integer, 64 bits</td><td><code>-7</code></td></tr>
 <tr><th><code>bool</code></th><td>true, false</td><td><code>true</code>, <code>false</code></td></tr>
-<tr><th><code>text</code></th><td>UTF-8</td><td>as is</td></tr>
+<tr><th><code>text</code></th><td>UTF-8, 1 MiB per column; <a href="/docs/data/#budgets">can be raised</a> with <code>max_bytes</code></td><td>as is</td></tr>
 <tr><th><code>date</code></th><td>calendar day</td><td><code>2027-03-02</code></td></tr>
 <tr><th><code>timestamp</code></th><td>UTC instant</td><td><code>2027-03-02T09:00:00Z</code></td></tr>
 <tr><th><code>decimal(s)</code></th><td>exact number with <code>s</code> decimals (1 to 9)</td><td><code>12.50</code>, a string in JSON</td></tr>
