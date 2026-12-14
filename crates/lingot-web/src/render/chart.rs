@@ -37,6 +37,8 @@ const CHAR: f64 = 6.6;
 const SLOTS: usize = lingot_ui::components::CHART_SERIES;
 /// Au-delà, les points d'une courbe ne se montrent qu'au survol.
 const DOTS: usize = 30;
+/// Au-delà, les barres n'ont plus de filet entre elles sous 40 rem.
+const DENSE: usize = 24;
 
 /// Ce que l'axe montre pour un point.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +50,9 @@ pub enum X {
     Day(i32),
     /// Secondes locales depuis 1970.
     Secs(i64),
+    /// `null` (rapport n° 69, A-M2) : une catégorie à part, jamais une
+    /// ligne retirée.
+    Null,
 }
 
 /// Un point lu : l'axe, la valeur (à l'échelle du graphique), la série.
@@ -72,12 +77,18 @@ pub struct Spec<'a> {
     pub labels: Vec<&'a str>,
     /// Noms des séries (non échappés) ; vide : une seule série.
     pub series: Vec<String>,
+    /// Lignes dessinées et lignes rendues par la vue, si le graphique a
+    /// coupé (rapport n° 69, A-m1) : la table des données le dit.
+    pub cut: Option<(usize, usize)>,
 }
 
 /// Une colonne de la table : une valeur de l'axe.
 struct Col {
     /// Sa place sur l'axe, de 0 à 1.
     pos: f64,
+    /// Hors du dessin : un `data-x` `null` sur un axe continu, qui n'a pas
+    /// de place ; la table des données le porte.
+    off: bool,
     short: String,
     full: String,
 }
@@ -111,13 +122,64 @@ fn fixed(loc: &Locale, v: f64, decimals: usize, out: &mut String) {
 }
 
 /// La valeur exacte, dans la langue.
+/// Une somme de mille `i64` dépasse un `i64` : elle est écrite entière
+/// (rapport n° 69, A-m5), jamais saturée.
 fn exact(loc: &Locale, v: i128, scale: u8, out: &mut String) {
-    let n = v.clamp(i128::from(i64::MIN + 1), i128::from(i64::MAX)) as i64;
-    if scale == 0 {
-        loc.int(n, out);
+    loc.wide(v, scale, out);
+}
+
+/// Un texte venu des données peut changer de sens d'écriture (arabe,
+/// hébreu, U+202E...) : il est isolé, pour ne pas réordonner les chiffres
+/// qui le suivent (rapport n° 69, A-m4).
+fn turns(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c, '\u{590}'..='\u{8ff}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+    })
+}
+
+/// Dans le HTML (légende, table).
+fn html_text(s: &str, out: &mut String) {
+    if turns(s) {
+        out.push_str("<bdi>");
+        esc_text(s, out);
+        out.push_str("</bdi>");
     } else {
-        loc.decimal(n, scale, out);
+        esc_text(s, out);
     }
+}
+
+/// Dans le SVG (`<text>`, `<title>`), où `<bdi>` n'existe pas : les
+/// caractères d'isolement U+2068 et U+2069.
+fn svg_text(s: &str, out: &mut String) {
+    if turns(s) {
+        out.push('\u{2068}');
+        esc_text(s, out);
+        out.push('\u{2069}');
+    } else {
+        esc_text(s, out);
+    }
+}
+
+/// Un texte des données sans caractère de contrôle (C0, C1, U+007F) : une
+/// tabulation ou un saut de ligne devient une espace.
+pub fn clean(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c {
+            '\t' | '\n' | '\r' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Un texte de `data-chart-labels` (déjà échappé), rendu à son écriture
+/// brute pour servir de nom à une série ou à une part.
+fn plain(label: &str) -> String {
+    label
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
 }
 
 /// Suffixes des milliers, millions, milliards, billions.
@@ -352,30 +414,42 @@ fn time_ticks(loc: &Locale, a: i64, b: i64, most: usize) -> Vec<(i64, String)> {
 
 /// Coupe un libellé à `n` caractères.
 fn clip(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= n {
         return s.to_string();
     }
-    let mut out: String = s.chars().take(n - 1).collect();
+    // Pas au milieu d'une séquence (emoji à liaisons, accent combiné).
+    let glued = |c: char| matches!(c, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    let mut k = n - 1;
+    while k > 0 && (glued(chars[k]) || chars[k - 1] == '\u{200d}') {
+        k -= 1;
+    }
+    if k == 0 {
+        k = n - 1;
+    }
+    let mut out: String = chars[..k].iter().collect();
     out.push('…');
     out
 }
 
-/// Classes des paliers où le libellé de rang `i` ne tient pas ; `None` :
-/// il ne tient à aucun, il n'est pas écrit. `n` libellés de `chars`
-/// caractères au plus, répartis sur la largeur.
-fn hidden(i: usize, n: usize, chars: usize) -> Option<String> {
+/// Paliers où le libellé de rang `i` ne tient pas (`true` : masqué). `n`
+/// libellés de `chars` caractères au plus, répartis sur la largeur.
+fn hidden(i: usize, n: usize, chars: usize) -> [bool; 4] {
     let w = chars as f64 * CHAR + 14.0;
-    let mut out = String::new();
-    let mut shown = false;
+    let mut out = [false; 4];
     for (t, width) in TIERS.iter().enumerate() {
         let stride = ((n as f64 * w) / width).ceil().max(1.0) as usize;
-        if i.is_multiple_of(stride) {
-            shown = true;
-        } else {
-            let _ = write!(out, " ui-chart-h{}", t + 1);
-        }
+        out[t] = !i.is_multiple_of(stride);
     }
-    shown.then_some(out)
+    out
+}
+
+/// L'ancrage d'un libellé de l'axe.
+#[derive(Clone, Copy, PartialEq)]
+enum Anchor {
+    Start,
+    Mid,
+    End,
 }
 
 /// Graduations d'un axe continu.
@@ -383,9 +457,9 @@ enum Ticks {
     /// Des nombres à pas constant : (place, libellé) ; ceux qui ne tiennent
     /// pas se masquent un sur deux, un sur trois...
     Even(Vec<(f64, String)>),
-    /// Des dates : chaque palier de largeur a ses graduations rondes ;
-    /// (place, libellé, classes des paliers où elle n'en est pas).
-    Tiered(Vec<(f64, String, String)>),
+    /// Des dates : chaque palier de largeur a ses graduations rondes, dans
+    /// un seul style ; (place, libellé, paliers où elle n'en est pas).
+    Tiered(Vec<(f64, String, [bool; 4])>),
 }
 
 struct Draw<'a> {
@@ -396,6 +470,11 @@ struct Draw<'a> {
     /// Noms des séries dessinées (le reste regroupé), et leur couleur.
     names: Vec<String>,
     slots: Vec<usize>,
+    /// Au-delà de huit séries : chaque série et ses valeurs exactes (rang de
+    /// la colonne, somme), pour la table des données.
+    folded: Option<Vec<(String, Vec<(usize, i128)>)>>,
+    /// Axe continu (dates ou nombres sous une courbe).
+    continuous: bool,
     /// Graduations de l'axe continu.
     ticks: Option<Ticks>,
     unit: f64,
@@ -414,11 +493,11 @@ impl Draw<'_> {
     fn title(&self, s: usize, c: usize, v: i128, out: &mut String) {
         out.push_str("<title>");
         if self.names.len() > 1 || !self.spec.series.is_empty() {
-            esc_text(&self.names[s], out);
+            svg_text(&self.names[s], out);
             out.push_str(" · ");
         }
         if !self.cols[c].full.is_empty() {
-            esc_text(&self.cols[c].full, out);
+            svg_text(&self.cols[c].full, out);
             out.push_str(": ");
         }
         exact(self.spec.loc, v, self.spec.scale, out);
@@ -452,32 +531,56 @@ impl Draw<'_> {
             }
             out.push_str("<li>");
             self.key(s, out);
-            esc_text(name, out);
+            html_text(name, out);
             out.push_str("</li>");
         }
         out.push_str("</ul>");
     }
 
-    /// La table des données : l'alternative au dessin.
+    /// La table des données : l'alternative au dessin. Elle porte chaque
+    /// valeur exacte : au-delà de huit séries, celles que le dessin regroupe
+    /// y sont écrites une à une, par groupes de lignes.
     fn table(&self, out: &mut String) {
         let loc = self.spec.loc;
-        let _ = write!(
-            out,
-            "<details class=\"ui-chart-data\"><summary>{}</summary><div><table>",
-            self.label(2)
-        );
+        let _ = write!(out, "<details class=\"ui-chart-data\"><summary>{}", self.label(2));
+        if let Some((drawn, all)) = self.spec.cut {
+            out.push_str(" (");
+            loc.int(drawn as i64, out);
+            out.push_str(" / ");
+            loc.int(all as i64, out);
+            out.push(')');
+        }
+        out.push_str("</summary><div><table>");
         let many = !self.spec.series.is_empty();
-        let live: Vec<usize> = (0..self.names.len())
-            .filter(|s| self.cells[*s].iter().any(Option::is_some))
-            .collect();
         if many {
             let _ = write!(out, "<caption>{}</caption>", self.label(1));
         }
         let _ = write!(out, "<thead><tr><th scope=\"col\">{}</th>", self.label(0));
+        if let Some(all) = &self.folded {
+            let _ = write!(out, "<th scope=\"col\">{}</th></tr></thead>", self.label(1));
+            for (name, values) in all {
+                out.push_str("<tbody><tr><th colspan=\"2\" scope=\"rowgroup\">");
+                html_text(name, out);
+                out.push_str("</th></tr>");
+                for (c, v) in values {
+                    out.push_str("<tr><th scope=\"row\">");
+                    html_text(&self.cols[*c].full, out);
+                    out.push_str("</th><td>");
+                    exact(loc, *v, self.spec.scale, out);
+                    out.push_str("</td></tr>");
+                }
+                out.push_str("</tbody>");
+            }
+            out.push_str("</table></div></details>");
+            return;
+        }
+        let live: Vec<usize> = (0..self.names.len())
+            .filter(|s| self.cells[*s].iter().any(Option::is_some))
+            .collect();
         if many {
             for s in &live {
                 out.push_str("<th scope=\"col\">");
-                esc_text(&self.names[*s], out);
+                html_text(&self.names[*s], out);
                 out.push_str("</th>");
             }
         } else {
@@ -486,7 +589,7 @@ impl Draw<'_> {
         out.push_str("</tr></thead><tbody>");
         for (c, col) in self.cols.iter().enumerate() {
             out.push_str("<tr><th scope=\"row\">");
-            esc_text(&col.full, out);
+            html_text(&col.full, out);
             out.push_str("</th>");
             for s in &live {
                 out.push_str("<td>");
@@ -500,84 +603,111 @@ impl Draw<'_> {
         out.push_str("</tbody></table></div></details>");
     }
 
-    /// Les libellés de l'axe horizontal, à la hauteur `y`.
-    fn x_labels(&self, y: f64, out: &mut String) {
-        let mut text = |pos: f64, classes: &str, label: &str, edge: bool| {
-            let anchor = if edge && pos < 0.04 {
-                " ui-chart-x-start"
-            } else if edge && pos > 0.96 {
-                " ui-chart-x-end"
+    /// Les libellés de l'axe horizontal, à la hauteur `y`. `left` : la
+    /// largeur de l'axe des valeurs, à gauche du tracé, où le premier
+    /// libellé peut s'étendre.
+    fn x_labels(&self, y: f64, left: f64, out: &mut String) {
+        // (place, libellé, paliers où il est masqué, ancrage).
+        let mut all: Vec<(f64, &str, [bool; 4], Anchor)> = Vec::new();
+        let edge = |pos: f64| {
+            if pos < 0.04 {
+                Anchor::Start
+            } else if pos > 0.96 {
+                Anchor::End
             } else {
-                ""
-            };
-            let _ = write!(
-                out,
-                "<text class=\"ui-chart-x{anchor}{classes}\" x=\"{}\" y=\"{}\">",
-                pct(pos),
-                fnum(y)
-            );
-            esc_text(label, out);
-            out.push_str("</text>");
+                Anchor::Mid
+            }
         };
-        // (place, libellé, classes des paliers où il est masqué).
-        let mut all: Vec<(f64, &str, String)> = Vec::new();
-        let edge = self.ticks.is_some();
         match &self.ticks {
             Some(Ticks::Tiered(ticks)) => {
                 all.extend(
                     ticks
                         .iter()
-                        .map(|(pos, label, classes)| (*pos, label.as_str(), classes.clone())),
+                        .map(|(pos, label, hide)| (*pos, label.as_str(), *hide, edge(*pos))),
                 );
             }
             Some(Ticks::Even(ticks)) => {
                 let chars = ticks.iter().map(|t| t.1.chars().count()).max().unwrap_or(1);
                 for (i, (pos, label)) in ticks.iter().enumerate() {
-                    if let Some(classes) = hidden(i, ticks.len(), chars) {
-                        all.push((*pos, label, classes));
-                    }
+                    all.push((*pos, label, hidden(i, ticks.len(), chars), edge(*pos)));
                 }
             }
             None => {
+                // Des catégories : un libellé est sous sa marque ; là où il
+                // sortirait du tracé (rapport n° 69, A-m6), il s'écrit à
+                // son bord. Les deux écritures ne se montrent jamais au même
+                // palier.
                 let chars = self.cols.iter().map(|c| c.short.chars().count()).max().unwrap_or(1);
                 for (i, col) in self.cols.iter().enumerate() {
-                    if let Some(classes) = hidden(i, self.cols.len(), chars) {
-                        all.push((col.pos, &col.short, classes));
+                    let stride = hidden(i, self.cols.len(), chars);
+                    let w = col.short.chars().count() as f64 * CHAR;
+                    let mut fits = [true; 4];
+                    let mut out_left = false;
+                    for (t, width) in TIERS.iter().enumerate() {
+                        let at = col.pos * width;
+                        if at - w / 2.0 < 2.0 - left {
+                            fits[t] = false;
+                            out_left = true;
+                        } else if at + w / 2.0 > width + 2.0 {
+                            fits[t] = false;
+                        }
+                    }
+                    let mid: [bool; 4] = std::array::from_fn(|t| stride[t] || !fits[t]);
+                    let side: [bool; 4] = std::array::from_fn(|t| stride[t] || fits[t]);
+                    all.push((col.pos, &col.short, mid, Anchor::Mid));
+                    if out_left {
+                        all.push((0.0, &col.short, side, Anchor::Start));
+                    } else {
+                        all.push((1.0, &col.short, side, Anchor::End));
                     }
                 }
             }
         }
         // Garde géométrique : à chaque palier, un libellé qui toucherait le
-        // précédent encore montré est masqué (un libellé de bord, ancré à
-        // son bord, s'étend d'un seul côté).
+        // précédent encore montré est masqué (un libellé ancré à un bord
+        // s'étend d'un seul côté).
         for (t, width) in TIERS.iter().enumerate() {
-            let class = format!(" ui-chart-h{}", t + 1);
             let mut right = f64::NEG_INFINITY;
-            for (pos, label, classes) in all.iter_mut() {
-                if classes.contains(&class) {
+            for (pos, label, hide, anchor) in all.iter_mut() {
+                if hide[t] {
                     continue;
                 }
                 let w = label.chars().count() as f64 * CHAR;
                 let at = *pos * width;
-                let left = if edge && *pos < 0.04 {
-                    at
-                } else if edge && *pos > 0.96 {
-                    at - w
-                } else {
-                    at - w / 2.0
+                let from = match anchor {
+                    Anchor::Start => at,
+                    Anchor::Mid => at - w / 2.0,
+                    Anchor::End => at - w,
                 };
-                if left < right + 8.0 {
-                    classes.push_str(&class);
+                if from < right + 8.0 {
+                    hide[t] = true;
                 } else {
-                    right = left + w;
+                    right = from + w;
                 }
             }
         }
-        for (pos, label, classes) in &all {
+        for (pos, label, hide, anchor) in &all {
             // Masqué à tous les paliers : pas écrit.
-            if classes.matches("ui-chart-h").count() < TIERS.len() {
-                text(*pos, classes, label, edge);
+            if hide.iter().all(|h| *h) {
+                continue;
             }
+            let _ = write!(
+                out,
+                "<text class=\"ui-chart-x{}",
+                match anchor {
+                    Anchor::Start => " ui-chart-x-start",
+                    Anchor::Mid => "",
+                    Anchor::End => " ui-chart-x-end",
+                }
+            );
+            for (t, h) in hide.iter().enumerate() {
+                if *h {
+                    let _ = write!(out, " ui-chart-h{}", t + 1);
+                }
+            }
+            let _ = write!(out, "\" x=\"{}\" y=\"{}\">", pct(*pos), fnum(y));
+            svg_text(label, out);
+            out.push_str("</text>");
         }
     }
 
@@ -591,7 +721,7 @@ impl Draw<'_> {
         let stacked = sp.stacked && ns > 1;
         // L'étendue des valeurs : chaque marque, ou chaque pile.
         let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
-        for c in 0..nc {
+        for c in (0..nc).filter(|c| !self.cols[*c].off) {
             let (mut up, mut down) = (0.0, 0.0);
             for s in 0..ns {
                 let Some(v) = self.cells[s][c] else { continue };
@@ -612,7 +742,7 @@ impl Draw<'_> {
                 max = max.max(up);
             }
         }
-        if sp.kind != ChartKind::Line || sp.zero {
+        if sp.kind != ChartKind::Line || sp.zero || min > max {
             min = min.min(0.0);
             max = max.max(0.0);
         }
@@ -651,9 +781,12 @@ impl Draw<'_> {
                 fnum(py(*t) + 4.0)
             );
         }
+        // Beaucoup de barres : sans filet entre elles, qui les délaverait
+        // sur un écran étroit (rapport n° 69, A-m14).
+        let dense = if bars && nc > DENSE { " ui-chart-dense" } else { "" };
         let _ = write!(
             out,
-            "</svg><svg class=\"ui-chart-plot\" height=\"{height}\" aria-hidden=\"true\">"
+            "</svg><svg class=\"ui-chart-plot{dense}\" height=\"{height}\" aria-hidden=\"true\">"
         );
         for t in ticks.iter().filter(|t| (**t - base).abs() >= scale.step * 1e-6) {
             let y = fnum(py(*t));
@@ -734,42 +867,59 @@ impl Draw<'_> {
                 let pts: Vec<(usize, f64, f64, f64, i128)> = tops[s]
                     .iter()
                     .enumerate()
+                    .filter(|(c, _)| !self.cols[*c].off)
                     .filter_map(|(c, t)| t.map(|(from, to, raw)| (c, self.cols[c].pos * W, from, to, raw)))
                     .collect();
                 if pts.is_empty() {
                     continue;
                 }
-                let mut d = String::new();
-                for (k, p) in pts.iter().enumerate() {
-                    let _ = write!(d, "{}{} {}", if k == 0 { "M" } else { "L" }, fnum(p.1), fnum(py(p.3)));
-                }
-                if sp.kind == ChartKind::Area {
-                    let mut f = d.clone();
-                    for p in pts.iter().rev() {
-                        let _ = write!(f, "L{} {}", fnum(p.1), fnum(py(p.2)));
+                // Sur un axe de catégories, une catégorie sans point coupe
+                // le tracé (rapport n° 69, A-m9) : relier ses voisines
+                // montrerait une valeur qui n'existe pas. Sur un axe
+                // continu, une série a ses propres instants : ils se
+                // relient. Une aire empilée compte zéro.
+                let mut runs: Vec<&[(usize, f64, f64, f64, i128)]> = Vec::new();
+                let mut from = 0;
+                for k in 1..=pts.len() {
+                    if k == pts.len() || (!self.continuous && !stacked && pts[k].0 != pts[k - 1].0 + 1) {
+                        runs.push(&pts[from..k]);
+                        from = k;
                     }
-                    let _ = write!(out, "<path class=\"ui-chart-fill ui-chart-s{slot}\" d=\"{f}Z\"/>");
                 }
-                if pts.len() > 1 {
-                    let _ = write!(out, "<path class=\"ui-chart-path ui-chart-s{slot}\" d=\"{d}\"/>");
-                }
-                let hit = if (shown > DOTS || sp.kind == ChartKind::Area) && pts.len() > 1 {
-                    " ui-chart-hit"
-                } else {
-                    ""
-                };
-                for p in &pts {
-                    if stacked && self.cells[s][p.0].is_none() {
-                        continue;
+                for run in runs {
+                    let mut d = String::new();
+                    for (k, p) in run.iter().enumerate() {
+                        let _ = write!(d, "{}{} {}", if k == 0 { "M" } else { "L" }, fnum(p.1), fnum(py(p.3)));
                     }
-                    let _ = write!(
-                        out,
-                        "<path class=\"ui-chart-dot{hit} ui-chart-s{slot}\" d=\"M{} {}h0\">",
-                        fnum(p.1),
-                        fnum(py(p.3))
-                    );
-                    self.title(s, p.0, p.4, out);
-                    out.push_str("</path>");
+                    if sp.kind == ChartKind::Area && run.len() > 1 {
+                        let mut f = d.clone();
+                        for p in run.iter().rev() {
+                            let _ = write!(f, "L{} {}", fnum(p.1), fnum(py(p.2)));
+                        }
+                        let _ = write!(out, "<path class=\"ui-chart-fill ui-chart-s{slot}\" d=\"{f}Z\"/>");
+                    }
+                    if run.len() > 1 {
+                        let _ = write!(out, "<path class=\"ui-chart-path ui-chart-s{slot}\" d=\"{d}\"/>");
+                    }
+                    // Un point seul reste montré : rien d'autre ne le dit.
+                    let hit = if (shown > DOTS || sp.kind == ChartKind::Area) && run.len() > 1 {
+                        " ui-chart-hit"
+                    } else {
+                        ""
+                    };
+                    for p in run {
+                        if stacked && self.cells[s][p.0].is_none() {
+                            continue;
+                        }
+                        let _ = write!(
+                            out,
+                            "<path class=\"ui-chart-dot{hit} ui-chart-s{slot}\" d=\"M{} {}h0\">",
+                            fnum(p.1),
+                            fnum(py(p.3))
+                        );
+                        self.title(s, p.0, p.4, out);
+                        out.push_str("</path>");
+                    }
                 }
             }
         }
@@ -780,7 +930,7 @@ impl Draw<'_> {
             "</svg><line class=\"ui-chart-base\" x1=\"0\" x2=\"100%\" y1=\"{0}\" y2=\"{0}\"/>",
             fnum(py(base))
         );
-        self.x_labels(top + plot_h + 18.0, out);
+        self.x_labels(top + plot_h + 18.0, axis_w, out);
         out.push_str("</svg></div>");
     }
 
@@ -839,7 +989,7 @@ impl Draw<'_> {
         for c in 0..nc {
             let y = c as f64 * row_h;
             let _ = write!(out, "<text class=\"ui-chart-label\" x=\"0\" y=\"{}\">", fnum(y + 13.0));
-            esc_text(&self.cols[c].short, out);
+            svg_text(&self.cols[c].short, out);
             out.push_str("</text>");
             if !grouped {
                 let total: i128 = (0..ns).filter_map(|s| self.cells[s][c]).sum();
@@ -933,25 +1083,40 @@ impl Draw<'_> {
             return false;
         }
         if parts.len() > SLOTS {
-            let rest: i128 = parts[SLOTS - 1..].iter().map(|p| p.1).sum();
-            parts.truncate(SLOTS - 1);
+            // Le reste regroupe les plus petites parts (rapport n° 69,
+            // A-m3), dans l'ordre de la vue pour celles qui restent.
+            let mut by_size: Vec<usize> = (0..parts.len()).collect();
+            by_size.sort_by(|a, b| parts[*b].1.cmp(&parts[*a].1).then(a.cmp(b)));
+            let mut kept = by_size[..SLOTS - 1].to_vec();
+            kept.sort_unstable();
+            let all: i128 = parts.iter().map(|p| p.1).sum();
+            let mut top: Vec<(String, i128)> = kept.iter().map(|i| parts[*i].clone()).collect();
+            let rest = all - top.iter().map(|p| p.1).sum::<i128>();
             let other = match self.label(4) {
                 "" => "…".to_string(),
-                l => l
-                    .replace("&lt;", "<")
-                    .replace("&gt;", ">")
-                    .replace("&quot;", "\"")
-                    .replace("&amp;", "&"),
+                l => plain(l),
             };
-            parts.push((other, rest));
+            top.push((other, rest));
+            parts = top;
         }
         let total: i128 = parts.iter().map(|p| p.1).sum();
         let donut = sp.kind == ChartKind::Donut;
         let (r, inner) = (48.0f64, 30.0f64);
         out.push_str("<div class=\"ui-chart-round\"><svg viewBox=\"-50 -50 100 100\" aria-hidden=\"true\"><g class=\"ui-chart-slices\">");
+        // Jamais « 0 % » pour une part qui existe ni « 100 % » pour une
+        // part qui n'est pas tout (rapport n° 69, A-m8).
         let share = |v: i128, out: &mut String| {
             let p = v as f64 * 100.0 / total as f64;
-            fixed(loc, p, usize::from(p < 10.0 && p.fract() > 0.05), out);
+            let mut n = String::new();
+            fixed(loc, p, usize::from(p < 10.0 && p.fract() > 0.05), &mut n);
+            if p < 0.1 {
+                out.push_str("&lt;");
+                fixed(loc, 0.1, 1, out);
+            } else if v < total && n == "100" {
+                out.push_str("&gt;99");
+            } else {
+                out.push_str(&n);
+            }
             out.push_str(if matches!(loc.code, "fr" | "de" | "es") {
                 "\u{a0}%"
             } else {
@@ -996,7 +1161,7 @@ impl Draw<'_> {
                 out.push_str("\">");
             }
             out.push_str("<title>");
-            esc_text(name, out);
+            svg_text(name, out);
             out.push_str(": ");
             exact(loc, *v, sp.scale, out);
             out.push_str(" (");
@@ -1014,18 +1179,27 @@ impl Draw<'_> {
         for (i, (name, v)) in parts.iter().enumerate() {
             let _ = write!(
                 out,
-                "<li><svg width=\"10\" height=\"10\" aria-hidden=\"true\"><rect class=\"ui-chart-s{}\" width=\"10\" height=\"10\" rx=\"2\"/></svg><span>",
+                "<li><svg width=\"10\" height=\"10\" aria-hidden=\"true\"><rect class=\"ui-chart-s{}\" width=\"10\" height=\"10\" rx=\"2\"/></svg><bdi>",
                 i + 1
             );
             esc_text(name, out);
-            out.push_str(" <b>");
+            out.push_str("</bdi> <b>");
             exact(loc, *v, sp.scale, out);
             out.push_str("</b> <small>");
             share(*v, out);
-            out.push_str("</small></span></li>");
+            out.push_str("</small></li>");
         }
         out.push_str("</ul></div>");
         true
+    }
+}
+
+/// Le nom d'une valeur `null` de `data-x` ou de `data-series` : le sixième
+/// texte de `data-chart-labels`, sinon un tiret.
+fn no_value(labels: &[&str]) -> String {
+    match labels.get(5).copied().unwrap_or("") {
+        "" => "—".to_string(),
+        l => plain(l),
     }
 }
 
@@ -1091,19 +1265,34 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
     if points.is_empty() {
         return empty(out);
     }
-    // Les séries : au-delà de la huitième, le reste est regroupé.
+    // Les séries : au-delà de la huitième, les plus petites (par la somme
+    // de leurs valeurs absolues) sont regroupées ; celles qui restent
+    // gardent l'ordre de la vue (rapport n° 69, A-m3).
     let other = match spec.labels.get(4).copied().unwrap_or("") {
         "" => "…".to_string(),
-        l => l
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&"),
+        l => plain(l),
     };
+    // Le rang dessiné de chaque série.
+    let mut drawn_as: Vec<usize> = (0..spec.series.len().max(1)).collect();
     let (names, slots): (Vec<String>, Vec<usize>) = if spec.series.is_empty() {
         (vec![String::new()], vec![0])
     } else if spec.series.len() > SLOTS {
-        let mut n: Vec<String> = spec.series[..SLOTS - 1].to_vec();
+        let mut weight = vec![0u128; spec.series.len()];
+        for p in points {
+            if let Some(w) = weight.get_mut(p.series) {
+                *w += u128::from(p.y.unsigned_abs());
+            }
+        }
+        let mut by_size: Vec<usize> = (0..weight.len()).collect();
+        by_size.sort_by(|a, b| weight[*b].cmp(&weight[*a]).then(a.cmp(b)));
+        let mut kept = by_size[..SLOTS - 1].to_vec();
+        kept.sort_unstable();
+        drawn_as = vec![SLOTS - 1; weight.len()];
+        let mut n: Vec<String> = Vec::with_capacity(SLOTS);
+        for (k, i) in kept.iter().enumerate() {
+            drawn_as[*i] = k;
+            n.push(spec.series[*i].clone());
+        }
         n.push(other);
         (n, (1..=SLOTS).collect())
     } else {
@@ -1115,12 +1304,12 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
     // de nombres sous une courbe est continu : les colonnes sont triées et
     // placées à leur valeur.
     let numeric = |x: &X| match x {
-        X::Text(_) => None,
+        X::Text(_) | X::Null => None,
         X::Num(n, _) => Some(*n),
         X::Day(d) => Some(i64::from(*d) * 86_400),
         X::Secs(s) => Some(*s),
     };
-    let first = points.iter().find_map(|p| p.x.as_ref());
+    let first = points.iter().find_map(|p| p.x.as_ref().filter(|x| **x != X::Null));
     let continuous =
         matches!(spec.kind, ChartKind::Line | ChartKind::Area) && first.is_some_and(|x| numeric(x).is_some());
     let mut index: HashMap<&X, usize> = HashMap::new();
@@ -1138,7 +1327,9 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
     }
     let mut order: Vec<usize> = (0..xs.len()).collect();
     if continuous {
-        order.sort_by_key(|i| numeric(xs[*i]).unwrap_or(0));
+        // Un `data-x` `null` n'a pas de place sur un axe continu : il est
+        // la dernière colonne, hors du dessin, dans la table.
+        order.sort_by_key(|i| (*xs[*i] == X::Null, numeric(xs[*i]).unwrap_or(0)));
     }
     let mut rank = vec![0usize; xs.len()];
     for (r, i) in order.iter().enumerate() {
@@ -1167,10 +1358,13 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         let first = y.next();
         y.any(|v| Some(v) != first)
     };
-    let (lo, hi) = order.iter().fold((i64::MAX, i64::MIN), |(lo, hi), i| {
-        let v = numeric(xs[*i]).unwrap_or(0);
-        (lo.min(v), hi.max(v))
-    });
+    let (lo, hi) = order
+        .iter()
+        .filter(|i| *xs[**i] != X::Null)
+        .fold((i64::MAX, i64::MIN), |(lo, hi), i| {
+            let v = numeric(xs[*i]).unwrap_or(0);
+            (lo.min(v), hi.max(v))
+        });
     let nc = xs.len();
     let place = |v: i64| {
         if hi > lo {
@@ -1180,6 +1374,8 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         }
     };
     let side = spec.horizontal || matches!(spec.kind, ChartKind::Pie | ChartKind::Donut);
+    let most = if side { 30 } else { 16 };
+    let no_value = no_value(&spec.labels);
     let cols: Vec<Col> = order
         .iter()
         .enumerate()
@@ -1189,7 +1385,11 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
             match x {
                 X::Text(t) => {
                     full.push_str(t);
-                    short = clip(t, if side { 30 } else { 16 });
+                    short = clip(t, most);
+                }
+                X::Null => {
+                    full.push_str(&no_value);
+                    short = clip(&no_value, most);
                 }
                 X::Num(n, scale) => {
                     exact(loc, i128::from(*n), *scale, &mut full);
@@ -1214,12 +1414,17 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
                     short_date(loc, *s, grain, years && grain != Grain::Year, &mut short);
                 }
             }
+            // Un nombre ou une date longs se coupent comme un texte
+            // (rapport n° 69, A-m6) : l'infobulle et la table les écrivent
+            // entiers.
+            let short = clip(&short, most);
             Col {
                 pos: if continuous {
                     place(numeric(x).unwrap_or(0))
                 } else {
                     (r as f64 + 0.5) / nc as f64
                 },
+                off: continuous && *x == X::Null,
                 short,
                 full,
             }
@@ -1227,9 +1432,34 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         .collect();
     let mut cells: Vec<Vec<Option<i128>>> = vec![vec![None; nc]; ns];
     for (p, i) in points.iter().zip(&at) {
-        let cell = &mut cells[p.series.min(ns - 1)][rank[*i]];
+        let s = drawn_as.get(p.series).copied().unwrap_or(ns - 1);
+        let cell = &mut cells[s.min(ns - 1)][rank[*i]];
         *cell = Some(cell.unwrap_or(0) + i128::from(p.y));
     }
+    // Au-delà de huit séries, la table garde chaque série : ses sommes par
+    // colonne, dans l'ordre de l'axe (rapport n° 69, A-m2). Une liste par
+    // point, pas une grille : mille séries de mille valeurs d'axe ne font
+    // pas un million de cellules.
+    let folded = (spec.series.len() > SLOTS).then(|| {
+        let mut sums: HashMap<(usize, usize), i128> = HashMap::new();
+        for (p, i) in points.iter().zip(&at) {
+            *sums.entry((p.series, rank[*i])).or_insert(0) += i128::from(p.y);
+        }
+        let mut flat: Vec<((usize, usize), i128)> = sums.into_iter().collect();
+        flat.sort_unstable_by_key(|f| f.0);
+        let mut all: Vec<(String, Vec<(usize, i128)>)> = Vec::new();
+        let mut last = usize::MAX;
+        for ((s, c), v) in flat {
+            if s != last {
+                all.push((spec.series.get(s).cloned().unwrap_or_default(), Vec::new()));
+                last = s;
+            }
+            if let Some(a) = all.last_mut() {
+                a.1.push((c, v));
+            }
+        }
+        all
+    });
     // Graduations d'un axe continu.
     let ticks: Option<Ticks> = match first {
         _ if !continuous || hi == lo => None,
@@ -1249,28 +1479,30 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
             ))
         }
         _ => {
-            // Du palier le plus large au plus étroit : une graduation
-            // garde le libellé du premier palier qui la montre.
+            // Chaque palier a ses graduations, dans un seul style : une
+            // même date écrite de deux façons (« Oct » au mois, « Oct 1 »
+            // à la semaine) fait deux libellés, chacun à ses paliers
+            // (rapport n° 69, A-m14).
             let sets: Vec<Vec<(i64, String)>> = TIERS
                 .iter()
                 .map(|w| time_ticks(loc, lo, hi, (*w / 64.0) as usize))
                 .collect();
-            let mut all: Vec<(i64, String, String)> = Vec::new();
-            for (t, label) in sets.iter().rev().flatten() {
-                if all.iter().any(|a| a.0 == *t) {
-                    continue;
-                }
-                let mut classes = String::new();
-                for (k, set) in sets.iter().enumerate() {
-                    if !set.iter().any(|x| x.0 == *t) {
-                        let _ = write!(classes, " ui-chart-h{}", k + 1);
+            let mut all: Vec<(i64, String, [bool; 4])> = Vec::new();
+            for (k, set) in sets.iter().enumerate() {
+                for (t, label) in set {
+                    match all.iter_mut().find(|a| a.0 == *t && a.1 == *label) {
+                        Some(a) => a.2[k] = false,
+                        None => {
+                            let mut hide = [true; 4];
+                            hide[k] = false;
+                            all.push((*t, label.clone(), hide));
+                        }
                     }
                 }
-                all.push((*t, label.clone(), classes));
             }
             all.sort_by_key(|a| a.0);
             Some(Ticks::Tiered(
-                all.into_iter().map(|(t, l, c)| (place(t), l, c)).collect(),
+                all.into_iter().map(|(t, l, h)| (place(t), l, h)).collect(),
             ))
         }
     };
@@ -1280,6 +1512,8 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         cells,
         names,
         slots,
+        folded,
+        continuous,
         ticks,
         unit: 10f64.powi(i32::from(spec.scale)),
     };
@@ -1308,6 +1542,7 @@ impl std::hash::Hash for X {
             X::Num(n, _) => n.hash(h),
             X::Day(d) => d.hash(h),
             X::Secs(s) => s.hash(h),
+            X::Null => 1u8.hash(h),
         }
     }
 }
@@ -1344,7 +1579,10 @@ impl<'a> Render<'a> {
         }
         let mut by_name: HashMap<String, usize> = HashMap::new();
         let mut points: Vec<Point> = Vec::new();
-        for row in self.rows(&s.src, vars).iter().take(s.max) {
+        let rows = self.rows(&s.src, vars);
+        let cut = (rows.len() > s.max).then_some((s.max, rows.len()));
+        let no_value = no_value(&labels);
+        for row in rows.iter().take(s.max) {
             vars[s.var] = row;
             let Value::Int(y) = &*self.value(&s.y.0, vars) else {
                 continue;
@@ -1358,11 +1596,13 @@ impl<'a> Render<'a> {
                         (Value::Int(n), _) => X::Num(*n, 0),
                         (Value::Date(d), _) => X::Day(*d),
                         (Value::Ts(t), _) => X::Secs(lingot_store::tz::local_secs(tz, *t)),
-                        (Value::Null, _) => continue,
+                        // Une ligne sans valeur d'axe reste une ligne
+                        // (rapport n° 69, A-M2).
+                        (Value::Null, _) => X::Null,
                         (v, ty) => {
                             let mut t = String::new();
                             lingot_store::value::write_text(v, *ty, self.enums, &mut t);
-                            X::Text(t)
+                            X::Text(clean(&t))
                         }
                     })
                 }
@@ -1372,11 +1612,17 @@ impl<'a> Render<'a> {
                 Some((src, ty)) => {
                     let v = self.value(src, vars);
                     match &*v {
-                        Value::Null => continue,
                         Value::Enum(i) if fixed_series => usize::from(*i),
                         v => {
+                            // Une ligne sans série est une série à part,
+                            // sous le sixième texte (rapport n° 69, A-M2).
                             let mut t = String::new();
-                            lingot_store::value::write_text(v, *ty, self.enums, &mut t);
+                            if matches!(v, Value::Null) {
+                                t.push_str(&no_value);
+                            } else {
+                                lingot_store::value::write_text(v, *ty, self.enums, &mut t);
+                                t = clean(&t);
+                            }
                             let n = series.len();
                             let i = *by_name.entry(t.clone()).or_insert(n);
                             if i == n {
@@ -1403,6 +1649,7 @@ impl<'a> Render<'a> {
             loc,
             labels,
             series: if s.series.is_some() { series } else { Vec::new() },
+            cut,
         };
         draw(&spec, &points, out);
     }
@@ -1428,6 +1675,7 @@ mod tests {
             loc: loc("en"),
             labels: vec!["Month", "Sales", "Data", "No data", "Other"],
             series: Vec::new(),
+            cut: None,
         }
     }
 
@@ -1588,7 +1836,19 @@ mod tests {
             .collect();
         let out = html(&s, &pts);
         assert_eq!(out.matches("<li>").count(), 8);
-        assert!(out.contains("Other</li>") && !out.contains("S8") && !out.contains("ui-chart-s9"));
+        // Rapport n° 69, A-m2 : le dessin regroupe, la table des données
+        // garde chaque série et sa valeur exacte.
+        let (drawing, table) = out.split_at(out.find("<details").unwrap());
+        assert!(drawing.contains("Other</li>") && !drawing.contains("S8") && !out.contains("ui-chart-s9"));
+        for name in ["S1", "S8", "S11"] {
+            assert!(
+                table.contains(&format!(
+                    "<tbody><tr><th colspan=\"2\" scope=\"rowgroup\">{name}</th></tr><tr><th scope=\"row\">a</th><td>10</td></tr></tbody>"
+                )),
+                "{name} in {table}"
+            );
+        }
+        assert!(!table.contains("Other"), "{table}");
         // Le reste est sommé : quatre séries de 10.
         assert!(out.contains("<title>Other · a: 40</title>"), "{out}");
         // Une pile : l'échelle couvre la somme.

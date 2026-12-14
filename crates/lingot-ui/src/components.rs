@@ -901,16 +901,18 @@ pub const COMPONENTS: &[Component] = &[
 
 /// Textes d'un graphique (`data-chart-labels`) : le nom de l'axe, celui de
 /// la valeur, le titre de la table des données, ce que dit un graphique
-/// sans donnée ; puis, facultatif, le nom du reste (les séries ou les parts
-/// au-delà de la huitième).
+/// sans donnée ; puis, facultatifs, le nom du reste (les plus petites
+/// séries ou parts au-delà de huit) et celui d'une valeur `null` de
+/// `data-x` ou de `data-series` (un tiret sans lui).
 pub const CHART_LABELS: &[&str] = &["Month", "Sales", "Data", "No data"];
 /// Textes facultatifs d'un graphique, après les quatre premiers.
-pub const CHART_LABELS_MORE: usize = 1;
+pub const CHART_LABELS_MORE: usize = 2;
 
 /// Points dessinés par un graphique, au plus, sans `data-chart-max`.
 pub const CHART_MAX_POINTS: usize = 500;
-/// La plus grande borne qu'un `data-chart-max` déclare.
-pub const CHART_MAX_DECLARED: usize = 10_000;
+/// La plus grande borne qu'un `data-chart-max` déclare : celle d'une vue
+/// (`limit` et `page ... max` vont jusqu'à 1 000 ; rapport n° 69, A-m1).
+pub const CHART_MAX_DECLARED: usize = 1_000;
 
 /// Couleurs de série d'un graphique : au-delà, le reste est regroupé.
 pub const CHART_SERIES: usize = 8;
@@ -941,6 +943,7 @@ pub fn chart_classes(classes: &[&str]) -> Vec<&'static str> {
     } else if has("ui-chart-horizontal") {
         out.extend([
             "ui-chart-plot",
+            "ui-chart-grid",
             "ui-chart-label",
             "ui-chart-value",
             "ui-chart-base",
@@ -954,6 +957,7 @@ pub fn chart_classes(classes: &[&str]) -> Vec<&'static str> {
             "ui-chart-axis",
             "ui-chart-plot",
             "ui-chart-grid",
+            "ui-chart-dense",
             "ui-chart-base",
             "ui-chart-x",
             "ui-chart-x-start",

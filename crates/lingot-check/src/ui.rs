@@ -443,20 +443,44 @@ pub fn stylesheet(
         return None;
     };
     let mode = Mode::parse(&cfg.dark).unwrap_or(Mode::Auto);
-    let mut usage = Usage {
+    let usage = Usage {
         together: Some(Default::default()),
         ..Usage::default()
     };
-    let mut controls = false;
+    let controls = false;
     let before = errs.len();
+    // Un partiel qu'aucun gabarit n'inclut n'est jamais écrit : il est
+    // vérifié comme les autres, mais ses composants et ses classes n'entrent
+    // pas dans la feuille (rapport n° 69, A-m13).
+    let mut reached: BTreeSet<String> = BTreeSet::new();
+    let mut todo: Vec<String> = names
+        .iter()
+        .filter(|n| !n.starts_with('_'))
+        .map(|n| n.to_string())
+        .collect();
+    while let Some(name) = todo.pop() {
+        if !reached.insert(name.clone()) {
+            continue;
+        }
+        if let Some(t) = templates.get(&name) {
+            includes(&t.0.nodes, &mut todo);
+        }
+    }
+    let (mut idle_usage, mut idle_controls) = (Usage::default(), false);
+    let (mut live_usage, mut live_controls) = (usage, controls);
     for name in &names {
         let (t, f) = &templates[*name];
         let file = file_of(*f);
+        let (usage, controls) = if reached.contains(*name) {
+            (&mut live_usage, &mut live_controls)
+        } else {
+            (&mut idle_usage, &mut idle_controls)
+        };
         for u in &t.ui {
             usage.components.insert(u.component.to_string());
             usage.classes.extend(u.classes.iter().map(|c| c.to_string()));
             if lingot_ui::components::component(u.component).is_some_and(|c| c.control) {
-                controls = true;
+                *controls = true;
             }
             // Les variantes d'un bouton se combinent sur un élément : la
             // feuille ne garde que les combinaisons portées.
@@ -524,6 +548,7 @@ pub fn stylesheet(
             }
         }
     }
+    let (mut usage, controls) = (live_usage, live_controls);
     if controls {
         usage.classes.insert("ui-invalid".into());
     }
