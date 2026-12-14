@@ -32,8 +32,8 @@ const COMPONENT_GZIP_MAX: usize = 1_200;
 /// la légende, la table des données, quatre paliers de libellés par requête
 /// de conteneur, l'impression, sans une ligne de JavaScript. Une page ne
 /// reçoit que les règles des types qu'elle emploie ; ce plafond mesure les
-/// six à la fois.
-const HEAVY: [(&str, usize); 3] = [("button", 3_400), ("scheduler", 2_150), ("chart", 9_999)];
+/// six à la fois. Mesuré à 1 273.
+const HEAVY: [(&str, usize); 3] = [("button", 3_400), ("scheduler", 2_150), ("chart", 1_400)];
 
 fn weigh(u: &Usage) -> (usize, usize) {
     let cfg = Config {

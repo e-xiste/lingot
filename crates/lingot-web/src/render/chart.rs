@@ -143,8 +143,8 @@ struct Scale {
 
 impl Scale {
     /// Graduations rondes qui couvrent `min..max`, environ `target` pas ;
-    /// `whole` : la valeur est entière, le pas aussi.
-    fn new(mut min: f64, mut max: f64, target: f64, whole: bool, loc: &Locale) -> Scale {
+    /// le pas n'a pas plus de décimales que la valeur (`digits`).
+    fn new(mut min: f64, mut max: f64, target: f64, digits: u8, loc: &Locale) -> Scale {
         if min > max {
             (min, max) = (max, min);
         }
@@ -165,11 +165,13 @@ impl Scale {
             .map(|m| m * mag)
             .find(|s| *s >= raw * 0.999)
             .unwrap_or(10.0 * mag);
-        if whole && step < 1.0 {
-            step = 1.0;
+        // Le plus petit pas : une unité de la dernière décimale.
+        let least = 10f64.powi(-i32::from(digits));
+        if step < least {
+            step = least;
         }
-        if whole && step == 2.5 {
-            step = 5.0;
+        if ((step / least).round() - step / least).abs() > 1e-6 {
+            step *= 2.0;
         }
         let lo = (min / step + 1e-9).floor() * step;
         let hi = (max / step - 1e-9).ceil() * step;
@@ -578,13 +580,7 @@ impl Draw<'_> {
             max = max.max(0.0);
         }
         let plot_h = [150.0, 230.0, 340.0][usize::from(sp.size.min(2))];
-        let scale = Scale::new(
-            min,
-            max,
-            [3.0, 5.0, 6.0][usize::from(sp.size.min(2))],
-            sp.scale == 0,
-            loc,
-        );
+        let scale = Scale::new(min, max, [3.0, 5.0, 6.0][usize::from(sp.size.min(2))], sp.scale, loc);
         let top = 8.0;
         let height = plot_h + 30.0;
         let py = |v: f64| top + plot_h * (1.0 - scale.at(v));
@@ -781,7 +777,7 @@ impl Draw<'_> {
                 max = max.max(up);
             }
         }
-        let scale = Scale::new(min, max, 4.0, sp.scale == 0, loc);
+        let scale = Scale::new(min, max, 4.0, sp.scale, loc);
         let lanes = if grouped { ns } else { 1 };
         let bar_h = [8.0, 10.0, 14.0][usize::from(sp.size.min(2))];
         let row_h = 20.0 + lanes as f64 * (bar_h + 3.0) + 9.0;
@@ -1202,7 +1198,7 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         _ if !continuous || hi == lo => None,
         Some(X::Num(_, scale)) => {
             let unit = 10f64.powi(i32::from(*scale));
-            let s = Scale::new(lo as f64 / unit, hi as f64 / unit, 8.0, *scale == 0, loc);
+            let s = Scale::new(lo as f64 / unit, hi as f64 / unit, 8.0, *scale, loc);
             Some(Ticks::Even(
                 s.ticks()
                     .into_iter()
@@ -1372,5 +1368,412 @@ impl<'a> Render<'a> {
             series: if s.series.is_some() { series } else { Vec::new() },
         };
         draw(&spec, &points, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lingot_check::i18n::LOCALES;
+
+    fn loc(code: &str) -> &'static Locale {
+        LOCALES.iter().find(|l| l.code == code).unwrap()
+    }
+
+    fn spec(kind: ChartKind) -> Spec<'static> {
+        Spec {
+            kind,
+            horizontal: false,
+            stacked: false,
+            zero: false,
+            size: 1,
+            scale: 0,
+            loc: loc("en"),
+            labels: vec!["Month", "Sales", "Data", "No data", "Other"],
+            series: Vec::new(),
+        }
+    }
+
+    fn pt(x: &str, y: i64) -> Point {
+        Point {
+            x: Some(X::Text(x.into())),
+            y,
+            series: 0,
+        }
+    }
+
+    fn html(spec: &Spec, points: &[Point]) -> String {
+        let mut out = String::new();
+        draw(spec, points, &mut out);
+        // Jamais de script, de style en ligne ni d'adresse.
+        for bad in ["<script", "style=", "href=", "javascript:", "onload", "<foreignObject"] {
+            assert!(!out.contains(bad), "{bad} in {out}");
+        }
+        out
+    }
+
+    /// Les libellés de l'axe des valeurs, dans l'ordre.
+    fn axis(out: &str) -> Vec<String> {
+        let from = out.find("ui-chart-axis").unwrap();
+        let part = &out[from..from + out[from..].find("</svg>").unwrap()];
+        part.split("<text ")
+            .skip(1)
+            .map(|t| t[t.find('>').unwrap() + 1..t.find("</text>").unwrap()].to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_axis_has_round_ticks() {
+        let s = spec(ChartKind::Bar);
+        assert_eq!(
+            axis(&html(&s, &[pt("a", 7), pt("b", 43)])),
+            ["0", "10", "20", "30", "40", "50"]
+        );
+        assert_eq!(
+            axis(&html(&s, &[pt("a", 1_234), pt("b", 7_900)])),
+            ["0", "2,000", "4,000", "6,000", "8,000"]
+        );
+        // À partir de 10 000, abrégé ; un seul style par axe.
+        assert_eq!(
+            axis(&html(&s, &[pt("a", 18_000), pt("b", 44_200)])),
+            ["0", "10K", "20K", "30K", "40K", "50K"]
+        );
+        assert_eq!(
+            axis(&html(&s, &[pt("a", 812_000_000_000), pt("b", 2_715_000_000_000)])),
+            ["0", "1T", "2T", "3T"]
+        );
+        // Une valeur entière ne reçoit pas de demi-graduation.
+        assert_eq!(axis(&html(&s, &[pt("a", 1), pt("b", 2)])), ["0", "1", "2"]);
+        // Négatif : zéro reste une graduation, et la ligne de base.
+        let neg = html(&s, &[pt("a", -30), pt("b", 45)]);
+        assert_eq!(axis(&neg), ["-40", "-20", "0", "20", "40", "60"]);
+        assert_eq!(neg.matches("ui-chart-base").count(), 1);
+        // De très petits nombres : les décimales du pas.
+        let mut small = spec(ChartKind::Line);
+        small.scale = 6;
+        assert_eq!(
+            axis(&html(&small, &[pt("a", 12), pt("b", 23)])),
+            ["0.000010", "0.000015", "0.000020", "0.000025"]
+        );
+        // En français : l'espace des milliers, la virgule, le suffixe.
+        let mut fr = spec(ChartKind::Bar);
+        fr.loc = loc("fr");
+        fr.scale = 2;
+        let out = html(&fr, &[pt("a", 1_250_050), pt("b", 4_999_900)]);
+        assert_eq!(axis(&out)[1], "10\u{a0}k");
+        assert!(
+            out.contains("a: 12\u{202f}500,50</title>") || out.contains("a: 12\u{a0}500,50</title>"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn one_value_and_no_value_are_drawn() {
+        let s = spec(ChartKind::Bar);
+        let empty = html(&s, &[]);
+        assert_eq!(empty, "<p class=\"ui-chart-empty\">No data</p>");
+        let one = html(&s, &[pt("Only", 42)]);
+        assert_eq!(axis(&one), ["0", "10", "20", "30", "40", "50"]);
+        assert_eq!(one.matches("<rect").count(), 1);
+        assert!(one.contains("<title>Only: 42</title>"));
+        // Une valeur nulle seule : une échelle, pas une division par zéro.
+        let zero = html(&s, &[pt("Only", 0)]);
+        assert_eq!(axis(&zero), ["0", "1"]);
+        assert!(!zero.contains("NaN") && !zero.contains("inf"));
+        // Une courbe d'un point : le point, sans trait.
+        let line = html(&spec(ChartKind::Line), &[pt("Only", 42)]);
+        assert_eq!(line.matches("ui-chart-dot").count(), 1);
+        assert!(!line.contains("ui-chart-path"));
+        // Un camembert sans part positive est vide.
+        assert!(html(&spec(ChartKind::Pie), &[pt("a", 0), pt("b", -3)]).contains("ui-chart-empty"));
+        let whole = html(&spec(ChartKind::Donut), &[pt("a", 5)]);
+        assert!(whole.contains("fill-rule=\"evenodd\"") && whole.contains("100%"));
+        // Un sparkline vide, d'un point, de deux.
+        let sp = spec(ChartKind::Sparkline);
+        assert!(html(&sp, &[]).contains("stroke-opacity"));
+        assert!(!html(&sp, &[pt("", 1)]).contains("ui-chart-path"));
+        assert!(html(&sp, &[pt("", 1), pt("", 3)]).contains("ui-chart-path"));
+    }
+
+    #[test]
+    fn every_text_from_the_data_is_escaped() {
+        let evil = "<script>alert(1)</script>&\"'";
+        for kind in [
+            ChartKind::Bar,
+            ChartKind::Line,
+            ChartKind::Area,
+            ChartKind::Pie,
+            ChartKind::Donut,
+        ] {
+            for horizontal in [false, true] {
+                let mut s = spec(kind);
+                s.horizontal = horizontal && kind == ChartKind::Bar;
+                let pie = matches!(kind, ChartKind::Pie | ChartKind::Donut);
+                if !pie {
+                    s.series = vec![evil.to_string(), "b".into()];
+                }
+                let pts = [
+                    Point {
+                        x: Some(X::Text(evil.into())),
+                        y: 3,
+                        series: 0,
+                    },
+                    Point {
+                        x: Some(X::Text("ok".into())),
+                        y: 4,
+                        series: usize::from(!pie),
+                    },
+                ];
+                let out = html(&s, &pts);
+                assert!(!out.contains("<script"), "{out}");
+                assert!(
+                    out.contains("&lt;script&gt;alert(1)&lt;/script&gt;&amp;"),
+                    "{kind:?} {out}"
+                );
+                // Balises équilibrées : rien n'a fermé un élément.
+                assert_eq!(out.matches("<svg").count(), out.matches("</svg>").count());
+                assert_eq!(out.matches("<title>").count(), out.matches("</title>").count());
+            }
+        }
+    }
+
+    #[test]
+    fn series_have_a_legend_a_color_each_and_fold_past_eight() {
+        let mut s = spec(ChartKind::Bar);
+        s.stacked = true;
+        s.series = (1..=11).map(|i| format!("S{i}")).collect();
+        let pts: Vec<Point> = (0..11)
+            .map(|i| Point {
+                x: Some(X::Text("a".into())),
+                y: 10,
+                series: i,
+            })
+            .collect();
+        let out = html(&s, &pts);
+        assert_eq!(out.matches("<li>").count(), 8);
+        assert!(out.contains("Other</li>") && !out.contains("S8") && !out.contains("ui-chart-s9"));
+        // Le reste est sommé : quatre séries de 10.
+        assert!(out.contains("<title>Other · a: 40</title>"), "{out}");
+        // Une pile : l'échelle couvre la somme.
+        assert_eq!(axis(&out).last().unwrap(), "125");
+        // Même axe et même série : sommés. Série sans point : hors légende.
+        let mut two = spec(ChartKind::Bar);
+        two.series = vec!["A".into(), "B".into(), "C".into()];
+        let out = html(
+            &two,
+            &[
+                Point {
+                    x: Some(X::Text("a".into())),
+                    y: 1,
+                    series: 0,
+                },
+                Point {
+                    x: Some(X::Text("a".into())),
+                    y: 2,
+                    series: 0,
+                },
+                Point {
+                    x: Some(X::Text("a".into())),
+                    y: 5,
+                    series: 2,
+                },
+            ],
+        );
+        assert!(out.contains("<title>A · a: 3</title>"));
+        assert_eq!(out.matches("<li>").count(), 2);
+        // La couleur suit la série, pas son rang parmi les présentes.
+        assert!(out.contains("ui-chart-s3") && !out.contains("ui-chart-s2"));
+        // Une seule série : la couleur du thème, pas de légende.
+        let single = html(&spec(ChartKind::Bar), &[pt("a", 1)]);
+        assert!(single.contains("ui-chart-s0") && !single.contains("ui-chart-legend"));
+    }
+
+    #[test]
+    fn the_table_carries_every_value() {
+        let mut s = spec(ChartKind::Line);
+        s.series = vec!["North".into(), "South".into()];
+        s.scale = 2;
+        let pts = [
+            Point {
+                x: Some(X::Day(20_454)),
+                y: 123_456,
+                series: 0,
+            },
+            Point {
+                x: Some(X::Day(20_454)),
+                y: -50,
+                series: 1,
+            },
+            Point {
+                x: Some(X::Day(20_485)),
+                y: 99,
+                series: 0,
+            },
+        ];
+        let out = html(&s, &pts);
+        let table = &out[out.find("<details").unwrap()..];
+        assert!(table.starts_with("<details class=\"ui-chart-data\"><summary>Data</summary>"));
+        assert!(table.contains("<caption>Sales</caption>"));
+        assert!(table.contains("<th scope=\"col\">Month</th><th scope=\"col\">North</th><th scope=\"col\">South</th>"));
+        assert!(
+            table.contains("<th scope=\"row\">January 1, 2026</th><td>1,234.56</td><td>-0.50</td>"),
+            "{table}"
+        );
+        assert!(
+            table.contains("<th scope=\"row\">February 1, 2026</th><td>0.99</td><td></td>"),
+            "{table}"
+        );
+        // Le dessin est masqué aux lecteurs d'écran, la table non.
+        assert!(out.contains("<svg class=\"ui-chart-plot\" height=\"260\" aria-hidden=\"true\">"));
+        assert!(!table.contains("aria-hidden"));
+    }
+
+    #[test]
+    fn dates_make_a_continuous_axis_with_round_labels() {
+        // Trois mois de jours : des graduations à la semaine, ou au mois quand
+        // la place manque.
+        let s = spec(ChartKind::Line);
+        let pts: Vec<Point> = (0..90)
+            .map(|d| Point {
+                x: Some(X::Day(20_454 + d)),
+                y: i64::from(d),
+                series: 0,
+            })
+            .collect();
+        let out = html(&s, &pts);
+        for label in [">Jan 1<", ">Feb<", ">Mar 12<"] {
+            assert!(out.contains(label), "{label} in {out}");
+        }
+        // Au-delà de trente points : visibles au survol seulement.
+        assert_eq!(out.matches("ui-chart-dot ui-chart-hit").count(), 90);
+        // Des dates en désordre sont rangées ; un trou reste un trou sur l'axe.
+        let gap = html(
+            &s,
+            &[
+                Point {
+                    x: Some(X::Day(20_484)),
+                    y: 3,
+                    series: 0,
+                },
+                Point {
+                    x: Some(X::Day(20_454)),
+                    y: 1,
+                    series: 0,
+                },
+                Point {
+                    x: Some(X::Day(20_455)),
+                    y: 2,
+                    series: 0,
+                },
+            ],
+        );
+        let d = &gap[gap.find("d=\"M").unwrap()..];
+        let xs: Vec<f64> = d[3..d.find("\"/>").unwrap()]
+            .split(['M', 'L'])
+            .filter(|p| !p.is_empty())
+            .map(|p| p.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        assert!(xs[0] < xs[1] && xs[1] < xs[2], "{xs:?}");
+        assert!(xs[1] - xs[0] < (xs[2] - xs[1]) / 10.0, "{xs:?}");
+        // Des heures : l'heure, et le jour à minuit.
+        let hours: Vec<Point> = (0..48)
+            .map(|h| Point {
+                x: Some(X::Secs(20_454 * 86_400 + h * 3_600)),
+                y: h,
+                series: 0,
+            })
+            .collect();
+        let out = html(&s, &hours);
+        assert!(
+            out.contains(">Jan 1<") && out.contains(">12:00 PM<") && out.contains(">Jan 2<"),
+            "{out}"
+        );
+        // Sous des barres, les dates sont des catégories, au mois.
+        let bars: Vec<Point> = (0..3)
+            .map(|m| Point {
+                x: Some(X::Day(days_from_civil(2026, m + 1, 1) as i32)),
+                y: 1,
+                series: 0,
+            })
+            .collect();
+        let out = html(&spec(ChartKind::Bar), &bars);
+        assert!(out.contains(">Jan<") && out.contains(">Mar<"), "{out}");
+        let mut fr = spec(ChartKind::Bar);
+        fr.loc = loc("fr");
+        let bars: Vec<Point> = (5..7)
+            .map(|m| Point {
+                x: Some(X::Day(days_from_civil(2026, m + 1, 1) as i32)),
+                y: 1,
+                series: 0,
+            })
+            .collect();
+        let out = html(&fr, &bars);
+        assert!(out.contains(">juin<") && out.contains(">juil.<"), "{out}");
+    }
+
+    #[test]
+    fn labels_that_would_overlap_are_hidden_by_width() {
+        // Douze libellés de trois lettres : tous écrits, certains masqués
+        // aux petites largeurs, aucun à la plus grande.
+        let s = spec(ChartKind::Bar);
+        let months = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let pts: Vec<Point> = months.iter().map(|m| pt(m, 1)).collect();
+        let out = html(&s, &pts);
+        assert_eq!(out.matches("class=\"ui-chart-x").count(), 12);
+        assert!(out.contains("<text class=\"ui-chart-x\" x=\"4.17%\""), "{out}");
+        assert!(out.contains("class=\"ui-chart-x ui-chart-h1 ui-chart-h2\""), "{out}");
+        assert!(!out.contains("ui-chart-h4"));
+        // Deux cents longs libellés : la plupart ne sont pas écrits du tout.
+        let many: Vec<Point> = (0..200).map(|i| pt(&format!("Category number {i}"), 1)).collect();
+        let out = html(&s, &many);
+        let n = out.matches("class=\"ui-chart-x").count();
+        assert!((5..=20).contains(&n), "{n}");
+        // Un long libellé est coupé sur l'axe, entier dans l'infobulle.
+        assert!(out.contains(">Category number…<") && out.contains("<title>Category number 199: 1</title>"));
+    }
+
+    #[test]
+    fn horizontal_bars_say_their_value_and_handle_negatives() {
+        let mut s = spec(ChartKind::Bar);
+        s.horizontal = true;
+        let out = html(&s, &[pt("Up", 30), pt("Down", -10)]);
+        assert!(out.contains("<text class=\"ui-chart-value\" x=\"100%\" y=\"13\">30</text>"));
+        assert!(out.contains(">-10</text>"));
+        // La ligne de zéro, et la barre négative à sa gauche.
+        assert!(out.contains("ui-chart-base"));
+        assert!(out.contains("x=\"0%\" y=\"62\" width=\"25%\""), "{out}");
+        assert!(out.contains("x=\"25%\" y=\"20\" width=\"75%\""), "{out}");
+    }
+
+    /// Le temps de rendu, relevé pour `docs/08-decisions.md` : affiché par
+    /// `cargo test -p lingot-web --release chart_render_time -- --nocapture`.
+    #[test]
+    fn chart_render_time() {
+        let mut s = spec(ChartKind::Line);
+        s.series = vec!["A".into(), "B".into()];
+        s.scale = 2;
+        for n in [10usize, 100, 1_000] {
+            let pts: Vec<Point> = (0..n)
+                .map(|i| Point {
+                    x: Some(X::Day(20_000 + (i / 2) as i32)),
+                    y: (i as i64 * 7919) % 100_000,
+                    series: i % 2,
+                })
+                .collect();
+            let rounds = 200;
+            let start = std::time::Instant::now();
+            let mut bytes = 0;
+            for _ in 0..rounds {
+                let mut out = String::new();
+                draw(&s, &pts, &mut out);
+                bytes = out.len();
+            }
+            let each = start.elapsed() / rounds;
+            eprintln!("chart line, {n} points: {each:?} per render, {bytes} B of HTML");
+            // Garde-fou large (version de débogage comprise) : linéaire.
+            assert!(each.as_millis() < 250, "{n} points took {each:?}");
+        }
     }
 }

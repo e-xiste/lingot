@@ -97,11 +97,22 @@ fn a_chart_compiles_to_one_operation_and_no_script() {
     let p = res.program.as_ref().unwrap();
     let sheet = p.stylesheet.as_ref().unwrap();
     let css = String::from_utf8_lossy(&sheet.css);
-    for class in [".ui-chart-legend", ".ui-chart-s8", ".ui-chart-h3", ".ui-chart-data", "@container"] {
+    for class in [
+        ".ui-chart-legend",
+        ".ui-chart-s8",
+        ".ui-chart-h3",
+        ".ui-chart-data",
+        "@container",
+    ] {
         assert!(css.contains(class), "{class}");
     }
     // Rien d'un autre type de graphique, et aucun script.
-    for class in [".ui-chart-round", ".ui-chart-dot", ".ui-chart-sparkline", ".ui-chart-label"] {
+    for class in [
+        ".ui-chart-round",
+        ".ui-chart-dot",
+        ".ui-chart-sparkline",
+        ".ui-chart-label",
+    ] {
         assert!(!css.contains(class), "{class}");
     }
     assert!(sheet.scripts.is_empty(), "a chart calls no module");
@@ -112,15 +123,26 @@ fn a_page_without_chart_carries_nothing_of_it() {
     let res = run("<h1>Sales</h1><p>None</p>");
     let p = res.program.as_ref().unwrap();
     let css = String::from_utf8_lossy(&p.stylesheet.as_ref().unwrap().css);
-    assert!(!css.contains("ui-chart"), "the sheet of an application without chart names it");
-    assert!(!css.contains("#257de0"), "the series colors are in the sheet without chart");
+    assert!(
+        !css.contains("ui-chart"),
+        "the sheet of an application without chart names it"
+    );
+    assert!(
+        !css.contains("#257de0"),
+        "the series colors are in the sheet without chart"
+    );
 }
 
 #[test]
 fn every_type_and_option_compiles() {
     for (ui, element, extra, part) in [
         ("chart", "figure", "", "kind: Bar"),
-        ("chart bar horizontal stacked large", "div", "", "horizontal: true, stacked: true, zero: false, size: 2"),
+        (
+            "chart bar horizontal stacked large",
+            "div",
+            "",
+            "horizontal: true, stacked: true, zero: false, size: 2",
+        ),
         ("chart line zero small", "figure", "", "zero: true, size: 0"),
         ("chart area stacked", "figure", "", "kind: Area"),
     ] {
@@ -143,9 +165,19 @@ fn every_type_and_option_compiles() {
     for part in ["kind: Sparkline", "x: None", "locale: None"] {
         assert!(ops.contains(part), "{part} in {ops}");
     }
-    assert!(expand("chart sparkline", "span", None).unwrap().attrs.contains(&("role", "img")));
+    assert!(
+        expand("chart sparkline", "span", None)
+            .unwrap()
+            .attrs
+            .contains(&("role", "img"))
+    );
     assert!(expand("chart", "div", None).unwrap().attrs.contains(&("role", "group")));
-    assert!(expand("chart", "figure", None).unwrap().classes.contains(&"ui-chart-bar"));
+    assert!(
+        expand("chart", "figure", None)
+            .unwrap()
+            .classes
+            .contains(&"ui-chart-bar")
+    );
 }
 
 #[test]
@@ -213,7 +245,11 @@ fn a_chart_bounds_its_points_and_the_bound_is_declared() {
 #[test]
 fn the_shape_of_a_chart_is_checked() {
     let cases: [(String, &str, &str); 17] = [
-        (CHART.replace(" aria-label=\"Sales by month\"", ""), "E0518", "a `ui=\"chart\"` has no name"),
+        (
+            CHART.replace(" aria-label=\"Sales by month\"", ""),
+            "E0518",
+            "a `ui=\"chart\"` has no name",
+        ),
         (
             CHART.replace(" data-chart-labels=\"Month|Sales|Data|No sale yet\"", ""),
             "E0518",
@@ -290,7 +326,8 @@ fn the_shape_of_a_chart_is_checked() {
             "`data-chart-max` outside a `ui=\"chart\"`",
         ),
         (
-            "<h1>Sales</h1><figure ui=\"chart\" lang=\"en\" aria-label=\"S\" data-chart-labels=\"A|B|C|D\"></figure>".into(),
+            "<h1>Sales</h1><figure ui=\"chart\" lang=\"en\" aria-label=\"S\" data-chart-labels=\"A|B|C|D\"></figure>"
+                .into(),
             "E0549",
             "a `ui=\"chart\"` without points",
         ),
@@ -300,12 +337,20 @@ fn the_shape_of_a_chart_is_checked() {
     }
     // Options et éléments : chaque option avec les types qu'elle dessine.
     for (ui, element, msg) in [
-        ("chart line horizontal", "figure", "option `horizontal` on a `line` chart"),
+        (
+            "chart line horizontal",
+            "figure",
+            "option `horizontal` on a `line` chart",
+        ),
         ("chart pie stacked", "figure", "option `stacked` on a `pie` chart"),
         ("chart bar zero", "figure", "option `zero` on a `bar` chart"),
         ("chart sparkline", "figure", "a `sparkline` chart on `<figure>`"),
         ("chart line", "span", "a `line` chart on `<span>`"),
-        ("chart bar line", "figure", "options `bar` and `line` of component `chart` exclude each other"),
+        (
+            "chart bar line",
+            "figure",
+            "options `bar` and `line` of component `chart` exclude each other",
+        ),
         ("chart bars", "figure", "unknown option `bars` for component `chart`"),
     ] {
         let (m, fix) = expand(ui, element, None).unwrap_err();
@@ -314,15 +359,21 @@ fn the_shape_of_a_chart_is_checked() {
     }
     // Hors d'un graphique, `data-x`, `data-y` et `data-series` sont des
     // attributs de l'application, écrits tels quels.
-    let free = ops(&run("<h1>Sales</h1><p data-x=\"1\" data-y=\"2\" data-series=\"a\">x</p>"));
-    assert!(free.contains("data-x=\\\"1\\\" data-y=\\\"2\\\" data-series=\\\"a\\\""), "{free}");
+    let free = ops(&run(
+        "<h1>Sales</h1><p data-x=\"1\" data-y=\"2\" data-series=\"a\">x</p>",
+    ));
+    assert!(
+        free.contains("data-x=\\\"1\\\" data-y=\\\"2\\\" data-series=\\\"a\\\""),
+        "{free}"
+    );
 }
 
 #[test]
 fn the_fix_of_each_shape_error_compiles() {
     // La correction type nomme une vue `sales` et ses colonnes `month` et
     // `amount` : écrite telle quelle dans cette application, elle compile.
-    let res = run("<h1>Sales</h1><figure ui=\"chart\" lang=\"en\" aria-label=\"S\" data-chart-labels=\"A|B|C|D\"></figure>");
+    let res =
+        run("<h1>Sales</h1><figure ui=\"chart\" lang=\"en\" aria-label=\"S\" data-chart-labels=\"A|B|C|D\"></figure>");
     let fix = &res.errors[0].fix;
     let (from, to) = (fix.find("`<figure").unwrap() + 1, fix.find("</figure>`").unwrap() + 9);
     let res = run(&format!("<h1>Sales</h1>{}", &fix[from..to]));
