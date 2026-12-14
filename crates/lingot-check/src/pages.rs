@@ -2836,6 +2836,196 @@ fn scheduler(
     })))
 }
 
+/// Un graphique (14 décembre 2026). Sa liste est celle d'un `{{#each}}` ;
+/// `data-y` est un `int` ou un `decimal`, `data-x` un texte, une
+/// énumération, une date, un instant ou un nombre, `data-series` un texte ou
+/// une énumération ; la vue ne rend pas plus de lignes que le graphique n'en
+/// dessine (E0549).
+fn chart(
+    c: &mut Compiler,
+    env: &mut TEnv,
+    tpl: &Template,
+    s: &lingot_syntax::template::Chart,
+    content: Option<&Template>,
+) -> Option<Op> {
+    use lingot_syntax::template::ChartKind as K;
+    let mut ok = true;
+    if matches!(s.var.as_str(), "params" | "session" | "request") {
+        c.err(
+            "E0505",
+            s.span,
+            format!("loop variable `{}` is a reserved name", s.var),
+            "choose another name",
+        );
+        return None;
+    }
+    let open = compile_nodes(c, env, tpl, &s.open, content);
+    let labels = compile_nodes(c, env, tpl, &s.labels, content);
+    let codes = || {
+        crate::i18n::LOCALES
+            .iter()
+            .map(|l| format!("'{}'", l.code))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let locale = match s.lang.as_deref().map(str::trim) {
+        Some(code) => match crate::i18n::LOCALES.iter().position(|l| l.code == code) {
+            Some(i) => Some(i),
+            None => {
+                c.err(
+                    "E0549",
+                    s.span,
+                    format!("`lang=\"{code}\"` on a chart names an unknown language"),
+                    format!("name one of {}: the chart writes its numbers and dates in it", codes()),
+                );
+                ok = false;
+                None
+            }
+        },
+        // Un sparkline n'écrit ni nombre ni date : il se passe de langue.
+        None if matches!(c.messages, crate::i18n::Keys::Absent) && s.kind != K::Sparkline => {
+            c.err(
+                "E0549",
+                s.span,
+                "a `ui=\"chart\"` has no language: the application declares no `[i18n]`",
+                format!(
+                    "write the language of its numbers and dates on it, `lang=\"en\"` (one of {}); with `[i18n]` in `lingot.toml`, the chart follows the language of the request",
+                    codes()
+                ),
+            );
+            ok = false;
+            None
+        }
+        None => None,
+    };
+    let (src, fields) = match resolve(c, env, &s.list, s.span) {
+        Some(Resolved::List(src, fields)) => (src, fields),
+        Some(_) => {
+            let p = s.list.join(".");
+            c.err(
+                "E0505",
+                s.span,
+                format!("`{p}` is not a list of rows"),
+                "iterate over the rows of a view: `{{#each sales.rows as s}}`",
+            );
+            return None;
+        }
+        None => return None,
+    };
+    // La borne : celle du graphique, que la vue ne dépasse pas.
+    let max = s.max.map_or(lingot_ui::components::CHART_MAX_POINTS, |m| m.0);
+    let limit = match &src {
+        Src::LoadRows { load } => env.lists.get(*load).and_then(|l| l.as_ref()).and_then(|l| l.limit),
+        _ => None,
+    };
+    if let Some(limit) = limit.filter(|l| *l > max) {
+        c.err(
+            "E0549",
+            s.max.map_or(s.span, |m| m.1),
+            format!(
+                "the view of this chart returns up to {limit} rows, the chart draws {max} points at most"
+            ),
+            format!(
+                "declare the bound on the chart, `data-chart-max=\"{limit}\"` (up to {}; the page grows with it: a mark and a row of the table for each point), or lower the `limit` of the view to {max}, or group its rows (`group by`) so that it returns fewer",
+                lingot_ui::components::CHART_MAX_DECLARED
+            ),
+        );
+        ok = false;
+    }
+    let slot = env.nvars;
+    env.nvars += 1;
+    env.vars.push((s.var.clone(), fields, slot, false));
+    env.blocks += 1;
+    let value = |c: &mut Compiler, p: &(Vec<String>, lingot_syntax::Span), attr: &str, want: &str, fix: &str| {
+        let fits = |ty: ColType| match attr {
+            "data-y" => matches!(ty, ColType::Int | ColType::Decimal(_)),
+            "data-series" => matches!(ty, ColType::Text | ColType::Enum(_)),
+            _ => matches!(
+                ty,
+                ColType::Text
+                    | ColType::Enum(_)
+                    | ColType::Date
+                    | ColType::Timestamp
+                    | ColType::Int
+                    | ColType::Decimal(_)
+            ),
+        };
+        match resolve(c, env, &p.0, p.1) {
+            Some(Resolved::Scalar(src, ty)) if fits(ty) => Some((src, ty)),
+            Some(_) => {
+                c.err(
+                    "E0549",
+                    p.1,
+                    format!("`{attr}` reads `{}`, which is not {want}", p.0.join(".")),
+                    fix,
+                );
+                None
+            }
+            None => None,
+        }
+    };
+    let y = value(
+        c,
+        &s.y,
+        "data-y",
+        "an `int` nor a `decimal`",
+        "give `data-y` a number of the row, `data-y=\"{{s.amount}}\"`: an `int` or a `decimal` column, or an aggregate of the view (`count(*) as n`, `sum(o.total) as amount`)",
+    );
+    let x = s.x.as_ref().map(|p| {
+        value(
+            c,
+            p,
+            "data-x",
+            "a text, an `enum`, a `date`, a `timestamp` nor a number",
+            "give `data-x` what the axis shows, `data-x=\"{{s.month}}\"`: a `text`, an `enum`, a `date`, a `timestamp`, an `int` or a `decimal` of the row",
+        )
+    });
+    let series = s.series.as_ref().map(|p| {
+        value(
+            c,
+            p,
+            "data-series",
+            "a `text` nor an `enum`",
+            "give `data-series` a `text` or an `enum` of the row, `data-series=\"{{s.region}}\"`: Lingot draws one color per value and names it in the legend; without it, the chart has one series",
+        )
+    });
+    env.vars.pop();
+    env.blocks -= 1;
+    ok &= !matches!(x, Some(None)) && !matches!(series, Some(None));
+    let (Some(open), Some(labels), Some(y), true) = (open, labels, y, ok) else {
+        return None;
+    };
+    Some(Op::Chart(Box::new(ChartOp {
+        open: merge_text(open),
+        src,
+        var: slot,
+        x: x.flatten(),
+        y: (
+            y.0,
+            match y.1 {
+                ColType::Decimal(scale) => scale,
+                _ => 0,
+            },
+        ),
+        series: series.flatten(),
+        labels,
+        kind: match s.kind {
+            K::Bar => ChartKind::Bar,
+            K::Line => ChartKind::Line,
+            K::Area => ChartKind::Area,
+            K::Pie => ChartKind::Pie,
+            K::Donut => ChartKind::Donut,
+            K::Sparkline => ChartKind::Sparkline,
+        },
+        horizontal: s.horizontal,
+        stacked: s.stacked,
+        zero: s.zero,
+        size: s.size,
+        max,
+        locale,
+    })))
+}
+
 fn merge_text(ops: Vec<Op>) -> Vec<Op> {
     let mut out: Vec<Op> = Vec::new();
     for op in ops {
@@ -3942,6 +4132,10 @@ fn compile_nodes(
                     );
                     ok = false;
                 }
+                None => ok = false,
+            },
+            TNode::Chart(s) => match chart(c, env, tpl, s, content) {
+                Some(op) => out.push(op),
                 None => ok = false,
             },
             TNode::Scheduler(s) => match scheduler(c, env, tpl, s, content) {

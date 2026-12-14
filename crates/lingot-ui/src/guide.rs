@@ -837,6 +837,55 @@ pub const GUIDES: &[Guide] = &[
         )],
         example: "<header ui=\"profile\">\n  <img src=\"/static/ada.png\" alt=\"\" width=\"800\" height=\"200\">\n  <span ui=\"avatar\">A</span>\n  <div><h2>Ada Lovelace</h2><p>Mathematician</p></div>\n  <div><a ui=\"button\" href=\"/\">Follow</a></div>\n  <dl><div><dt>Notes</dt><dd>128</dd></div><div><dt>Pinned</dt><dd>12</dd></div></dl>\n</header>",
     },
+    Guide {
+        name: "chart",
+        required: &[
+            req(
+                "un nom (`aria-label` ou `aria-labelledby`)",
+                "E0518",
+                " aria-label=\"Notes by color\"",
+            ),
+            req(
+                "`data-chart-labels` : 4 textes (axe, valeur, titre de la table, graphique vide), un 5e facultatif (le reste au-delà de 8 séries ou parts), ou un `{{t}}` ; pas sur un sparkline",
+                "E0518",
+                " data-chart-labels=\"Color|Notes|Data|No note yet\"",
+            ),
+            req(
+                "`data-y` sur le `<data>` : `int` ou `decimal`",
+                "E0549",
+                " data-y=\"{{s.total}}\"",
+            ),
+            req(
+                "`data-x` : `text`, `enum`, `date`, `timestamp`, `int`, `decimal` (facultatif sur un sparkline)",
+                "E0549",
+                " data-x=\"{{s.color}}\"",
+            ),
+            req(
+                "sans `[i18n]` : `lang` (nombres, dates) ; pas sur un sparkline",
+                "E0549",
+                " lang=\"en\"",
+            ),
+        ],
+        rules: &[
+            (
+                "E0549",
+                "contenu : un `{{#each}}` (sans `{{else}}`) d'un `<data>` vide ; Lingot écrit axes ronds, légende, `<title>` au survol et la table des données (`<details>`)",
+            ),
+            (
+                "E0549",
+                "`data-series` (`text`, `enum`) : une couleur par valeur, légende ; pas sur `pie`, `donut`, `sparkline`. `horizontal` : `bar` ; `stacked` : `bar`, `area` ; `zero` : `line`, `sparkline` ; `sparkline` : sur `<span>`",
+            ),
+            (
+                "E0549",
+                "500 points au plus : une vue à `limit` plus grand déclare `data-chart-max=\"1000\"`",
+            ),
+            (
+                "",
+                "la vue groupe et ordonne (`group by`, `order by`) ; même `data-x` et même série : sommés ; `data-y` `null` : point omis ; `line`, `area` sur dates ou nombres : axe continu ; `pie` : parts positives ; aucun JavaScript, marche en `lingot-live`",
+            ),
+        ],
+        example: "<figure ui=\"chart bar\" lang=\"en\" aria-label=\"Notes by color\" data-chart-labels=\"Color|Notes|Data|No note yet\">\n  {{#each stats.rows as s}}<data data-x=\"{{s.color}}\" data-y=\"{{s.total}}\"></data>{{/each}}\n</figure>\n<p>Trend <span ui=\"chart sparkline\" aria-label=\"Notes by color\">{{#each stats.rows as s}}<data data-y=\"{{s.total}}\"></data>{{/each}}</span></p>",
+    },
 ];
 
 /// La fiche d'un composant.

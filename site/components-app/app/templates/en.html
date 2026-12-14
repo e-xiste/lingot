@@ -639,6 +639,25 @@
 </div>
 </section>
 
+<section id="demo-chart">
+<figure ui="chart bar stacked" lang="en" aria-label="Sales by month and region" data-chart-labels="Month|Sales|Data|No sale yet">
+  {{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}
+</figure>
+</section>
+
+<section id="demo-chart-line">
+<p class="mb-3">Sales this year <span ui="chart sparkline" aria-label="Sales over twelve months, rising">{{#each totals.rows as s}}<data data-y="{{s.amount}}"></data>{{/each}}</span></p>
+<figure ui="chart line small" lang="en" aria-label="Sales by month" data-chart-labels="Month|Sales|Data|No sale yet">
+  {{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}
+</figure>
+</section>
+
+<section id="demo-chart-donut">
+<figure ui="chart donut small" lang="en" aria-label="Sales by region" data-chart-labels="Region|Sales|Data|No sale yet">
+  {{#each regions.rows as r}}<data data-x="{{r.region}}" data-y="{{r.amount}}"></data>{{/each}}
+</figure>
+</section>
+
 <section id="demo-profile">
 <header ui="profile">
   <span ui="avatar circle" aria-hidden="true">Ada</span>

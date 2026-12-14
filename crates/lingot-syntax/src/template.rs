@@ -218,6 +218,8 @@ pub enum TNode {
     },
     /// Tranche 6 : un agenda (`ui="scheduler"`), écrit au rendu.
     Scheduler(Box<Scheduler>),
+    /// Un graphique (`ui="chart"`, 14 décembre 2026), écrit au rendu.
+    Chart(Box<Chart>),
     /// Rapport n° 60, M5 : `<meta name="viewport">`, placé par le
     /// vérificateur avant `</head>` d'un gabarit qui n'écrit pas le sien ;
     /// omis pour une page dont le gabarit l'écrit (`{{#head}}`).
@@ -266,6 +268,58 @@ pub struct Scheduler {
     /// La vue écrite dans `ui` (`week` par défaut), `sunday`, et `lang`.
     pub default_view: &'static str,
     pub sunday: bool,
+    pub lang: Option<String>,
+    pub span: Span,
+}
+
+/// Le type d'un graphique (`ui="chart <type>"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartKind {
+    Bar,
+    Line,
+    Area,
+    Pie,
+    Donut,
+    Sparkline,
+}
+
+impl ChartKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ChartKind::Bar => "bar",
+            ChartKind::Line => "line",
+            ChartKind::Area => "area",
+            ChartKind::Pie => "pie",
+            ChartKind::Donut => "donut",
+            ChartKind::Sparkline => "sparkline",
+        }
+    }
+}
+
+/// Un graphique (`ui="chart"`, 14 décembre 2026) : sa balise, la liste de
+/// ses points et ce que le serveur lit de chacun (`<data data-x data-y
+/// data-series>`). Lingot écrit le SVG, la légende et la table des données.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    /// La balise entière (`>` compris).
+    pub open: Vec<TNode>,
+    pub list: Vec<String>,
+    pub var: String,
+    /// `data-x`, `data-y`, `data-series` du point.
+    pub x: Option<(Vec<String>, Span)>,
+    pub y: (Vec<String>, Span),
+    pub series: Option<(Vec<String>, Span)>,
+    /// `data-chart-labels` : un texte littéral ou un message ; vide pour
+    /// un sparkline.
+    pub labels: Vec<TNode>,
+    pub kind: ChartKind,
+    pub horizontal: bool,
+    pub stacked: bool,
+    pub zero: bool,
+    /// 0 : `small`, 1, 2 : `large`.
+    pub size: u8,
+    /// `data-chart-max` : le nombre de points admis, s'il est déclaré.
+    pub max: Option<(usize, Span)>,
     pub lang: Option<String>,
     pub span: Span,
 }
@@ -1140,6 +1194,8 @@ struct P<'a> {
     currents: Vec<Current>,
     /// Tranche 6 : l'agenda ouvert.
     sched: Option<Sched>,
+    /// Le graphique ouvert (14 décembre 2026).
+    chart: Option<ChartOpen>,
     /// Tranche 5 (10 décembre 2026) : composants qui contiennent d'autres
     /// éléments (groupes, libellés flottants...), du plus extérieur au plus
     /// intérieur.
@@ -1250,6 +1306,27 @@ struct Sched {
     )>,
 }
 
+/// Un `ui="chart"` ouvert (14 décembre 2026).
+#[derive(Clone, Debug)]
+struct ChartOpen {
+    span: Span,
+    at: usize,
+    tag_end: usize,
+    level: usize,
+    depth: usize,
+    each: usize,
+    labels: Vec<TNode>,
+    kind: ChartKind,
+    horizontal: bool,
+    stacked: bool,
+    zero: bool,
+    size: u8,
+    max: Option<(usize, Span)>,
+    lang: Option<String>,
+    /// Le point : `data-x`, `data-y`, `data-series`.
+    point: Option<(SchedPath, (Vec<String>, Span), SchedPath)>,
+}
+
 /// Un chemin lu sur un agenda (`{{params.day}}`, `{{m.starts_at}}`), s'il est écrit.
 type SchedPath = Option<(Vec<String>, Span)>;
 
@@ -1262,7 +1339,15 @@ const T6_ATTRS: &[&str] = &[
     "data-end",
     "data-category",
     "data-rating",
+    // Graphiques (14 décembre 2026).
+    "data-chart-labels",
+    "data-chart-max",
+    "data-x",
+    "data-y",
+    "data-series",
 ];
+
+const CHART_FIX: &str = "write the chart as one loop over its points, each an empty `<data>`: `<figure ui=\"chart bar\" lang=\"en\" aria-label=\"Sales by month\" data-chart-labels=\"Month|Sales|Data|No data\">{{#each sales.rows as s}}<data data-x=\"{{s.month}}\" data-y=\"{{s.amount}}\"></data>{{/each}}</figure>`; Lingot draws the axes, the marks, the legend and the table of the data";
 
 const SCHED_FIX: &str = "write the agenda as one loop over its events, each a link: `<div ui=\"scheduler\" aria-label=\"Team agenda\" data-scheduler-date=\"{{params.day}}\" data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\">{{#each meetings.rows as m}}<a href=\"/meetings/{{m.id}}\" data-start=\"{{m.starts_at}}\" data-end=\"{{m.ends_at}}\">{{m.title}}</a>{{/each}}</div>`; Lingot writes the header, the days and the place of each event";
 
@@ -1496,6 +1581,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         pager: None,
         currents: Vec::new(),
         sched: None,
+        chart: None,
         boxes: Vec::new(),
         scrolltop: false,
         stack_tables: Vec::new(),
@@ -2500,6 +2586,11 @@ impl<'a> P<'a> {
             {
                 self.sched_close(s, out)?;
             }
+            if self.chart.as_ref().is_some_and(|s| self.open_elems.len() < s.level)
+                && let Some(s) = self.chart.take()
+            {
+                self.chart_close(s, out)?;
+            }
             if name == "div"
                 && let Some((sp, open, places)) = &mut self.map
             {
@@ -3055,6 +3146,14 @@ impl<'a> P<'a> {
                     attr_span,
                     format!("`{attr}` is not an attribute of an agenda"),
                     "an agenda reads `data-scheduler-date`, `data-scheduler-view` and `data-scheduler-labels`: write one of them, or remove the attribute",
+                );
+            }
+            if attr.starts_with("data-chart") {
+                return self.fail(
+                    "E0549",
+                    attr_span,
+                    format!("`{attr}` is not an attribute of a chart"),
+                    "a chart reads `data-chart-labels` and `data-chart-max`, and `data-x`, `data-y`, `data-series` on its `<data>`: write one of them, or remove the attribute",
                 );
             }
             if attr == "data-password-labels" {
@@ -4647,6 +4746,20 @@ impl<'a> P<'a> {
                 lang,
             )?;
         }
+        // Graphiques (14 décembre 2026).
+        if ui_component == Some("chart") {
+            let lang = attr_vals.iter().find(|a| a.0 == "lang").and_then(|a| a.1.clone());
+            self.chart_open(
+                tag_span,
+                entry_len,
+                closed_here,
+                aria_label_seen || labelledby_seen,
+                &ui_classes,
+                &mut t6,
+                lang,
+            )?;
+        }
+        let t6 = self.chart_child(&name, closed_here, tag_span, t6)?;
         // Ce que l'agenda ne lit pas reste écrit : `data-start` sur une ligne
         // de tableau est un attribut de l'application.
         for (a, value, _) in self.sched_child(
@@ -4726,6 +4839,11 @@ impl<'a> P<'a> {
             None => out.extend(merge_text(all)),
         }
         if let Some(s) = &mut self.sched
+            && s.span == tag_span
+        {
+            s.tag_end = out.len();
+        }
+        if let Some(s) = &mut self.chart
             && s.span == tag_span
         {
             s.tag_end = out.len();
@@ -7344,6 +7462,322 @@ impl<'a> P<'a> {
         Ok(own)
     }
 
+    /// `ui="chart"` (14 décembre 2026) s'ouvre : son nom, ses textes, sa
+    /// borne.
+    #[allow(clippy::too_many_arguments)]
+    fn chart_open(
+        &mut self,
+        sp: Span,
+        at: usize,
+        closed: bool,
+        named: bool,
+        classes: &[&'static str],
+        t6: &mut Vec<(&'static str, Vec<TNode>, Span)>,
+        lang: Option<String>,
+    ) -> TResult<()> {
+        if self.chart.is_some() || self.sched.is_some() {
+            return self.fail(
+                "E0549",
+                sp,
+                "a `ui=\"chart\"` inside another chart or an agenda",
+                "write the two side by side, each with its own loop",
+            );
+        }
+        if closed {
+            return self.fail("E0549", sp, "an empty `ui=\"chart\"`", CHART_FIX);
+        }
+        let has = |c: &str| classes.contains(&c);
+        let kind = [
+            ("ui-chart-line", ChartKind::Line),
+            ("ui-chart-area", ChartKind::Area),
+            ("ui-chart-pie", ChartKind::Pie),
+            ("ui-chart-donut", ChartKind::Donut),
+            ("ui-chart-sparkline", ChartKind::Sparkline),
+        ]
+        .into_iter()
+        .find(|k| has(k.0))
+        .map_or(ChartKind::Bar, |k| k.1);
+        if !named {
+            return self.fail(
+                "E0518",
+                sp,
+                "a `ui=\"chart\"` has no name",
+                if kind == ChartKind::Sparkline {
+                    "say what the sparkline shows with `aria-label`, in the language of the page: `<span ui=\"chart sparkline\" aria-label=\"Sales, last 12 months\">`; it is an image, and this is its text"
+                } else {
+                    "name the chart with `aria-label`, in the language of the page, or `aria-labelledby` and the `id` of its heading: `<figure ui=\"chart\" aria-label=\"Sales by month\" ...>`; add `aria-describedby` for a sentence that says what to see in it"
+                },
+            );
+        }
+        let mut take = |a: &str| t6.iter().position(|x| x.0 == a).map(|k| t6.remove(k));
+        let all = lingot_ui::components::CHART_LABELS;
+        let most = all.len() + lingot_ui::components::CHART_LABELS_MORE;
+        let fix = format!(
+            "give the chart its texts, in the language of the page, separated by `|`: `data-chart-labels=\"{}\"` (the name of the axis, the name of the value, the title of the table of the data, and what an empty chart says; a fifth one, optional, names what is grouped past {} series or parts: `|Other`)",
+            all.join("|"),
+            lingot_ui::components::CHART_SERIES
+        );
+        let labels = match take("data-chart-labels") {
+            Some((_, _, at)) if kind == ChartKind::Sparkline => {
+                return self.fail(
+                    "E0549",
+                    at,
+                    "`data-chart-labels` on a sparkline",
+                    "remove it: a sparkline writes no text, its `aria-label` says what it shows",
+                );
+            }
+            None if kind == ChartKind::Sparkline => Vec::new(),
+            None => return self.fail("E0518", sp, "a `ui=\"chart\"` has no texts", fix),
+            Some((_, v, at)) => match v.as_slice() {
+                [TNode::Text(t)] => {
+                    let n = t.split('|').count();
+                    if !(all.len()..=most).contains(&n) {
+                        return self.fail(
+                            "E0518",
+                            at,
+                            format!(
+                                "`data-chart-labels` names {n} texts, a chart takes {} to {most}",
+                                all.len()
+                            ),
+                            fix,
+                        );
+                    }
+                    if let Some(k) = t.split('|').position(blank_text) {
+                        return self.fail(
+                            "E0518",
+                            at,
+                            format!("text {} of `data-chart-labels` is empty", k + 1),
+                            fix,
+                        );
+                    }
+                    v
+                }
+                [TNode::Msg { .. }] => v,
+                [] => return self.fail("E0518", at, "`data-chart-labels` is empty", fix),
+                _ => {
+                    return self.fail(
+                        "E0518",
+                        at,
+                        "`data-chart-labels` reads a value of the page",
+                        format!("{fix}; or one message, `data-chart-labels=\"{{{{t 'chart.labels'}}}}\"`"),
+                    );
+                }
+            },
+        };
+        let max = match take("data-chart-max") {
+            None => None,
+            Some((_, v, at)) => {
+                let n = match v.as_slice() {
+                    [TNode::Text(t)] => t.trim().parse::<usize>().ok(),
+                    _ => None,
+                };
+                match n {
+                    Some(n) if (1..=lingot_ui::components::CHART_MAX_DECLARED).contains(&n) => Some((n, at)),
+                    _ => {
+                        return self.fail(
+                            "E0549",
+                            at,
+                            "`data-chart-max` is not a number of points",
+                            format!(
+                                "write how many points the chart may draw, a whole number from 1 to {}: `data-chart-max=\"2000\"`; without it, a chart draws {} points at most",
+                                lingot_ui::components::CHART_MAX_DECLARED,
+                                lingot_ui::components::CHART_MAX_POINTS
+                            ),
+                        );
+                    }
+                }
+            }
+        };
+        self.chart = Some(ChartOpen {
+            span: sp,
+            at,
+            tag_end: at,
+            level: self.open_elems.len(),
+            depth: self.depth,
+            each: self.each_depth,
+            labels,
+            kind,
+            horizontal: has("ui-chart-horizontal"),
+            stacked: has("ui-chart-stacked"),
+            zero: has("ui-chart-from-zero"),
+            size: if has("ui-chart-sm") {
+                0
+            } else if has("ui-chart-lg") {
+                2
+            } else {
+                1
+            },
+            max,
+            lang,
+            point: None,
+        });
+        Ok(())
+    }
+
+    /// Un élément s'ouvre : le point d'un graphique, ou un attribut de
+    /// graphique hors de sa place. Rend ce que le graphique ne lit pas.
+    fn chart_child(
+        &mut self,
+        name: &str,
+        closed: bool,
+        sp: Span,
+        t6: Vec<(&'static str, Vec<TNode>, Span)>,
+    ) -> TResult<Vec<(&'static str, Vec<TNode>, Span)>> {
+        if let Some((a, _, at)) = t6.iter().find(|a| a.0.starts_with("data-chart-")) {
+            return self.fail(
+                "E0549",
+                *at,
+                format!("`{a}` outside a `ui=\"chart\"`"),
+                format!("Lingot reads `{a}` on the element that carries `ui=\"chart\"` only: move the attribute there, or remove it"),
+            );
+        }
+        let Some(s) = self.chart.clone().filter(|s| s.span != sp) else {
+            return Ok(t6);
+        };
+        const OWN: [&str; 3] = ["data-x", "data-y", "data-series"];
+        let (own, rest): (Vec<_>, Vec<_>) = t6.into_iter().partition(|a| OWN.contains(&a.0));
+        let direct = self.open_elems.len() + usize::from(closed) == s.level + 1;
+        let msg = if name != "data" || !direct {
+            Some(format!("a `<{name}>` in a `ui=\"chart\"` that is not a point"))
+        } else if !own.iter().any(|a| a.0 == "data-y") {
+            Some("the point of a chart has no `data-y`".to_string())
+        } else if self.depth != s.depth + 1 || self.each_depth != s.each + 1 {
+            Some("the point of a chart is not right inside the `{{#each}}` of its `ui=\"chart\"`".to_string())
+        } else if s.point.is_some() {
+            Some("a second `<data>` in the loop of a `ui=\"chart\"`".to_string())
+        } else if let Some((a, ..)) = rest.first() {
+            Some(format!("`{a}` on the point of a chart"))
+        } else {
+            None
+        };
+        if let Some(msg) = msg {
+            return self.fail("E0549", sp, msg, CHART_FIX);
+        }
+        let one = |a: &str| -> Result<SchedPath, (Span, String)> {
+            match own.iter().find(|x| x.0 == a) {
+                None => Ok(None),
+                Some((_, v, at)) => match v.as_slice() {
+                    [TNode::Out { path, span, .. }] => Ok(Some((path.clone(), *span))),
+                    _ => Err((*at, format!("`{a}` is not one value of the row"))),
+                },
+            }
+        };
+        let (x, y, series) = match (one("data-x"), one("data-y"), one("data-series")) {
+            (Ok(x), Ok(Some(y)), Ok(c)) => (x, y, c),
+            (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => {
+                return self.fail(
+                    "E0549",
+                    e.0,
+                    e.1,
+                    "write one value of the row in each, and nothing else: `data-x=\"{{s.month}}\"` (what the axis shows: a text, an `enum`, a `date`, a `timestamp` or a number), `data-y=\"{{s.amount}}\"` (an `int` or a `decimal`), `data-series=\"{{s.region}}\"` (a text or an `enum`: one color each)",
+                );
+            }
+            _ => return Ok(rest),
+        };
+        if let Some(c) = &mut self.chart {
+            c.point = Some((x, y, series));
+        }
+        Ok(rest)
+    }
+
+    /// `ui="chart"` se ferme : sa balise et la boucle de ses points
+    /// deviennent un nœud que le serveur écrit.
+    fn chart_close(&mut self, s: ChartOpen, out: &mut Vec<TNode>) -> TResult<()> {
+        if self.depth != s.depth || out.len() < s.tag_end || s.tag_end <= s.at {
+            return self.fail(
+                "E0549",
+                s.span,
+                "a `ui=\"chart\"` is closed in another block",
+                "open and close the chart in the same block, outside `{{#if}}` and `{{#each}}` halves",
+            );
+        }
+        let mut open = out.split_off(s.at);
+        let inner = open.split_off(s.tag_end - s.at);
+        let mut each = None;
+        for n in inner {
+            match n {
+                TNode::Text(t) if t.trim().is_empty() => {}
+                TNode::Each {
+                    list, var, body, els, ..
+                } if each.is_none() => each = Some((list, var, body, els)),
+                _ => {
+                    return self.fail(
+                        "E0549",
+                        s.span,
+                        "a `ui=\"chart\"` holds something else than the loop of its points",
+                        CHART_FIX,
+                    );
+                }
+            }
+        }
+        let (Some((list, var, body, els)), Some((x, y, series))) = (each, s.point) else {
+            return self.fail("E0549", s.span, "a `ui=\"chart\"` without points", CHART_FIX);
+        };
+        if !els.is_empty() {
+            return self.fail(
+                "E0549",
+                s.span,
+                "`{{else}}` in the loop of a `ui=\"chart\"`",
+                "remove the `{{else}}` half: Lingot draws the empty chart itself, and says so with the fourth text of `data-chart-labels`",
+            );
+        }
+        // Le point ne porte rien d'autre : la balise vide, une fois lus
+        // ses trois attributs.
+        let flat: String = body
+            .iter()
+            .map(|n| match n {
+                TNode::Text(t) => t.as_str(),
+                _ => "\u{1}",
+            })
+            .collect();
+        let flat: String = flat.split_whitespace().collect();
+        if !matches!(flat.as_str(), "<data></data>" | "<data/>") {
+            return self.fail(
+                "E0549",
+                s.span,
+                "the point of a chart holds more than its three values",
+                "leave the `<data>` empty and give it `data-x`, `data-y` and `data-series` only: `<data data-x=\"{{s.month}}\" data-y=\"{{s.amount}}\"></data>`; what a point says is drawn by Lingot",
+            );
+        }
+        let fault = match s.kind {
+            ChartKind::Pie | ChartKind::Donut if series.is_some() => Some((
+                format!("`data-series` on a `{}` chart", s.kind.name()),
+                "a pie has one ring: name each part with `data-x` and remove `data-series`; for parts of several wholes, write `ui=\"chart bar stacked\"`",
+            )),
+            ChartKind::Sparkline if series.is_some() => Some((
+                "`data-series` on a sparkline".to_string(),
+                "a sparkline draws one line: remove `data-series`, or write one `<span ui=\"chart sparkline\">` per series",
+            )),
+            ChartKind::Sparkline => None,
+            _ if x.is_none() => Some((
+                "the point of a chart has no `data-x`".to_string(),
+                "say what the axis shows, `data-x=\"{{s.month}}\"`: a text, an `enum`, a `date`, a `timestamp` or a number of the row; only a sparkline goes without",
+            )),
+            _ => None,
+        };
+        if let Some((msg, fix)) = fault {
+            return self.fail("E0549", s.span, msg, fix);
+        }
+        out.push(TNode::Chart(Box::new(Chart {
+            open,
+            list,
+            var,
+            x,
+            y,
+            series,
+            labels: s.labels,
+            kind: s.kind,
+            horizontal: s.horizontal,
+            stacked: s.stacked,
+            zero: s.zero,
+            size: s.size,
+            max: s.max,
+            lang: s.lang,
+            span: s.span,
+        })));
+        Ok(())
+    }
+
     /// `ui="scheduler"` se ferme : sa balise, la boucle de ses événements
     /// et leur lien deviennent un nœud que le serveur écrit.
     fn sched_close(&mut self, s: Sched, out: &mut Vec<TNode>) -> TResult<()> {
@@ -8797,7 +9231,7 @@ fn has_content(nodes: &[TNode]) -> bool {
             TNode::Each { body, els, .. } => has_content(body) || has_content(els),
             TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } | TNode::Fmt { .. } => true,
             TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
-            TNode::Scheduler(_) => true,
+            TNode::Scheduler(_) | TNode::Chart(_) => true,
             TNode::Form { .. }
             | TNode::ListHref { .. }
             | TNode::LangPrefix { .. }

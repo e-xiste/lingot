@@ -6,6 +6,7 @@ use lingot_check::ir::*;
 use lingot_store::value::write_text;
 use std::borrow::Cow;
 
+pub mod chart;
 mod scheduler;
 
 /// Résultat d'un `load`.
@@ -571,6 +572,7 @@ impl<'a> Render<'a> {
                     // n° 64, m19).
                 }
                 Op::Scheduler(s) => self.scheduler(s, vars, forms, out),
+                Op::Chart(s) => self.chart(s, vars, forms, out),
                 // Hôte d'un module client : ses données, en JSON comme les
                 // rend l'API, échappées pour un attribut ; le jeton CSRF
                 // s'il appelle des actions.

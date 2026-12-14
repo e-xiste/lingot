@@ -1,0 +1,52 @@
+-- Graphiques (14 décembre 2026) : `ui="chart"`, dessiné par le serveur.
+--
+-- Une table de chiffres inventés (examples/ui/seed/figures.csv, produit par
+-- examples/ui/tools/figures.py), rangés par panneau de la page `/charts`.
+-- Une application écrit plutôt une vue par graphique, qui groupe ses lignes
+-- (`group by`) et rend peu de points.
+table figures (
+  id     id primary key,
+  panel  text not null,
+  label  text,
+  day    date,
+  minute int,
+  series text,
+  amount decimal(2),
+  units  int,
+  rate   decimal(6)
+);
+
+view figures_of(panel text) as
+  select f.id, f.label, f.day, f.day + coalesce(f.minute, 0) * interval '1 minute' as at,
+         f.series, f.amount, f.units, f.rate
+  from figures f
+  where f.panel = :panel
+  order by f.id limit 300;
+policy figures_of: public;
+
+-- Mille points : la vue rend plus de lignes que la borne par défaut d'un
+-- graphique (500), que le gabarit relève par `data-chart-max`.
+view figures_long(panel text) as
+  select f.id, f.day, f.amount from figures f
+  where f.panel = :panel
+  order by f.id limit 1000;
+policy figures_long: public;
+
+page "/charts" ()
+  load revenue = figures_of(panel => 'revenue')
+  load regions = figures_of(panel => 'regions')
+  load result = figures_of(panel => 'result')
+  load pages = figures_of(panel => 'pages')
+  load budget = figures_of(panel => 'budget')
+  load visits = figures_of(panel => 'visits')
+  load cpu = figures_of(panel => 'load')
+  load traffic = figures_of(panel => 'traffic')
+  load browsers = figures_of(panel => 'browsers')
+  load langs = figures_of(panel => 'langs')
+  load one = figures_of(panel => 'one')
+  load huge = figures_of(panel => 'huge')
+  load tiny = figures_of(panel => 'tiny')
+  load none = figures_of(panel => 'none')
+  load long = figures_long(panel => 'long')
+  load poll = poll_results()
+  render "charts.html" layout "base.html";

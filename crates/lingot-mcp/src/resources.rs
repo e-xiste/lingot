@@ -81,7 +81,16 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         15_000,
         "une application entière, tous fichiers",
     ),
-    ("lingot://ui", 6_000, "une ligne par composant"),
+    (
+        "lingot://ui",
+        6_300,
+        "une ligne par composant ; 14 décembre 2026 : la ligne du graphique et sa vue dans le contexte des exemples",
+    ),
+    (
+        "lingot://ui/composants/chart",
+        2_000,
+        "six types, trois attributs du point, les textes, la borne et ce que la vue doit faire (grouper, ordonner) : sans eux un agent ne peut pas écrire le graphique",
+    ),
     (
         "lingot://ui/composants/scheduler",
         1_600,

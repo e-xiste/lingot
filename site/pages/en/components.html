@@ -21,7 +21,7 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Tabs</a></li><li><a href="#tabs-nav">Link tabs</a></li><li><a href="#accordion">Accordion</a></li><li><a href="#breadcrumb">Breadcrumb</a></li><li><a href="#steps">Steps</a></li><li><a href="#sidenav">Side navigation</a></li></ul></li>
 <li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#datatable-editable">Editable table</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
 <li><a href="#layout">Layout and choices</a><ul><li><a href="#divider">Divider</a></li><li><a href="#fieldset">Fieldset</a></li><li><a href="#panel">Panel</a></li><li><a href="#chip">Chip</a></li><li><a href="#inputgroup">Input group</a></li><li><a href="#floatlabel">Floating label</a></li><li><a href="#slider">Slider, time</a></li><li><a href="#selectbutton">Choice buttons</a></li><li><a href="#listbox">Listbox</a></li><li><a href="#timeline">Timeline</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#scrollpanel">Scroll panel</a></li><li><a href="#carousel">Carousel</a></li><li><a href="#tree">Tree</a></li><li><a href="#datatable-stack">Stacked table</a></li></ul></li>
-<li><a href="#account">Account, rating, agenda</a><ul><li><a href="#password">Password</a></li><li><a href="#inputotp">One-time code</a></li><li><a href="#rating">Rating</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#profile">Profile banner</a></li></ul></li>
+<li><a href="#account">Account, rating, agenda</a><ul><li><a href="#password">Password</a></li><li><a href="#inputotp">One-time code</a></li><li><a href="#rating">Rating</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#chart">Charts</a></li><li><a href="#profile">Profile banner</a></li></ul></li>
 <li><a href="#icons">Icons</a></li>
 <li><a href="#themes">Themes</a></li>
 <li><a href="#weight">Weight</a></li>
@@ -509,6 +509,25 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><b>More than four abreast</b> the week draws three lanes and a "+N" link to the day, which then lists its events. No script.</li>
 <li><b>Checked</b> the shape of the agenda, an empty link or one that holds an element, an unknown <code>data-scheduler-*</code> attribute, the types of the values and of the parameters, the language: E0548; no name, no texts or an empty text: E0518.</li>
 <li><b>Weight</b> 2,068 bytes of CSS compressed, on the pages that hold an agenda only; no JavaScript.</li>
+</ul>
+
+<h3 id="chart">Charts <code>chart</code></h3>
+<p>Drawn by the server, in SVG, from the rows of a view: one line of template, no script, no library to choose. Bars (vertical, horizontal, stacked), lines and areas with one or several series, pie, donut, and a sparkline that sits in a sentence. The axis has round ticks, the labels that fit the width of the moment are the ones shown, each mark says its value on hover, and every chart carries its table of data, which a screen reader reads instead of the drawing. See all types and edge cases in the <a href="https://ui.lingot.run/charts">showcase</a>.</p>
+{{demo chart}}
+<p>Lines differ by their stroke as well as their color; a sparkline is an image named by its <code>aria-label</code>.</p>
+{{demo chart-line}}
+<p>A donut writes its total in the middle, and each part with its value and its share.</p>
+{{demo chart-donut}}
+<ul class="facts">
+<li><b>Element</b> a named <code>&lt;figure&gt;</code> or <code>&lt;div&gt;</code> (a <code>&lt;span&gt;</code> for a sparkline) that holds one <code>{{#each}}</code> of one empty <code>&lt;data data-x data-y data-series&gt;</code>. <code>data-y</code> is an <code>int</code> or a <code>decimal</code>; <code>data-x</code> a text, an <code>enum</code>, a <code>date</code>, a <code>timestamp</code> or a number; <code>data-series</code>, optional, a text or an <code>enum</code>.</li>
+<li><b>Options</b> the type, <code>bar</code> (default), <code>line</code>, <code>area</code>, <code>pie</code>, <code>donut</code> or <code>sparkline</code>; <code>horizontal</code> (bars); <code>stacked</code> (bars, areas); <code>zero</code> (a line whose axis starts at zero); <code>small</code>, <code>large</code>.</li>
+<li><b>Texts</b> <code>data-chart-labels</code>, four texts: <code>Month|Sales|Data|No sale yet</code> (axis, value, title of the table, empty chart). A fifth, optional, names the rest past eight series or parts. Numbers and dates follow <code>lang</code>, or the language of the request with <code>[i18n]</code>.</li>
+<li><b>Data</b> the view groups and orders, the chart draws. Same label and same series: summed. A <code>null</code> value: the point is left out. On dates and instants, lines and areas have a continuous axis: a gap in the data stays a gap.</li>
+<li><b>Points</b> 500 by default. A view with a larger <code>limit</code> does not compile until the chart declares <code>data-chart-max</code> (up to 10,000): a declaration, not a wall.</li>
+<li><b>Accessibility</b> the drawing is hidden from screen readers, which read the name and the table. Eight series colors with 3:1 contrast in the four themes, light and dark, distinct for the three common color blindnesses; never color alone (stroke patterns, legend, table).</li>
+<li><b>Checked</b> the shape, the types of the columns, an option that does not apply to the type, the language, the number of points: E0549, each with a fix that compiles; no name or no texts: E0518.</li>
+<li><b>Weight</b> 570 to 1,050 bytes of CSS compressed depending on the type (1,273 for all six), only in an application that draws a chart; no JavaScript. Drawing 100 points takes the server 0.07 ms.</li>
+<li><b>Live</b> inside a <code>lingot-live</code> zone the chart is redrawn when the data changes.</li>
 </ul>
 
 <h3 id="profile">Profile banner <code>profile</code></h3>

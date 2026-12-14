@@ -80,3 +80,25 @@ begin
   check :score between 1 and 5 else 'score_range';
 end;
 policy rate: public;
+
+-- Graphiques (14 décembre 2026) : la vue groupe et ordonne, le graphique dessine.
+view sales_by_month() as
+  select s.month, s.region, sum(s.amount) as amount
+  from sales s
+  group by s.month, s.region
+  order by s.month, s.region limit 100 scan (sales);
+policy sales_by_month: public;
+
+view sales_total() as
+  select s.month, sum(s.amount) as amount
+  from sales s
+  group by s.month
+  order by s.month limit 100 scan (sales);
+policy sales_total: public;
+
+view sales_by_region() as
+  select s.region, sum(s.amount) as amount
+  from sales s
+  group by s.region
+  order by s.region limit 10 scan (sales);
+policy sales_by_region: public;

@@ -24,6 +24,7 @@
         {{#if request.path == '/booking'}}<a ui="button text secondary small" class="font-bold" href="/booking" aria-current="page">Dates</a>{{else}}<a ui="button text secondary small" href="/booking">Dates</a>{{/if}}
         {{#if request.path == '/drafts'}}<a ui="button text secondary small" class="font-bold" href="/drafts" aria-current="page">Forms</a>{{else}}<a ui="button text secondary small" href="/drafts">Forms</a>{{/if}}
         {{#if request.path == '/map'}}<a ui="button text secondary small" class="font-bold" href="/map" aria-current="page">Map</a>{{else}}<a ui="button text secondary small" href="/map">Map</a>{{/if}}
+        {{#if request.path == '/charts'}}<a ui="button text secondary small" class="font-bold" href="/charts" aria-current="page">Charts</a>{{else}}<a ui="button text secondary small" href="/charts">Charts</a>{{/if}}
         {{#if request.path == '/settings'}}<a ui="button text secondary small" class="font-bold" href="/settings" aria-current="page">Settings</a>{{else}}<a ui="button text secondary small" href="/settings">Settings</a>{{/if}}
       </nav>
       <button ui="button text secondary" class="ml-auto lg:ml-0" popovertarget="theme"><svg ui="icon palette"></svg><span class="sr-only">Theme</span><span ui="tooltip bottom">Theme: {{request.theme}}</span></button>
@@ -55,6 +56,7 @@
       {{#if request.path == '/booking'}}<a ui="button text secondary" class="justify-start font-bold" href="/booking" aria-current="page"><svg ui="icon calendar"></svg> Dates</a>{{else}}<a ui="button text secondary" class="justify-start" href="/booking"><svg ui="icon calendar"></svg> Dates</a>{{/if}}
       {{#if request.path == '/drafts'}}<a ui="button text secondary" class="justify-start font-bold" href="/drafts" aria-current="page"><svg ui="icon pencil"></svg> Forms</a>{{else}}<a ui="button text secondary" class="justify-start" href="/drafts"><svg ui="icon pencil"></svg> Forms</a>{{/if}}
       {{#if request.path == '/map'}}<a ui="button text secondary" class="justify-start font-bold" href="/map" aria-current="page"><svg ui="icon map"></svg> Map</a>{{else}}<a ui="button text secondary" class="justify-start" href="/map"><svg ui="icon map"></svg> Map</a>{{/if}}
+      {{#if request.path == '/charts'}}<a ui="button text secondary" class="justify-start font-bold" href="/charts" aria-current="page"><svg ui="icon chart-bar"></svg> Charts</a>{{else}}<a ui="button text secondary" class="justify-start" href="/charts"><svg ui="icon chart-bar"></svg> Charts</a>{{/if}}
       {{#if request.path == '/settings'}}<a ui="button text secondary" class="justify-start font-bold" href="/settings" aria-current="page"><svg ui="icon sliders-h"></svg> Settings</a>{{else}}<a ui="button text secondary" class="justify-start" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>{{/if}}
     </nav>
     <footer><button ui="button outlined secondary fluid" commandfor="nav" command="close"><svg ui="icon times"></svg> Close</button></footer>

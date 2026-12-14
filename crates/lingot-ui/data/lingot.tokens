@@ -34,3 +34,23 @@ c accordion.header.focus.ring.offset -2px
 # d'ExhaustiveUI, que l'import ne reprend pas).
 l map.tile.filter none
 d map.tile.filter brightness(0.72) contrast(1.15) saturate(0.8)
+# Graphiques (`ui="chart"`, 14 décembre 2026) : huit couleurs de série, dans
+# un ordre fixe. Chaque paire voisine se distingue en vision normale comme
+# daltonienne (ΔE OKLab ≥ 10), et chacune garde 3:1 contre le fond, en clair
+# (#ffffff) et en sombre (#18181b, #09090b) ; mesuré, voir docs/08-decisions.md.
+l chart.series.1 #257de0
+l chart.series.2 #e0601c
+l chart.series.3 #009e80
+l chart.series.4 #b88400
+l chart.series.5 #dc5c92
+l chart.series.6 #008a17
+l chart.series.7 #6a4ce2
+l chart.series.8 #ec4647
+d chart.series.1 #338ced
+d chart.series.2 #e76624
+d chart.series.3 #00a888
+d chart.series.4 #d28e05
+d chart.series.5 #e24d8b
+d chart.series.6 #0aac23
+d chart.series.7 #9887ef
+d chart.series.8 #eb6263

@@ -21,7 +21,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Onglets</a></li><li><a href="#tabs-nav">Onglets de liens</a></li><li><a href="#accordion">Accordéon</a></li><li><a href="#breadcrumb">Fil d'Ariane</a></li><li><a href="#steps">Étapes</a></li><li><a href="#sidenav">Menu latéral</a></li></ul></li>
 <li><a href="#data">Données</a><ul><li><a href="#datatable">Tableau, tri, pages</a></li><li><a href="#datatable-editable">Tableau éditable</a></li><li><a href="#empty">État vide</a></li><li><a href="#skeleton">Squelette</a></li><li><a href="#card">Carte</a></li></ul></li>
 <li><a href="#layout">Mise en page et choix</a><ul><li><a href="#divider">Séparateur</a></li><li><a href="#fieldset">Groupe de champs</a></li><li><a href="#panel">Panneau</a></li><li><a href="#chip">Pastille</a></li><li><a href="#inputgroup">Champ composé</a></li><li><a href="#floatlabel">Libellé flottant</a></li><li><a href="#slider">Curseur, heure</a></li><li><a href="#selectbutton">Boutons à choix</a></li><li><a href="#listbox">Liste ouverte</a></li><li><a href="#timeline">Chronologie</a></li><li><a href="#toolbar">Barre d'outils</a></li><li><a href="#scrollpanel">Zone défilante</a></li><li><a href="#carousel">Carrousel</a></li><li><a href="#tree">Arbre</a></li><li><a href="#datatable-stack">Tableau empilé</a></li></ul></li>
-<li><a href="#account">Compte, note, agenda</a><ul><li><a href="#password">Mot de passe</a></li><li><a href="#inputotp">Code à usage unique</a></li><li><a href="#rating">Note</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#profile">Bannière de profil</a></li></ul></li>
+<li><a href="#account">Compte, note, agenda</a><ul><li><a href="#password">Mot de passe</a></li><li><a href="#inputotp">Code à usage unique</a></li><li><a href="#rating">Note</a></li><li><a href="#scheduler">Agenda</a></li><li><a href="#chart">Graphiques</a></li><li><a href="#profile">Bannière de profil</a></li></ul></li>
 <li><a href="#icons">Icônes</a></li>
 <li><a href="#themes">Thèmes</a></li>
 <li><a href="#weight">Poids</a></li>
@@ -509,6 +509,25 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><b>Plus de quatre de front</b> la semaine dessine trois couloirs et un lien « +N » vers le jour, qui montre alors ses événements en liste. Aucun script.</li>
 <li><b>Vérifié</b> la forme de l'agenda, un lien vide ou qui contient un élément, un attribut <code>data-scheduler-*</code> inconnu, les types des valeurs et des paramètres, la langue : E0548 ; pas de nom, pas de textes ou un texte vide : E0518.</li>
 <li><b>Poids</b> 2 068 octets de CSS compressés, sur les seules pages qui ont un agenda ; aucun JavaScript.</li>
+</ul>
+
+<h3 id="chart">Graphiques <code>chart</code></h3>
+<p>Dessinés par le serveur, en SVG, à partir des lignes d'une vue : une ligne de gabarit, aucun script, aucune bibliothèque à choisir. Barres (verticales, couchées, empilées), courbes et aires à une ou plusieurs séries, camembert, anneau, et un sparkline qui tient dans une phrase. L'axe a des graduations rondes, seuls les libellés qui tiennent à la largeur du moment sont montrés, chaque marque dit sa valeur au survol, et chaque graphique porte la table de ses données, qu'un lecteur d'écran lit à la place du dessin. Tous les types et les cas limites sont dans la <a href="https://ui.lingot.run/charts">vitrine</a>.</p>
+{{demo chart}}
+<p>Les courbes diffèrent par leur trait autant que par leur couleur ; un sparkline est une image nommée par son <code>aria-label</code>.</p>
+{{demo chart-line}}
+<p>Un anneau écrit son total au centre, et chaque part avec sa valeur et sa proportion.</p>
+{{demo chart-donut}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;figure&gt;</code> ou un <code>&lt;div&gt;</code> nommé (un <code>&lt;span&gt;</code> pour un sparkline) qui contient un <code>{{#each}}</code> d'un seul <code>&lt;data data-x data-y data-series&gt;</code> vide. <code>data-y</code> est un <code>int</code> ou un <code>decimal</code> ; <code>data-x</code> un texte, un <code>enum</code>, une <code>date</code>, un <code>timestamp</code> ou un nombre ; <code>data-series</code>, facultatif, un texte ou un <code>enum</code>.</li>
+<li><b>Options</b> le type, <code>bar</code> (par défaut), <code>line</code>, <code>area</code>, <code>pie</code>, <code>donut</code> ou <code>sparkline</code> ; <code>horizontal</code> (barres) ; <code>stacked</code> (barres, aires) ; <code>zero</code> (une courbe dont l'axe part de zéro) ; <code>small</code>, <code>large</code>.</li>
+<li><b>Textes</b> <code>data-chart-labels</code>, quatre textes : <code>Mois|Ventes|Données|Aucune vente</code> (axe, valeur, titre de la table, graphique vide). Un cinquième, facultatif, nomme le reste au-delà de huit séries ou parts. Les nombres et les dates suivent <code>lang</code>, ou la langue de la requête avec <code>[i18n]</code>.</li>
+<li><b>Données</b> la vue groupe et ordonne, le graphique dessine. Même libellé et même série : sommés. Une valeur <code>null</code> : le point est omis. Sur des dates et des instants, courbes et aires ont un axe continu : un trou dans les données reste un trou.</li>
+<li><b>Points</b> 500 par défaut. Une vue dont le <code>limit</code> est plus grand ne compile pas tant que le graphique ne déclare pas <code>data-chart-max</code> (jusqu'à 10 000) : une déclaration, pas un mur.</li>
+<li><b>Accessibilité</b> le dessin est masqué aux lecteurs d'écran, qui lisent le nom et la table. Huit couleurs de série à 3:1 de contraste dans les quatre thèmes, en clair et en sombre, distinctes pour les trois daltonismes courants ; jamais la couleur seule (traits, légende, table).</li>
+<li><b>Vérifié</b> la forme, les types des colonnes, une option sans objet pour le type, la langue, le nombre de points : E0549, chacune avec une correction qui compile ; pas de nom ou pas de textes : E0518.</li>
+<li><b>Poids</b> de 570 à 1 050 octets de CSS compressés selon le type (1 273 pour les six), seulement dans une application qui dessine un graphique ; aucun JavaScript. Dessiner 100 points prend 0,07 ms au serveur.</li>
+<li><b>En direct</b> dans une zone <code>lingot-live</code>, le graphique est redessiné quand les données changent.</li>
 </ul>
 
 <h3 id="profile">Bannière de profil <code>profile</code></h3>

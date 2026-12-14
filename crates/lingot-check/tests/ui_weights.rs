@@ -25,7 +25,15 @@ const COMPONENT_GZIP_MAX: usize = 1_200;
 /// Rapport n° 65 (12 décembre 2026), changement délibéré : 2 100 → 2 150.
 /// « +N » se lit en entier dans un couloir de 19 px (35 octets), après
 /// 17 octets gagnés sur les sélecteurs de l'en-tête. Mesuré à 2 116.
-const HEAVY: [(&str, usize); 2] = [("button", 3_400), ("scheduler", 2_150)];
+///
+/// `chart` (14 décembre 2026), changement délibéré : six types de graphique
+/// (barres, barres horizontales, courbes, aires, camembert et anneau,
+/// sparkline), huit couleurs de série en clair et en sombre, huit traits,
+/// la légende, la table des données, quatre paliers de libellés par requête
+/// de conteneur, l'impression, sans une ligne de JavaScript. Une page ne
+/// reçoit que les règles des types qu'elle emploie ; ce plafond mesure les
+/// six à la fois. Mesuré à 1 273.
+const HEAVY: [(&str, usize); 3] = [("button", 3_400), ("scheduler", 2_150), ("chart", 1_400)];
 
 fn weigh(u: &Usage) -> (usize, usize) {
     let cfg = Config {
@@ -48,6 +56,21 @@ fn with(u: &mut Usage, c: &Component) {
     if c.name == "scheduler" {
         u.classes
             .extend(lingot_ui::components::SCHEDULER_CLASSES.iter().map(|s| s.to_string()));
+    }
+    // Graphiques (14 décembre 2026) : de même, les classes que le serveur
+    // écrit, pour tous les types à la fois.
+    if c.name == "chart" {
+        let written: Vec<String> = [
+            &["ui-chart-sparkline"][..],
+            &["ui-chart-pie"],
+            &["ui-chart-horizontal"],
+            &["ui-chart-area"],
+        ]
+        .iter()
+        .flat_map(|k| lingot_ui::components::chart_classes(k))
+        .map(|s| s.to_string())
+        .collect();
+        u.classes.extend(written);
     }
 }
 

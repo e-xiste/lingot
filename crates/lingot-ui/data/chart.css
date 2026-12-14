@@ -1,0 +1,395 @@
+/* Graphiques (`ui="chart"`, 14 décembre 2026). Feuille propre à Lingot : le
+   serveur écrit le SVG, la légende et la table des données ; aucun script.
+   Les formes sont dans un `<svg>` étiré (`preserveAspectRatio="none"`), les
+   textes hors de lui, placés en pourcentage : la largeur est fluide et les
+   lettres gardent leur taille. Les libellés de l'axe qui ne tiennent pas
+   dans une largeur portent `ui-chart-h1` à `ui-chart-h4` et se masquent par
+   requête de conteneur. Couleurs des séries : jetons `chart.series.*`
+   (`data/lingot.tokens`), vérifiés en clair et en sombre. */
+.ui-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    margin: 0;
+    container-type: inline-size;
+    color: dt('text.color');
+    font-size: 0.75rem;
+    line-height: 1.3;
+}
+
+.ui-chart-s0 {
+    --ui-s: dt('primary.color');
+}
+
+.ui-chart-s1 {
+    --ui-s: dt('chart.series.1');
+}
+
+.ui-chart-s2 {
+    --ui-s: dt('chart.series.2');
+}
+
+.ui-chart-s3 {
+    --ui-s: dt('chart.series.3');
+}
+
+.ui-chart-s4 {
+    --ui-s: dt('chart.series.4');
+}
+
+.ui-chart-s5 {
+    --ui-s: dt('chart.series.5');
+}
+
+.ui-chart-s6 {
+    --ui-s: dt('chart.series.6');
+}
+
+.ui-chart-s7 {
+    --ui-s: dt('chart.series.7');
+}
+
+.ui-chart-s8 {
+    --ui-s: dt('chart.series.8');
+}
+
+.ui-chart svg {
+    display: block;
+    overflow: visible;
+}
+
+.ui-chart rect,
+.ui-chart-slices > * {
+    fill: var(--ui-s);
+    stroke: dt('content.background');
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+}
+
+.ui-chart rect:hover,
+.ui-chart-slices > :hover {
+    filter: brightness(1.12);
+}
+
+.ui-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ui-chart-legend > li {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ui-chart-legend svg {
+    flex: none;
+}
+
+.ui-chart-legend b {
+    margin-inline-start: 0.25rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.ui-chart-legend small {
+    color: dt('text.muted.color');
+    font-size: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.ui-chart-body {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.ui-chart-plot {
+    width: 100%;
+}
+
+.ui-chart text {
+    fill: dt('text.muted.color');
+    font-variant-numeric: tabular-nums;
+}
+
+.ui-chart-axis text {
+    text-anchor: end;
+}
+
+.ui-chart-x {
+    text-anchor: middle;
+}
+
+.ui-chart-x-start {
+    text-anchor: start;
+}
+
+.ui-chart-x-end,
+.ui-chart text.ui-chart-value {
+    text-anchor: end;
+}
+
+.ui-chart-grid {
+    stroke: dt('content.border.color');
+    stroke-width: 1px;
+}
+
+.ui-chart-base {
+    stroke: dt('form.field.border.color');
+    stroke-width: 1px;
+}
+
+.ui-chart-path,
+.ui-chart-dot {
+    fill: none;
+    stroke: var(--ui-s);
+    stroke-width: 2px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+/* Jamais la couleur seule : chaque série a aussi son trait. */
+.ui-chart-line .ui-chart-path.ui-chart-s2 {
+    stroke-dasharray: 7 4;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s3 {
+    stroke-dasharray: 2 4;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s4 {
+    stroke-dasharray: 9 4 2 4;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s5 {
+    stroke-dasharray: 12 5;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s6 {
+    stroke-dasharray: 2 4 2 4 9 4;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s7 {
+    stroke-dasharray: 4 3;
+}
+
+.ui-chart-line .ui-chart-path.ui-chart-s8 {
+    stroke-dasharray: 14 4 2 4;
+}
+
+.ui-chart-fill {
+    fill: var(--ui-s);
+    fill-opacity: 0.14;
+}
+
+.ui-chart-stacked .ui-chart-fill {
+    fill-opacity: 0.55;
+}
+
+/* Un point : un trait de longueur nulle à bout rond, que l'étirement ne
+   déforme pas. Sa cible de survol est plus large que lui. */
+.ui-chart-dot {
+    stroke-width: 6px;
+    pointer-events: stroke;
+}
+
+.ui-chart-dot:hover {
+    stroke-width: 12px;
+}
+
+.ui-chart-hit {
+    stroke-width: 12px;
+    stroke-opacity: 0;
+}
+
+.ui-chart-hit:hover {
+    stroke-opacity: 1;
+}
+
+.ui-chart text.ui-chart-label {
+    fill: dt('text.color');
+}
+
+.ui-chart text.ui-chart-value {
+    fill: dt('text.color');
+    font-weight: 600;
+}
+
+.ui-chart-round {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem 1.5rem;
+}
+
+.ui-chart-round > svg {
+    flex: none;
+    width: 11rem;
+    height: 11rem;
+}
+
+.ui-chart-sm .ui-chart-round > svg {
+    width: 7rem;
+    height: 7rem;
+}
+
+.ui-chart-lg .ui-chart-round > svg {
+    width: 15rem;
+    height: 15rem;
+}
+
+.ui-chart-round > .ui-chart-legend {
+    flex: 1 1 10rem;
+    flex-direction: column;
+}
+
+.ui-chart text.ui-chart-total {
+    fill: dt('text.color');
+    font-size: 9px;
+    font-weight: 600;
+    text-anchor: middle;
+}
+
+.ui-chart-sparkline {
+    display: inline-block;
+    width: 5rem;
+    height: 1.25em;
+    vertical-align: -0.2em;
+    container-type: normal;
+}
+
+.ui-chart-sparkline.ui-chart-sm {
+    width: 3rem;
+}
+
+.ui-chart-sparkline.ui-chart-lg {
+    width: 8rem;
+    height: 2em;
+}
+
+.ui-chart-sparkline > svg {
+    width: 100%;
+    height: 100%;
+}
+
+.ui-chart-sparkline .ui-chart-path {
+    stroke-width: 1.5px;
+}
+
+.ui-chart-sparkline .ui-chart-dot {
+    stroke-width: 5px;
+}
+
+.ui-chart-empty {
+    display: grid;
+    place-items: center;
+    min-height: 7rem;
+    margin: 0;
+    padding: 1rem;
+    border: 1px dashed dt('form.field.border.color');
+    border-radius: dt('content.border.radius');
+    color: dt('text.muted.color');
+    font-size: 0.875rem;
+    text-align: center;
+}
+
+.ui-chart-data > summary {
+    width: fit-content;
+    color: dt('text.muted.color');
+    cursor: pointer;
+}
+
+.ui-chart-data > summary:focus-visible {
+    outline: 2px solid dt('primary.color');
+    outline-offset: 2px;
+}
+
+.ui-chart-data > div {
+    max-height: 16rem;
+    margin-block-start: 0.375rem;
+    overflow: auto;
+}
+
+.ui-chart-data table {
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.ui-chart-data th,
+.ui-chart-data td {
+    padding: 0.25rem 0.75rem 0.25rem 0;
+    border-block-end: 1px solid dt('content.border.color');
+    font-weight: 400;
+    text-align: start;
+    white-space: nowrap;
+}
+
+.ui-chart-data thead th {
+    color: dt('text.muted.color');
+    font-weight: 600;
+}
+
+.ui-chart-data td {
+    text-align: end;
+}
+
+.ui-chart-h1 {
+    display: none;
+}
+
+@container (min-width: 26rem) {
+    .ui-chart-h1 {
+        display: inline;
+    }
+
+    .ui-chart-h2 {
+        display: none;
+    }
+}
+
+@container (min-width: 40rem) {
+    .ui-chart-h2 {
+        display: inline;
+    }
+
+    .ui-chart-h3 {
+        display: none;
+    }
+}
+
+@container (min-width: 60rem) {
+    .ui-chart-h3 {
+        display: inline;
+    }
+
+    .ui-chart-h4 {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .ui-chart rect,
+    .ui-chart-slices > * {
+        stroke: CanvasText;
+        stroke-width: 1px;
+    }
+}
+
+@media print {
+    .ui-chart {
+        break-inside: avoid;
+        print-color-adjust: exact;
+    }
+
+    .ui-chart-data > summary {
+        display: none;
+    }
+}

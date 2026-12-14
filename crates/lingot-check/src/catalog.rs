@@ -95,6 +95,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0546", "invalid map"),
     ("E0547", "client module imports another file"),
     ("E0548", "invalid agenda (`ui=\"scheduler\"`)"),
+    ("E0549", "invalid chart (`ui=\"chart\"`)"),
     ("E0550", "extension module missing, invalid or not sandboxed"),
     ("E0551", "extension function not exported with the declared types"),
     ("E0552", "invalid `extern function` declaration"),
