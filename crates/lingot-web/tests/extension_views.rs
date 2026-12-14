@@ -141,6 +141,14 @@ async fn send(port: u16, method: &str, path: &str, body: &str) -> (u16, String) 
     (status, body)
 }
 
+/// Rapport n° 68 (m6) : `Retry-After` dit le délai réel, ce qui reste de
+/// la minute, pas toujours 60.
+fn retry_after(head: &str) -> u64 {
+    head.lines()
+        .find_map(|l| l.to_ascii_lowercase().strip_prefix("retry-after: ")?.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no Retry-After: {head}"))
+}
+
 async fn seed(port: u16, first: i64, last: i64) {
     let body = format!("{{\"first\":{first},\"last\":{last}}}");
     let got = send(port, "POST", "/api/seed", &body).await;
@@ -308,7 +316,7 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
             }
             429 => {
                 assert!(!body.contains("<li>"), "{body}");
-                assert!(head.to_ascii_lowercase().contains("retry-after: 60"), "{head}");
+                assert!((1..=60).contains(&retry_after(&head)), "{head}");
                 refused += 1;
             }
             other => panic!("{other}: {body}"),
@@ -321,7 +329,7 @@ async fn a_caller_that_loops_on_a_page_spends_its_own_share_only() {
         (status, body.as_str()),
         (429, "{\"error\":{\"code\":\"extension_rate_limited\"}}")
     );
-    assert!(head.to_ascii_lowercase().contains("retry-after: 60"), "{head}");
+    assert!((1..=60).contains(&retry_after(&head)), "{head}");
     // L'export aussi.
     assert_eq!(send_as(s.port, greedy, "GET", "/exports/items.csv", "").await.0, 429);
     // Ce client lit toujours ce qui n'appelle aucun module.

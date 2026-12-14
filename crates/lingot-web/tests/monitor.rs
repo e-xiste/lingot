@@ -566,6 +566,7 @@ async fn hot_path_cost_per_request() {
             status: 200,
             total_us: 10,
             exec_us: 0,
+            ext_fuel: 0,
             user: None,
             code: String::new(),
             msg: String::new(),

@@ -249,7 +249,13 @@ fn reference_view(
     };
     // Rapport n° 58, m4 : un libellé `null` laisserait une ligne trouvée
     // sans texte à montrer.
+    // Rapport n° 68 (M3) : sauf le résultat d'une fonction d'extension. Il
+    // peut être `null` (un argument `null`, une fonction qui ne rend rien),
+    // et aucune forme ne le garantit (`coalesce` autour d'un appel est
+    // E0553) : le serveur ne liste pas une ligne sans libellé.
+    let called = matches!(v.query.project.get(1), Some(crate::ir::CExpr::Ext(..)));
     if fault.is_none()
+        && !called
         && let Some(vd) = g.views.iter().find(|x| x.name.name == name)
         && let Some(item) = vd.select.items.get(1)
         && !label_not_null(&c.schema, &vd.select, &item.expr)

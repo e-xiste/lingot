@@ -1273,10 +1273,32 @@ mod tests {
             status,
             total_us: 1200,
             exec_us: 300,
+            ext_fuel: 0,
             user: Some(12),
             code: code.into(),
             msg: String::new(),
         }
+    }
+
+    /// Rapport n° 68 (m8) : le carburant dépensé par les lectures d'une
+    /// requête se lit au journal, et seulement quand il y en a.
+    #[test]
+    fn the_fuel_of_extension_calls_is_written_and_read_back() {
+        let mut e = entry(Level::Info, "GET /offers", 200, "");
+        let (mut line, mut out) = (String::new(), Vec::new());
+        json_line(&e, &mut line);
+        text_line(&e, &mut out);
+        assert!(!line.contains("ext_fuel"), "{line}");
+        assert!(!String::from_utf8(out).unwrap().contains("ext_fuel"));
+        assert_eq!(parse_line(line.trim()).unwrap().ext_fuel, 0);
+        e.ext_fuel = 512_000;
+        let (mut line, mut out) = (String::new(), Vec::new());
+        json_line(&e, &mut line);
+        text_line(&e, &mut out);
+        assert!(line.contains(",\"ext_fuel\":512000"), "{line}");
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(" exec_us=300 ext_fuel=512000"), "{text}");
+        assert_eq!(parse_line(line.trim()).unwrap().ext_fuel, 512_000);
     }
 
     #[test]

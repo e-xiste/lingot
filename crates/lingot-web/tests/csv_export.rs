@@ -156,6 +156,7 @@ struct Served {
     port: u16,
     dir: PathBuf,
     store: Arc<Store>,
+    app: Arc<App>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -187,11 +188,12 @@ async fn start(name: &str, toml: &str, templates: &[(&str, &str)], messages: &[(
     let app = App::with_operator(store.clone(), program, None, true, None).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(lingot_web::serve_on(app, listener));
+    let server = tokio::spawn(lingot_web::serve_on(app.clone(), listener));
     Served {
         port,
         dir,
         store,
+        app,
         server,
     }
 }
@@ -469,6 +471,57 @@ async fn beyond_max_export_rows_the_response_is_cut() {
     let (body, complete) = r.body();
     assert!(!complete, "a cut export must not end like a complete one");
     assert!(!String::from_utf8_lossy(&body).contains("one too many"));
+}
+
+/// Rapport n° 68 (m7) : un export en flux laisse une ligne de journal, à la
+/// fin du flux. Coupé, elle porte la méthode, le statut envoyé et le code de
+/// la coupure ; avant, une ligne « 200 » sans code, puis une seconde sans
+/// méthode ni statut.
+#[tokio::test]
+async fn a_cut_export_leaves_one_line_in_the_journal() {
+    use lingot_web::monitor::journal::{self, Console};
+    let toml = TOML.replace("port = 8080\n", "port = 8080\nmax_export_rows = 1000\n");
+    let s = start("cutlog", &toml, &TEMPLATES, &[]).await;
+    let logs = s.dir.join("journal");
+    s.app.monitor.journal.start(Some(logs.clone()), Console::Off).unwrap();
+    let a = signup(s.port, "a@example.com").await;
+    let _b = signup(s.port, "b@example.com").await;
+    import(&s, 1_000, &[(1, 1), (2, 2)]);
+    let folder = s.dir.join("more");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("entries.csv"),
+        "id,list_id,label,amount,kind,at\n5000,1,one too many,1.00,in,2026-12-08T13:05:09Z\n",
+    )
+    .unwrap();
+    let program = lingot_web::load_program(&s.dir).unwrap();
+    lingot_store::import::import_dir(&s.store, &program.schema, &folder, &|p: &[String]| p.to_vec()).unwrap();
+    let r = get(s.port, "/lists/1/entries.csv", Some(&a)).await;
+    assert_eq!(r.status, 200, "{}", r.head);
+    assert!(!r.body().1, "the export is cut");
+    let f = journal::Filter {
+        route: "entries.csv".into(),
+        ..journal::Filter::default()
+    };
+    for _ in 0..100 {
+        s.app.monitor.journal.flush();
+        if !journal::query(&logs, &f).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // La ligne vient à la fin du flux : rien d'autre n'arrive après elle.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    s.app.monitor.journal.flush();
+    let found = journal::query(&logs, &f);
+    assert_eq!(found.len(), 1, "{}", found.len());
+    let line = &found[0];
+    assert_eq!(
+        (line.method.as_str(), line.status, line.code.as_str(), line.level.as_str()),
+        ("GET", 200, "export_too_large", "warn")
+    );
+    assert!(line.msg.contains("CSV export interrupted"), "{}", line.msg);
+    assert!(line.user.is_some());
 }
 
 const FR: &str = "csv.list_entries.id = \"N°\"

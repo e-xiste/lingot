@@ -285,6 +285,8 @@ fn check_access_and_explain_show_the_calls_and_their_bound() {
                 "get /exports/offers.csv exports view `offers` as CSV: 2 calls per exported row, all under `[extensions] fuel` (100000000 units for the whole export: fewer than {} rows, past which it stops with `too_costly`; raise `fuel`, at most 10000000000)",
                 100_000_000 / (2 * p.externs[0].module.instance_fuel())
             ),
+            // Rapport n° 68 (M2) : la part des fils et le compte par adresse.
+            &"reads that call a module hold at most 50 % of the server threads at once (`[extensions] view_share_percent`); one that waits more than 1 s for its place gets `429 extension_busy`. The accounts of one client address share 120 budgets of `fuel` per minute for these reads (`[extensions] address_budgets_per_minute`), each account 30 (`budgets_per_minute`)".to_string(),
         ]
     );
     // Une page pleine qui ne tient pas dans la borne : dit à la vérification.
@@ -292,7 +294,8 @@ fn check_access_and_explain_show_the_calls_and_their_bound() {
     let low = format!("{TOML}[extensions]\nview_fuel = 1000000\n");
     let q = check(&app_with(&low, wide)).program.unwrap();
     let notes = report::view_call_lines(&q);
-    assert_eq!(notes.len(), 2, "{notes:#?}");
+    // Rapport n° 68 (M2) : la troisième ligne dit la part des fils.
+    assert_eq!(notes.len(), 3, "{notes:#?}");
     assert!(
         notes[1].starts_with("view `wide` cannot render a full read: its 2000 calls cost ")
             && notes[1].contains("over `[extensions] view_fuel` (1000000 units)")

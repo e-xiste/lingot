@@ -1268,6 +1268,18 @@ pub fn check(src: &SourceSet) -> Checked {
             errors.retain(|e| !codes.contains(&e.code));
         }
     }
+    // Rapport n° 68 (m11) : une fonction d'extension nommée comme un
+    // agrégat (`count`) est refusée pour son nom ; ses appels, lus comme
+    // l'agrégat, ne donnent pas une seconde erreur, fausse.
+    let aggregates = ["count", "sum", "min", "max", "avg"];
+    if errors.iter().any(|e| {
+        e.code == "E0207"
+            && aggregates
+                .iter()
+                .any(|a| e.message == format!("`{a}` is a built-in function"))
+    }) {
+        errors.retain(|e| e.code != "E0214");
+    }
     // Les causes d'abord : configuration, source, puis gabarits.
     // Rapport n° 50, A1 : une clé de catalogue que nul gabarit n'emploie
     // (E0228) se déduit des gabarits ; elle passe après eux, pour que
@@ -2924,7 +2936,21 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
             _ => None,
         }
     };
-    let names: Vec<String> = v.select.items.iter().filter_map(&out_name).collect();
+    // Rapport n° 68 (m3) : la liste ne propose que ce qui se trie. Ni une
+    // sous-requête ni l'appel d'une fonction d'extension (calculé après le
+    // tri, une fois par ligne rendue).
+    let sortable = |it: &&ast::SelectItem| match &it.expr.kind {
+        ExprKind::Scalar(_) | ExprKind::Array(_) => false,
+        ExprKind::Call { name, .. } => !c.externs.contains_key(name) && !c.broken_externs.contains_key(name),
+        _ => true,
+    };
+    let names: Vec<String> = v
+        .select
+        .items
+        .iter()
+        .filter(sortable)
+        .filter_map(&out_name)
+        .collect();
     let mut seen: Vec<&str> = Vec::new();
     let mut keys: Vec<(&ast::Ident, ast::Expr)> = Vec::new();
     for id in &v.sort {

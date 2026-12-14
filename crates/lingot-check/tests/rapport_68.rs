@@ -276,3 +276,113 @@ view mine() as select k.id, k.title from cases k join clients c on c.id = k.clie
 policy mine: authenticated;",
     );
 }
+
+// ---- M3, m3, m11 : fonctions d'extension dans une vue ----
+
+const EXT_TOML: &str =
+    "name = \"r68\"\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/r.redb\"\n[ui]\n";
+
+const EXT_BASE: &str = "
+table listings (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  title text not null,
+  base_cents int not null,
+  season text not null
+);
+table picks (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  listing_id id references listings(id) on delete set null
+);
+extern function week_label(base_cents int, season text) returns text from \"tarifs.wasm\";
+view one(id id) returns one as select l.title from listings l where l.id = :id and l.owner = session.user_id;
+policy one: authenticated;
+";
+
+/// Les erreurs d'une application qui déclare `week_label` (le module de
+/// l'exemple) et rend la page `page`.
+fn ext_errors(extra: &str, page: &str) -> Vec<(String, String, String)> {
+    let module = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/extension/app/ext/tarifs.wasm"
+    ))
+    .unwrap();
+    let source = format!("{EXT_BASE}{extra}\npage \"/\" () load c = one(id => 1) render \"p.html\" layout \"base.html\";\n");
+    check(&SourceSet {
+        toml: Some(EXT_TOML.into()),
+        files: vec![("app.lingot".into(), source)],
+        templates: vec![
+            (
+                "base.html".into(),
+                "<!doctype html><html lang=\"en\"><head><title>T</title></head><body>{{> content}}</body></html>"
+                    .into(),
+            ),
+            ("p.html".into(), format!("<h1>Picks</h1>{page}")),
+        ],
+        exts: vec![("tarifs.wasm".into(), module)],
+        ..Default::default()
+    })
+    .errors
+    .iter()
+    .map(|e| (e.code.to_string(), e.message.clone(), e.fix.clone()))
+    .collect()
+}
+
+#[test]
+fn a_reference_field_takes_a_view_whose_label_is_computed_by_a_module() {
+    // M3 : la décision du 13 décembre promettait ce chemin ; E0524 le
+    // refusait (« the label may be null »), et sa correction (`coalesce`
+    // autour de l'appel) donnait E0553.
+    let src = "
+view find_listings(q text = null) as
+  select l.id, week_label(l.base_cents, l.season) as label from listings l
+  where l.owner = session.user_id and matches(l.title, :q)
+  order by rank desc, l.id desc limit 10;
+policy find_listings: authenticated;
+action pick(listing_id id) as
+begin
+  check exists (select 1 from listings l where l.id = :listing_id and l.owner = session.user_id) else 'not_found';
+  insert into picks (listing_id) values (:listing_id);
+end;
+policy pick: authenticated;
+";
+    let page = "<form lingot-action=\"pick\"><label ui=\"label\">Listing <select ui=\"reference find_listings\" \
+name=\"listing_id\" required data-reference-labels=\"No match|1 match|# matches|Search failed\">\
+<option value=\"\">Search</option></select></label><button ui=\"button\">Save</button></form>";
+    assert_eq!(ext_errors(src, page), vec![]);
+}
+
+#[test]
+fn the_sort_list_of_e0410_leaves_out_the_alias_of_a_call() {
+    // m3 : la correction proposait `r`, l'alias de l'appel, qu'E0410 refuse.
+    let src = "
+view listed() as
+  select l.id, l.title, week_label(l.base_cents, l.season) as r from listings l
+  where l.owner = session.user_id order by l.id page 20 sort (nope);
+policy listed: authenticated;
+";
+    let errs = ext_errors(src, "");
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "E0410");
+    assert!(errs[0].2.contains("`title`"), "{}", errs[0].2);
+    assert!(!errs[0].2.contains("`r`"), "{}", errs[0].2);
+}
+
+#[test]
+fn a_function_named_like_an_aggregate_gives_one_error() {
+    // m11 : E0207 (juste), puis un E0214 « neither grouped nor aggregated »
+    // sur son appel, lu comme l'agrégat (faux).
+    let src = "
+extern function count(n int) returns int from \"tarifs.wasm\";
+view counted() as
+  select l.id, count(l.base_cents) as c from listings l
+  where l.owner = session.user_id order by l.id limit 10;
+policy counted: authenticated;
+";
+    let errs = ext_errors(src, "");
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "E0207");
+    assert_eq!(errs[0].1, "`count` is a built-in function");
+    assert_eq!(errs[0].2, "choose another name, for example `app_count`");
+}

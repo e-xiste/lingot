@@ -503,7 +503,9 @@ async fn a_view_is_exported_through_a_module_under_its_rule_and_its_bounds() {
     }
     let limited = limited.expect("the caller is never limited");
     assert_eq!(limited.status, 429, "{}", limited.head);
-    assert_eq!(limited.header("retry-after"), Some("60"));
+    // Rapport n° 68 (m6) : le délai réel, ce qui reste de la minute, pas toujours 60.
+    let wait: u64 = limited.header("retry-after").expect("Retry-After").parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
     assert!(limited.text().contains("extension_rate_limited"), "{}", limited.text());
     assert_eq!(get(s.port, &bob, "/export").await.status, 200);
 }

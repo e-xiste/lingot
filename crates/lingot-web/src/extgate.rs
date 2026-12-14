@@ -119,6 +119,10 @@ const SWEEP_FLOOR: usize = 4096;
 pub enum Caller {
     Account(u64),
     Client(IpAddr),
+    /// Tous les comptes d'une même adresse, pour leurs lectures de vues
+    /// (rapport n° 68, M2). À part de `Client` : les visiteurs sans compte
+    /// de cette adresse gardent leur propre budget.
+    Address(IpAddr),
     /// L'opérateur (console, jeton d'exploitation) : ni part ni débit.
     Operator,
 }
@@ -548,6 +552,79 @@ mod tests {
 
     const A: Caller = Caller::Account(1);
     const B: Caller = Caller::Account(2);
+
+    /// Rapport n° 68, M2 : les lectures à appels ne tiennent qu'une part des
+    /// fils ; les suivantes attendent, puis sont refusées.
+    #[test]
+    fn r68_reads_that_call_hold_a_share_of_the_threads() {
+        let gate = ExtGate::new(4);
+        assert_eq!(gate.view_places(50), 2);
+        assert_eq!(gate.view_places(1), 1, "at least one thread");
+        assert_eq!(gate.view_places(100), 4);
+        assert_eq!(ExtGate::new(1).view_places(50), 1);
+        let a = gate.view_enter(50).unwrap();
+        let _b = gate.view_enter(50).unwrap();
+        assert_eq!(gate.views_now(), (2, 0));
+        // La troisième attend sa place, et l'obtient quand une se libère.
+        let waiting = std::thread::spawn({
+            let gate = gate.clone();
+            move || gate.view_enter(50).is_ok()
+        });
+        while gate.views_now().1 == 0 {
+            std::thread::yield_now();
+        }
+        drop(a);
+        assert!(waiting.join().unwrap());
+        assert_eq!(gate.views_now(), (1, 0), "the place of the third read is given back");
+        assert_eq!(gate.view_busy.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn r68_a_read_that_waits_too_long_is_refused() {
+        let gate = ExtGate::new(2);
+        let _held = gate.view_enter(50).unwrap();
+        let started = Instant::now();
+        assert!(gate.view_enter(50).is_err());
+        assert!(started.elapsed() >= VIEW_WAIT, "{:?}", started.elapsed());
+        assert_eq!(gate.views_now(), (1, 0), "it left the queue");
+        assert_eq!(gate.view_busy.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn r68_a_full_queue_refuses_at_once() {
+        let gate = ExtGate::new(2);
+        let _held = gate.view_enter(50).unwrap();
+        let waiters: Vec<_> = (0..VIEW_QUEUE)
+            .map(|_| {
+                let gate = gate.clone();
+                std::thread::spawn(move || gate.view_enter(50).is_ok())
+            })
+            .collect();
+        while gate.views_now().1 < VIEW_QUEUE {
+            std::thread::yield_now();
+        }
+        let started = Instant::now();
+        assert!(gate.view_enter(50).is_err());
+        assert!(started.elapsed() < VIEW_WAIT / 2, "refused without waiting");
+        for w in waiters {
+            assert!(!w.join().unwrap());
+        }
+    }
+
+    /// `Retry-After` : le délai réel. La minute qui reste pour un compte
+    /// épuisé ; le temps de servir la file pour une lecture refusée.
+    #[test]
+    fn r68_retry_after_is_the_real_delay() {
+        let gate = ExtGate::new(4);
+        assert!((59..=60).contains(&gate.minute_left()));
+        // File vide : une seconde, le plancher.
+        assert_eq!(gate.view_retry(50, 20_000_000), 1);
+        // Deux lectures en cours à 500 millions d'unités (375 ms chacune)
+        // sur une place : une seconde suffit ; à un milliard, deux.
+        let _a = gate.view_enter(25).unwrap();
+        assert_eq!(gate.view_retry(25, 500_000_000), 1);
+        assert_eq!(gate.view_retry(25, 2_000_000_000), 2);
+    }
 
     #[tokio::test]
     async fn r61_one_caller_never_holds_every_place() {

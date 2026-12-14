@@ -739,7 +739,9 @@ fn m2_a_through_route_judges_the_caller_before_it_reads_the_view() {
     let limited = request(app.port, "GET", "/one/999", &cookie, b"").unwrap();
     assert_eq!(limited.status, 429, "{}", limited.head);
     assert_eq!(limited.error().as_deref(), Some("extension_rate_limited"));
-    assert_eq!(limited.header("retry-after").as_deref(), Some("60"));
+    // Rapport n° 68 (m6) : le délai réel, ce qui reste de la minute, pas toujours 60.
+    let wait: u64 = limited.header("retry-after").expect("Retry-After").parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
     let listed = request(app.port, "GET", "/export", &cookie, b"").unwrap();
     assert_eq!(listed.status, 429, "{}", listed.head);
     // Sans compte : renvoi à la connexion, sans place prise.

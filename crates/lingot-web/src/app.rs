@@ -2663,7 +2663,7 @@ impl App {
         // même adresse partagent `address_budgets_per_minute`.
         let address = match (who, peer) {
             (crate::extgate::Caller::Account(_), Some(p)) => {
-                Some(crate::extgate::Caller::Client(crate::limiter::client_block(p)))
+                Some(crate::extgate::Caller::Address(crate::limiter::client_block(p)))
             }
             _ => None,
         };
@@ -4658,7 +4658,9 @@ impl App {
                 r
             }
             Err(ExecError::Forbidden) => json_error(StatusCode::FORBIDDEN, "forbidden"),
-            Err(ExecError::Failed(code)) => json_error(StatusCode::BAD_REQUEST, &code),
+            // Rapport n° 68 (M3) : la vue d'une référence peut appeler un
+            // module ; ses refus gardent leur statut (429, 500).
+            Err(e @ ExecError::Failed(_)) => json_error(exec_status(&e), exec_code(&e)),
             Err(ExecError::Bound(code, _)) => json_error(StatusCode::BAD_REQUEST, code),
             Err(e) => internal(
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
