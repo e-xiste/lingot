@@ -475,6 +475,13 @@ pub fn stylesheet(
             if u.classes.contains(&"ui-inputtext") {
                 usage.components.insert("input".into());
             }
+            if u.component == "chart" {
+                usage.classes.extend(
+                    lingot_ui::components::chart_classes(&u.classes)
+                        .into_iter()
+                        .map(|c| c.to_string()),
+                );
+            }
             if u.component == "scheduler" {
                 usage
                     .classes

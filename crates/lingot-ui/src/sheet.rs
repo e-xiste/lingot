@@ -78,6 +78,8 @@ const MAP: &str = include_str!("../data/map.css");
 /// Tranche 6 (12 décembre 2026) : mot de passe, code à usage unique, note
 /// en étoiles, bannière de profil, agenda.
 const TRANCHE6: &str = include_str!("../data/tranche6.css");
+/// Graphiques (14 décembre 2026) : `ui="chart"`, écrit par le serveur.
+const CHART: &str = include_str!("../data/chart.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -142,6 +144,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(MAP);
     src.push('\n');
     src.push_str(TRANCHE6);
+    src.push('\n');
+    src.push_str(CHART);
     first.extend(css::parse(&src));
     let components = css::prune(first, &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;

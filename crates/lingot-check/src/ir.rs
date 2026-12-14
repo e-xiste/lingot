@@ -2228,6 +2228,46 @@ pub struct SchedulerOp {
     pub limit: Option<usize>,
 }
 
+/// Le type d'un graphique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartKind {
+    Bar,
+    Line,
+    Area,
+    Pie,
+    Donut,
+    Sparkline,
+}
+
+/// Un graphique compilé (`ui="chart"`, 14 décembre 2026) : le serveur écrit
+/// son SVG, sa légende et la table de ses données.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartOp {
+    /// La balise entière.
+    pub open: Vec<Op>,
+    /// Les points et la variable de la boucle.
+    pub src: Src,
+    pub var: usize,
+    /// Ce que l'axe montre, avec son type ; absent d'un sparkline.
+    pub x: Option<(Src, ColType)>,
+    /// La valeur : un `int` (échelle 0) ou un `decimal`.
+    pub y: (Src, u8),
+    /// La série : un texte ou une énumération.
+    pub series: Option<(Src, ColType)>,
+    /// Les textes, séparés par `|`, échappés pour un attribut.
+    pub labels: Vec<Op>,
+    pub kind: ChartKind,
+    pub horizontal: bool,
+    pub stacked: bool,
+    pub zero: bool,
+    /// 0 : `small`, 1, 2 : `large`.
+    pub size: u8,
+    /// Points dessinés, au plus.
+    pub max: usize,
+    /// Rang de la langue dans `i18n::LOCALES` ; `None` : celle de la requête.
+    pub locale: Option<usize>,
+}
+
 /// Instruction d'un gabarit compilé.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -2308,6 +2348,8 @@ pub enum Op {
     },
     /// Tranche 6 : un agenda, écrit au rendu.
     Scheduler(Box<SchedulerOp>),
+    /// Un graphique, écrit au rendu.
+    Chart(Box<ChartOp>),
     /// Hôte d'un module client (10 décembre 2026) : écrit, à la fin de sa
     /// balise, `data-lingot-json` (le chargement, en JSON, comme le rend
     /// l'API) et `data-lingot-csrf` (si le module appelle des actions).

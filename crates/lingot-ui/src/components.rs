@@ -872,7 +872,106 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "profile banner: a cover `<img>` if wanted, a `ui=\"avatar\"`, a `<div>` with the name (a heading) and a line of text, a `<div>` of actions, a `<dl>` of counters",
     },
+    Component {
+        name: "chart",
+        elements: &["figure", "div", "span"],
+        input_types: &[],
+        base: &["ui-chart"],
+        groups: &[
+            (
+                "type",
+                &[
+                    ("bar", "ui-chart-bar"),
+                    ("line", "ui-chart-line"),
+                    ("area", "ui-chart-area"),
+                    ("pie", "ui-chart-pie"),
+                    ("donut", "ui-chart-donut"),
+                    ("sparkline", "ui-chart-sparkline"),
+                ],
+            ),
+            ("horizontal", &[("horizontal", "ui-chart-horizontal")]),
+            ("stacked", &[("stacked", "ui-chart-stacked")]),
+            ("zero", &[("zero", "ui-chart-from-zero")]),
+            ("size", &[("small", "ui-chart-sm"), ("large", "ui-chart-lg")]),
+        ],
+        control: false,
+        about: "chart drawn by the server, in SVG, from the rows of a view: `bar` (default; `horizontal`, `stacked`), `line`, `area` (`stacked`), `pie`, `donut`, and `sparkline` on a `<span>`; legend, round axes, a table of the data; no JavaScript",
+    },
 ];
+
+/// Textes d'un graphique (`data-chart-labels`) : le nom de l'axe, celui de
+/// la valeur, le titre de la table des données, ce que dit un graphique
+/// sans donnée ; puis, facultatif, le nom du reste (les séries ou les parts
+/// au-delà de la huitième).
+pub const CHART_LABELS: &[&str] = &["Month", "Sales", "Data", "No data"];
+/// Textes facultatifs d'un graphique, après les quatre premiers.
+pub const CHART_LABELS_MORE: usize = 1;
+
+/// Points dessinés par un graphique, au plus, sans `data-chart-max`.
+pub const CHART_MAX_POINTS: usize = 500;
+/// La plus grande borne qu'un `data-chart-max` déclare.
+pub const CHART_MAX_DECLARED: usize = 100_000;
+
+/// Couleurs de série d'un graphique : au-delà, le reste est regroupé.
+pub const CHART_SERIES: usize = 8;
+
+/// Classes que le serveur écrit dans un graphique dont la balise porte
+/// `classes` : la feuille les garde avec lui, et seulement celles de son
+/// type.
+pub fn chart_classes(classes: &[&str]) -> Vec<&'static str> {
+    let has = |c: &str| classes.contains(&c);
+    let mut out = vec![
+        "ui-chart-s0",
+        "ui-chart-s1",
+        "ui-chart-s2",
+        "ui-chart-s3",
+        "ui-chart-s4",
+        "ui-chart-s5",
+        "ui-chart-s6",
+        "ui-chart-s7",
+        "ui-chart-s8",
+    ];
+    if has("ui-chart-sparkline") {
+        out.extend(["ui-chart-path", "ui-chart-dot"]);
+        return out;
+    }
+    out.extend(["ui-chart-legend", "ui-chart-data", "ui-chart-empty"]);
+    if has("ui-chart-pie") || has("ui-chart-donut") {
+        out.extend(["ui-chart-round", "ui-chart-slices", "ui-chart-total"]);
+    } else if has("ui-chart-horizontal") {
+        out.extend([
+            "ui-chart-plot",
+            "ui-chart-label",
+            "ui-chart-value",
+            "ui-chart-base",
+            "ui-chart-x",
+            "ui-chart-x-start",
+            "ui-chart-x-end",
+        ]);
+    } else {
+        out.extend([
+            "ui-chart-body",
+            "ui-chart-axis",
+            "ui-chart-plot",
+            "ui-chart-grid",
+            "ui-chart-base",
+            "ui-chart-x",
+            "ui-chart-x-start",
+            "ui-chart-x-end",
+            "ui-chart-h1",
+            "ui-chart-h2",
+            "ui-chart-h3",
+            "ui-chart-h4",
+        ]);
+        if has("ui-chart-line") || has("ui-chart-area") {
+            out.extend(["ui-chart-path", "ui-chart-dot", "ui-chart-hit"]);
+        }
+        if has("ui-chart-area") {
+            out.push("ui-chart-fill");
+        }
+    }
+    out
+}
 
 /// Composants dont le premier mot après le nom est un argument : la colonne
 /// d'un en-tête triable, le chargement d'une pagination.
@@ -1068,6 +1167,16 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("userheader", "profile"),
     ("cover", "profile"),
     ("hero", "profile"),
+    // Graphiques (14 décembre 2026).
+    ("graph", "chart"),
+    ("charts", "chart"),
+    ("plot", "chart"),
+    ("barchart", "chart"),
+    ("linechart", "chart"),
+    ("piechart", "chart"),
+    ("doughnut", "chart"),
+    ("sparkline", "chart"),
+    ("histogram", "chart"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -1418,6 +1527,59 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         "rating" if element != "fieldset" => {
             classes.push("ui-rating-read");
             attrs.push(("role", "img"));
+        }
+        // Graphiques (14 décembre 2026) : des barres par défaut ; chaque
+        // option ne va qu'avec les types qu'elle sait dessiner.
+        "chart" => {
+            let kind = taken.iter().find(|t| t.0 == "type").map_or("bar", |t| t.1);
+            if !has("type") {
+                classes.insert(1, "ui-chart-bar");
+            }
+            let not = |option: &str, with: &str, fix: &str| {
+                Err((
+                    format!("option `{option}` on a `{kind}` chart"),
+                    format!("`{option}` goes with {with}: remove it, or {fix}"),
+                ))
+            };
+            if has("horizontal") && kind != "bar" {
+                return not("horizontal", "`bar`", "write `ui=\"chart bar horizontal\"`");
+            }
+            if has("stacked") && !matches!(kind, "bar" | "area") {
+                return not(
+                    "stacked",
+                    "`bar` and `area`",
+                    "write `ui=\"chart area stacked\"` for parts of a whole over time",
+                );
+            }
+            if has("zero") && !matches!(kind, "line" | "sparkline") {
+                return not(
+                    "zero",
+                    "`line` and `sparkline` (bars, areas and parts always start from zero)",
+                    "write `ui=\"chart line zero\"`",
+                );
+            }
+            if (kind == "sparkline") != (element == "span") {
+                return Err(if kind == "sparkline" {
+                    (
+                        format!("a `sparkline` chart on `<{element}>`"),
+                        "a sparkline is drawn in a line of text: write `<span ui=\"chart sparkline\" aria-label=\"Sales, last 12 months\">...</span>`".into(),
+                    )
+                } else {
+                    (
+                        format!("a `{kind}` chart on `<span>`"),
+                        format!(
+                            "write it on a block, `<figure ui=\"chart {kind}\" ...>`; only `ui=\"chart sparkline\"` goes on a `<span>`"
+                        ),
+                    )
+                });
+            }
+            // Un `<div>` nommé par `aria-label` est un groupe ; un
+            // sparkline, une image.
+            match element {
+                "div" => attrs.push(("role", "group")),
+                "span" => attrs.push(("role", "img")),
+                _ => {}
+            }
         }
         "scheduler" => {
             if !has("view") {
