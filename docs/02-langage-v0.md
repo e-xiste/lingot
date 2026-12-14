@@ -1336,6 +1336,7 @@ Liste complète des codes :
 | E0304 | Règle qui ne dépend pas de l'utilisateur |
 | E0305 | Écriture non couverte par la règle |
 | E0306 | Règle `operator` mal employée |
+| E0307 | `limit` d'une règle invalide |
 | E0401 | Parcours complet |
 | E0402 | Vue sans `page` ni `limit`, ou borne invalide |
 | E0403 | Tri invalide, ou tri paginé non servi par un index |
@@ -3811,3 +3812,62 @@ Restent admis : la référence que seul un `insert` écrit ; celle qu'un `update
 - `lingot compact <app>` sans fichier de données : `error[no_data_file]`, code 1, rien n'est créé.
 - `lingot ext build` lit le bloc `export!` sans ses commentaires, et refuse aussi une fonction nommée `memory` ou `lingot_alloc` (noms que tout module exporte déjà).
 - Un export CSV en flux laisse une ligne de journal, à la fin du flux : coupé, elle porte la méthode, le statut envoyé (200) et le code de la coupure.
+
+## Banc n° 4 : ajouts (14 décembre 2026)
+
+Décision : `docs/08-decisions.md`, « Banc n° 4 ».
+
+### Débit déclaré : `limit` dans une règle
+
+```
+policy <vue ou action>: <règle> [limit <n> [failures] per interval '<durée>' [by account]]
+                        [unscoped (...)] [unguarded (...)];
+```
+
+- `n` de 1 à 100 000 ; la durée d'une seconde à un jour ; la fenêtre est glissante et exacte (chaque appel compté garde son instant).
+- Le compte est tenu **par adresse cliente** : l'adresse IPv4, le /64 et le /48 en IPv6 (les deux doivent avoir de la place), l'adresse transmise par le mandataire quand `[server] proxies` est déclaré. C'est la source d'adresse de la limite de connexion. `by address` ne s'écrit pas : c'est le défaut (refusé à la lecture, la correction le dit).
+- `by account` : le compte est tenu par compte connecté ; la règle n'est pas `public` (E0307).
+- `failures` : seuls les appels refusés comptent (règle, `check`, erreur d'exécution). La place est prise avant l'exécution et rendue si l'appel réussit ; une requête abandonnée la garde. La limite atteinte, tout appel est refusé, le bon code compris. Sans `failures`, chaque appel compte.
+- Au-delà : code `rate_limited`. Une route `expose`, un module client ou une page répondent 429 avec `Retry-After`, en secondes, jusqu'à la première place libre. Un formulaire répond 303 vers sa page : `request.error` vaut `rate_limited`, et `request.retry_after` (un `int`, nul hors de ce cas) porte les secondes.
+- Une vue se borne de même : chaque lecture compte (page, route, `download`, sélecteur `reference`) ; un chargement de `layout` rendu sans requête d'un client n'est pas compté. Un export `as csv` ou `through` compte chaque appel, `failures` ou non.
+- Ne sont pas comptés : l'opérateur (une règle `operator` ne porte pas de limite, E0307), `schedule`, `effect`.
+- Les compteurs vivent en mémoire, par serveur : un redémarrage les vide. Bornes : 65 536 clés et 1 048 576 instants par règle ; au-delà, les clés nouvelles partagent un même compte (le refus reste possible, jamais l'oubli d'une clé connue).
+- L'horloge est celle de l'opérateur (`clock_set`), comme `now()`.
+- `lingot access` : la règle affichée porte la limite, une ligne `limit:` la dit en clair ; `--json` : `"limit": {"count", "counts": "failures" | "calls", "seconds", "by": "address" | "account"}`.
+- `lingot check` note chaque action `public` déclarée par l'application, sans limite, qui écrit ou qui juge une saisie par un `check` ; la note donne la ligne à écrire (`failures` quand l'action juge, chaque appel quand elle écrit). `auth_login` et `auth_signup` gardent leur limite intégrée.
+
+E0307 : limite hors bornes, `by account` sous `public`, limite sur une règle `operator`.
+
+### Rôle écrit sous un rôle global prouvé (E0305)
+
+Une action dont la règle **exige** un rôle global prouvé (forme G, toutes les branches) peut écrire une colonne de rôle d'une autre table (nommer un responsable d'équipe) sans `unscoped`, à une condition : dans chaque règle de l'application, chaque épreuve que la valeur écrite satisfait est dans un `or` dont une branche admet ce rôle global. Le porteur du rôle global passait déjà chacune de ces règles : la valeur qu'il donne n'ouvre rien qu'il n'ait.
+
+Sinon l'erreur reste, et sa correction commence par la ligne à écrire, `policy a: is_admin() unscoped (<table>);`, puis dit la forme qui s'en passe (`or <rôle global>` à côté de chaque épreuve). Le rôle global lui-même ne se donne pas par ce chemin.
+
+### Ligne trouvée par un jeton puis recopiée (E0305)
+
+Une action qui trouve une ligne par un jeton (`where i.token = :token`) et en recopie les colonnes dans une autre table (`insert into members ... select ... from invitations i`) n'est pas la forme (T) : la ligne écrite n'est pas celle que le jeton nomme. `lingot check` rend **une** erreur, à la première action qui recopie ; elle nomme les autres, compte les E0305 retenues, et sa correction montre la forme prouvée : la place est la ligne de la table d'arrivée sans compte (`user_id` nul, `invite`, `invite_until`), que l'acceptation met à jour en une instruction. Recette `roles`, « Inviter dans une équipe ».
+
+### Série agrégée dans un `array(...)`
+
+Un `array(select ...)` admet les agrégats quand il porte un `group by` :
+
+```sql
+array(select g.value as back, count(j.id) as n
+      from generate_series(0, 11) g
+      left join jobs j on j.workshop_id = w.id and j.day = today() - g.value
+      group by g.value order by g.value limit 12) as weeks
+```
+
+- Les règles d'un `array` restent : `order by`, `limit` de 1 à 100, une égalité avec la ligne externe (dans le `where`, ou dans le `on` de la jointure quand la sous-requête part d'une suite).
+- `count(x.id)` sur une jointure gauche rend 0 pour une valeur de la suite sans ligne.
+- Coût : un sous-plan par ligne de la vue, qui lit les lignes liées ; `lingot explain` l'écrit (`Collect array, one sub-plan per row`, puis `Aggregate n group column(s)`). Le budget de lecture d'une requête s'applique.
+- Un agrégat sans `group by` rend une valeur : E0404, dont la correction donne les deux formes (le total par ligne sans `array`, la série avec `group by`).
+
+### Un curseur par liste paginée
+
+`cursor => :p` reçoit un paramètre de page nommé `cursor` ou dont le nom finit par `_cursor` (`found_cursor text = null`). Deux chargements paginés d'une page ne lisent pas le même paramètre (E0212, la correction nomme `<chargement>_cursor`). `<nav ui="paginator x">` écrit ses liens dans le paramètre du chargement `x` et garde les autres paramètres de la requête : « suivant » d'une liste ne déplace pas l'autre.
+
+### `unaccent(t)`
+
+`unaccent(text)` rend le texte en minuscules, sans accents (la forme que cherche `matches` : `Éléonore` donne `eleonore`, `œ` donne `oe`), nul pour nul. Un `text` se compare et se trie octet par octet : `order by unaccent(c.name), c.id` trie sans casse ni accents, en mémoire, sous `limit`. Pour une vue `page n`, l'application range la clé dans une colonne qu'elle écrit (`name_key`, `unaccent(:name)`) et trie par elle : l'index sert, aucun fichier de données ne change de format. L'ordre d'un `text` nu reste celui des octets.

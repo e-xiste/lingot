@@ -32,7 +32,9 @@ fn program(source: String) -> lingot_check::ir::Program {
 fn the_roles_recipe_compiles_and_proves_its_role() {
     let text = resources::read("lingot://recettes/roles").unwrap();
     let sql = blocks(&text);
-    assert_eq!(sql.len(), 2);
+    // Banc n° 4 (14 décembre 2026) : un troisième bloc, « inviter dans une
+    // équipe » (changement délibéré), éprouvé par `tests/banc_4.rs`.
+    assert_eq!(sql.len(), 3);
     let p = program(format!("{}\n{}\n{PAGE}", sql[0], sql[1]));
     let access = lingot_check::report::access_text(&p);
     assert!(

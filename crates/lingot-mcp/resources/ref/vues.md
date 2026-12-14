@@ -19,12 +19,13 @@ Complète `lingot://spec` (deux vues d'exemple, forme, `from`, `where`, filtre o
 ## Agrégats et tri
 
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne : `count` 0, `sum`, `min`, `max` `null` : `coalesce(sum(n.x), 0) as total`.
-- `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
+- `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`. Un `text` se trie octet par octet (« Éléonore » après « Zoé ») : `order by unaccent(c.name), c.id` trie sans casse ni accents ; pour une vue `page n`, range la clé dans une colonne (`name_key`, écrite `unaccent(:name)`) et trie par elle.
 - Vue groupée : tri par expression du `group by` ou alias d'agrégat.
 
 ## Lignes imbriquées, objets, totaux par ligne
 
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100), dans la projection d'une vue : une liste d'objets (`[{"v": 1}]`) ; une seule expression sans alias rend des valeurs (`["a", "b"]`, recette `creneaux`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`. Recette `collections`.
+- Série par ligne : un `array` agrège avec `group by` : `array(select g.value as back, count(x.id) as n from generate_series(0, 11) g left join t x on x.parent_id = p.id and x.day = today() - g.value group by g.value order by g.value limit 12) as weeks`. Le `on` porte l'égalité avec la ligne, puis les conditions sur `g.value` ; `count(x.id)` rend 0 pour une valeur sans ligne. Sans suite : `array(select x.day, count(*) as n from t x where x.parent_id = p.id group by x.day order by x.day limit 30)`. Coût : un sous-plan par ligne de la vue, qui lit les lignes liées (`lingot explain` : `Collect array, one sub-plan per row`). Un agrégat sans `group by` est une valeur : sans `array`.
 - Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. Recette `api-contrat`.
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Recette `agregats`.
 

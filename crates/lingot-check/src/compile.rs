@@ -4648,7 +4648,7 @@ impl<'a> Compiler<'a> {
             self.err(
                 "E0404",
                 sub.span,
-                "`array(select ...)` with an aggregate and no `group by` is one value, not a list",
+                "`array(select ...)` cannot aggregate without `group by`: that is one value, not a list",
                 "for one total per row, drop `array`: `(select count(*) from t x where x.parent_id = p.id) as n`; for a series per row, group: `array(select g.value, count(x.id) as n from generate_series(0, 7) g left join t x on x.parent_id = p.id and x.day = today() - g.value group by g.value order by g.value limit 8) as series` (a value of the series without row gives 0)",
             );
             return None;

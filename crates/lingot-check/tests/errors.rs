@@ -296,6 +296,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ),
         ("E0302", "policy my_notes: public;", HOME, TOML),
         ("E0303", "policy nope: public;", HOME, TOML),
+        (
+            "E0307",
+            "action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end; policy a: authenticated limit 0 per interval '1 minute';",
+            HOME,
+            TOML,
+        ),
         ("E0303", "policy auth_login: authenticated;", HOME, TOML),
         (
             "E0401",

@@ -1440,6 +1440,10 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String], 
 /// Marque, dans le message, d'une ligne trouvée par un jeton puis recopiée
 /// dans une autre table : `lib.rs` y reconnaît la cause, et retire les
 /// erreurs qui n'en sont que la conséquence.
+/// Début et fin de la forme prouvée que la correction montre (`lib.rs` la
+/// reprend quand il ne garde qu'une erreur).
+pub(crate) const SEAT_FIX: &str = "keep the invitation in `";
+pub(crate) const SEAT_FIX_END: &str = "(`lingot://recettes/roles`)";
 pub(crate) const COPIED_BY_TOKEN: &str = "a row found by a token and copied elsewhere is not a proven form";
 
 /// L'`insert ... select` de `act` dans `into` lit-il la table `from` par un

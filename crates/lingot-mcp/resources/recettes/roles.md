@@ -80,3 +80,46 @@ policy join_case: public;
 ```
 
 Aucun `unscoped` : le jeton est **prouvé** (`ref/acces`), nomme la ligne, se consomme et vaut sept jours. Jeton faux : tout est défait, le compte aussi. La colonne `invite` ne se lit jamais : le lien se montre une fois, par `request.result.token` ; `c.invite is not null as invited` dit qu'une invitation court. `cases.client_id` reste une preuve pour les actions du client. Un lien survit à son émetteur : l'action qui change le référent le révoque (`set staff_id = :s, invite = null, invite_until = null`).
+
+## Inviter dans une équipe
+
+La place est la ligne de membre sans compte : pas de table d'invitations recopiée (E0305, une ligne trouvée par jeton puis recopiée ne prouve rien).
+
+```sql
+enum member_role ('member', 'manager');
+table teams (id id primary key, name text not null);
+table members (
+  id id primary key,
+  team_id id not null references teams(id) on delete cascade,
+  user_id id references auth_user(id) on delete cascade,
+  role member_role not null default 'member',
+  invite text,
+  invite_until timestamp,
+  unique (user_id),
+  unique (invite)
+);
+predicate manages(team_id id) as
+  exists (select 1 from members m where m.team_id = :team_id and m.user_id = session.user_id and m.role = 'manager')
+  or is_admin();
+
+action invite_member(team_id id) as
+begin
+  let token = random_token();
+  insert into members (team_id, role, invite, invite_until)
+    values (:team_id, 'member', :token, now() + interval '7 days');
+  return :token as token;
+end;
+policy invite_member: manages(:team_id);
+
+action accept_invite(token text) as
+begin
+  let n = update members set user_id = session.user_id, invite = null, invite_until = null
+    where invite = :token and invite_until > now();
+  check :n = 1 else 'bad_invite' status 404;
+end;
+policy accept_invite: authenticated;
+```
+
+- Nommer un responsable : la même action avec `'manager'` sous `policy invite_manager: is_admin();`, sans `unscoped` tant que chaque règle qui éprouve `members.role` admet `or is_admin()` à côté (comme `manages`).
+- Nouveau compte : `let uid = auth_signup(:email, :password);` puis `set user_id = :uid` (`policy: public`).
+- En attente : `m.user_id is null as pending`. Révoquer : `delete from members where id = :id and user_id is null` sous `manages`.

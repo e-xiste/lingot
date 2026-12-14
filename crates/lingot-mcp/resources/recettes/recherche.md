@@ -18,3 +18,4 @@ policy search_notes: can_read(:notebook_id);
 - L'index est déduit et tenu à jour dans la transaction de chaque écriture. Ajouter la vue sur une table remplie : `lingot migrate` le construit.
 - Classer par pertinence lit toutes les lignes trouvées : un mot très fréquent peut rendre `too_costly` ; `order by x.id desc` s'arrête à la page.
 - `lingot-live` suit seul. `contains` et `starts_with` restent des comparaisons exactes.
+- Résultats et liste paginée dans la même page : un curseur par liste. `page "/notes" (q text = null, cursor text = null, found_cursor text = null) load list = my_notes(cursor => :cursor) load found = search_notes(q => :q, cursor => :found_cursor)` ; `<nav ui="paginator found">` écrit ses liens dans `found_cursor` et garde `cursor`. Le nom finit par `_cursor`.

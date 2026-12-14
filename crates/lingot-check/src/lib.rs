@@ -1321,33 +1321,66 @@ pub fn check(src: &SourceSet) -> Checked {
     // action qui recopie porte l'erreur et la forme prouvée, les autres y
     // sont nommées, et les E0305 restantes attendent le `check` suivant
     // (le message dit combien).
-    let copies = |e: &Diagnostic| {
+    let marker = authority::COPIED_BY_TOKEN;
+    let direct = |e: &Diagnostic| {
         e.code == "E0305"
             && e.message.starts_with("action `")
-            && e.message.contains(authority::COPIED_BY_TOKEN)
+            && e.message.contains(marker)
             && !e.message.contains("is not trusted: ")
     };
-    if let Some(first) = errors.iter().position(&copies) {
-        let others: Vec<String> = errors
+    // Les actions qui recopient, dans l'ordre où les messages les nomment :
+    // chacune est décrite par « action `x` (...) writes ... » jusqu'au motif.
+    let mut copiers: Vec<(String, String)> = Vec::new();
+    for e in errors.iter().filter(|e| e.code == "E0305") {
+        let mut rest = e.message.as_str();
+        while let Some(at) = rest.find(marker) {
+            let piece = &rest[..at + marker.len()];
+            if let Some(from) = piece.rfind("action `")
+                && let Some((name, _)) = piece[from + 8..].split_once('`')
+                && !copiers.iter().any(|c| c.0 == name)
+            {
+                copiers.push((name.to_string(), piece[from..].to_string()));
+            }
+            rest = &rest[at + marker.len()..];
+        }
+    }
+    if let Some((first, described)) = copiers.first().cloned() {
+        let held = errors.iter().filter(|e| e.code == "E0305").count();
+        // L'erreur de l'action elle-même si elle existe ; sinon la première
+        // conséquence, réduite à sa cause et à la forme prouvée.
+        let root = match errors
             .iter()
-            .enumerate()
-            .filter(|(i, e)| *i != first && copies(e))
-            .filter_map(|(_, e)| Some(format!("`{}`", e.message.strip_prefix("action `")?.split_once('`')?.0)))
-            .collect();
-        let withheld = errors.iter().filter(|e| e.code == "E0305").count() - 1 - others.len();
-        let root = errors[first].clone();
-        errors.retain(|e| e.code != "E0305");
-        let mut root = root;
-        if !others.is_empty() {
-            root.message
-                .push_str(&format!("; {} copies the same way, same correction", others.join(", ")));
+            .find(|e| direct(e) && e.message.starts_with(&format!("action `{first}`")))
+        {
+            Some(e) => Some(e.clone()),
+            None => errors
+                .iter()
+                .find(|e| e.code == "E0305" && e.message.contains(marker))
+                .and_then(|e| {
+                    let from = e.fix.find(authority::SEAT_FIX)?;
+                    let to = e.fix[from..].find(authority::SEAT_FIX_END)? + authority::SEAT_FIX_END.len();
+                    let mut d = e.clone();
+                    d.message = described;
+                    d.fix = e.fix[from..from + to].to_string();
+                    Some(d)
+                }),
+        };
+        if let Some(mut root) = root {
+            let direct_others = errors.iter().filter(|e| direct(e)).count().saturating_sub(1);
+            let withheld = held.saturating_sub(1 + direct_others);
+            errors.retain(|e| e.code != "E0305");
+            let others: Vec<String> = copiers[1..].iter().map(|c| format!("`{}`", c.0)).collect();
+            if !others.is_empty() {
+                root.message
+                    .push_str(&format!("; {} copies the same way, same correction", others.join(", ")));
+            }
+            if withheld > 0 {
+                root.message.push_str(&format!(
+                    "; {withheld} other E0305 error(s), most of which rest on the copied column, are withheld until this one is corrected"
+                ));
+            }
+            errors.push(root);
         }
-        if withheld > 0 {
-            root.message.push_str(&format!(
-                "; {withheld} other E0305 error(s), most of which rest on the copied column, are withheld until this one is corrected"
-            ));
-        }
-        errors.push(root);
     }
     // Les causes d'abord : configuration, source, puis gabarits.
     // Rapport n° 50, A1 : une clé de catalogue que nul gabarit n'emploie

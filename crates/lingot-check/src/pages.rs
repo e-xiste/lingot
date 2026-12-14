@@ -2259,7 +2259,7 @@ fn view_args(
                                 )
                             } else {
                                 format!(
-                                    "`cursor` must come from a {owner} parameter named `cursor` (or `<list>_cursor`), not `{}`",
+                                    "`cursor` must come from the {owner} parameter named `cursor`, not `{}`",
                                     params[pi].name
                                 )
                             },
