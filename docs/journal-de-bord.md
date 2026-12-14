@@ -1374,7 +1374,7 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - M3 : le libellé d'un `ui="reference"` peut être l'appel d'une fonction.
 - Mineurs m1 à m9 et m11 traités ; m10 noté en limite.
 
-**Écarts à la spécification.** Section « Rapport n° 68 » ajoutée à `docs/02-langage-v0.md` ; deux clés `[extensions]`. Changements de règle : E0305 refuse davantage (référence libre) ; `Retry-After` n'est plus toujours 60 ; `lingot check` écrit une ligne de plus. Cinq essais modifiés à dessein, listés dans la décision.
+**Écarts à la spécification.** Section « Rapport n° 68 » ajoutée à `docs/02-langage-v0.md` ; deux clés `[extensions]`. Changements de règle : E0305 refuse davantage (référence libre) ; `Retry-After` n'est plus toujours 60 ; `lingot check` écrit une ligne de plus. Six essais modifiés à dessein, listés dans la décision. Le déplacement ouvert d'une ligne (`unscoped (T, D)`, rapport n° 37) n'est plus admis quand une autre action s'appuie sur la colonne déplacée.
 
 **Mesures** (4 cœurs, `release`, 8 marteleurs à comptes neufs).
 

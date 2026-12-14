@@ -3761,6 +3761,8 @@ Une référence libre ne prouve rien, où qu'elle soit et par quelque chaîne qu
 
 Une colonne de compte libre garde la règle du rapport n° 67 (elle couvre ce que la dérogation a déclaré), à une précision près : comparée à un paramètre (`where staff_id = :me` sous `:me = session.user_id`), elle ne couvre plus rien non plus.
 
+Conséquence pour le conteneur gardé (rapport n° 37) : le déplacement ouvert d'une ligne, `policy move_any: authenticated unscoped (entries, lists);`, n'est admis que si aucune action ne relie une ligne de `entries` à l'utilisateur par la colonne déplacée ; sinon la correction dit de contrôler la ligne et la valeur.
+
 Restent admis : la référence que seul un `insert` écrit ; celle qu'un `update` déplace quand la règle contrôle la ligne (`policy attach: manages(:case_id) and my_client(:client)`) ; la remise à `null`. L'erreur est E0305 sur l'action qui s'appuie sur la colonne ; elle nomme l'action `unscoped` et sa dérogation, et la correction vise celle-ci : faire contrôler la ligne par sa règle et retirer la table de `unscoped`, ou ne laisser qu'un `insert` écrire la colonne.
 
 ### Lectures de vues qui appellent un module

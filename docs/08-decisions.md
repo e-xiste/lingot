@@ -5402,6 +5402,8 @@ Code : `Trust::holds(table, colonne)` dans `crates/lingot-check/src/authority.rs
 
 **Erreur.** E0305 sur l'action qui s'appuie sur la colonne. Le message nomme l'action `unscoped`, sa dérogation et ce qu'elle permet (« `attach` does so under `unscoped (cases)`, on a row it does not control, so whoever may call `attach` files any row of `cases` under a row of `clients` of their own »). La correction vise cette action et compile : `policy attach: manages(:case_id) and my_client(:client);` sans `unscoped`, ou la colonne écrite par le seul `insert`.
 
+**Conteneur gardé (rapport n° 37).** L'erreur de dépôt d'une action qui déplace une ligne proposait deux sorties : contrôler la valeur en gardant `unscoped (T)`, ou déclarer le déplacement ouvert (`unscoped (T, D)`). Quand une autre action s'appuie sur la colonne, aucune des deux ne compile plus. Dans ce cas la correction ne propose plus le déplacement ouvert : elle donne la règle qui contrôle la valeur, sans `unscoped (T)`, et dit de contrôler aussi la ligne. Les deux erreurs (le dépôt, l'action qui s'appuie) nomment la même action fautive.
+
 **Les trois variantes admises par `check` et non exécutées par le testeur.** Toutes fermées, chacune avec son essai :
 
 - g1 sans le `check my_client(:client)` : refusée (la valeur n'entre pas dans la règle, seule la ligne compte) ;
@@ -5461,6 +5463,7 @@ La décision du 13 décembre promettait ce chemin ; E0524 le refusait (« the la
 
 - `crates/lingot-web/tests/extension_views.rs`, `a_caller_that_loops_on_a_page_spends_its_own_share_only` ; `crates/lingot-web/tests/extension_files.rs`, `a_view_is_exported_through_a_module_under_its_rule_and_its_bounds` ; `crates/lingot-cli/tests/rapport_63.rs`, `m2_a_through_route_judges_the_caller_before_it_reads_the_view` : `Retry-After: 60` devient « de 1 à 60 » (m6).
 - `crates/lingot-check/tests/extern_views.rs`, `check_access_and_explain_show_the_calls_and_their_bound` : `lingot check` écrit une ligne de plus, la part et le compte par adresse (M2).
+- `crates/lingot-check/tests/report_37.rs`, `unscoped_on_the_container_declares_the_open_move` : le déplacement ouvert d'une ligne (`policy move_any: authenticated unscoped (entries, lists)`) compilait ; il est refusé quand une autre action relie la ligne à l'utilisateur par la colonne déplacée (`edit_entry`), ce qui est l'attaque de M1. L'essai attend maintenant les deux erreurs (le dépôt, et l'action qui s'appuie sur la colonne), puis la correction appliquée (`policy move_any: <contrôle de la ligne> and is_member(:other);`), qui compile. Le déplacement ouvert reste admis quand rien ne s'appuie sur la colonne.
 - `crates/lingot-web/tests/monitor.rs`, `hot_path_cost_per_request` (mesure ignorée) : le champ `ext_fuel` de l'entrée de journal (m8). `crates/lingot-web/tests/csv_export.rs` : l'aide `Served` garde l'application, pour lire le journal ; aucune assertion changée.
 
 Essais nouveaux : `crates/lingot-check/tests/rapport_68.rs` (19), `crates/lingot-web/tests/rapport_68.rs` (3 : l'attaque refusée au chargement, l'attaque rejouée sur l'application corrigée, le compte par adresse), `crates/lingot-cli/tests/rapport_68.rs` (4), `csv_export.rs` (1), essais unitaires de `extgate.rs` (4), `journal.rs` (1), `lingot-cli/src/ext.rs` (2).
