@@ -1011,6 +1011,9 @@ pub enum UnOp {
     /// fuseau de l'application, est cette heure naïve. `:day + interval
     /// '9 hours'` est 9 h locales ce jour-là, changement d'heure ou non.
     FromLocal,
+    /// `unaccent(text)` : minuscules, sans accent (la forme que cherche
+    /// `matches`), pour trier « Éléonore » avec les « e » (banc n° 4).
+    Unaccent,
     /// `date(timestamp)` : le jour de l'instant dans le fuseau de l'application.
     DateOf,
     /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.

@@ -845,6 +845,9 @@ impl<'a, R: Reader> Exec<'a, R> {
             CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
                 (_, Value::Null) => Value::Null,
                 (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase(), self.text_cap.get())?,
+                (UnOp::Unaccent, Value::Text(t)) => {
+                    computed_text(lingot_store::search::unaccent(&t), self.text_cap.get())?
+                }
                 (UnOp::Trim, Value::Text(t)) => {
                     let cut = t.trim();
                     if cut.len() > self.text_cap.get() {

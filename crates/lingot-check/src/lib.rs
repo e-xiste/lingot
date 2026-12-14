@@ -374,7 +374,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 34] = [
+const BUILTIN_FUNCS: [&str; 35] = [
     "round",
     "matches",
     "within",
@@ -398,6 +398,7 @@ const BUILTIN_FUNCS: [&str; 34] = [
     "lower",
     "upper",
     "trim",
+    "unaccent",
     "lpad",
     "length",
     "coalesce",
@@ -1311,6 +1312,42 @@ pub fn check(src: &SourceSet) -> Checked {
             "{}, and make that policy control the row of `{table}` it updates as well; an open move (`unscoped`) is not possible here: other actions tie rows of `{table}` to the user through the column `{action}` writes",
             control.replace(&format!(" unscoped ({table});`"), ";`")
         );
+    }
+    // Banc n° 4 (14 décembre 2026) : une ligne trouvée par un jeton puis
+    // recopiée dans une autre table (invitations recopiées dans les
+    // membres) donnait sept erreurs, dont cinq conséquences : la colonne
+    // écrite n'était plus de confiance pour chaque règle qui s'y appuie, le
+    // rôle recopié n'était plus prouvé. Une erreur par cause : la première
+    // action qui recopie porte l'erreur et la forme prouvée, les autres y
+    // sont nommées, et les E0305 restantes attendent le `check` suivant
+    // (le message dit combien).
+    let copies = |e: &Diagnostic| {
+        e.code == "E0305"
+            && e.message.starts_with("action `")
+            && e.message.contains(authority::COPIED_BY_TOKEN)
+            && !e.message.contains("is not trusted: ")
+    };
+    if let Some(first) = errors.iter().position(&copies) {
+        let others: Vec<String> = errors
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| *i != first && copies(e))
+            .filter_map(|(_, e)| Some(format!("`{}`", e.message.strip_prefix("action `")?.split_once('`')?.0)))
+            .collect();
+        let withheld = errors.iter().filter(|e| e.code == "E0305").count() - 1 - others.len();
+        let root = errors[first].clone();
+        errors.retain(|e| e.code != "E0305");
+        let mut root = root;
+        if !others.is_empty() {
+            root.message
+                .push_str(&format!("; {} copies the same way, same correction", others.join(", ")));
+        }
+        if withheld > 0 {
+            root.message.push_str(&format!(
+                "; {withheld} other E0305 error(s), most of which rest on the copied column, are withheld until this one is corrected"
+            ));
+        }
+        errors.push(root);
     }
     // Les causes d'abord : configuration, source, puis gabarits.
     // Rapport n° 50, A1 : une clé de catalogue que nul gabarit n'emploie

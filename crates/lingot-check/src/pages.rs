@@ -528,6 +528,24 @@ pub fn compile_pages(
                     sort: alt_sort,
                 });
             }
+            // Banc n° 4 : deux listes paginées d'une page ne partagent pas
+            // leur curseur (« suivant » de l'une rendrait 400 pour l'autre).
+            if let Some(other) = loads.iter().find(|x: &&Load| cursor.is_some() && x.cursor == cursor) {
+                let own = format!("{}_cursor", l.name.name);
+                c.err(
+                    "E0212",
+                    l.view.span,
+                    format!(
+                        "loads `{}` and `{}` of page \"{}\" read the same cursor parameter: the next page of one is not a position in the other",
+                        other.name, l.name.name, p.path
+                    ),
+                    format!(
+                        "give `{}` its own cursor: declare `{own} text = null` on the page and pass `cursor => :{own}`; `<nav ui=\"paginator {}\">` then writes its links into `{own}`",
+                        l.name.name, l.name.name
+                    ),
+                );
+                ok = false;
+            }
             load_tys.push((
                 l.name.name.clone(),
                 if view.returns_one {
@@ -2219,9 +2237,12 @@ fn view_args(
                     // (`:sort`, `:q`) écrivait le curseur dans un paramètre
                     // qui sert à autre chose : « suivant » rendait toujours
                     // 400.
+                    // Banc n° 4 (14 décembre 2026) : ou un nom qui finit
+                    // par `_cursor`, pour qu'une page porte deux listes
+                    // paginées, chacune avec son curseur.
                     Some(pi)
                         if params[pi].ty == ColType::Text
-                            && params[pi].name == "cursor"
+                            && cursor_name(&params[pi].name)
                             && params[pi].nullable
                             && params[pi].default == Value::Null =>
                     {
@@ -2231,15 +2252,18 @@ fn view_args(
                         c.err(
                             "E0212",
                             ae.span,
-                            if params[pi].name == "cursor" {
-                                format!("`cursor` must come from a {owner} parameter `cursor text = null`, without another default")
+                            if cursor_name(&params[pi].name) {
+                                format!(
+                                    "`cursor` must come from a {owner} parameter `{} text = null`, without another default",
+                                    params[pi].name
+                                )
                             } else {
                                 format!(
-                                    "`cursor` must come from the {owner} parameter named `cursor`, not `{}`",
+                                    "`cursor` must come from a {owner} parameter named `cursor` (or `<list>_cursor`), not `{}`",
                                     params[pi].name
                                 )
                             },
-                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into the parameter named `cursor`"),
+                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into that parameter; a second paged list of the same page takes its own, named `<list>_cursor`"),
                         );
                         ok = false;
                     }
@@ -3845,6 +3869,12 @@ fn ord_cond(c: &mut Compiler, env: &TEnv, op: lingot_syntax::template::OrdOp, a:
     }
 }
 
+/// Nom d'un paramètre de page qui porte un curseur : `cursor`, ou un nom qui
+/// finit par `_cursor` (banc n° 4 : un curseur par liste paginée).
+fn cursor_name(name: &str) -> bool {
+    name == "cursor" || (name.len() > "_cursor".len() && name.ends_with("_cursor"))
+}
+
 /// La liste `list` du gabarit (tableau triable ou pagination, tranche 3),
 /// jugée une fois par page contre ses chargements (E0522).
 fn list_of(c: &mut Compiler, env: &mut TEnv, tpl: &Template, list: usize) -> Option<LoadList> {
@@ -3910,7 +3940,15 @@ fn judge_list(c: &mut Compiler, env: &TEnv, u: &lingot_syntax::template::ListUse
                 "E0522",
                 u.span,
                 format!("the paginator pages `{load}`, but the page passes it no cursor"),
-                format!("declare `cursor text = null` on the page and pass `cursor => :cursor` to `{load}`"),
+                {
+                    // Banc n° 4 : `cursor` est déjà pris par une autre liste
+                    // de la page : celle-ci reçoit le sien.
+                    let taken = env.lists.iter().flatten().any(|l| {
+                        l.cursor.is_some_and(|pi| env.params[pi].name == "cursor")
+                    });
+                    let name = if taken { format!("{load}_cursor") } else { "cursor".to_string() };
+                    format!("declare `{name} text = null` on the page and pass `cursor => :{name}` to `{load}`{}", if taken { ": each paged list of a page has its own cursor parameter, named `cursor` or `<list>_cursor`" } else { "" })
+                },
             );
             return None;
         }

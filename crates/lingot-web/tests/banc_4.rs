@@ -75,7 +75,7 @@ const OP: (&str, &str) = ("x-test-token", SECRET);
 const JSON: (&str, &str) = ("content-type", "application/json");
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 
-const TOML: &str = "name = \"banc4\"\n[server]\nport = 8080\nproxies = 1\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/a.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n";
+const TOML: &str = "name = \"banc4\"\n[server]\nport = 8080\nproxies = 1\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/a.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n[ui]\n";
 
 const APP: &str = "
 table parcels (
@@ -96,7 +96,7 @@ action add_parcel(code text, place text) as
 begin
   insert into parcels (code, place) values (:code, :place);
 end;
-policy add_parcel: operator limit_none;
+policy add_parcel: operator;
 ";
 
 const APP_REST: &str = "
@@ -133,12 +133,60 @@ view by_code(code text) returns one as
 policy by_code: public limit 2 per interval '1 minute';
 expose view by_code as get \"/api/parcels/{code}\";
 
-page \"/login\" () render \"login.html\";
-page \"/track\" () render \"track.html\";
-page \"/p/{code}\" (code text) load p = by_code(code => :code) render \"parcel.html\";
+table scans (
+  id id primary key,
+  parcel_id id not null references parcels(id) on delete cascade,
+  day date not null
+);
+action add_scan(code text, day date) as
+begin
+  insert into scans (parcel_id, day) select p.id, :day from parcels p where p.code = :code;
+end;
+policy add_scan: operator;
+expose action add_scan as post \"/_test/scans\";
+
+-- Série agrégée par ligne : sur une suite (les jours vides donnent 0), et
+-- sur la table seule (les jours vides manquent).
+view parcel_series(d date) as
+  select p.code,
+         array(select g.value as back, count(s.id) as n
+               from generate_series(0, 3) g
+               left join scans s on s.parcel_id = p.id and s.day = :d - g.value
+               group by g.value order by g.value limit 4) as days,
+         array(select s.day, count(*) as n from scans s
+               where s.parcel_id = p.id group by s.day order by s.day limit 10) as by_day
+  from parcels p order by p.code, p.id limit 10;
+policy parcel_series: operator;
+expose view parcel_series as get \"/_test/series\";
+
+-- Tri sans accent ni casse, et deux listes paginées dans une page.
+view by_place() as
+  select p.place from parcels p order by unaccent(p.place), p.id limit 20 scan (parcels);
+policy by_place: public;
+expose view by_place as get \"/api/places\";
+view codes() as select p.code from parcels p order by p.code, p.id page 2 scan (parcels);
+policy codes: public;
+view places() as select p.place from parcels p order by p.place, p.id page 2 scan (parcels);
+policy places: public;
+page \"/two\" (cursor text = null, places_cursor text = null)
+  load codes = codes(cursor => :cursor)
+  load places = places(cursor => :places_cursor)
+  render \"two.html\" layout \"base.html\";
+
+page \"/login\" () render \"login.html\" layout \"base.html\";
+page \"/track\" () render \"track.html\" layout \"base.html\";
+page \"/p/{code}\" (code text) load p = by_code(code => :code) render \"parcel.html\" layout \"base.html\";
 ";
 
-const TEMPLATES: [(&str, &str); 3] = [
+const TEMPLATES: [(&str, &str); 5] = [
+    (
+        "base.html",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Banc</title></head><body><main><h1>Banc</h1>{{> content}}</main></body></html>",
+    ),
+    (
+        "two.html",
+        "<ul id=\"a\">{{#each codes.rows as c}}<li>{{c.code}}</li>{{/each}}</ul><nav ui=\"paginator codes\" aria-label=\"Codes\"><a rel=\"first\">first</a><a rel=\"next\">next codes</a></nav><ul id=\"b\">{{#each places.rows as c}}<li>{{c.place}}</li>{{/each}}</ul><nav ui=\"paginator places\" aria-label=\"Places\"><a rel=\"first\">first</a><a rel=\"next\">next places</a></nav>",
+    ),
     (
         "login.html",
         "<form lingot-action=\"auth_login\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>",
@@ -169,7 +217,7 @@ async fn start(name: &str) -> Served {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
-    let src = format!("{}{APP_REST}", APP.replace(" limit_none", ""));
+    let src = format!("{}{APP_REST}", APP);
     std::fs::write(dir.join("app.lingot"), src).unwrap();
     for (file, html) in TEMPLATES {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
@@ -319,4 +367,103 @@ async fn b4_every_call_counts_and_a_view_is_limited_too() {
     assert_eq!(r.status, 429);
     assert_eq!(r.body, "{\"error\":{\"code\":\"rate_limited\"}}");
     assert_eq!(send(s.port, "GET", "/p/12345678", &[from], "").await.status, 200);
+}
+
+/// Série agrégée par ligne dans un `array(...)` : un total par valeur d'une
+/// suite (zéro pour une valeur sans ligne) et un total par groupe.
+#[tokio::test(flavor = "multi_thread")]
+async fn b4_an_array_aggregates_a_series_per_row() {
+    let s = start("series").await;
+    let add = async |body: &str| {
+        let r = send(s.port, "POST", "/_test/scans", &[OP, JSON], body).await;
+        assert!(r.status < 300, "{} {}", r.head, r.body);
+    };
+    let made = send(
+        s.port,
+        "POST",
+        "/_test/parcels",
+        &[OP, JSON],
+        "{\"code\":\"2\",\"place\":\"quai 9\"}",
+    )
+    .await;
+    assert!(made.status < 300);
+    for day in ["2026-12-10", "2026-12-10", "2026-12-08"] {
+        add(&format!("{{\"code\":\"12345678\",\"day\":\"{day}\"}}")).await;
+    }
+    add("{\"code\":\"2\",\"day\":\"2026-12-07\"}").await;
+    let r = send(s.port, "GET", "/_test/series?d=2026-12-10", &[OP], "").await;
+    assert_eq!(r.status, 200, "{} {}", r.head, r.body);
+    assert_eq!(
+        r.body,
+        concat!(
+            "{\"rows\":[",
+            "{\"code\":\"12345678\",\"days\":[{\"back\":0,\"n\":2},{\"back\":1,\"n\":0},{\"back\":2,\"n\":1},{\"back\":3,\"n\":0}],",
+            "\"by_day\":[{\"day\":\"2026-12-08\",\"n\":1},{\"day\":\"2026-12-10\",\"n\":2}]},",
+            "{\"code\":\"2\",\"days\":[{\"back\":0,\"n\":0},{\"back\":1,\"n\":0},{\"back\":2,\"n\":0},{\"back\":3,\"n\":1}],",
+            "\"by_day\":[{\"day\":\"2026-12-07\",\"n\":1}]}",
+            "],\"next_cursor\":null}"
+        )
+    );
+}
+
+/// `unaccent` : « Éléonore » se range avec les « e », pas après « z ».
+#[tokio::test(flavor = "multi_thread")]
+async fn b4_unaccent_orders_without_accents_or_case() {
+    let s = start("unaccent").await;
+    for (code, place) in [("2", "Éléonore"), ("3", "mme Durand"), ("4", "Zoé"), ("5", "eric")] {
+        let body = format!("{{\"code\":\"{code}\",\"place\":\"{place}\"}}");
+        assert!(send(s.port, "POST", "/_test/parcels", &[OP, JSON], &body).await.status < 300);
+    }
+    let r = send(s.port, "GET", "/api/places", &[], "").await;
+    assert_eq!(
+        r.body,
+        "{\"rows\":[{\"place\":\"Éléonore\"},{\"place\":\"eric\"},{\"place\":\"mme Durand\"},{\"place\":\"quai 4\"},{\"place\":\"Zoé\"}],\"next_cursor\":null}"
+    );
+}
+
+/// Deux listes paginées dans une page : chacune son curseur, et « suivant »
+/// de l'une garde la position de l'autre.
+#[tokio::test(flavor = "multi_thread")]
+async fn b4_two_paged_lists_share_a_page() {
+    let s = start("two").await;
+    for (code, place) in [("2", "b"), ("3", "c"), ("4", "d"), ("5", "e")] {
+        let body = format!("{{\"code\":\"{code}\",\"place\":\"{place}\"}}");
+        assert!(send(s.port, "POST", "/_test/parcels", &[OP, JSON], &body).await.status < 300);
+    }
+    let href = |body: &str, text: &str| {
+        let end = body
+            .find(&format!("\">{text}</a>"))
+            .unwrap_or_else(|| panic!("no link {text}: {body}"));
+        let start = body[..end].rfind("href=\"").unwrap() + 6;
+        body[start..end].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    let first = send(s.port, "GET", "/two", &[], "").await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert!(
+        first.body.contains("<li>12345678</li><li>2</li></ul>"),
+        "{}",
+        first.body
+    );
+    assert!(first.body.contains("<li>b</li><li>c</li></ul>"), "{}", first.body);
+    // « Suivant » des lieux : les codes restent à leur première page.
+    let next = href(&first.body, "next places");
+    assert!(
+        next.contains("places_cursor=") && !next.contains("?cursor=") && !next.contains("&cursor="),
+        "{next}"
+    );
+    let second = send(s.port, "GET", &next, &[], "").await;
+    assert_eq!(second.status, 200, "{next} {}", second.body);
+    assert!(
+        second.body.contains("<li>12345678</li><li>2</li></ul>"),
+        "{}",
+        second.body
+    );
+    assert!(second.body.contains("<li>d</li><li>e</li></ul>"), "{}", second.body);
+    // Puis « suivant » des codes : les lieux gardent leur deuxième page.
+    let both = href(&second.body, "next codes");
+    assert!(both.contains("places_cursor=") && both.contains("cursor="), "{both}");
+    let third = send(s.port, "GET", &both, &[], "").await;
+    assert_eq!(third.status, 200, "{both} {}", third.body);
+    assert!(third.body.contains("<li>3</li><li>4</li></ul>"), "{}", third.body);
+    assert!(third.body.contains("<li>d</li><li>e</li></ul>"), "{}", third.body);
 }
