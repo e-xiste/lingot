@@ -5485,3 +5485,90 @@ Essais nouveaux : `crates/lingot-check/tests/rapport_68.rs` (19), `crates/lingot
 - m10 : la taille d'une réponse n'a pas de borne propre.
 
 **Face à l'objectif.** *Rapidité* : une erreur de plus à la vérification, qui nomme l'action fautive et donne une ligne `policy` qui compile, au lieu d'une faille trouvée en production ; le sélecteur à libellé calculé s'écrit du premier coup ; cinq corrections proposées qui ne s'appliquaient pas s'appliquent. *Coût* : rien à déclarer de plus pour une application honnête, les huit du dépôt compilent sans retouche ; deux clés nouvelles ont un défaut mesuré. Prix : la recette `extensions-vues` prend 860 octets. *Performance* : sous l'attaque mesurée, une page ordinaire reste à 0,2 ms au lieu de 25 à 37 ; une lecture à appels peut attendre jusqu'à 1 s puis recevoir 429 quand la moitié des fils est prise, et le débit de ces lectures sous charge baisse d'un quart. C'est le prix du partage, relevable. *Capacité* : rien n'est retiré. Une référence se déplace toujours, sous une règle qui contrôle la ligne ou sous un rôle prouvé ; la part et le compte d'adresse se relèvent par déclaration jusqu'à 100 % et 100 000 budgets. Défavorable : un bureau entier derrière une adresse et très consommateur de lectures à appels atteint le compte par défaut et doit le relever ; `lingot check` l'annonce.
+
+## Graphiques rendus par le serveur : `ui="chart"` (14 décembre 2026)
+
+Demande : qu'un agent obtienne un graphique lisible à partir d'une vue, en une ligne de gabarit, sans JavaScript obligatoire ni bibliothèque à choisir (proposition du banc n° 3). Jusqu'ici, la seule voie était un module client déclaré et une bibliothèque à livrer.
+
+### Syntaxe retenue
+
+```html
+<figure ui="chart bar stacked" lang="en" aria-label="Sales by month" data-chart-labels="Month|Sales|Data|No sale yet">
+  {{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}
+</figure>
+<span ui="chart sparkline" aria-label="Sales, rising">{{#each sales.rows as s}}<data data-y="{{s.amount}}"></data>{{/each}}</span>
+```
+
+La forme de l'agenda (`ui="scheduler"`), reprise : un élément nommé, la boucle d'une vue, un enfant par ligne qui nomme les colonnes, et le serveur écrit le reste. Écartés : une balise propre (`{{chart ...}}`), qui ajoutait une construction au langage des gabarits ; des noms de colonnes en attributs du conteneur (`data-chart-x="month"`), qui ne passent pas par la résolution ordinaire des valeurs et auraient demandé leurs propres erreurs. `<data>` est l'élément HTML d'une valeur lisible par une machine ; il n'est pas écrit dans la page.
+
+### Types et options
+
+- Types : `bar` (par défaut), `line`, `area`, `pie`, `donut`, `sparkline` (sur `<span>`, dans une ligne de texte).
+- Options, liste fermée : `horizontal` (`bar`), `stacked` (`bar`, `area`), `zero` (`line`, `sparkline`), `small`, `large`. Une option sans objet pour le type est une erreur qui nomme le type qui la prend, plutôt qu'une option ignorée.
+- `data-chart-labels` : quatre textes (axe, valeur, titre de la table, graphique vide), un cinquième facultatif (le reste au-delà de huit séries ou parts), ou un message `{{t}}`. `lang` exigé sans `[i18n]`. Un sparkline n'écrit aucun texte : ni l'un ni l'autre.
+- `data-chart-max="N"` (1 à 10 000) relève la borne de 500 points.
+
+### Vérification
+
+Un code nouveau, **E0549** (« invalid chart »), pour la forme, les types des colonnes (`data-y` : `int`, `decimal` ; `data-x` : `text`, `enum`, `date`, `timestamp`, `int`, `decimal` ; `data-series` : `text`, `enum`), les options, la langue et la borne ; E0518 pour le nom et les textes ; E0505 pour une liste ou un champ inconnus. Chaque faute porte sa position et une correction qui compile (essai `the_fix_compiles`).
+
+**Borne.** 500 points par défaut (`CHART_MAX_POINTS`), parce que mille points pèsent 170 Ko de HTML (26 Ko compressés) et qu'un dessin de plus de quelques centaines de marques ne se lit plus. Une vue dont le `limit` dépasse la borne ne compile pas ; la correction proposée écrit `data-chart-max="<limit>"`. C'est une valeur par défaut relevable par déclaration, pas un mur (critère du 10 décembre). Le plafond de la déclaration (10 000) dépasse le `limit` maximal d'une vue (1 000) : seules les vues paginées, sans `limit` écrit, s'en approchent ; le serveur dessine alors les premiers points, jusqu'au maximum.
+
+### Rendu
+
+Écrit à la main (`crates/lingot-web/src/render/chart.rs`, fonction pure `draw`), **aucune dépendance ajoutée** : une bibliothèque de tracé Rust (plotters, charts-rs) apporte un moteur de mise en page du texte et des polices, pour un SVG à largeur fixe ; ce qu'il fallait ici est l'inverse.
+
+- **Largeur fluide sans la connaître.** Le serveur ne sait pas la largeur de l'écran. Les formes sont dans un `<svg viewBox="0 0 1000 H" preserveAspectRatio="none">` étiré à la largeur, avec `vector-effect: non-scaling-stroke` pour que les traits gardent leur épaisseur ; les textes sont hors de ce repère, placés en pourcentage, donc jamais déformés. Un point est un trait de longueur nulle à bout rond : il reste rond.
+- **Libellés qui ne se chevauchent pas.** Le serveur écrit tous les libellés candidats et calcule, pour quatre paliers de largeur (requêtes de conteneur à 26, 40 et 60 rem), ceux qui tiennent ; les autres portent une classe qui les masque à ce palier. Une garde géométrique finale masque tout libellé qui toucherait le précédent (un libellé de bord est ancré à son bord). Essai navigateur G2 : aucune paire de libellés ne se touche de 320 à 1 600 px, sur les vingt graphiques de la vitrine.
+- **Axes ronds.** Pas de 1, 2, 2,5 ou 5 × 10ⁿ, jamais plus fin que les décimales de la colonne ; abrégé à partir de 10 000 (`20K`, `1.5M`, `3T` ; `20 k` en français), un seul style par axe. Zéro est la ligne de base ; les valeurs négatives sont dessous. Une courbe serre ses valeurs sauf `zero` ; barres et aires partent de zéro.
+- **Dates.** `line` et `area` sur `date`, `timestamp` ou nombre : axe continu (un trou reste un trou) ; graduations rondes par palier (heure, 3 h, 6 h, 12 h, jour, 2 jours, semaine, quinzaine, mois, trimestre, année…), dans le fuseau de l'application. Sous des barres, les dates sont des catégories, écrites au grain commun (mois si toutes au 1er).
+- **Séries.** Huit couleurs ; au-delà, le reste est sommé sous « Other » (cinquième texte). Une série `enum` de huit valeurs au plus garde une couleur par valeur, quelle que soit la sélection. Même `data-x` et même série : sommés. `data-y` `null` : point omis.
+- **États limites.** Aucune ligne : le quatrième texte dans un cadre en tirets, sans dessin ni table. Une valeur : une barre, ou un point sans trait. Valeur nulle seule : échelle 0–1. Camembert : parts positives seulement ; aucune : état vide.
+
+### Accessibilité
+
+- Nom exigé (E0518) ; `aria-describedby` gardé. Le dessin est `aria-hidden` ; l'équivalent textuel est une table des données repliée (`<details>`, `<caption>`, en-têtes `scope`), ouvrable au clavier, qui porte toutes les valeurs exactes. Un sparkline est un `role="img"` nommé.
+- Lecture d'une valeur sans script : un `<title>` par marque (série, libellé entier, valeur exacte) ; un point masqué (au-delà de 30 points par courbe) garde une cible de 12 px et paraît au survol. Pas de lecture au clavier marque par marque : la table en tient lieu (limite notée).
+- Couleurs : jetons `chart.series.1` à `8` de `lingot.tokens`, un jeu clair et un jeu sombre, validés par un script (contraste d'au moins 3:1 sur les fonds `#ffffff`, `#18181b`, `#09090b` ; écart entre voisines pour deutéranopie, protanopie et tritanopie : pire ΔE 10,8 en clair, 10,1 en sombre). Jamais la couleur seule : les courbes diffèrent par leur trait (plein, tirets, points), la légende et la table nomment chaque série, les parts d'un camembert sont séparées par un filet. Une série unique prend la couleur primaire du thème. Essai navigateur G5 : textes à 4,5:1 et couleurs à 3:1 dans les quatre thèmes, en clair et en sombre.
+- Couleurs forcées : chaque marque a un contour. Impression : `print-color-adjust: exact`, pas de coupure dans un graphique.
+
+### Ce qui vient d'ExhaustiveUI, et ce qui n'en vient pas
+
+Le composant `chart` d'ExhaustiveUI est une enveloppe de Chart.js sur `<canvas>` : rien n'en est repris, puisqu'il suppose le script. Le vocabulaire (types `bar`, `line`, `pie`, `doughnut`) et le `sparkline` en SVG en sont l'inspiration ; les règles CSS sont écrites pour Lingot, avec les jetons des thèmes existants.
+
+Non livrés : radar, aire polaire, nuage de points, bulles, jauge, carte de chaleur, treemap ; points cliquables, zoom, infobulle riche ; valeur écrite sur une barre verticale ; textures de remplissage. **Voie d'accès** : un module client déclaré (`client/<nom>.js`, 10 décembre), alimenté par la vue, avec la bibliothèque de son choix ; son poids est alors listé par `lingot check`.
+
+### Poids et temps mesurés
+
+- **CSS** (octets ajoutés à la feuille d'une application, brut / gzip) : `bar` 3 748 / 892 ; `bar horizontal` 3 453 / 821 ; `line` 4 535 / 1 044 ; `area` 4 126 / 987 ; `pie`, `donut` 3 477 / 835 ; `sparkline` 2 125 / 567 ; les six types et toutes les options 5 638 / 1 273. Une application sans graphique : 0. La feuille est par application, pas par page (règle existante) : une page sans graphique d'une application qui en dessine reçoit ces règles, en cache immuable.
+- **Vitrine** `examples/ui` : feuille de 123 393 à 128 854 octets (19 872 à 20 873 compressés), sous son budget déclaré (170 000 / 26 000), inchangé. Aucun budget relevé.
+- **JavaScript** : 0 octet.
+- **HTML** d'une courbe à deux séries (brut / gzip) : 10 points 3 537 / 859 ; 100 points 19 036 / 3 095 ; 1 000 points 170 548 / 26 082.
+- **Temps de rendu** au serveur (`release`, 4 cœurs, moyenne de 200 rendus) : 10 points 0,02 ms ; 100 points 0,07 ms ; 1 000 points 0,55 ms.
+- **MCP** : `lingot://ui/composants/chart`, plafond 2 000 ; `lingot://ui` passe son plafond de 6 000 à 6 300 (une ligne de plus au catalogue) ; `lingot://spec` inchangé (11 990).
+
+### Essais
+
+Nouveaux : `crates/lingot-check/tests/chart.rs` (8 : compilation en une opération sans script, chaque type et option, types des colonnes, borne et déclaration, 17 fautes de forme, correction qui compile, feuille coupée au type) ; `crates/lingot-web/src/render/chart.rs` (9 : graduations rondes, une valeur et aucune, échappement dans chaque type, séries et regroupement, table, dates, libellés masqués, barres couchées, temps de rendu) ; `crates/lingot-web/tests/chart.rs` (2, de bout en bout) ; `scripts/browser/run.mjs`, G1 à G7 (dessin sans script ni violation de politique, chevauchements de 320 à 1 600 px, noms et table au clavier, survol, contrastes dans les quatre thèmes clairs et sombres, mise à jour dans `lingot-live`, impression et couleurs forcées).
+
+Modifiés à dessein :
+
+- `crates/lingot-check/tests/ui_weights.rs` : `chart` entre dans la liste `HEAVY` des composants au plafond propre (1 400 octets compressés, mesuré à 1 273), comme `button` et `scheduler` ; l'aide `with` ajoute les classes que le serveur écrit.
+- `crates/lingot-check/tests/errors.rs` : un cas ajouté (E0549), aucun retiré.
+- `scripts/browser/run.mjs` : `/charts` entre dans les pages de W1 (aucun défilement latéral à 320 px), et le groupe G lance la vitrine.
+- `crates/lingot-mcp/src/resources.rs` : plafonds ci-dessus ; `crates/lingot-mcp/src/ui.rs` : l'application de contexte des fiches gagne une vue groupée, pour que l'exemple de la fiche compile.
+
+### Sécurité
+
+Tout texte venu des données (libellés, séries, valeurs) passe par l'échappement du rendu, dans les `<text>`, les `<title>`, la légende et la table ; les nombres sont formatés par le serveur. Aucun attribut `style`, aucun lien, aucun script n'est écrit. Essais : `every_text_from_the_data_is_escaped` (chaque type), l'essai de bout en bout (`<img onerror>` en libellé), G3 (balises montrées, pas interprétées), G1 (aucune violation de la politique de contenu).
+
+### Limites
+
+- Vues à `limit` de 1 000 au plus : au-delà, vue paginée, que le graphique coupe à son maximum sans le dire.
+- Pas de valeur écrite sur une barre verticale ni de lecture au clavier marque par marque : le survol et la table.
+- Au-delà de quelques centaines de points, les cibles de survol se recouvrent : le point du dessus répond.
+- Les paliers de largeur supposent des caractères de 6,6 px en moyenne : un libellé de capitales larges peut frôler son voisin.
+- Un camembert ignore les valeurs négatives ou nulles, sans le dire ailleurs que dans la table.
+- Abréviations des grands nombres propres à l'anglais (`K`, `M`, `B`, `T`), au français (`k`, `M`, `Md`, `Bn`) et à l'allemand (`Tsd.`, `Mio.`, `Mrd.`, `Bio.`) ; les autres langues prennent les préfixes du système international (`k`, `M`, `G`, `T`).
+
+**Face à l'objectif.** *Rapidité* : un graphique s'écrit en une ligne de gabarit autour d'une vue, sans bibliothèque à choisir, à charger ni à rendre accessible ; une colonne du mauvais type ou une option sans objet est dite à la vérification, avec la ligne corrigée. *Coût* : une fiche MCP de moins de 2 000 octets remplace la lecture de la documentation d'une bibliothèque ; aucun aller-retour pour les axes, la légende, le mode sombre ou le mobile, que le serveur règle. *Performance* : aucun JavaScript, de 0,6 à 1,3 Ko de CSS compressé seulement pour qui dessine, 0,07 ms de rendu pour 100 points ; en contrepartie le HTML porte le dessin (3 Ko compressés pour 100 points), d'où la borne de 500 points. *Capacité* : rien n'est retiré ; les types non livrés et l'interaction riche gardent la voie du module client déclaré, et la borne se relève par déclaration. Ce qui retire un confort humain : pas de configuration de couleurs, d'axes ni de légende à régler ; le serveur décide.

@@ -369,7 +369,7 @@ fn hidden(i: usize, n: usize, chars: usize) -> Option<String> {
     let mut shown = false;
     for (t, width) in TIERS.iter().enumerate() {
         let stride = ((n as f64 * w) / width).ceil().max(1.0) as usize;
-        if i % stride == 0 {
+        if i.is_multiple_of(stride) {
             shown = true;
         } else {
             let _ = write!(out, " ui-chart-h{}", t + 1);
@@ -1801,14 +1801,19 @@ mod tests {
                 .collect();
             let rounds = 200;
             let start = std::time::Instant::now();
-            let mut bytes = 0;
+            let mut last = String::new();
             for _ in 0..rounds {
                 let mut out = String::new();
                 draw(&s, &pts, &mut out);
-                bytes = out.len();
+                last = out;
             }
             let each = start.elapsed() / rounds;
-            eprintln!("chart line, {n} points: {each:?} per render, {bytes} B of HTML");
+            // Un flux deflate et les 18 octets de l'enveloppe gzip.
+            let gzip = miniz_oxide::deflate::compress_to_vec(last.as_bytes(), 6).len() + 18;
+            eprintln!(
+                "chart line, {n} points: {each:?} per render, {} B of HTML ({gzip} B gzip)",
+                last.len()
+            );
             // Garde-fou large (version de débogage comprise) : linéaire.
             assert!(each.as_millis() < 250, "{n} points took {each:?}");
         }

@@ -81,6 +81,7 @@ dark = "auto"
 <tr><th><code>rating</code></th><td><code>fieldset</code> of radio buttons (to choose), empty <code>span</code> (to read)</td><td><code>small</code> <code>large</code></td></tr>
 <tr><th><code>scheduler</code></th><td><code>div</code>, <code>section</code></td><td><code>week</code> <code>day</code> <code>month</code>; <code>sunday</code></td></tr>
 <tr><th><code>profile</code></th><td><code>header</code>, <code>section</code>, <code>div</code></td><td><code>center</code></td></tr>
+<tr><th><code>chart</code></th><td><code>figure</code>, <code>div</code>; <code>span</code> for <code>sparkline</code></td><td><code>bar</code> <code>line</code> <code>area</code> <code>pie</code> <code>donut</code> <code>sparkline</code>; <code>horizontal</code>; <code>stacked</code>; <code>zero</code>; <code>small</code> <code>large</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -344,6 +345,34 @@ page "/agenda" (day date = null, view text = null)
 <li>Outside these components, <code>data-start</code>, <code>data-end</code>, <code>data-category</code> and <code>data-rating</code> stay attributes of the application, written as they are.</li>
 </ul>
 
+<h2 id="charts">Charts</h2>
+<p>One component, <code>chart</code>, with no script: the server draws the rows of a view in SVG, in the HTML of the page. <a href="/components/#chart">See them in the catalog</a>.</p>
+```html
+<figure ui="chart bar stacked" lang="en" aria-label="Sales by month" data-chart-labels="Month|Sales|Data|No sale yet">
+  {{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}
+</figure>
+<p>Trend <span ui="chart sparkline" aria-label="Sales, rising">{{#each sales.rows as s}}<data data-y="{{s.amount}}"></data>{{/each}}</span></p>
+```
+```lingot
+view sales_by_month() as
+  select s.month, s.region, sum(s.amount) as amount
+  from sales s
+  group by s.month, s.region
+  order by s.month, s.region limit 100 scan (sales);
+```
+<ul>
+<li><strong>Shape</strong> (E0549): a named element (E0518) that holds one <code>{{#each}}</code> with no <code>{{else}}</code>, of one empty <code>&lt;data&gt;</code>. <code>data-y</code>: an <code>int</code> or a <code>decimal</code>. <code>data-x</code>: <code>text</code>, <code>enum</code>, <code>date</code>, <code>timestamp</code>, <code>int</code> or <code>decimal</code> (optional on a sparkline). <code>data-series</code>, optional: <code>text</code> or <code>enum</code>. The <code>&lt;data&gt;</code> elements are not written in the page.</li>
+<li><strong>Types</strong>: <code>bar</code> (default), <code>line</code>, <code>area</code>, <code>pie</code>, <code>donut</code>, <code>sparkline</code>. <code>horizontal</code> lays bars down, with the label and the value above each bar (for long labels). <code>stacked</code> stacks bars or areas by series. <code>zero</code> starts the axis of a line at zero (otherwise it fits the values; bars and areas always start at zero). An option that does not apply to the type is refused, and the message names the type that takes it.</li>
+<li><strong>Texts</strong>: <code>data-chart-labels</code> (E0518), four texts separated by <code>|</code> or a <code>{{t '...'}}</code> message: the name of the axis, the name of the value, the title of the data table, the text of an empty chart. A fifth, optional (<code>Other</code> otherwise), names the rest past eight series or parts. Without <code>[i18n]</code>, <code>lang</code> gives the language of numbers and dates. A sparkline writes no text: neither <code>data-chart-labels</code> nor <code>lang</code>.</li>
+<li><strong>Data</strong>: the view groups and orders. Two rows of the same <code>data-x</code> and the same series are summed; a <code>null</code> value leaves the point out. An <code>enum</code> series of at most eight values keeps one color per value, whatever the selection. A pie draws positive parts only.</li>
+<li><strong>Number of points</strong> (E0549): 500 by default. A view with a larger <code>limit</code> does not compile, and the proposed fix declares <code>data-chart-max="1000"</code> on the chart (1 to 10,000). A thousand points cost about 170 KB of HTML (26 KB compressed): the declaration makes that a choice. A paginated view has no written <code>limit</code>: the server draws its first points, up to the maximum.</li>
+<li><strong>What the server writes</strong>: a legend when there are several series; a value axis with round ticks (1, 2, 2.5, 5 × 10ⁿ, never finer than the decimals of the column), shortened from 10,000 up (<code>20K</code>, <code>1.5M</code>; <code>20 k</code> in French); zero as the baseline, negative values under it; the labels of the horizontal axis that fit the width of the moment (four width tiers, by container query: a label that would touch its neighbor is hidden); on dates and instants, a continuous axis with round ticks (hour, day, week, month, year) in the time zone of the application; one <code>&lt;title&gt;</code> per mark (hover: series, whole label, exact value); a folded table of the data (<code>&lt;details&gt;</code>) with every value. With no row: the fourth text, in a frame.</li>
+<li><strong>Accessibility</strong>: the drawing is <code>aria-hidden</code>; a screen reader reads the name of the chart, then the table, which opens with the keyboard. The eight series colors keep 3:1 on the background of the four themes, light and dark, and stay distinct for the three common color blindnesses; lines also differ by their stroke (solid, dashes, dots). A single series takes the primary color of the theme. Forced colors: each mark has an outline. Print: colors kept, no break inside a chart.</li>
+<li><strong>Weight</strong>: no script. The sheet of the application gets only the rules of the types used (570 to 1,050 bytes compressed; 1,273 for all); an application with no chart gets none. Drawing takes the server 0.02 ms for 10 points, 0.07 ms for 100 and 0.55 ms for 1,000.</li>
+<li><strong>Live</strong>: inside a <code>lingot-live</code> zone the chart is redrawn like the rest of the zone.</li>
+<li><strong>Not drawn</strong>: radar, polar area, scatter, bubbles, gauge, heat map; clickable points, zoom; a value written on a vertical bar (it is in the hover text and in the table). The way out is a <a href="#client-modules">declared client module</a>, which reads the view and draws.</li>
+</ul>
+
 <h2 id="datatable">Table, sorting and pagination</h2>
 <p>Sorting and pages go through the address: every state has a link, without script. The view declares the columns the caller may choose; Lingot compiles two plans per column (one per direction) and writes the links.</p>
 ```lingot
@@ -584,6 +613,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <tr><th>E0524</th><td>A <code>ui="reference &lt;view&gt;"</code> field whose view does not exist, does not search by <code>matches</code> with one <code>text</code>, does not select <code>id</code> then <code>label</code> (never <code>null</code>), has no <code>limit</code> (50 at most) or is <code>operator</code>; an action parameter that is not an <code>id</code>; an action that does not read the view again for the <code>id</code> it receives.</td></tr>
 <tr><th>E0522</th><td>A table, sortable header or paginator not tied to a load of the page that allows it.</td></tr>
 <tr><th>E0548</th><td>An agenda (<code>ui="scheduler"</code>) holding anything but the loop of its events and their link, a <code>data-start</code> that is neither a <code>timestamp</code> nor a <code>date</code>, a day or a view that is not a parameter of the page, a missing or unknown language.</td></tr>
+<tr><th>E0549</th><td>A chart (<code>ui="chart"</code>) holding anything but the loop of its points (empty <code>&lt;data data-x data-y&gt;</code>), a <code>data-y</code> that is not an <code>int</code> or a <code>decimal</code>, a <code>data-x</code> or <code>data-series</code> of a type that cannot be drawn, an option that does not apply to the type, no <code>lang</code> without <code>[i18n]</code>, a <code>data-chart-max</code> outside 1 to 10,000, a view whose <code>limit</code> exceeds the number of points allowed, an unknown <code>data-chart-*</code> attribute or one outside a chart.</td></tr>
 </tbody>
 </table>
 </div>

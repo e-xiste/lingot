@@ -81,6 +81,7 @@ dark = "auto"
 <tr><th><code>rating</code></th><td><code>fieldset</code> de boutons radio (à choisir), <code>span</code> vide (à lire)</td><td><code>small</code> <code>large</code></td></tr>
 <tr><th><code>scheduler</code></th><td><code>div</code>, <code>section</code></td><td><code>week</code> <code>day</code> <code>month</code> ; <code>sunday</code></td></tr>
 <tr><th><code>profile</code></th><td><code>header</code>, <code>section</code>, <code>div</code></td><td><code>center</code></td></tr>
+<tr><th><code>chart</code></th><td><code>figure</code>, <code>div</code> ; <code>span</code> pour <code>sparkline</code></td><td><code>bar</code> <code>line</code> <code>area</code> <code>pie</code> <code>donut</code> <code>sparkline</code> ; <code>horizontal</code> ; <code>stacked</code> ; <code>zero</code> ; <code>small</code> <code>large</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -344,6 +345,34 @@ page "/agenda" (day date = null, view text = null)
 <li>Hors de ces composants, <code>data-start</code>, <code>data-end</code>, <code>data-category</code> et <code>data-rating</code> restent des attributs de l'application, écrits tels quels.</li>
 </ul>
 
+<h2 id="charts">Graphiques</h2>
+<p>Un composant, <code>chart</code>, sans script : le serveur dessine en SVG, dans le HTML de la page, les lignes d'une vue. <a href="/components/#chart">Les voir dans le catalogue</a>.</p>
+```html
+<figure ui="chart bar stacked" lang="en" aria-label="Sales by month" data-chart-labels="Month|Sales|Data|No sale yet">
+  {{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}
+</figure>
+<p>Trend <span ui="chart sparkline" aria-label="Sales, rising">{{#each sales.rows as s}}<data data-y="{{s.amount}}"></data>{{/each}}</span></p>
+```
+```lingot
+view sales_by_month() as
+  select s.month, s.region, sum(s.amount) as amount
+  from sales s
+  group by s.month, s.region
+  order by s.month, s.region limit 100 scan (sales);
+```
+<ul>
+<li><strong>Forme</strong> (E0549) : un élément nommé (E0518) qui contient un <code>{{#each}}</code> sans <code>{{else}}</code>, d'un seul <code>&lt;data&gt;</code> vide. <code>data-y</code> : un <code>int</code> ou un <code>decimal</code>. <code>data-x</code> : <code>text</code>, <code>enum</code>, <code>date</code>, <code>timestamp</code>, <code>int</code> ou <code>decimal</code> (facultatif sur un sparkline). <code>data-series</code>, facultatif : <code>text</code> ou <code>enum</code>. Les <code>&lt;data&gt;</code> ne sont pas écrits dans la page.</li>
+<li><strong>Types</strong> : <code>bar</code> (par défaut), <code>line</code>, <code>area</code>, <code>pie</code>, <code>donut</code>, <code>sparkline</code>. <code>horizontal</code> couche les barres, le libellé et la valeur au-dessus de chacune (pour des libellés longs). <code>stacked</code> empile barres ou aires par série. <code>zero</code> fait partir de zéro l'axe d'une courbe (sinon il serre les valeurs ; barres et aires partent toujours de zéro). Une option sans objet pour le type est refusée, et le message nomme le type qui la prend.</li>
+<li><strong>Textes</strong> : <code>data-chart-labels</code> (E0518), quatre textes séparés par <code>|</code> ou un message <code>{{t '...'}}</code> : le nom de l'axe, le nom de la valeur, le titre de la table des données, le texte du graphique vide. Un cinquième, facultatif (<code>Other</code> sinon), nomme le reste au-delà de huit séries ou parts. Sans <code>[i18n]</code>, <code>lang</code> dit la langue des nombres et des dates. Un sparkline n'écrit aucun texte : ni <code>data-chart-labels</code> ni <code>lang</code>.</li>
+<li><strong>Données</strong> : la vue groupe et ordonne. Deux lignes de même <code>data-x</code> et de même série sont sommées ; une valeur <code>null</code> omet le point. Une série <code>enum</code> de huit valeurs au plus garde une couleur par valeur, quelle que soit la sélection. Un camembert ne dessine que les parts positives.</li>
+<li><strong>Nombre de points</strong> (E0549) : 500 par défaut. Une vue dont le <code>limit</code> est plus grand ne compile pas, et la correction proposée déclare <code>data-chart-max="1000"</code> sur le graphique (de 1 à 10 000). Mille points coûtent environ 170 Ko de HTML (26 Ko compressés) : la déclaration en fait un choix. Une vue paginée n'a pas de <code>limit</code> écrit : le serveur dessine ses premiers points, jusqu'au maximum.</li>
+<li><strong>Ce que le serveur écrit</strong> : une légende quand il y a plusieurs séries ; un axe des valeurs à graduations rondes (1, 2, 2,5, 5 × 10ⁿ, jamais plus fin que les décimales de la colonne), abrégées à partir de 10 000 (<code>20K</code>, <code>1.5M</code> ; <code>20 k</code> en français) ; zéro en ligne de base, les valeurs négatives dessous ; les libellés de l'axe horizontal qui tiennent à la largeur du moment (quatre paliers de largeur, par requête de conteneur : un libellé qui toucherait son voisin est masqué) ; sur des dates et des instants, un axe continu à graduations rondes (heure, jour, semaine, mois, année) dans le fuseau de l'application ; un <code>&lt;title&gt;</code> par marque (survol : série, libellé entier, valeur exacte) ; une table des données repliée (<code>&lt;details&gt;</code>) qui porte toutes les valeurs. Sans ligne : le quatrième texte, dans un cadre.</li>
+<li><strong>Accessibilité</strong> : le dessin est <code>aria-hidden</code> ; un lecteur d'écran lit le nom du graphique, puis la table, qui s'ouvre au clavier. Les huit couleurs de série gardent 3:1 sur le fond des quatre thèmes, en clair et en sombre, et restent distinctes pour les trois daltonismes courants ; les courbes diffèrent aussi par leur trait (plein, tirets, points). Une seule série prend la couleur primaire du thème. Couleurs forcées : chaque marque a un contour. Impression : couleurs gardées, pas de coupure dans un graphique.</li>
+<li><strong>Poids</strong> : aucun script. La feuille de l'application ne reçoit que les règles des types employés (de 570 à 1 050 octets compressés ; 1 273 pour tous) ; une application sans graphique n'en reçoit aucune. Le dessin prend au serveur 0,02 ms pour 10 points, 0,07 ms pour 100 et 0,55 ms pour 1 000.</li>
+<li><strong>En direct</strong> : dans une zone <code>lingot-live</code>, le graphique est redessiné comme le reste de la zone.</li>
+<li><strong>Non dessinés</strong> : radar, aire polaire, nuage de points, bulles, jauge, carte de chaleur ; point cliquable, zoom ; valeur écrite sur une barre verticale (elle est au survol et dans la table). La voie d'accès est un <a href="#client-modules">module client déclaré</a>, qui lit la vue et dessine.</li>
+</ul>
+
 <h2 id="datatable">Tableau, tri et pagination</h2>
 <p>Le tri et les pages passent par l'adresse : chaque état a un lien, sans script. La vue déclare les colonnes que l'appelant peut choisir ; Lingot compile deux plans par colonne (un par sens) et écrit les liens.</p>
 ```lingot
@@ -584,6 +613,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <tr><th>E0524</th><td>Un champ <code>ui="reference &lt;vue&gt;"</code> dont la vue n'existe pas, ne cherche pas par <code>matches</code> avec un seul <code>text</code>, ne sélectionne pas <code>id</code> puis <code>label</code> (jamais <code>null</code>), n'a pas <code>limit</code> (50 au plus) ou est <code>operator</code> ; un paramètre d'action qui n'est pas un <code>id</code> ; une action qui ne relit pas la vue pour l'<code>id</code> reçu.</td></tr>
 <tr><th>E0522</th><td>Un tableau, un en-tête triable ou une pagination sans lien avec un chargement de la page qui le permet.</td></tr>
 <tr><th>E0548</th><td>Un agenda (<code>ui="scheduler"</code>) qui contient autre chose que la boucle de ses événements et leur lien, un <code>data-start</code> qui n'est ni un <code>timestamp</code> ni une <code>date</code>, un jour ou une vue qui n'est pas un paramètre de la page, une langue absente ou inconnue.</td></tr>
+<tr><th>E0549</th><td>Un graphique (<code>ui="chart"</code>) qui contient autre chose que la boucle de ses points (<code>&lt;data data-x data-y&gt;</code> vides), un <code>data-y</code> qui n'est pas un <code>int</code> ou un <code>decimal</code>, un <code>data-x</code> ou un <code>data-series</code> d'un type qui ne se dessine pas, une option sans objet pour le type, pas de <code>lang</code> sans <code>[i18n]</code>, un <code>data-chart-max</code> hors de 1 à 10 000, une vue dont le <code>limit</code> dépasse le nombre de points admis, un attribut <code>data-chart-*</code> inconnu ou hors d'un graphique.</td></tr>
 </tbody>
 </table>
 </div>

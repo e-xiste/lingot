@@ -3333,18 +3333,25 @@ await test("G4 a mark says its value on hover without script, and grows under th
     ok(/^1 janvier 2026: \d\d \d{3},\d\d$/.test(titles[6]), "in French: " + titles[6]);
     const axes = await page.eval(`["c-huge", "c-tiny", "c-fr", "c-result"].map((id) => [...document.querySelectorAll("[aria-labelledby=" + id + "] .ui-chart-axis text")].map((t) => t.textContent.replace(/ /g, " ")).join(" "))`);
     eq(axes, ["0 1T 2T 3T", "0.000010 0.000015 0.000020 0.000025", "0 20 k 40 k 60 k", "-1,000 0 1,000 2,000"], "round ticks, short on a large scale, with a zero line under negative values");
-    const dot = `${chartOf("c-load")}.querySelector(".ui-chart-dot")`;
-    await page.eval(`${dot}.scrollIntoView({ block: "center" })`);
-    await page.move(1, 1);
-    const before = await page.eval(`getComputedStyle(${dot}).strokeWidth`);
-    const [x, y] = await page.eval(`(() => { const r = ${dot}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    await page.move(x, y);
-    eq([before, await page.eval(`[getComputedStyle(${dot}).strokeWidth, ${dot}.matches(":hover")]`)], ["6px", ["12px", true]], "the point under the pointer grows");
-    await page.move(1, 1);
-    // Mille points : aucun n'est montré, chacun répond au survol.
-    eq(await page.eval(`(() => { const d = ${chartOf("c-long")}.querySelector(".ui-chart-dot"); return [getComputedStyle(d).strokeOpacity, getComputedStyle(d).pointerEvents]; })()`), ["0", "stroke"], "hidden points keep a hover target");
-    // Un point reste rond dans un dessin étiré.
-    eq(await page.eval(`(() => { const r = ${dot}.getBoundingClientRect(); return Math.abs(r.width - r.height) < 1.5 && r.width >= 5 && r.width <= 8; })()`), true, "a round point of 6 px");
+    const hover = async (dot, prop) => {
+      await page.eval(`${dot}.scrollIntoView({ block: "center" })`);
+      await page.move(1, 1);
+      const before = await page.eval(`getComputedStyle(${dot})[${JSON.stringify(prop)}]`);
+      const [x, y] = await page.eval(`(() => { const r = ${dot}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      await page.move(x, y);
+      const over = await page.eval(`[getComputedStyle(${dot})[${JSON.stringify(prop)}], ${dot}.matches(":hover")]`);
+      await page.move(1, 1);
+      return [before, ...over];
+    };
+    const dot = `${chartOf("c-tiny")}.querySelector(".ui-chart-dot")`;
+    eq(await hover(dot, "strokeWidth"), ["6px", "12px", true], "a shown point grows under the pointer");
+    // Au-delà de trente points, aucun n'est montré : chacun paraît au survol.
+    const hit = `${chartOf("c-load")}.querySelectorAll(".ui-chart-dot")[5]`;
+    eq(await page.eval(`[getComputedStyle(${hit}).strokeWidth, getComputedStyle(${hit}).pointerEvents]`), ["12px", "stroke"], "a hidden point keeps a hover target of 12 px");
+    eq(await hover(hit, "strokeOpacity"), ["0", "1", true], "a hidden point shows under the pointer");
+    // Un point reste rond dans un dessin étiré : un trait de longueur nulle,
+    // à bout rond, dont l'épaisseur ne suit pas l'étirement.
+    eq(await page.eval(`[getComputedStyle(${dot}).strokeLinecap, getComputedStyle(${dot}).vectorEffect, ${dot}.getTotalLength()]`), ["round", "non-scaling-stroke", 0], "a round point");
   });
 });
 await test("G5 in the four themes, light and dark: axis texts at 4.5:1, every series color at 3:1, lines told apart by their dashes", async () => {
