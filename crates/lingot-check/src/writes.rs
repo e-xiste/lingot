@@ -458,6 +458,9 @@ pub(crate) fn tied_steps(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trus
                 && same_row(schema, (e.table, e.col), (outer.table, col))
                 && sub_reach.contains(&e.slot)
                 && trust.trusted(e.table, e.col)
+                // Rapport n° 68 (M1) : la ligne désignée ne tient à celle de
+                // l'utilisateur que par une référence libre.
+                && trust.holds(outer.table, col)
             {
                 out.push(slot);
             }
@@ -496,8 +499,17 @@ pub(crate) fn grow(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, mut
             if !same_row(schema, (e.table, e.col), (t, col)) {
                 continue;
             }
-            for (a, ac, b) in [(e.slot, (e.table, e.col), slot), (slot, (t, col), e.slot)] {
-                if reached.contains(&a) && !reached.contains(&b) && trust.trusted(ac.0, ac.1) {
+            for (a, ac, b, bc) in [
+                (e.slot, (e.table, e.col), slot, (t, col)),
+                (slot, (t, col), e.slot, (e.table, e.col)),
+            ] {
+                // Rapport n° 68 (M1) : `b` rangée sous `a` par une référence
+                // libre (écrite sous `unscoped`) n'est pas un contenu de `a`.
+                if reached.contains(&a)
+                    && !reached.contains(&b)
+                    && trust.trusted(ac.0, ac.1)
+                    && trust.holds(bc.0, bc.1)
+                {
                     reached.push(b);
                     grown = true;
                 }
@@ -881,7 +893,7 @@ pub fn write_covered(
     }
     let mut why = Uncovered::default();
     for e in eqs.iter().filter(|e| e.slot == slot) {
-        if param_covers(schema, policy, created, nparams, e, &mut why, trust) {
+        if param_covers(schema, policy, created, nparams, e, &mut why, trust, strict) {
             return Ok(());
         }
     }
@@ -898,10 +910,21 @@ fn param_covers(
     e: &TopEq,
     why: &mut Uncovered,
     trust: &Trust,
+    strict: bool,
 ) -> bool {
     let (CExpr::Param(p), Some(d)) = (e.rhs, domain(schema, e.table, e.col)) else {
         return false;
     };
+    // Rapport n° 68 (M1) : `référence libre = :p` désigne une ligne que
+    // n'importe qui a rangée là. Un compte libre, comme pour (A) : il ne
+    // couvre pas l'écriture d'une preuve (`strict`).
+    if d == TABLE_AUTH_USER {
+        if strict && e.col != 0 && trust.free_by(e.table, e.col).is_some() {
+            return false;
+        }
+    } else if !trust.holds(e.table, e.col) {
+        return false;
+    }
     // (D)
     if let Some(c) = created.iter().find(|c| c.0 == *p) {
         if c.1 == d {
@@ -975,7 +998,7 @@ pub fn upsert_covered(
         };
         // (A), sauf colonne libre (rapport n° 67, M2).
         if (is_session_eq(schema, &e) && unfree(col))
-            || param_covers(schema, policy, created, nparams, &e, &mut why, trust)
+            || param_covers(schema, policy, created, nparams, &e, &mut why, trust, strict)
         {
             return Ok(());
         }
@@ -987,6 +1010,7 @@ pub fn upsert_covered(
             // étape à l'utilisateur par elle-même, jamais une chaîne de
             // jointures ni une clé étrangère que l'utilisateur a écrite.
             if *c2 == 0
+                && trust.holds(table, col)
                 && same_row(schema, (table, col), (step.table, *c2))
                 && crate::ingest::own_tied(schema, q, *slot, trust)
             {
@@ -1041,12 +1065,20 @@ pub fn free_note(schema: &Schema, trust: &Trust, table: usize, cols: &[usize]) -
 }
 
 /// Colonnes de la ligne écrite par `q` que son `where` égale à
-/// `session.user_id` au premier niveau.
+/// `session.user_id` au premier niveau, ou, colonnes de compte, à un
+/// paramètre (que la règle égale à `session.user_id`, forme (C) ; rapport
+/// n° 68).
 pub fn session_cols(schema: &Schema, q: &Query) -> Vec<usize> {
     let slot = q.steps[0].slot;
     top_eqs(q)
         .iter()
-        .filter(|e| e.slot == slot && is_session_eq(schema, e))
+        .filter(|e| {
+            e.slot == slot
+                && (is_session_eq(schema, e)
+                    || (e.col != 0
+                        && matches!(e.rhs, CExpr::Param(_))
+                        && domain(schema, e.table, e.col) == Some(TABLE_AUTH_USER)))
+        })
         .map(|e| e.col)
         .collect()
 }
