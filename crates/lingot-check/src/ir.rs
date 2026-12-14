@@ -1011,6 +1011,9 @@ pub enum UnOp {
     /// fuseau de l'application, est cette heure naïve. `:day + interval
     /// '9 hours'` est 9 h locales ce jour-là, changement d'heure ou non.
     FromLocal,
+    /// `unaccent(text)` : minuscules, sans accent (la forme que cherche
+    /// `matches`), pour trier « Éléonore » avec les « e » (banc n° 4).
+    Unaccent,
     /// `date(timestamp)` : le jour de l'instant dans le fuseau de l'application.
     DateOf,
     /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.
@@ -1266,12 +1269,62 @@ pub enum Policy {
     Operator,
 }
 
+/// Débit déclaré dans la règle d'une vue ou d'une action (banc n° 4,
+/// 14 décembre 2026) : `limit 10 failures per interval '10 minutes'`. Au
+/// plus `count` appels par fenêtre glissante de `micros`, comptés par
+/// adresse cliente (adresse IPv4, /64 et /48 en IPv6), ou par compte avec
+/// `by account`. Avec `failures`, seuls les appels refusés comptent.
+/// L'opérateur, les planifications et les suites d'effet n'ont pas de débit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub count: u32,
+    pub failures: bool,
+    pub micros: i64,
+    pub by_account: bool,
+    /// Texte de l'intervalle : `10 minutes`.
+    pub interval: String,
+}
+
+/// Bornes d'un débit déclaré : la mémoire du compteur suit `count` (un
+/// instant par appel compté) et la durée de la fenêtre.
+pub const LIMIT_MAX_COUNT: u64 = 100_000;
+pub const LIMIT_MAX_MICROS: i64 = 86_400_000_000;
+
+impl Limit {
+    /// La règle telle que la source l'écrit : `policy_text` (la règle, puis
+    /// ses dérogations) avec le débit à sa place, après la règle.
+    pub fn in_policy(limit: Option<&Limit>, policy_text: &str) -> String {
+        let Some(l) = limit else {
+            return policy_text.to_string();
+        };
+        let cut = [" unscoped (", " unguarded ("]
+            .iter()
+            .filter_map(|m| policy_text.rfind(m))
+            .min()
+            .unwrap_or(policy_text.len());
+        format!("{} limit {}{}", &policy_text[..cut], l.text(), &policy_text[cut..])
+    }
+
+    /// Tel que la source l'écrit, sans le mot `limit`.
+    pub fn text(&self) -> String {
+        format!(
+            "{}{} per interval '{}'{}",
+            self.count,
+            if self.failures { " failures" } else { "" },
+            self.interval,
+            if self.by_account { " by account" } else { "" }
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub name: String,
     pub params: Vec<ParamDef>,
     pub returns_one: bool,
     pub policy: Policy,
+    /// Débit déclaré dans la règle (`limit ...`).
+    pub limit: Option<Limit>,
     /// Texte de la règle, pour `lingot access`.
     pub policy_text: String,
     /// Conditions du `where` (et des `join ... on`) qui dépendent de
@@ -1731,6 +1784,8 @@ pub struct Action {
     /// Nom et type de chaque variable `let`, dans le même ordre.
     pub lets: Vec<ParamDef>,
     pub policy: Policy,
+    /// Débit déclaré dans la règle (`limit ...`).
+    pub limit: Option<Limit>,
     pub policy_text: String,
     pub stmts: Vec<CStmt>,
     pub returns: Vec<(String, ColType)>,
@@ -2130,6 +2185,9 @@ pub enum Src {
     RequestResult(String),
     /// `request.error_field` : le paramètre en cause du dernier échec.
     RequestErrorField,
+    /// `request.retry_after` : secondes à attendre après `rate_limited`
+    /// d'un débit déclaré (`limit ...`), `null` sinon.
+    RequestRetryAfter,
     /// `request.input.<nom>` : la valeur saisie dans ce champ lors du
     /// dernier échec (ni mot de passe, ni fichier).
     RequestInput(String),

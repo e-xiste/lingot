@@ -109,14 +109,34 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ("lingot://ui/classes", 6_000, "les familles d'utilitaires"),
     ("lingot://ref/vues", 8_000, "le sujet le plus vaste du langage"),
     (
+        "lingot://erreurs/E0212",
+        1_200,
+        "banc n° 4 : le curseur propre à la deuxième liste paginée d'une page (`<liste>_cursor`)",
+    ),
+    (
+        "lingot://recettes/debit",
+        2_200,
+        "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture",
+    ),
+    (
+        "lingot://recettes/recherche",
+        2_200,
+        "banc n° 4 : résultats et liste paginée dans la même page, un curseur par liste",
+    ),
+    (
+        "lingot://recettes/images",
+        2_200,
+        "banc n° 4 : un PNG opaque ressort en JPEG, ce qu'un essai doit attendre",
+    ),
+    (
         "lingot://recettes/fil",
         2_700,
         "la règle des vues dérivées (même prédicat partout), avec son exemple : banc n° 2 ; la déclaration `unguarded` et ce que la note voit : rapport n° 62",
     ),
     (
         "lingot://recettes/exploitation",
-        3_400,
-        "le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
+        3_800,
+        "banc n° 4 : la précision après le code de `X-Lingot-Error` et le jeton `_csrf` d'une page sans formulaire, deux défauts du script de vérification de l'agent. le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
     ),
     (
         "lingot://recettes/direct",
@@ -140,8 +160,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/roles",
-        4_200,
-        "une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton prouvé (13 décembre 2026, sans `unscoped`) : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes. Rapport n° 66 : le jeton n'est rendu que pour un dossier sans client et expire, et la phrase « un rôle global ne cloisonne pas ses porteurs » ; sans elles la recette enseignait un jeton éternel et un filet absent",
+        6_000,
+        "banc n° 4 : inviter dans une équipe, la place étant la ligne de membre sans compte ; l'agent avait écrit une table d'invitations recopiée et reçu sept erreurs. une application à trois rôles de bout en bout (schéma, prédicats, vues, actions) et l'invitation d'un tiers par jeton prouvé (13 décembre 2026, sans `unscoped`) : banc n° 3, où l'agent a dû l'assembler depuis quatre recettes. Rapport n° 66 : le jeton n'est rendu que pour un dossier sans client et expire, et la phrase « un rôle global ne cloisonne pas ses porteurs » ; sans elles la recette enseignait un jeton éternel et un filet absent",
     ),
     (
         "lingot://recettes/code",
@@ -150,12 +170,12 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://erreurs/E0305",
-        2_000,
-        "rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, sans quoi la fiche laisse croire qu'approuver par un `id` demande `unscoped` ; la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation ; la clé étrangère libre : rapport n° 68",
+        2_300,
+        "banc n° 4 : la ligne trouvée par jeton puis recopiée (une seule erreur) et le rôle écrit sous un rôle global prouvé ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, sans quoi la fiche laisse croire qu'approuver par un `id` demande `unscoped` ; la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation ; la clé étrangère libre : rapport n° 68",
     ),
     (
         "lingot://erreurs/E0404",
-        1_150,
+        1_250,
         "le total par valeur d'un `generate_series` : la jointure groupée, que l'agent du banc n° 3 a dû trouver seul",
     ),
     (
@@ -441,6 +461,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "code",
         "Code à usage unique : random_code(n), essais comptés sans check, expiration",
         include_str!("../resources/recettes/code.md"),
+    ),
+    (
+        "debit",
+        "Débit déclaré dans la règle : limit n [failures] per interval, par adresse ou par compte, 429 et Retry-After",
+        include_str!("../resources/recettes/debit.md"),
     ),
     (
         "agregats",

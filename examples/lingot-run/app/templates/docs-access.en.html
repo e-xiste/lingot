@@ -99,6 +99,8 @@ policy set_role: is_admin() unscoped (profiles);</code></pre>
 <li>A role per container (<code>members.role</code> of a notebook) is not global: see <a href="#roles">Role columns</a>.</li>
 </ul>
 
+<p><strong>Naming a manager.</strong> An action whose rule requires the global role may write the role of another table (<code>insert into members (..., role) values (..., 'manager')</code> under <code>policy invite_manager: is_admin();</code>) without <code>unscoped</code>, if every rule that tests that role admits the administrator beside it (<code>exists (... and m.role = 'manager') or is_admin()</code>). Otherwise the error gives the line to write, <code>unscoped (members)</code>, and says which form does without it.</p>
+
 <h2 id="proven-token">Proven token: the invitation without an exemption</h2>
 {{#code lingot}}
 action invite(case_id id) as
@@ -132,6 +134,8 @@ policy join_case: public;
 <li><strong>Expiry</strong>: <code>invite_until &gt; now()</code> in the <code>where</code>, and the action that sets the token writes the expiry with it.</li>
 </ul>
 <p><code>lingot access</code> names the covered write (<code>token proven: cases.invite (...)</code>, and a <code>"kind": "token"</code> entry in JSON). The columns written under the token remain proofs: a client action that goes through <code>cases.client_id</code> does not have to declare an exemption in turn. A wrong token undoes the whole action, including the account opened by <code>auth_signup</code>. A link outlives the loss of control of whoever issued it: the action that changes the owner of a case revokes it (<code>invite = null, invite_until = null</code>). A password reset by token remains an exemption (<code>unscoped (auth_user)</code>).</p>
+
+<p><strong>Inviting into a team.</strong> The seat is the member row without an account (<code>user_id</code> null, <code>invite</code>, <code>invite_until</code>), which accepting updates in one statement. An invitations table copied into the members (<code>insert into members ... select ... from invitations</code>) is not proven: <code>lingot check</code> returns a single error, whose correction shows this form.</p>
 
 <h2 id="authority">Authority tables</h2>
 <p>A rule often relies on a membership table: <code>can_edit</code> reads <code>members</code>. That table only proves something if nobody can write into it freely. If an action lets anyone join any notebook, <code>can_edit(:notebook_id)</code> no longer controls anything.</p>
@@ -334,6 +338,21 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address. The port of the application must then be reachable through the proxy only (local listening, firewall): reached directly, it trusts a forged <code>X-Forwarded-For</code>, and every count kept by address can be bypassed. Lingot writes once to the log the first direct request without that header.</li>
 </ul>
 
+<h2 id="debit">Declared rate: bounding an action or a view</h2>
+<p>A <code>public</code> action that judges a code or writes for an anonymous caller is bounded in its rule, with no table or counter to keep:</p>
+<pre><code>policy open_tracking: public limit 10 failures per interval '10 minutes';
+policy forgot_password: public limit 5 per interval '10 minutes';
+policy export_notes: authenticated limit 30 per interval '1 minute' by account;</code></pre>
+<ul>
+<li><code>limit &lt;n&gt; [failures] per interval '&lt;duration&gt;' [by account]</code> follows the rule, before <code>unscoped</code>. <code>n</code> goes from 1 to 100,000, the duration from one second to one day, over a sliding window.</li>
+<li>The count is kept per client address: the IPv4 address, the /64 and /48 prefixes in IPv6, the address passed on by the declared proxy (<code>[server] proxies</code>). A visitor who uses up their count closes nothing for the others. <code>by account</code> counts per signed-in account.</li>
+<li><code>failures</code>: only refused calls count (a <code>check</code>, the rule, an error). Once the limit is reached, even the right code is refused. Without the word, every call counts.</li>
+<li>Beyond it, the code is <code>rate_limited</code>: 429 and an exact <code>Retry-After</code> through the API; through a form, back to the page, where <code>request.error</code> is <code>rate_limited</code> and <code>request.retry_after</code> the seconds to wait.</li>
+<li>A view is bounded the same way; its page or its route answers 429.</li>
+<li>The operator, scheduled jobs and effects are not counted. Counters live in memory, bounded, per server: a restart empties them.</li>
+<li><code>lingot access</code> lists every limit, in text and in JSON. <code>lingot check</code> notes a <code>public</code> action that writes or judges an input without a limit, and gives the line to write.</li>
+</ul>
+
 <h2 id="oidc">Sign-in through an identity provider (OIDC)</h2>
 <p>An account can also sign in with Google, Microsoft or any OpenID Connect provider. Nothing to write in the source: one section of <code>lingot.toml</code> per provider, and a link on the sign-in page.</p>
 {{#code toml}}
@@ -375,4 +394,4 @@ guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows o
 <li>Two ways out: a rule that controls the parameter (through the account column, or through the members table), or <code>public</code> if the content really is public by link. A catalogue every account may read is flagged too: it is then intended, and the fix says so.</li>
 <li>In JSON, the view's <code>guessable</code> field: <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code>; absent when nothing is flagged. <code>lingot check</code> does not reject it: it is a review point.</li>
 </ul>
-<p class="next"><a href="/docs/data/">Next page: Data and API</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#rules">Access rules</a></li><li><a href="#writes">Write control</a></li><li><a href="#unscoped">The unscoped exemption</a></li><li><a href="#global-role">Proven global role: the administrator without an exemption</a></li><li><a href="#proven-token">Proven token: the invitation without an exemption</a></li><li><a href="#authority">Authority tables</a></li><li><a href="#deposit">Inserting into a guarded container</a></li><li><a href="#roles">Role columns</a></li><li><a href="#derived">Derived rights</a></li><li><a href="#given">Role given by a member</a></li><li><a href="#accounts">Sign-up and login inside an action</a></li><li><a href="#passwords">Forgotten or changed password</a></li><li><a href="#tokens">API tokens</a></li><li><a href="#sessions">Sessions and login limits</a></li><li><a href="#oidc">Sign-in through an identity provider (OIDC)</a></li><li><a href="#review">Reviewing security</a></li></ul></nav></div>
+<p class="next"><a href="/docs/data/">Next page: Data and API</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#rules">Access rules</a></li><li><a href="#writes">Write control</a></li><li><a href="#unscoped">The unscoped exemption</a></li><li><a href="#global-role">Proven global role: the administrator without an exemption</a></li><li><a href="#proven-token">Proven token: the invitation without an exemption</a></li><li><a href="#authority">Authority tables</a></li><li><a href="#deposit">Inserting into a guarded container</a></li><li><a href="#roles">Role columns</a></li><li><a href="#derived">Derived rights</a></li><li><a href="#given">Role given by a member</a></li><li><a href="#accounts">Sign-up and login inside an action</a></li><li><a href="#passwords">Forgotten or changed password</a></li><li><a href="#tokens">API tokens</a></li><li><a href="#sessions">Sessions and login limits</a></li><li><a href="#debit">Declared rate: bounding an action or a view</a></li><li><a href="#oidc">Sign-in through an identity provider (OIDC)</a></li><li><a href="#review">Reviewing security</a></li></ul></nav></div>

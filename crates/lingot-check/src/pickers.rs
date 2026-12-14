@@ -685,7 +685,7 @@ fn label_not_null(schema: &lingot_store::schema::Schema, s: &Select, e: &Expr) -
         }),
         ExprKind::Concat(a, b) => label_not_null(schema, s, a) && label_not_null(schema, s, b),
         ExprKind::Call { name, args, .. } if name == "coalesce" => args.iter().any(|a| label_not_null(schema, s, a)),
-        ExprKind::Call { name, args, .. } if matches!(name.as_str(), "lower" | "upper" | "trim") => {
+        ExprKind::Call { name, args, .. } if matches!(name.as_str(), "lower" | "upper" | "trim" | "unaccent") => {
             args.iter().all(|a| label_not_null(schema, s, a))
         }
         _ => false,

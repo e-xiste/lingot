@@ -2347,7 +2347,7 @@ impl<'a> Compiler<'a> {
             "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" | "json_id" => {
                 self.json_read(unit, scopes, penv, e, name, args, aggs)
             }
-            "lower" | "length" | "upper" | "trim" => {
+            "lower" | "length" | "upper" | "trim" | "unaccent" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
                 }
@@ -2356,10 +2356,15 @@ impl<'a> Compiler<'a> {
                     self.mismatch(args[0].span, &format!("argument of `{name}`"), ColType::Text, t.ty);
                     return None;
                 }
-                Some(if name == "upper" || name == "trim" {
+                Some(if name == "upper" || name == "trim" || name == "unaccent" {
                     unit.arith = true;
+                    let op = match name {
+                        "upper" => UnOp::Upper,
+                        "trim" => UnOp::Trim,
+                        _ => UnOp::Unaccent,
+                    };
                     Typed {
-                        e: CExpr::Unary(if name == "upper" { UnOp::Upper } else { UnOp::Trim }, Box::new(t.e)),
+                        e: CExpr::Unary(op, Box::new(t.e)),
                         ty: Some(ColType::Text),
                         nullable: t.nullable,
                     }
@@ -4635,12 +4640,16 @@ impl<'a> Compiler<'a> {
                     || matches!(&i.expr.kind, ExprKind::Call { name, args, .. } if name == "coalesce"
                         && args.iter().any(|a| matches!(&a.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"))))
             });
-        if aggregates {
+        // Banc n° 4 (14 décembre 2026) : une série agrégée par ligne (un
+        // total par semaine pour chaque ligne d'une liste) est admise avec
+        // `group by`. Sans `group by`, l'agrégat rend une valeur : ce n'est
+        // pas une liste.
+        if aggregates && sub.group_by.is_empty() {
             self.err(
                 "E0404",
                 sub.span,
-                "`array(select ...)` cannot aggregate",
-                "for a total per row, drop `array`: write `(select count(*) from t x where x.parent_id = p.id) as n` in the select list",
+                "`array(select ...)` cannot aggregate without `group by`: that is one value, not a list",
+                "for one total per row, drop `array`: `(select count(*) from t x where x.parent_id = p.id) as n`; for a series per row, group: `array(select g.value, count(x.id) as n from generate_series(0, 7) g left join t x on x.parent_id = p.id and x.day = today() - g.value group by g.value order by g.value limit 8) as series` (a value of the series without row gives 0)",
             );
             return None;
         }
@@ -4704,15 +4713,6 @@ impl<'a> Compiler<'a> {
                 sub.span,
                 "`array(select ...)` is not correlated with the outer row by an equality",
                 fix,
-            );
-            return None;
-        }
-        if p.query.grouped {
-            self.err(
-                "E0404",
-                sub.span,
-                "`array(select ...)` cannot aggregate",
-                "select plain columns",
             );
             return None;
         }

@@ -425,6 +425,9 @@ pub struct App {
     hash_slots: Arc<tokio::sync::Semaphore>,
     /// Appels d'extension faits avant la transaction : un par cœur.
     ext_gate: Arc<crate::extgate::ExtGate>,
+    /// Compteurs des débits déclarés dans les règles (`limit ...`, banc
+    /// n° 4).
+    declared: Arc<crate::declared::Declared>,
     /// Mémoire des routes `download ... through` en cours (rapport n° 63,
     /// M2) : la même somme que le budget des envois.
     ext_memory: Arc<crate::extgate::Memory>,
@@ -482,6 +485,9 @@ pub(crate) struct Trace {
     /// Carburant que les lectures de vues de la requête ont dépensé en
     /// appels d'extension (rapport n° 68, m8) : au journal, `ext_fuel`.
     pub ext_fuel: std::cell::Cell<u64>,
+    /// Débit déclaré atteint (`limit ...`) : secondes avant la prochaine
+    /// place, pour `Retry-After`.
+    pub retry_after: Option<u64>,
 }
 
 impl Trace {
@@ -2616,6 +2622,7 @@ impl App {
             dev_seen: std::sync::Mutex::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
             ext_gate: crate::extgate::ExtGate::new(cores),
+            declared: Arc::new(crate::declared::Declared::default()),
             ext_memory: crate::extgate::Memory::new(upload_budget as u64 * 1024),
             hash_queue: HashQueue::new(
                 hash_queue_bound(cores),
@@ -2764,6 +2771,15 @@ impl App {
     pub fn set_live(&self, live: Live) {
         self.reloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let live = Arc::new(live);
+        // Les débits déclarés sont ceux du nouveau programme.
+        self.declared.keep(|action, name| {
+            let p = &live.program;
+            if action {
+                p.actions.iter().any(|a| a.name == name && a.limit.is_some())
+            } else {
+                p.views.iter().any(|v| v.name == name && v.limit.is_some())
+            }
+        });
         // Les signaux du direct sont ceux du nouveau programme : ses pages,
         // ses tables.
         self.hub.set(live.topics.clone());
@@ -3020,6 +3036,7 @@ impl App {
             error: None,
             result: &[],
             error_field: None,
+            retry_after: None,
             error_form: None,
             input: &[],
             slot: &main,
@@ -3449,6 +3466,8 @@ impl App {
         // refusée faute de place revient quand la file est servie.
         if status == 429 {
             let wait = match resp.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok()) {
+                // Débit déclaré : la place suivante de cet appelant.
+                _ if trace.retry_after.is_some() => trace.retry_after,
                 Some("extension_rate_limited") => Some(self.ext_gate.minute_left()),
                 Some("extension_busy") => {
                     let ext = &live.program.config.ext;
@@ -3695,6 +3714,20 @@ impl App {
         if page.authenticated && client.user.is_none() {
             return Err(self.login_redirect(live));
         }
+        // Débit déclaré des vues de la page (banc n° 4) : une lecture de
+        // chacune. Une page refusée garde les places d'une règle `failures`.
+        let limited = page.loads.iter().flat_map(|l| l.calls().map(|c| &program.views[c.0]));
+        let passes = match self.limit_views(limited, client.user, false, trace.peer) {
+            Ok(p) => p,
+            Err(wait) => {
+                trace.retry_after = Some(wait);
+                return Err(error_why(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    "the declared limit of a view of this route is reached: retry after the delay in `Retry-After`",
+                ));
+            }
+        };
         let started = Instant::now();
         // Les vues d'une page partagent un seul budget de lecture.
         let spent = std::cell::Cell::new(0u64);
@@ -3833,6 +3866,9 @@ impl App {
             }
         }
         trace.exec_us = started.elapsed().as_micros() as u64;
+        for p in passes {
+            p.settle(true);
+        }
         Ok(Loaded {
             client,
             params,
@@ -3977,9 +4013,12 @@ impl App {
         let (mut error, mut result) = (None, Vec::new());
         let (mut error_field, mut input) = (None, Vec::new());
         let (mut error_action, mut error_form) = (None, 1u32);
+        let mut retry_after = None;
         if let Some(pairs) = flash {
             for (k, v) in pairs {
-                if k == "e" {
+                if k == "w" {
+                    retry_after = v.parse::<i64>().ok();
+                } else if k == "e" {
                     error = Some(v);
                 } else if k == "f" {
                     error_field = Some(v);
@@ -4036,6 +4075,7 @@ impl App {
             error: error.as_deref(),
             result: &result,
             error_field: error_field.as_deref(),
+            retry_after,
             error_form: error_action.as_deref().map(|a| (a, error_form)),
             input: &input,
             slot: "",
@@ -4261,6 +4301,18 @@ impl App {
                 &"a download without a view",
             );
         };
+        // Débit déclaré de la vue (banc n° 4). Un export compte chaque appel.
+        let passes = match self.limit_views(std::iter::once(view), client.user, false, Some(peer)) {
+            Ok(p) => p,
+            Err(wait) => {
+                trace.retry_after = Some(wait);
+                return error_why(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    "the declared limit of a view of this route is reached: retry after the delay in `Retry-After`",
+                );
+            }
+        };
         if dl.csv.is_some() {
             drop(r);
             return self.csv_export(live, idx, args, client.user, headers, peer, head, trace);
@@ -4274,6 +4326,11 @@ impl App {
         let started = Instant::now();
         let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
         trace.exec_us = started.elapsed().as_micros() as u64;
+        let served =
+            matches!(&found, Ok(res) if matches!(res.rows.first().and_then(|row| row.first()), Some(Value::File(_))));
+        for p in passes {
+            p.settle(served);
+        }
         let file = match found {
             Ok(res) => match res.rows.into_iter().next().and_then(|row| row.into_iter().next()) {
                 Some(Value::File(f)) => f,
@@ -4651,9 +4708,19 @@ impl App {
         }
         let started = Instant::now();
         let arg = Value::Text(q.unwrap_or("").into());
+        let passes = match self.limit_views(std::iter::once(view), client.user, false, Some(peer)) {
+            Ok(p) => p,
+            Err(wait) => {
+                trace.retry_after = Some(wait);
+                return json_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+            }
+        };
         let (found, fuel) = self.metered(program, client.user, false, Some(peer), None, || {
             run_view(&program.schema, &r, view, &[arg], client.user, None, now)
         });
+        for p in passes {
+            p.settle(found.is_ok());
+        }
         trace.spent(fuel);
         trace.exec_us = started.elapsed().as_micros() as u64;
         match found {
@@ -5490,10 +5557,20 @@ impl App {
                 }
             }
         }
-        match self
-            .run_declared(live, idx, params, user, false, conn, false, Placed::new())
-            .await
-        {
+        // Le débit déclaré se juge comme pour un formulaire.
+        let done = match self.limit_action(action, user, false, conn) {
+            Err(_) => Err(ExecError::Failed("rate_limited".into())),
+            Ok(pass) => {
+                let done = self
+                    .run_declared(live, idx, params, user, false, conn, false, Placed::new())
+                    .await;
+                if let Some(p) = pass {
+                    p.settle(done.is_ok());
+                }
+                done
+            }
+        };
+        match done {
             Ok(written) => {
                 let fields: Vec<Field> = action
                     .returns
@@ -5548,6 +5625,58 @@ impl App {
                 refuse(exec_status(&e), exec_code(&e), &why)
             }
         }
+    }
+
+    /// Débit déclaré d'une action (`limit ...`, banc n° 4) : compte l'appel,
+    /// ou rend les secondes à attendre. L'opérateur n'a pas de débit.
+    fn limit_action(
+        &self,
+        action: &lingot_check::ir::Action,
+        user: Option<u64>,
+        operator: bool,
+        peer: IpAddr,
+    ) -> Result<Option<crate::declared::Pass>, u64> {
+        match &action.limit {
+            Some(limit) if !operator => self
+                .declared
+                .enter(
+                    true,
+                    &action.name,
+                    limit,
+                    crate::declared::Who { user, peer },
+                    self.clock.now(),
+                )
+                .map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Débit déclaré des vues d'une requête : compte une lecture de chacune,
+    /// ou rend les secondes à attendre. Sans adresse connue (rendu interne),
+    /// rien n'est compté.
+    fn limit_views<'v>(
+        &self,
+        views: impl Iterator<Item = &'v View>,
+        user: Option<u64>,
+        operator: bool,
+        peer: Option<IpAddr>,
+    ) -> Result<Vec<crate::declared::Pass>, u64> {
+        let mut passes = Vec::new();
+        let (Some(peer), false) = (peer, operator) else {
+            return Ok(passes);
+        };
+        for v in views {
+            if let Some(limit) = &v.limit {
+                passes.push(self.declared.enter(
+                    false,
+                    &v.name,
+                    limit,
+                    crate::declared::Who { user, peer },
+                    self.clock.now(),
+                )?);
+            }
+        }
+        Ok(passes)
     }
 
     /// Faux si la règle de l'action écarte cet appelant sur l'état validé
@@ -6503,9 +6632,16 @@ impl App {
         // `field` : le paramètre en cause, s'il est connu. Le message porte
         // aussi les valeurs saisies, ni mot de passe ni fichier, pour que la
         // page les réécrive : dans le cookie signé, jamais dans l'URL.
+        // Secondes avant la prochaine place d'un débit déclaré : dans le
+        // message, pour `request.retry_after`.
+        let retry_after = AtomicU64::new(0);
         let fail = |code: &str, field: Option<&str>, detail: &str| {
             let mut payload = String::new();
             crate::flash::push(&mut payload, "e", code);
+            let wait = retry_after.load(std::sync::atomic::Ordering::Relaxed);
+            if wait > 0 {
+                crate::flash::push(&mut payload, "w", &wait.to_string());
+            }
             if let Some(f) = field {
                 crate::flash::push(&mut payload, "f", f);
             }
@@ -6913,6 +7049,16 @@ impl App {
                 Err(e) => return storage_down(&e),
             }
         }
+        // Débit déclaré de l'action (banc n° 4) : au-delà, `rate_limited`,
+        // sans rien exécuter.
+        let pass = match self.limit_action(action, client.user, false, peer) {
+            Ok(p) => p,
+            Err(wait) => {
+                trace.retry_after = Some(wait);
+                retry_after.store(wait, std::sync::atomic::Ordering::Relaxed);
+                return fail("rate_limited", None, "");
+            }
+        };
         let started = Instant::now();
         let outcome = self
             .run(
@@ -6930,6 +7076,9 @@ impl App {
             )
             .await;
         trace.exec_us = started.elapsed().as_micros() as u64;
+        if let Some(p) = pass {
+            p.settle(outcome.is_ok());
+        }
         match outcome {
             Ok(written) => {
                 // L'action décide de la suite si elle rend `redirect` (non
@@ -7346,6 +7495,16 @@ impl App {
                         .unwrap_or_else(|| BAD_CURSOR.to_string())
                 })
             };
+            let limited = std::iter::once(api.target)
+                .chain(api.alts.iter().copied())
+                .map(|v| &program.views[v]);
+            let passes = match self.limit_views(limited, user, api.operator, Some(peer)) {
+                Ok(p) => p,
+                Err(wait) => {
+                    trace.retry_after = Some(wait);
+                    return api_error(live, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+                }
+            };
             let res = match self.read(program).map_err(ExecError::from) {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
@@ -7393,6 +7552,9 @@ impl App {
                 }
             };
             trace.exec_us = started.elapsed().as_micros() as u64;
+            for p in passes {
+                p.settle(res.is_ok());
+            }
             match res {
                 Ok(res) => {
                     let mut out = String::with_capacity(4096);
@@ -7450,10 +7612,21 @@ impl App {
                     self.run(live, api.target, args, user, None, peer, false, Placed::new())
                         .await
                 }
-                _ => {
-                    self.run_declared(live, api.target, args, user, api.operator, peer, false, Placed::new())
-                        .await
-                }
+                _ => match self.limit_action(&program.actions[api.target], user, api.operator, peer) {
+                    Err(wait) => {
+                        trace.retry_after = Some(wait);
+                        Err(ExecError::Failed("rate_limited".into()))
+                    }
+                    Ok(pass) => {
+                        let done = self
+                            .run_declared(live, api.target, args, user, api.operator, peer, false, Placed::new())
+                            .await;
+                        if let Some(p) = pass {
+                            p.settle(done.is_ok());
+                        }
+                        done
+                    }
+                },
             };
             trace.exec_us = started.elapsed().as_micros() as u64;
             match (res, &api.returns) {
@@ -7531,6 +7704,12 @@ impl App {
                 }
                 // `check ... status <n>` : le statut du code, 400 sans lui.
                 (Err(ExecError::Failed(code)), _) if action_check_code(action, &code) => json_error(
+                    StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
+                    &code,
+                ),
+                // Débit déclaré atteint (`limit ...`) : 429, `Retry-After`.
+                (Err(ExecError::Failed(code)), _) if code == "rate_limited" => api_error(
+                    live,
                     StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
                     &code,
                 ),

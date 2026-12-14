@@ -158,7 +158,7 @@ page "/all" () load notes = all_notes() render "home.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0212 Argument de `load` invalide
-Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`. `cursor => :cursor`, du paramètre de page `cursor text = null`, pour une vue `page n` ; `sort => :sort`, du paramètre `sort text = null` ; `:cursor` et `:sort` ne vont à aucun autre paramètre ; dans un `or`, `sort`, `cursor` et `limit` vont à toutes les vues ou à aucune (E0607) ; `limit => :limit` (paramètre `int`) seulement pour une vue `page n max m`.
+Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`. `cursor => :cursor`, du paramètre de page `cursor text = null`, pour une vue `page n` (deuxième liste paginée de la page : son paramètre `<liste>_cursor text = null`, jamais le même) ; `sort => :sort`, du paramètre `sort text = null` ; `:cursor` et `:sort` ne vont à aucun autre paramètre ; dans un `or`, `sort`, `cursor` et `limit` vont à toutes les vues ou à aucune (E0607) ; `limit => :limit` (paramètre `int`) seulement pour une vue `page n max m`.
 --- bad lingot
 page "/all" () load notes = my_notes(owner => 1) render "home.html";
 --- good lingot
@@ -311,7 +311,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` (colonne ou clé étrangère libre, écrite sous `unscoped` : elle ne prouve rien, l'erreur nomme l'action, `ref/acces`) ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Valeur recopiée d'une ligne lue par sa clé (`insert ... select r.notebook_id from requests r where r.id = :p`) : la règle prouve cette ligne et cette colonne (`ref/acces`, recette `partage`). Rôle global prouvé (`can_manage(:id) or is_admin()`, `ref/acces`, recette `roles`) : il couvre toute écriture de qui le tient ; non prouvé, une seule erreur nomme l'action qui le laisse prendre et liste les actions. Compte (`auth_set_password`) : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : écrit sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Jeton prouvé (`update t set ..., invite = null where invite = :token and invite_until > now()`, conditions : `ref/acces`) : couvert sous toute règle, l'erreur nomme la condition qui manque. Sinon (stock, compteur) : `policy a: authenticated unscoped (notes);`, jamais par précaution (l'erreur donne la ligne à écrire). Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
+Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` (colonne ou clé étrangère libre, écrite sous `unscoped` : elle ne prouve rien, l'erreur nomme l'action, `ref/acces`) ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Valeur recopiée d'une ligne lue par sa clé (`insert ... select r.notebook_id from requests r where r.id = :p`) : la règle prouve cette ligne et cette colonne (`ref/acces`, recette `partage`). Rôle global prouvé (`can_manage(:id) or is_admin()`, `ref/acces`, recette `roles`) : il couvre toute écriture de qui le tient ; non prouvé, une seule erreur nomme l'action qui le laisse prendre et liste les actions. Compte (`auth_set_password`) : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : écrit sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Jeton prouvé (`update t set ..., invite = null where invite = :token and invite_until > now()`, conditions : `ref/acces`) : couvert sous toute règle, l'erreur nomme la condition qui manque. Ligne trouvée par jeton puis recopiée ailleurs : non prouvée, une seule erreur ; la place est la ligne sans compte (`recettes/roles`). Rôle écrit sous un rôle global prouvé : admis si chaque épreuve du rôle admet `or <rôle global>`. Sinon (stock, compteur) : `policy a: authenticated unscoped (notes);`, jamais par précaution (l'erreur donne la ligne à écrire). Aussi : `unguarded (t)` (vue qui lit `t` à dessein sans le prédicat des autres) sur une action, ou nommant une table que la vue ne lit pas.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;
@@ -335,6 +335,14 @@ path = "data/notes.redb"
 [operator]
 token_env = "OPS_TOKEN"
 header = "X-Ops-Token"
+# E0307 `limit` d'une règle invalide
+`policy a: <règle> limit <n> [failures] per interval '<durée>' [by account];` : `n` de 1 à 100 000, durée d'une seconde à un jour. Compté par adresse cliente ; `by account` demande une règle non `public` ; une règle `operator` n'a pas de limite. Au-delà : 429 `rate_limited`, `Retry-After`. `lingot://recettes/debit`.
+--- bad lingot
+action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
+policy a: authenticated limit 0 per interval '1 minute';
+--- good lingot
+action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
+policy a: authenticated limit 30 per interval '1 minute' by account;
 # E0401 Parcours complet
 Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité, une égalité avec un littéral, un `or` ou une jointure sans égalité ne bornent rien. Ajoute l'égalité. Si la vue doit vraiment lire toute sa première table (catalogue, liste d'administration), elle le déclare en dernier : `... limit 200 scan (notes);` (`lingot://recettes/listes`). Table jointe, sous-requête et action restent bornées ; seule une unité `operator` en est dispensée.
 --- bad lingot
@@ -360,7 +368,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-`array(select ...)` : liée à la ligne par une égalité (ou une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Total par valeur d'un `generate_series` : jointure groupée (`left join ... group by g.value`, `ref/vues`). Projection d'une vue seulement.
+`array(select ...)` : liée à la ligne par une égalité (ou une suite), avec `order by` et `limit` ≤ 100. Agrégat : avec `group by` seulement (série par ligne, `ref/vues`). Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Total par valeur d'un `generate_series` : jointure groupée (`left join ... group by g.value`, `ref/vues`). Projection d'une vue seulement.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;
@@ -535,7 +543,7 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 --- bad none
 --- good none
 # E0522 Tableau ou pagination sans chargement
-`<th ui="sort c">` d'un `<table ui="datatable">` trie le chargement de son `{{#each x.rows}}` : la vue déclare `c` dans `sort (...)`, la page déclare `sort text = null` et passe `sort => :sort`. `<nav ui="paginator x" aria-label="...">` nomme un chargement de la page d'une vue `page n`, à qui la page passe `cursor => :cursor` ; il contient `<a rel="first">`, `<a rel="next">` et peut-être `<a rel="prev">` (pas pour une vue lue par recherche ou distance), sans `href` (Lingot l'écrit). `lingot://recettes/tableau`.
+`<th ui="sort c">` d'un `<table ui="datatable">` trie le chargement de son `{{#each x.rows}}` : la vue déclare `c` dans `sort (...)`, la page déclare `sort text = null` et passe `sort => :sort`. `<nav ui="paginator x" aria-label="...">` nomme un chargement de la page d'une vue `page n`, à qui la page passe `cursor => :cursor` (ou `:x_cursor` : un curseur par liste) ; il contient `<a rel="first">`, `<a rel="next">` et peut-être `<a rel="prev">` (pas pour une vue lue par recherche ou distance), sans `href` (Lingot l'écrit). `lingot://recettes/tableau`.
 --- bad none
 --- good none
 # E0523 `cache` d'une page refusé

@@ -41,6 +41,9 @@ pub struct Render<'a> {
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
     pub error_field: Option<&'a str>,
+    /// `request.retry_after` : secondes avant la prochaine place, après un
+    /// `rate_limited` d'un débit déclaré.
+    pub retry_after: Option<i64>,
     /// Action du dernier échec, et rang du formulaire envoyé parmi ceux de
     /// cette action (`_form`, 1 s'il manquait) : seuls les champs `ui` de
     /// ce formulaire-là sont marqués (rapport n° 46, H1).
@@ -165,6 +168,7 @@ impl<'a> Render<'a> {
             ),
             Src::RequestError => Cow::Owned(self.error.map_or(Value::Null, Value::text)),
             Src::RequestErrorField => Cow::Owned(self.error_field.map_or(Value::Null, Value::text)),
+            Src::RequestRetryAfter => Cow::Owned(self.retry_after.map_or(Value::Null, Value::Int)),
             Src::RequestInput(name) => Cow::Owned(
                 self.input
                     .iter()

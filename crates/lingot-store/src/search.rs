@@ -139,6 +139,19 @@ fn fold(c: char, out: &mut String) {
     }
 }
 
+/// `unaccent(text)` du langage (banc n° 4) : chaque caractère en minuscule
+/// et sans accent, le reste (espaces, ponctuation) tel quel. Deux textes qui
+/// ne diffèrent que par la casse ou les accents donnent la même clé.
+pub fn unaccent(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if !combining(c) {
+            fold(c, &mut out);
+        }
+    }
+    out
+}
+
 /// Appelle `f` pour chaque mot de `text`, dans l'ordre, sous sa forme
 /// cherchée. Les mots hors de `TERM_MIN_CHARS..=TERM_MAX_CHARS` caractères
 /// (après analyse) sont sautés.

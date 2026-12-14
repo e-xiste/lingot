@@ -1437,6 +1437,45 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String], 
     trust
 }
 
+/// Marque, dans le message, d'une ligne trouvée par un jeton puis recopiée
+/// dans une autre table : `lib.rs` y reconnaît la cause, et retire les
+/// erreurs qui n'en sont que la conséquence.
+/// Début et fin de la forme prouvée que la correction montre (`lib.rs` la
+/// reprend quand il ne garde qu'une erreur).
+pub(crate) const SEAT_FIX: &str = "keep the invitation in `";
+pub(crate) const SEAT_FIX_END: &str = "(`lingot://recettes/roles`)";
+pub(crate) const COPIED_BY_TOKEN: &str = "a row found by a token and copied elsewhere is not a proven form";
+
+/// L'`insert ... select` de `act` dans `into` lit-il la table `from` par un
+/// jeton (`K = :p` au premier niveau, `K` un `text` sans `references`,
+/// `unique` à lui seul, `:p` un paramètre `text` déclaré) ? (colonne,
+/// paramètre), par leur nom.
+fn copied_by_token<'a>(schema: &'a Schema, act: &'a Action, into: usize, from: usize) -> Option<(&'a str, &'a str)> {
+    act.stmts.iter().find_map(|st| {
+        let CStmt::InsertSelect { table, query, .. } = st else {
+            return None;
+        };
+        if *table != into {
+            return None;
+        }
+        crate::writes::top_eqs(query).iter().find_map(|e| {
+            let CExpr::Param(p) = e.rhs else { return None };
+            let tb = &schema.tables[from];
+            let c = tb.cols.get(e.col)?;
+            (e.table == from
+                && e.col != 0
+                && c.ty == ColType::Text
+                && c.references.is_none()
+                && act.params.get(*p).is_some_and(|d| d.ty == ColType::Text)
+                && tb
+                    .indexes
+                    .iter()
+                    .any(|ix| ix.unique && ix.cols.len() == 1 && ix.cols[0].col == e.col))
+            .then(|| (c.name.as_str(), act.params[*p].name.as_str()))
+        })
+    })
+}
+
 /// Texte et correction d'une écriture non sûre.
 fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[String]) -> Bad {
     let act = s.action;
@@ -1547,10 +1586,29 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
                 )
             }
         };
-        match read_why {
+        let (text, fix) = match read_why {
             Some((why, f)) if f.is_empty() => (format!("{text} ({why})"), fix),
             Some((why, f)) => (format!("{text} ({why})"), format!("in action `{an}`, {f}; or {fix}")),
             None => (text, fix),
+        };
+        // Banc n° 4 (14 décembre 2026) : la ligne lue est trouvée par un
+        // jeton, puis recopiée dans une autre table (table d'invitations
+        // recopiée dans la table des membres). La forme prouvée garde la
+        // place dans la table écrite : la correction la montre, avec les
+        // noms de l'application.
+        match read.and_then(|(t, _, rt, _, _)| Some((rt, copied_by_token(schema, act, u.table, t)?))) {
+            Some((rt, (k, p))) if u.insert && !s.launched() => {
+                let owner = crate::writes::owner_col(schema, u.table).unwrap_or("<account>");
+                (
+                    format!(
+                        "{text}; the row of `{rt}` is found by the token `{k} = :{p}` and copied into `{tn}`: {COPIED_BY_TOKEN}"
+                    ),
+                    format!(
+                        "keep the invitation in `{tn}` itself: the seat is the row of `{tn}` without an account. In `table {tn}`: `{owner}` nullable, `invite text`, `invite_until timestamp`, `unique (invite)`. Issue it under the inviter's rule: `let t = random_token(); insert into {tn} ({cn}, invite, invite_until) values (:{cn}, :t, now() + interval '7 days'); return :t as token;` (plus the role the invitation carries). Accept it in one statement, which the token proves: `let n = update {tn} set {owner} = session.user_id, invite = null, invite_until = null where invite = :{p} and invite_until > now(); check :n = 1 else 'bad_invite' status 404;` (`:uid` of `let uid = auth_signup(...)` for a new account). Then remove `table {rt}`; views read `{owner} is null` for pending seats and never read `invite` (`lingot://recettes/roles`). Or: {fix}"
+                    ),
+                )
+            }
+            _ => (text, fix),
         }
     };
     // Rapport n° 68 (M1) : une référence libre. L'erreur nomme l'action et
