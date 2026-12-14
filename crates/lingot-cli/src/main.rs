@@ -333,6 +333,8 @@ fn main() -> ExitCode {
                 // 13 décembre 2026 : les vues qui appellent un module par
                 // ligne, et le nombre d'appels d'une lecture au plus.
                 ext_notes.extend(report::view_call_lines(&p));
+                // Banc n° 4 : action `public` sans débit déclaré.
+                ext_notes.extend(report::unlimited_public_notes(&p));
                 if !ext_notes.is_empty() {
                     let each: Vec<String> = ext_notes.iter().map(|n| lingot_syntax::diag::json_str(n)).collect();
                     sheet_json.push_str(&format!(",\"check_notes\":[{}]", each.join(",")));

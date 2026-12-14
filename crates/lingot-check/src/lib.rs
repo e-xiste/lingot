@@ -2649,6 +2649,85 @@ fn compile_policy(
     }
 }
 
+/// `limit n [failures] per interval '...' [by account]` d'une règle (banc
+/// n° 4, 14 décembre 2026). `Err` : la déclaration est fautive (E0307).
+fn declared_limit(
+    c: &mut Compiler,
+    decl: Option<&ast::PolicyDecl>,
+    kind: &str,
+    name: &str,
+) -> Result<Option<ir::Limit>, ()> {
+    let Some(l) = decl.and_then(|d| d.limit.as_ref()) else {
+        return Ok(None);
+    };
+    let rule = &decl.expect("a limit has its policy").rule;
+    let written = |count: u64, text: &str| {
+        format!(
+            "limit {count}{} per interval '{text}'{}",
+            if l.failures { " failures" } else { "" },
+            if l.by_account { " by account" } else { "" }
+        )
+    };
+    if *rule == PolicyRule::Operator {
+        c.err(
+            "E0307",
+            l.span,
+            format!("{kind} `{name}` has the `operator` rule and a `limit`: the operator is never limited"),
+            format!("remove the limit: write `policy {name}: operator;`"),
+        );
+        return Err(());
+    }
+    if l.by_account && *rule == PolicyRule::Public {
+        c.err(
+            "E0307",
+            l.span,
+            format!(
+                "{kind} `{name}` is `public` and its limit counts `by account`: an anonymous caller has no account"
+            ),
+            format!(
+                "remove `by account` to count per client address: `policy {name}: public {};`",
+                written(l.count, &l.text).replace(" by account", "")
+            ),
+        );
+        return Err(());
+    }
+    if l.count == 0 || l.count > ir::LIMIT_MAX_COUNT {
+        c.err(
+            "E0307",
+            l.span,
+            format!(
+                "a limit counts between 1 and {} calls per interval, not {}",
+                ir::LIMIT_MAX_COUNT,
+                l.count
+            ),
+            format!(
+                "write a number in that range, for example `{}`; to close a view or an action to everyone, change its rule",
+                written(l.count.clamp(1, ir::LIMIT_MAX_COUNT), &l.text)
+            ),
+        );
+        return Err(());
+    }
+    if l.micros < 1_000_000 || l.micros > ir::LIMIT_MAX_MICROS {
+        c.err(
+            "E0307",
+            l.span,
+            format!(
+                "the interval of a limit goes from 1 second to 1 day, not '{}': the server keeps one instant per counted call for that long",
+                l.text
+            ),
+            format!("write for example `{}`", written(l.count, if l.micros < 1_000_000 { "1 second" } else { "1 day" })),
+        );
+        return Err(());
+    }
+    Ok(Some(ir::Limit {
+        count: l.count as u32,
+        failures: l.failures,
+        micros: l.micros,
+        by_account: l.by_account,
+        interval: l.text.clone(),
+    }))
+}
+
 /// Correction proposée quand `[operator]` manque.
 pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`; a request then reaches `operator` views and actions only with that header set to the value of that environment variable";
 
@@ -2669,6 +2748,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         ..Default::default()
     };
     let mut pol = compile_policy(c, &mut unit, &v.name, "view", policy);
+    let limit = declared_limit(c, policy, "view", &v.name.name);
     if let Some(id) = policy.and_then(|p| p.unscoped.first()) {
         c.err(
             "E0305",
@@ -2741,6 +2821,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.paged_view = false;
     c.ext_view = false;
     let (policy, policy_text) = pol?;
+    let limit = limit.ok()?;
     let mut p = planned?;
     let checks = checks?;
     if let Some((msg, fix)) = history::shape(&c.schema, &v.name.name, &p.query, &p.cols, prm.len()) {
@@ -2885,6 +2966,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         params: prm,
         returns_one: v.returns_one,
         policy,
+        limit,
         policy_text,
         user_conds: report::user_conds(&v.select, &c.predicates),
         checks,
@@ -3400,6 +3482,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         ..Default::default()
     };
     let pol = compile_policy(c, &mut unit, &a.name, "action", decl);
+    let limit = declared_limit(c, decl, "action", &a.name.name);
     let prm = prm?;
     let nparams = prm.len();
     let nfiles = prm.iter().filter(|p| p.ty == ColType::File).count();
@@ -3427,11 +3510,20 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     let stmts = c.statements(&mut unit, &a.body, nparams);
     let leaks = secret_leaks(c, a, decl, &unit.secrets);
     let (policy, mut policy_text) = pol?;
+    let limit = limit.ok()?;
     let (stmts, returns, mut codes) = stmts?;
     if leaks || !files_ok {
         return None;
     }
     codes.insert(0, "invalid_param".to_string());
+    // Débit déclaré : l'appel au-delà rend `rate_limited`, 429.
+    if limit.is_some() {
+        if !codes.iter().any(|c| c == "rate_limited") {
+            codes.push("rate_limited".to_string());
+        }
+        unit.statuses.retain(|s| s.0 != "rate_limited");
+        unit.statuses.push(("rate_limited".to_string(), 429));
+    }
     // Codes que le serveur rend avant la transaction, pour un fichier reçu.
     if nfiles > 0 {
         codes.push("file_too_large".to_string());
@@ -3515,6 +3607,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         nlets: unit.params.len() - nparams,
         lets: unit.params[nparams..].to_vec(),
         policy,
+        limit,
         policy_text,
         stmts,
         returns,
@@ -4694,6 +4787,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
             _ => "authenticated".into(),
         },
         policy,
+        limit: None,
         stmts: Vec::new(),
         returns,
         builtin: Some(b),

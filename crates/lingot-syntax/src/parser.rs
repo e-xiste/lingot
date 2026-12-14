@@ -1331,6 +1331,7 @@ impl<'a> Parser<'a> {
             && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
             && !self.is_kw_at(1, "unscoped")
             && !self.is_kw_at(1, "unguarded")
+            && !self.is_kw_at(1, "limit")
         {
             self.bump();
             return self.unexpected(
@@ -1339,8 +1340,10 @@ impl<'a> Parser<'a> {
             );
         }
         // Le mot seul, suivi de `;` ou de la dérogation `unscoped (...)`.
-        let alone =
-            matches!(self.peek_at(1), Tok::Semi) || self.is_kw_at(1, "unscoped") || self.is_kw_at(1, "unguarded");
+        let alone = matches!(self.peek_at(1), Tok::Semi)
+            || self.is_kw_at(1, "unscoped")
+            || self.is_kw_at(1, "unguarded")
+            || self.is_kw_at(1, "limit");
         let rule = if self.is_kw("public") && alone {
             self.bump();
             PolicyRule::Public
@@ -1352,6 +1355,13 @@ impl<'a> Parser<'a> {
             PolicyRule::Operator
         } else {
             PolicyRule::Expr(self.expr()?)
+        };
+        // `limit n [failures] per interval '...' [by account]` (banc n° 4) :
+        // après la règle, avant les dérogations.
+        let limit = if self.is_kw("limit") {
+            Some(self.policy_limit()?)
+        } else {
+            None
         };
         // `unscoped (t1, t2)` : après la règle, jamais dans l'expression (une
         // expression complète n'est jamais suivie d'un mot).
@@ -1389,6 +1399,53 @@ impl<'a> Parser<'a> {
             rule,
             unscoped,
             unguarded,
+            limit,
+        })
+    }
+
+    /// `limit <n> [failures] per interval '<n> <unit>' [by account]`.
+    fn policy_limit(&mut self) -> PResult<PolicyLimit> {
+        const FIX: &str = "write `limit <n> per interval '<n> <unit>'` after the rule, for example `policy name: public limit 10 per interval '10 minutes';` (counted per client address; add `failures` after the number to count refused calls only, `by account` at the end to count per signed-in account)";
+        let span = self.bump().span;
+        let (count, _) = self.uint("a number of calls")?;
+        let failures = self.eat_kw("failures");
+        self.expect_kw("per", FIX)?;
+        let at = self.span();
+        if !self.is_kw("interval") || !matches!(self.peek_at(1), Tok::Str(_)) {
+            return self.unexpected("`interval '<n> <unit>'`", FIX);
+        }
+        self.bump();
+        let Tok::Str(text) = self.bump().tok else {
+            return Err(Abort);
+        };
+        let Some(micros) = interval_micros(&text) else {
+            return self.fail(
+                "E0110",
+                at,
+                format!("interval '{text}' is not part of Lingot"),
+                "write one unsigned whole number and one unit among `second`, `minute`, `hour`, `day` (or their plurals), for example `interval '10 minutes'`".into(),
+            );
+        };
+        let mut by_account = false;
+        if self.eat_kw("by") {
+            if self.eat_kw("account") {
+                by_account = true;
+            } else if self.is_kw("address") {
+                return self.unexpected(
+                    "`account`, `unscoped`, `unguarded` or `;`",
+                    "remove `by address`: a limit counts per client address unless it says `by account`",
+                );
+            } else {
+                return self.unexpected("`account`", FIX);
+            }
+        }
+        Ok(PolicyLimit {
+            count,
+            failures,
+            micros,
+            text,
+            by_account,
+            span,
         })
     }
 

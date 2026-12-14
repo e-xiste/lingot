@@ -180,6 +180,8 @@ pub struct AccessEntry {
     pub form: bool,
     /// Une route `expose` mène à l'unité.
     pub api: bool,
+    /// Débit déclaré dans la règle (`limit ...`).
+    pub limit: Option<crate::ir::Limit>,
 }
 
 /// Les `or` où figure la vue `vi` : une ligne par route `expose` et par
@@ -1432,7 +1434,8 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         out.push(AccessEntry {
             name: v.name.clone(),
             kind: "view",
-            policy: v.policy_text.clone(),
+            policy: crate::ir::Limit::in_policy(v.limit.as_ref(), &v.policy_text),
+            limit: v.limit.clone(),
             reads: names(p, &reads),
             writes: Vec::new(),
             on_delete: Vec::new(),
@@ -1552,7 +1555,8 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         out.push(AccessEntry {
             name: a.name.clone(),
             kind: "action",
-            policy: a.policy_text.clone(),
+            policy: crate::ir::Limit::in_policy(a.limit.as_ref(), &a.policy_text),
+            limit: a.limit.clone(),
             reads: names(p, &reads),
             writes: names(p, &writes),
             on_delete: on_delete.into_iter().collect(),
@@ -1794,6 +1798,17 @@ pub fn access_json(p: &Program) -> String {
                 String::new()
             } else {
                 format!(",\"unscoped\":{}", json_list(&e.unscoped))
+            };
+            // `limit` n'apparaît que pour une règle qui déclare un débit.
+            let unscoped = match &e.limit {
+                Some(l) => format!(
+                    "{unscoped},\"limit\":{{\"count\":{},\"counts\":\"{}\",\"seconds\":{},\"by\":\"{}\"}}",
+                    l.count,
+                    if l.failures { "failures" } else { "calls" },
+                    l.micros / 1_000_000,
+                    if l.by_account { "account" } else { "address" }
+                ),
+                None => unscoped,
             };
             // `batches` n'apparaît que pour une action qui écrit par lots.
             let unscoped = if e.reads_others.is_empty() {
@@ -2547,6 +2562,19 @@ pub fn access_text(p: &Program) -> String {
                 })
                 .collect();
             out.push_str(&format!("  auth:   {}\n", what.join(", ")));
+        }
+        if let Some(l) = &e.limit {
+            out.push_str(&format!(
+                "  limit:  {} {} per {}, counted per {}; beyond: 429 `rate_limited` with `Retry-After`\n",
+                l.count,
+                if l.failures { "refused calls" } else { "calls" },
+                l.interval,
+                if l.by_account {
+                    "account"
+                } else {
+                    "client address (IPv4 address, /64 and /48 in IPv6)"
+                }
+            ));
         }
         for t in &e.unscoped {
             let read = e
@@ -4001,6 +4029,55 @@ pub fn global_roles_line(p: &Program) -> Option<String> {
         "global roles proven: {} (a holder writes any row these actions name; `lingot access` lists them{caveat})",
         each.join(", ")
     ))
+}
+
+/// Banc n° 4 (14 décembre 2026) : une action `public` sans débit déclaré,
+/// qui écrit ou juge une entrée (`check`). N'importe qui l'appelle sans
+/// borne : remplir une table, essayer des codes. Les actions qui passent
+/// par `auth_signup` ou `auth_login` ont déjà leur limite par adresse. La
+/// note porte la ligne à écrire.
+pub fn unlimited_public_notes(p: &Program) -> Vec<String> {
+    p.actions
+        .iter()
+        .filter(|a| {
+            a.builtin.is_none()
+                && a.policy == Policy::Public
+                && a.limit.is_none()
+                && a.auth.signup.is_none()
+                && a.auth.login.is_none()
+        })
+        .filter_map(|a| {
+            let writes = a.stmts.iter().any(|s| {
+                matches!(
+                    s,
+                    CStmt::InsertValues { .. }
+                        | CStmt::InsertSelect { .. }
+                        | CStmt::Update { .. }
+                        | CStmt::Delete { .. }
+                        | CStmt::SetPassword { .. }
+                        | CStmt::RevokeTokens { .. }
+                        | CStmt::Perform { .. }
+                )
+            });
+            let checks = a.stmts.iter().any(|s| matches!(s, CStmt::Check { .. }));
+            if !writes && !checks {
+                return None;
+            }
+            let rest = a.policy_text.strip_prefix("public").unwrap_or("");
+            let (what, limit) = if checks {
+                (
+                    "judges what an anonymous caller sends (a code, a token)",
+                    "limit 10 failures per interval '10 minutes'",
+                )
+            } else {
+                ("writes for an anonymous caller", "limit 30 per interval '1 minute'")
+            };
+            Some(format!(
+                "action `{0}` is `public`, {what}, and declares no limit: anyone calls it without bound; add one to its rule, `policy {0}: public {limit}{rest};` (per client address; `failures` counts refused calls only, without it every call counts; beyond: 429 `rate_limited`)",
+                a.name
+            ))
+        })
+        .collect()
 }
 
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {

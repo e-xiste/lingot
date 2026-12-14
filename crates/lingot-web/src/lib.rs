@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 pub mod csv;
 mod cursor;
+mod declared;
 pub mod direct;
 mod effects;
 pub mod extgate;

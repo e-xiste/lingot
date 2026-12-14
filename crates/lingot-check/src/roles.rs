@@ -1016,6 +1016,70 @@ enum How {
     Requires(Vec<(Option<(usize, usize)>, Accept)>),
     /// Lancée par le code, chaque `perform` sous un rôle suffisant.
     Traced,
+    /// La règle exige un rôle global prouvé, et chaque épreuve que passe
+    /// la valeur écrite est, dans toute règle, la branche d'un `or` qui
+    /// admet aussi ce rôle (banc n° 4, 14 décembre 2026, `beside_global`).
+    Global,
+}
+
+/// Remplace par `true`, dans `e`, chaque `or` dont une branche admet tout
+/// porteur du rôle global `g` (table, colonne, valeurs exigées par la règle
+/// de l'auteur). Seulement en position positive : sous une négation, un
+/// `exists` nié, groupé ou borné, une jointure externe, rien n'est retiré
+/// (au plus strict : l'épreuve reste).
+fn strip_beside_global(schema: &Schema, e: &mut CExpr, g: &(usize, usize, Vec<Value>)) {
+    match e {
+        CExpr::Or(v) => {
+            let admits = v.iter().any(|x| {
+                global_requires(schema, x, g.0, g.1).is_some_and(|a| !g.2.is_empty() && g.2.iter().all(|y| a.has(y)))
+            });
+            if admits {
+                *e = CExpr::Const(Value::Bool(true));
+            } else {
+                v.iter_mut().for_each(|x| strip_beside_global(schema, x, g));
+            }
+        }
+        CExpr::And(v) => v.iter_mut().for_each(|x| strip_beside_global(schema, x, g)),
+        CExpr::Exists { query, negated: false } if !loose(query) => {
+            query.pre.iter_mut().for_each(|x| strip_beside_global(schema, x, g));
+            for st in query.steps.iter_mut() {
+                if !st.left {
+                    st.on.iter_mut().for_each(|x| strip_beside_global(schema, x, g));
+                }
+                st.post.iter_mut().for_each(|x| strip_beside_global(schema, x, g));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Banc n° 4 (14 décembre 2026). Le porteur du rôle global `g` passe-t-il
+/// déjà, partout, ce que passent les épreuves `need` de `M.r` ? Vrai si,
+/// dans chaque règle de l'application, toute épreuve de `M.r` qui accepte
+/// comme l'une de `need` est la branche d'un `or` dont une autre branche
+/// admet ce rôle (`manages(w)` : `exists (... m.role = 'manager') or
+/// is_admin()`). Écrire la valeur ne donne alors à personne un droit que
+/// l'auteur n'a pas déjà, au même endroit de la même règle : c'est la
+/// condition 3, lue d'une colonne de rôle à l'autre.
+fn beside_global(
+    schema: &Schema,
+    units: &[Unit],
+    tests: &[&Test],
+    need: &[usize],
+    (m, r): (usize, usize),
+    g: &(usize, usize, Vec<Value>),
+) -> bool {
+    let mut left: Vec<Test> = Vec::new();
+    for u in units {
+        if let Policy::Expr(e) = u.policy {
+            let mut e = e.clone();
+            strip_beside_global(schema, &mut e, g);
+            tests_of(schema, &e, &mut left, None);
+        }
+    }
+    !left
+        .iter()
+        .any(|t| t.table == m && t.col == r && need.iter().any(|&k| tests[k].accept == t.accept))
 }
 
 /// Les valeurs d'un `where` sur la colonne `col` de la ligne `slot`.
@@ -1983,6 +2047,14 @@ fn judge(
         if !covering.is_empty() {
             return Ok(How::Requires(covering));
         }
+        // Un rôle global prouvé, à côté de chaque épreuve de la valeur.
+        if let Policy::Expr(e) = &act.policy
+            && let Some(g) = trust.global.proof(schema, e)
+            && (g.0, g.1) != (w.table, w.col)
+            && beside_global(schema, units, &tests, &need, (w.table, w.col), &g)
+        {
+            return Ok(How::Global);
+        }
     }
     let by_unscoped = act.unscoped.contains(&w.table);
     let tb = &schema.tables[w.table];
@@ -2060,6 +2132,26 @@ fn judge(
         sites[i].action.unscoped.as_slice(),
     );
     let fix = fix + &fix_founding;
+    // Banc n° 4 : la règle exige déjà un rôle global prouvé. Exiger en plus
+    // le rôle écrit interdirait l'action à son porteur : la correction qui
+    // mène au but est la dérogation, ou l'épreuve ouverte à ce rôle.
+    let fix = match &act.policy {
+        Policy::Expr(e) if !launched && !by_unscoped => {
+            match (trust.global.proof(schema, e), trust.global.shown(schema, e)) {
+                (Some(_), Some(role)) => {
+                    let mut exempt: Vec<&str> = act.unscoped.iter().map(|t| schema.tables[*t].name.as_str()).collect();
+                    exempt.push(tn);
+                    let rule = act.policy_text.split(" unscoped (").next().unwrap_or(&act.policy_text);
+                    format!(
+                        "the policy already requires the proven global role `{role}`, whose holder gives this role without holding it: say so, `policy {an}: {rule} unscoped ({});` (`lingot access` lists it); no `unscoped` is needed once every rule that tests `{tn}.{cn}` for this value also admits the global role in the same `or`, for example `exists (...) or <the predicate of the global role>`; otherwise: {fix}",
+                        exempt.join(", ")
+                    )
+                }
+                _ => fix,
+            }
+        }
+        _ => fix,
+    };
     Err(Bad {
         site: i,
         table: w.table,
@@ -2320,7 +2412,9 @@ fn given(
     let mut nf: HashMap<(usize, usize), Option<Vec<Value>>> = HashMap::new();
     for (_, w, how) in judged {
         match how {
-            Ok(How::Founding) | Err(_) => continue,
+            // Le porteur d'un rôle global prouvé n'est pas un membre : ce
+            // qu'il donne ne suit la ligne d'aucun membre.
+            Ok(How::Founding) | Ok(How::Global) | Err(_) => continue,
             Ok(How::Requires(_)) if w.own => continue,
             _ => {}
         }

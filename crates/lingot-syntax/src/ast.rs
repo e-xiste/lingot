@@ -290,6 +290,24 @@ pub struct PolicyDecl {
     /// appliquent. La note de `lingot check` se tait, `lingot access` le
     /// rapporte. Vide sans la déclaration.
     pub unguarded: Vec<Ident>,
+    /// `limit n [failures] per interval '...' [by account]` (banc n° 4,
+    /// 14 décembre 2026) : débit déclaré de la vue ou de l'action.
+    pub limit: Option<PolicyLimit>,
+}
+
+/// Débit déclaré dans une règle : au plus `count` appels (ou appels
+/// refusés, avec `failures`) par fenêtre glissante de `micros`, comptés par
+/// adresse cliente, ou par compte avec `by account`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PolicyLimit {
+    pub count: u64,
+    pub failures: bool,
+    pub micros: i64,
+    /// Texte de l'intervalle, tel qu'écrit.
+    pub text: String,
+    pub by_account: bool,
+    /// Position du mot `limit`.
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -3340,6 +3340,7 @@ fn resolve_from(c: &mut Compiler, env: &TEnv, path: &[String], span: Span, loads
         }
         ("request", [_, f]) if f == "error" => Some(Resolved::Scalar(Src::RequestError, ColType::Text)),
         ("request", [_, f]) if f == "error_field" => Some(Resolved::Scalar(Src::RequestErrorField, ColType::Text)),
+        ("request", [_, f]) if f == "retry_after" => Some(Resolved::Scalar(Src::RequestRetryAfter, ColType::Int)),
         ("request", [_, i, name]) if i == "input" => {
             env.field_refs.borrow_mut().push((name.clone(), span, true));
             Some(Resolved::Scalar(Src::RequestInput(name.clone()), ColType::Text))
@@ -3371,6 +3372,7 @@ fn resolve_from(c: &mut Compiler, env: &TEnv, path: &[String], span: Span, loads
                     "request.theme",
                     "request.error",
                     "request.error_field",
+                    "request.retry_after",
                     "request.input.<field>",
                     "request.result.<name>",
                 ]
@@ -4036,7 +4038,7 @@ fn ops_vary(ops: &[Op]) -> Option<&'static str> {
     fn src(s: &Src) -> Option<&'static str> {
         match s {
             Src::SessionUser => Some("read `session.user_id`"),
-            Src::RequestError | Src::RequestErrorField => Some("read `request.error`"),
+            Src::RequestError | Src::RequestErrorField | Src::RequestRetryAfter => Some("read `request.error`"),
             Src::RequestInput(_) => Some("read `request.input`"),
             Src::RequestResult(_) => Some("read `request.result`"),
             Src::RequestTheme => Some("read `request.theme`"),

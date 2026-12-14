@@ -49,6 +49,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0304", "policy independent of the user"),
     ("E0305", "write not covered by the policy"),
     ("E0306", "invalid use of the `operator` rule"),
+    ("E0307", "invalid `limit` of a policy"),
     ("E0401", "full table scan"),
     ("E0402", "view without `page` or `limit`"),
     ("E0403", "invalid sort, or paged sort not served by an index"),
