@@ -544,7 +544,9 @@ impl Module {
                     let alloc = instance
                         .get_typed_func::<u32, u32>(&store, "lingot_alloc")
                         .map_err(|_| CallError::Trap("no `lingot_alloc(i32) -> i32`".into()))?;
-                    let ptr = alloc.call(&mut store, len).map_err(call_error)?;
+                    let ptr = alloc
+                        .call(&mut store, len)
+                        .map_err(|e| grow_error(e, &*store, &memory, limits))?;
                     memory
                         .write(&mut store, ptr as usize, b)
                         .map_err(|_| CallError::Trap("`lingot_alloc` returned an address outside the memory".into()))?;
@@ -554,7 +556,8 @@ impl Module {
             }
         }
         let mut out = [Val::I64(0)];
-        func.call(&mut store, &vals, &mut out).map_err(call_error)?;
+        func.call(&mut store, &vals, &mut out)
+            .map_err(|e| grow_error(e, &*store, &memory, limits))?;
         let ret = match (sig.ret, &out[0]) {
             (Wire::Int, Val::I64(v)) => Ret::Int(*v),
             (Wire::Bool, Val::I32(v)) => Ret::Bool(*v != 0),
@@ -593,6 +596,26 @@ impl From<CallError> for Inner {
 
 fn internal(e: wasmi::Error) -> CallError {
     CallError::Trap(e.to_string())
+}
+
+/// Octets de mémoire qu'une unité de carburant laisse grandir (wasmi).
+const GROW_BYTES_PER_FUEL: u64 = 64;
+
+/// Comme `call_error`, en nommant la borne qui a réellement cédé quand une
+/// allocation échoue (rapport n° 68, m1). Agrandir la mémoire coûte du
+/// carburant ; faute de carburant, wasmi rend le même arrêt que pour une
+/// mémoire pleine. Si ce qu'il reste de carburant ne suffisait pas à mener
+/// la mémoire jusqu'à sa borne, c'est le carburant qui borne : relever
+/// `memory_bytes` n'y changerait rien.
+fn grow_error(e: wasmi::Error, store: &Store<Host>, memory: &wasmi::Memory, limits: &Limits) -> CallError {
+    if e.as_trap_code() == Some(TrapCode::GrowthOperationLimited) {
+        let size = memory.data_size(store) as u64;
+        let left = store.get_fuel().unwrap_or(0);
+        if size.saturating_add(left.saturating_mul(GROW_BYTES_PER_FUEL)) < limits.memory_bytes as u64 {
+            return CallError::Fuel;
+        }
+    }
+    call_error(e)
 }
 
 fn call_error(e: wasmi::Error) -> CallError {

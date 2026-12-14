@@ -448,6 +448,20 @@ pub fn json(app: &App, live: &Live, range: Range, with_series: bool) -> String {
         hist::percentile(&ch, 0.95),
         hist::percentile(&ch, 0.99)
     );
+    // Rapport n° 68 (m8, M2) : ce que les lectures de vues dépensent en
+    // appels d'extension, et la part des fils qu'elles tiennent.
+    if !live.program.externs.is_empty() {
+        let (running, waiting) = app.ext_views_now();
+        let _ = write!(
+            o,
+            ",\"extensions\":{{\"view_fuel\":{},\"views_running\":{},\"views_waiting\":{},\"views_places\":{},\"views_busy\":{}}}",
+            app.ext_view_fuel(),
+            running,
+            waiting,
+            app.ext_view_places(live.program.config.ext.view_share_percent),
+            app.ext_view_busy()
+        );
+    }
     // Totaux depuis le démarrage, puis par route.
     let snaps: Vec<_> = live.routes.list.iter().map(|r| (r, r.snap())).collect();
     let mut all = vec![0u64; hist::BUCKETS];
@@ -1569,6 +1583,17 @@ pub fn summary_text(doc: &str) -> Option<String> {
         num(&["jobs", "batches", "pending"]),
         num(&["jobs", "batches", "failed"]),
     );
+    if j.get("extensions").is_some() {
+        let _ = writeln!(
+            o,
+            "extensions   view calls: {} fuel since start, reads running {}/{} waiting {}, refused busy {}",
+            num(&["extensions", "view_fuel"]),
+            num(&["extensions", "views_running"]),
+            num(&["extensions", "views_places"]),
+            num(&["extensions", "views_waiting"]),
+            num(&["extensions", "views_busy"]),
+        );
+    }
     if let Some(Json::Arr(routes)) = j.get("routes") {
         let mut rs: Vec<&Json> = routes.iter().collect();
         let req = |r: &Json| match r.get("requests") {

@@ -36,11 +36,28 @@
 //! `transaction_fuel` à un milliard y gagne des appels dix fois plus
 //! longs, et dix fois moins nombreux.
 
+//!
+//! **Lectures à appels (rapport n° 68, M2).** Une vue peut appeler un module
+//! pour chaque ligne rendue, sur le fil de la requête. Deux bornes de plus :
+//!
+//! - **le compte de l'adresse** : le carburant des lectures d'un compte se
+//!   compte aussi à l'adresse de son client, contre `[extensions]
+//!   address_budgets_per_minute` budgets (120 par défaut : quatre comptes
+//!   pleins). Des comptes neufs ouverts depuis une même adresse partagent
+//!   ce budget ; avant, seize comptes tenaient quatre cœurs douze secondes ;
+//! - **la part des fils du serveur** : les lectures qui appellent ne
+//!   tiennent à la fois que `[extensions] view_share_percent` des fils (50
+//!   par défaut, au moins un). Les autres attendent, fil rendu au serveur,
+//!   `VIEW_WAIT` au plus, `VIEW_QUEUE` par place au plus ; au-delà, `429
+//!   extension_busy`. Les pages sans appel et les actions gardent les
+//!   autres fils.
+
 use lingot_exec::ext::ACTION_FUEL;
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Carburant qu'un appelant peut dépenser par minute, par défaut : trente
@@ -83,6 +100,14 @@ impl Share {
         }
     }
 }
+/// Attente d'une lecture à appels pour sa place, au plus (rapport n° 68).
+pub const VIEW_WAIT: Duration = Duration::from_secs(1);
+/// Lectures à appels en attente, par place, au plus.
+pub const VIEW_QUEUE: usize = 32;
+/// Durée d'un cœur pour 100 millions d'unités de carburant, retenue pour
+/// estimer une attente (mesuré : de 20 à 90 ms).
+const BUDGET_MILLIS: u64 = 75;
+
 /// Actions à appel dans la transaction admises à la fois dans la file du
 /// fil d'écriture.
 pub const TX_WAITING: usize = 2;
@@ -132,6 +157,27 @@ pub struct ExtGate {
     cores: usize,
     callers: Mutex<HashMap<Caller, Entry>>,
     born: Instant,
+    /// Lectures à appels : (en cours, en attente).
+    views: Mutex<(usize, usize)>,
+    views_freed: Condvar,
+    /// Carburant dépensé par les lectures de vues depuis le démarrage, et
+    /// lectures refusées faute de place (supervision).
+    pub view_fuel: AtomicU64,
+    pub view_busy: AtomicU64,
+}
+
+/// La place d'une lecture à appels, rendue en la lâchant.
+pub struct ViewPass {
+    gate: Arc<ExtGate>,
+}
+
+impl Drop for ViewPass {
+    fn drop(&mut self) {
+        let mut v = self.gate.views.lock().unwrap_or_else(|p| p.into_inner());
+        v.0 = v.0.saturating_sub(1);
+        drop(v);
+        self.gate.views_freed.notify_one();
+    }
 }
 
 /// Une place tenue. La lâcher la rend ; `charge` inscrit le carburant
@@ -167,7 +213,93 @@ impl ExtGate {
             cores,
             callers: Mutex::new(HashMap::new()),
             born: Instant::now(),
+            views: Mutex::new((0, 0)),
+            views_freed: Condvar::new(),
+            view_fuel: AtomicU64::new(0),
+            view_busy: AtomicU64::new(0),
         })
+    }
+
+    /// Places des lectures à appels sous `percent` pour cent des fils.
+    pub fn view_places(&self, percent: u32) -> usize {
+        (self.cores * percent as usize / 100).clamp(1, self.cores)
+    }
+
+    /// Lectures à appels (en cours, en attente).
+    pub fn views_now(&self) -> (usize, usize) {
+        *self.views.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Prend la place d'une lecture qui va appeler un module. Attend
+    /// `VIEW_WAIT` au plus, sans tenir un fil du serveur (`block_in_place` :
+    /// un autre fil reprend les requêtes) ; `Err` : la file est pleine ou
+    /// l'attente trop longue.
+    pub fn view_enter(self: &Arc<Self>, percent: u32) -> Result<ViewPass, Limited> {
+        let max = self.view_places(percent);
+        let pass = || ViewPass { gate: self.clone() };
+        {
+            let mut v = self.views.lock().unwrap_or_else(|p| p.into_inner());
+            if v.0 < max {
+                v.0 += 1;
+                return Ok(pass());
+            }
+            if v.1 >= VIEW_QUEUE * max {
+                self.view_busy.fetch_add(1, Ordering::Relaxed);
+                return Err(Limited);
+            }
+            v.1 += 1;
+        }
+        let wait = || {
+            let until = Instant::now() + VIEW_WAIT;
+            let mut v = self.views.lock().unwrap_or_else(|p| p.into_inner());
+            loop {
+                if v.0 < max {
+                    v.0 += 1;
+                    v.1 = v.1.saturating_sub(1);
+                    return true;
+                }
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    v.1 = v.1.saturating_sub(1);
+                    return false;
+                }
+                v = self
+                    .views_freed
+                    .wait_timeout(v, left)
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0;
+            }
+        };
+        // Sur un fil du serveur à plusieurs fils, l'attente le rend ; sinon
+        // (un seul fil, fil de calcul, essai) elle se fait sur place.
+        let worker = tokio::runtime::Handle::try_current()
+            .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+        let entered = if worker { tokio::task::block_in_place(wait) } else { wait() };
+        if entered {
+            Ok(pass())
+        } else {
+            self.view_busy.fetch_add(1, Ordering::Relaxed);
+            Err(Limited)
+        }
+    }
+
+    /// Secondes avant que le compte de la minute reparte (`Retry-After`
+    /// d'un `extension_rate_limited`, rapport n° 68, m6).
+    pub fn minute_left(&self) -> u64 {
+        60 - self.born.elapsed().as_secs() % 60
+    }
+
+    /// Secondes avant que les lectures à appels en file soient servies, au
+    /// pire (chacune dépense tout `view_fuel`) : le `Retry-After` d'un
+    /// `extension_busy`. Au moins une seconde.
+    pub fn view_retry(&self, percent: u32, view_fuel: u64) -> u64 {
+        let (running, waiting) = self.views_now();
+        let max = self.view_places(percent) as u64;
+        let each_ms = (view_fuel / 1_000_000).saturating_mul(BUDGET_MILLIS) / 100;
+        ((running + waiting) as u64)
+            .saturating_mul(each_ms)
+            .div_ceil(max * 1000)
+            .max(1)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Caller, Entry>> {
@@ -288,6 +420,7 @@ impl ExtGate {
         if caller == Caller::Operator || fuel == 0 {
             return;
         }
+
         let now = self.minute();
         let mut map = self.lock();
         if map.len() >= SWEEP_FLOOR {

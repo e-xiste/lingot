@@ -218,17 +218,88 @@ impl Streamed {
     }
 }
 
+/// La ligne de journal d'un export en flux (rapport n° 68, m7) : écrite une
+/// seule fois, à la fin du flux, avec sa durée entière et, s'il a été coupé,
+/// le code de la coupure. Avant, la réponse laissait une ligne « 200 » dès
+/// ses en-têtes, puis la coupure une seconde ligne sans méthode ni statut.
+/// `App::handle` y dépose la ligne de la requête ; la tâche de l'export dit
+/// comment il a fini. Le second des deux écrit.
+#[derive(Clone, Default)]
+pub struct Later(Arc<Mutex<LaterState>>);
+
+#[derive(Default)]
+struct LaterState {
+    entry: Option<(crate::monitor::journal::Entry, std::time::Instant)>,
+    /// L'export est fini : le code de sa coupure, s'il a été coupé.
+    end: Option<Option<String>>,
+}
+
+impl Later {
+    /// La ligne de la requête, gardée jusqu'à la fin du flux.
+    pub fn hold(&self, app: &App, entry: crate::monitor::journal::Entry) {
+        let Ok(mut s) = self.0.lock() else { return };
+        match s.end.take() {
+            Some(code) => emit(app, entry, std::time::Instant::now(), code),
+            None => s.entry = Some((entry, std::time::Instant::now())),
+        }
+    }
+
+    /// Le flux est fini ; `code` : il a été coupé.
+    fn finish(&self, app: &App, code: Option<String>) {
+        let Ok(mut s) = self.0.lock() else { return };
+        match s.entry.take() {
+            Some((entry, held)) => emit(app, entry, held, code),
+            None => s.end = Some(code),
+        }
+    }
+}
+
+fn emit(
+    app: &App,
+    mut e: crate::monitor::journal::Entry,
+    held: std::time::Instant,
+    code: Option<String>,
+) {
+    e.total_us = e.total_us.saturating_add(held.elapsed().as_micros() as u64);
+    if let Some(code) = code {
+        e.level = crate::monitor::journal::Level::Warn;
+        e.code = code;
+        e.msg = "CSV export interrupted: the response was cut off and the browser shows a failed download".into();
+    }
+    if app.monitor.journal.admit(e.level, e.at) {
+        app.monitor.journal.send_admitted(e);
+    }
+}
+
+/// Dit la fin de l'export quand la tâche s'arrête, par quelque sortie que ce
+/// soit.
+struct Finish {
+    app: Arc<App>,
+    later: Later,
+    code: Option<String>,
+}
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        self.later.finish(&self.app, self.code.take());
+    }
+}
+
 /// Lit les paquets suivants et les remet au client, un paquet d'avance au
 /// plus (`CHANNEL_CHUNKS`). Toute erreur interrompt la réponse ; un client
 /// parti arrête la lecture. La place `slot` est rendue à la fin.
-pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot) {
+pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot, later: Later) {
     tokio::spawn(async move {
         let _slot = slot;
-        let route = format!("GET {}", job.live.program.downloads[job.route].path);
+        let mut end = Finish {
+            app: app.clone(),
+            later,
+            code: None,
+        };
         loop {
             if app.stopping() {
                 let _ = tx.try_send(Err(crate::live::Cut));
-                note_cut(&app, &route, "export_stopped");
+                end.code = Some("export_stopped".into());
                 return;
             }
             let worker = app.clone();
@@ -242,7 +313,7 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot)
                 Ok(x) => x,
                 Err(_) => {
                     let _ = tx.try_send(Err(crate::live::Cut));
-                    note_cut(&app, &route, "export_failed");
+                    end.code = Some("export_failed".into());
                     return;
                 }
             };
@@ -259,7 +330,7 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot)
                         Stop::View(_) => "export_failed".into(),
                     };
                     let _ = tokio::time::timeout(SEND_IDLE, tx.send(Err(crate::live::Cut))).await;
-                    note_cut(&app, &route, &code);
+                    end.code = Some(code);
                     return;
                 }
             };
@@ -268,23 +339,12 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot)
                 // Client parti : rien à dire.
                 Ok(Err(_)) => return,
                 Err(_) => {
-                    note_cut(&app, &route, "export_idle");
+                    end.code = Some("export_idle".into());
                     return;
                 }
             }
         }
     });
-}
-
-/// Un export interrompu, au journal (sous le débit des avertissements).
-fn note_cut(app: &App, route: &str, code: &str) {
-    app.monitor.journal.event(
-        crate::monitor::journal::Level::Warn,
-        crate::monitor::journal::EntryKind::Request,
-        route,
-        code,
-        "CSV export interrupted: the response was cut off and the browser shows a failed download",
-    );
 }
 
 /// Qui tient une place d'export : un compte, sinon une adresse.

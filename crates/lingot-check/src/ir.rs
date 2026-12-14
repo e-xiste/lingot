@@ -660,7 +660,24 @@ pub struct ExtBounds {
     /// `caller_waiting` : requêtes à appel d'un appelant admises à la fois,
     /// en cours et en attente.
     pub caller_waiting: u32,
+    /// `view_share_percent` : part des fils du serveur que les lectures de
+    /// vues qui appellent un module tiennent à la fois, en pour cent (au
+    /// moins un fil ; rapport n° 68, M2). Les autres attendent une seconde
+    /// au plus, puis `429 extension_busy`.
+    pub view_share_percent: u32,
+    /// `address_budgets_per_minute` : budgets de carburant que les lectures
+    /// de tous les comptes d'une même adresse dépensent par minute (rapport
+    /// n° 68, M2). Jamais moins que `budgets_per_minute`.
+    pub address_budgets_per_minute: u32,
 }
+
+/// Part des fils du serveur pour les lectures à appels, par défaut. Mesuré
+/// sur quatre cœurs (`docs/08`, 14 décembre 2026) : à 50 %, huit clients à
+/// comptes neufs laissent la page ordinaire à 0,3 ms (25 à 37 ms sans la
+/// borne).
+pub const DEFAULT_VIEW_SHARE_PERCENT: u32 = 50;
+/// Budgets par minute pour une adresse, par défaut : quatre comptes pleins.
+pub const DEFAULT_ADDRESS_BUDGETS_PER_MINUTE: u32 = 4 * DEFAULT_EXT_BUDGETS_PER_MINUTE;
 
 impl Default for ExtBounds {
     fn default() -> Self {
@@ -675,6 +692,8 @@ impl Default for ExtBounds {
             view_fuel: lingot_ext::VIEW_FUEL,
             caller_share_percent: 25,
             caller_waiting: 16,
+            view_share_percent: DEFAULT_VIEW_SHARE_PERCENT,
+            address_budgets_per_minute: DEFAULT_ADDRESS_BUDGETS_PER_MINUTE,
         }
     }
 }

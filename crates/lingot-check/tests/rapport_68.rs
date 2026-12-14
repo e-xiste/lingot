@@ -266,9 +266,13 @@ policy promote: authenticated;",
 fn the_exemption_alone_still_compiles_and_a_view_still_reads_by_it() {
     // Sans action qui s'appuie sur la référence libre : la dérogation reste
     // une déclaration, listée par `lingot access`.
-    admitted(&format!(
-        "{ATTACH}
+    // La valeur est contrôlée (sinon la règle du conteneur gardé refuse
+    // `attach`, rapport n° 37) ; la ligne non.
+    admitted(
+        "
+action attach(case_id id, client id) as begin update cases set client_ref = :client where id = :case_id; end;
+policy attach: my_client(:client) unscoped (cases);
 view mine() as select k.id, k.title from cases k join clients c on c.id = k.client_ref where c.user_id = session.user_id order by k.id limit 50;
-policy mine: authenticated;"
-    ));
+policy mine: authenticated;",
+    );
 }

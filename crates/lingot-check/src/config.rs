@@ -565,6 +565,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             | "extensions.file_bytes"
             | "extensions.view_fuel"
             | "extensions.caller_share_percent"
+            | "extensions.view_share_percent"
+            | "extensions.address_budgets_per_minute"
             | "extensions.caller_waiting" => {
                 use lingot_ext::caps;
                 let short = &full["extensions.".len()..];
@@ -618,6 +620,18 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         u64::from(d.caller_share_percent),
                         "share of the computing threads one caller may hold at once, in percent",
                     ),
+                    "view_share_percent" => (
+                        1,
+                        100,
+                        u64::from(d.view_share_percent),
+                        "share of the server threads that reads of views calling a module may hold at once, in percent (at least one thread); the others wait, then get 429 `extension_busy`",
+                    ),
+                    "address_budgets_per_minute" => (
+                        1,
+                        100_000,
+                        u64::from(d.address_budgets_per_minute),
+                        "full fuel budgets that the reads of all the accounts of one client address may spend per minute, before `429 extension_rate_limited`",
+                    ),
                     _ => (
                         1,
                         1024,
@@ -635,6 +649,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         "file_bytes" => cfg.ext.file_bytes = n as usize,
                         "view_fuel" => cfg.ext.view_fuel = n,
                         "caller_share_percent" => cfg.ext.caller_share_percent = n as u32,
+                        "view_share_percent" => cfg.ext.view_share_percent = n as u32,
+                        "address_budgets_per_minute" => cfg.ext.address_budgets_per_minute = n as u32,
                         _ => cfg.ext.caller_waiting = n as u32,
                     },
                     _ => {
@@ -993,7 +1009,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `view_share_percent`, `address_budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1403,6 +1419,8 @@ const KEYS: &[&str] = &[
     "extensions.view_fuel",
     "extensions.caller_share_percent",
     "extensions.caller_waiting",
+    "extensions.view_share_percent",
+    "extensions.address_budgets_per_minute",
     "operator.token_env",
     "operator.header",
     "monitor.alerts.webhook",

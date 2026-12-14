@@ -527,10 +527,29 @@ fn compact(app: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Rapport n° 68 (m2) : sans fichier, rien à compacter. Ouvrir la base
+    // la créerait, vide, et la commande annoncerait un succès. `[data] path`
+    // se lit depuis le dossier de lancement, pas depuis celui de
+    // l'application : l'erreur le rappelle.
+    let data = Path::new(&program.config.data_path);
+    if !data.is_file() {
+        let cwd = std::env::current_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|_| ".".into());
+        eprintln!(
+            "lingot: error[no_data_file]: there is no data file `{}` to compact (looked for from `{cwd}`); nothing was created\n  fix: `[data] path` is read from the directory the command runs in: run `lingot compact .` from the directory the server is started in",
+            data.display()
+        );
+        return ExitCode::from(1);
+    }
     // Le verrou de service : un serveur qui tient la base fait refuser la
     // commande avant qu'elle ne l'ouvre.
     let _lock = match lingot_web::data_lock(&program) {
         Ok(l) => l,
+        Err(e) if e.contains("\n  fix: ") => {
+            eprintln!("lingot: {e}");
+            return ExitCode::from(1);
+        }
         Err(e) => {
             eprintln!("lingot: {e}\n  fix: stop the server, run `lingot compact {app}`, start it again");
             return ExitCode::from(1);
@@ -543,7 +562,6 @@ fn compact(app: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let data = Path::new(&program.config.data_path);
     let size = || std::fs::metadata(data).map(|m| m.len()).unwrap_or(0);
     let before = size();
     if let Err(e) = store.compact() {

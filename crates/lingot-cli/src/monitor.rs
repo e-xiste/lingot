@@ -123,6 +123,9 @@ fn print(e: &journal::Found, json: bool, line: &str) {
     if e.kind == "request" {
         out.push_str(&format!(" {}us db={}us", e.dur_us, e.db_us));
     }
+    if e.ext_fuel > 0 {
+        out.push_str(&format!(" ext_fuel={}", e.ext_fuel));
+    }
     if let Some(u) = e.user {
         out.push_str(&format!(" user={u}"));
     }
@@ -288,6 +291,9 @@ fn to_json(e: &journal::Found) -> String {
     }
     if e.kind == "request" {
         o.push_str(&format!(",\"dur_us\":{},\"db_us\":{}", e.dur_us, e.db_us));
+    }
+    if e.ext_fuel > 0 {
+        o.push_str(&format!(",\"ext_fuel\":{}", e.ext_fuel));
     }
     if let Some(u) = e.user {
         o.push_str(&format!(",\"user\":{u}"));
