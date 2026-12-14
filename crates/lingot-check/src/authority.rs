@@ -774,11 +774,32 @@ impl<'a> Ctx<'a> {
                     return false;
                 };
                 read_domain(self.schema, step.table, *col) == Some(d)
-                    && self.reached.contains(slot)
-                    && (*col == 0 || self.trust.trusted(step.table, *col))
+                    && ((self.reached.contains(slot) && (*col == 0 || self.trust.trusted(step.table, *col)))
+                        || self.row_proven(*slot, step.table, *col, d))
             }
             _ => false,
         }
+    }
+
+    /// Forme (R), rapport n° 69 (B-m1) : la valeur `x.c` lue sur la ligne
+    /// que l'instruction désigne par sa clé (`x.id = :p`), quand la règle de
+    /// l'action prouve, pour cette même ligne, que `x.c` désigne une ligne
+    /// de `d` que l'utilisateur atteint (`writes::policy_row_controls`).
+    /// La colonne n'a pas à être de confiance : la règle juge la valeur
+    /// qu'elle porte au moment de l'écriture, dans la même transaction
+    /// (`policy approve: exists (select 1 from requests r where r.id = :req
+    /// and owns(r.board_id))`, puis `insert into members (board_id, ...)
+    /// select r.board_id, ... from requests r where r.id = :req`).
+    fn row_proven(&self, slot: usize, table: usize, col: usize, d: usize) -> bool {
+        if self.launched() || col == 0 {
+            return false;
+        }
+        let Some(q) = self.query else { return false };
+        top_eqs(q).iter().any(|e| {
+            e.slot == slot
+                && e.col == 0
+                && matches!(e.rhs, CExpr::Param(p) if crate::writes::policy_row_controls(self.schema, self.policy, table, *p, col, d, self.trust))
+        })
     }
 
     /// Étapes de la requête atteintes depuis une racine sûre (rapport

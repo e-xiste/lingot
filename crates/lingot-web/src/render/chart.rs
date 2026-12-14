@@ -988,18 +988,26 @@ impl Draw<'_> {
         }
         for c in 0..nc {
             let y = c as f64 * row_h;
-            let _ = write!(out, "<text class=\"ui-chart-label\" x=\"0\" y=\"{}\">", fnum(y + 13.0));
-            svg_text(&self.cols[c].short, out);
-            out.push_str("</text>");
+            // Le libellé et la valeur partagent une ligne : devant une très
+            // longue valeur, le libellé se coupe plus court, pour tenir à
+            // côté d'elle sur un écran étroit (rapport n° 69, A-m6).
+            let mut value = String::new();
+            let mut room = usize::MAX;
             if !grouped {
                 let total: i128 = (0..ns).filter_map(|s| self.cells[s][c]).sum();
+                exact(loc, total, sp.scale, &mut value);
+                let taken = value.chars().count() as f64 * 7.3 + 12.0;
+                room = (((TIERS[0] + 50.0 - taken) / CHAR) as usize).max(6);
+            }
+            let _ = write!(out, "<text class=\"ui-chart-label\" x=\"0\" y=\"{}\">", fnum(y + 13.0));
+            svg_text(&clip(&self.cols[c].short, room), out);
+            out.push_str("</text>");
+            if !grouped {
                 let _ = write!(
                     out,
-                    "<text class=\"ui-chart-value\" x=\"100%\" y=\"{}\">",
+                    "<text class=\"ui-chart-value\" x=\"100%\" y=\"{}\">{value}</text>",
                     fnum(y + 13.0)
                 );
-                exact(loc, total, sp.scale, out);
-                out.push_str("</text>");
             }
             let (mut up, mut down) = (0.0f64, 0.0f64);
             for s in 0..ns {
@@ -2042,6 +2050,224 @@ mod tests {
         assert!(out.contains("ui-chart-base"));
         assert!(out.contains("x=\"0%\" y=\"62\" width=\"25%\""), "{out}");
         assert!(out.contains("x=\"25%\" y=\"20\" width=\"75%\""), "{out}");
+    }
+
+    fn at(x: X, y: i64, series: usize) -> Point {
+        Point { x: Some(x), y, series }
+    }
+
+    /// Rapport n° 69, A-M2 : une ligne sans valeur d'axe ou sans série
+    /// reste une ligne.
+    #[test]
+    fn a_null_axis_value_is_a_category_and_never_an_empty_chart() {
+        let s = spec(ChartKind::Bar);
+        let out = html(&s, &[at(X::Null, 4, 0), at(X::Null, 6, 0), pt("a", 1)]);
+        assert!(!out.contains("ui-chart-empty"));
+        assert!(
+            out.contains("<title>—: 10</title>") && out.contains("<th scope=\"row\">—</th><td>10</td>"),
+            "{out}"
+        );
+        // Le sixième texte la nomme.
+        let mut named = spec(ChartKind::Pie);
+        named.labels.push("Not set");
+        let out = html(&named, &[at(X::Null, 3, 0), pt("a", 1)]);
+        assert!(out.contains("<bdi>Not set</bdi> <b>3</b>"), "{out}");
+        // Sur un axe continu, elle n'a pas de place : hors du dessin, dans
+        // la table. Seule, elle est un point.
+        let line = spec(ChartKind::Line);
+        let out = html(
+            &line,
+            &[at(X::Day(20_454), 1, 0), at(X::Day(20_455), 2, 0), at(X::Null, 7, 0)],
+        );
+        assert_eq!(out.matches("ui-chart-dot").count(), 2, "{out}");
+        assert!(out.contains("<th scope=\"row\">—</th><td>7</td>"), "{out}");
+        assert!(!out.contains("NaN"));
+        let out = html(&line, &[at(X::Null, 7, 0)]);
+        assert_eq!(out.matches("ui-chart-dot").count(), 1, "{out}");
+    }
+
+    /// A-m5 : la somme de trois `i64::MAX` est écrite entière.
+    #[test]
+    fn a_sum_wider_than_an_int_is_exact() {
+        let s = spec(ChartKind::Bar);
+        let out = html(&s, &[pt("k", i64::MAX), pt("k", i64::MAX), pt("k", i64::MAX)]);
+        assert!(out.contains("<title>k: 27,670,116,110,564,327,421</title>"), "{out}");
+        assert!(out.contains("<td>27,670,116,110,564,327,421</td>"));
+        let mut d = spec(ChartKind::Bar);
+        d.horizontal = true;
+        d.scale = 6;
+        let out = html(&d, &[pt("k", i64::MIN), pt("k", -1)]);
+        assert!(out.contains(">-9,223,372,036,854.775809</text>"), "{out}");
+    }
+
+    /// A-m3 : le reste regroupe les plus petites, pas les dernières.
+    #[test]
+    fn other_groups_the_smallest_series_and_parts() {
+        let mut s = spec(ChartKind::Bar);
+        s.series = (0..10).map(|i| format!("S{i}")).collect();
+        // S0 et S1 sont les plus petites ; S9 la plus grande, en dernier.
+        let pts: Vec<Point> = (0..10).map(|i| at(X::Text("a".into()), i + 1, i as usize)).collect();
+        let out = html(&s, &pts);
+        let drawing = &out[..out.find("<details").unwrap()];
+        assert!(drawing.contains("S9</li>") && drawing.contains("S3</li>"), "{drawing}");
+        assert!(!drawing.contains("S0") && !drawing.contains("S1<") && !drawing.contains("S2<"));
+        assert!(drawing.contains("<title>Other · a: 6</title>"), "{drawing}");
+        // L'ordre de la vue est gardé pour celles qui restent.
+        assert!(drawing.find("S3</li>").unwrap() < drawing.find("S9</li>").unwrap());
+        // Camembert : neuf parts croissantes, les deux plus petites regroupées.
+        let parts: Vec<Point> = (0..9).map(|i| pt(&format!("p{i}"), (i + 1) * 10)).collect();
+        let out = html(&spec(ChartKind::Pie), &parts);
+        assert!(out.contains("<bdi>Other</bdi> <b>30</b> <small>6.7%</small>"), "{out}");
+        assert!(out.contains("<bdi>p8</bdi> <b>90</b> <small>20%</small>"), "{out}");
+        // La table garde chaque part.
+        assert!(out.contains("<th scope=\"row\">p0</th><td>10</td>"), "{out}");
+    }
+
+    /// A-m8 : ni « 0% » pour une part qui existe, ni « 100% » pour une part
+    /// qui n'est pas tout.
+    #[test]
+    fn a_share_is_never_a_false_zero_or_a_false_whole() {
+        let out = html(&spec(ChartKind::Pie), &[pt("big", 100_000), pt("one", 1), pt("two", 2)]);
+        assert!(
+            out.contains("<small>&gt;99%</small>") && out.contains("<small>&lt;0.1%</small>"),
+            "{out}"
+        );
+        assert!(!out.contains("<small>0%") && !out.contains("<small>100%"), "{out}");
+        assert!(out.contains("(&lt;0.1%)</title>"), "{out}");
+        let whole = html(&spec(ChartKind::Pie), &[pt("all", 5)]);
+        assert!(whole.contains("<small>100%</small>"), "{whole}");
+    }
+
+    /// A-m4 : un texte qui change de sens d'écriture est isolé ; un
+    /// caractère de contrôle n'est pas écrit.
+    #[test]
+    fn a_label_that_turns_the_writing_direction_is_isolated() {
+        let evil = "bidi\u{202e}gnp.exe";
+        let out = html(&spec(ChartKind::Pie), &[pt(evil, 3), pt("plain", 1)]);
+        assert!(out.contains("<bdi>bidi\u{202e}gnp.exe</bdi> <b>3</b>"), "{out}");
+        assert!(out.contains("<title>\u{2068}bidi\u{202e}gnp.exe\u{2069}: 3"), "{out}");
+        assert!(
+            out.contains("<th scope=\"row\"><bdi>bidi\u{202e}gnp.exe</bdi></th>"),
+            "{out}"
+        );
+        assert!(out.contains("<title>plain: 1"), "{out}");
+        let mut s = spec(ChartKind::Bar);
+        s.series = vec!["عربى".into(), "b".into()];
+        let out = html(&s, &[at(X::Text(evil.into()), 1, 0), at(X::Text("x".into()), 1, 1)]);
+        assert!(out.contains("</svg><bdi>عربى</bdi></li>"), "{out}");
+        assert!(out.contains("\u{2068}bidi\u{202e}gnp.exe\u{2069}</text>"), "{out}");
+        assert_eq!(
+            clean("bell\u{7}esc\u{1b}[31m del\u{7f} tab\tnl\n"),
+            "bellesc[31m del tab nl "
+        );
+        // Un emoji à liaisons n'est pas coupé au milieu de sa séquence.
+        let family = "👩\u{200d}👩\u{200d}👧\u{200d}👦";
+        let cut = clip(&format!("abc{family}"), 6);
+        assert_eq!(cut, "abc…");
+    }
+
+    /// A-m9 : sur un axe de catégories, une catégorie sans point coupe le
+    /// tracé ; sur un axe continu, les instants d'une série se relient.
+    #[test]
+    fn a_missing_category_cuts_the_line() {
+        let mut s = spec(ChartKind::Line);
+        s.series = vec!["a".into(), "b".into()];
+        let pts = |x: &dyn Fn(i32) -> X| {
+            vec![
+                at(x(1), 1, 0),
+                at(x(1), 5, 1),
+                at(x(2), 2, 0),
+                at(x(3), 3, 0),
+                at(x(4), 4, 0),
+                at(x(4), 5, 1),
+            ]
+        };
+        let out = html(&s, &pts(&|i| X::Text(format!("g{i}"))));
+        // La série `a` : un trait de quatre points ; `b` : deux points seuls.
+        let plot = &out[out.find("ui-chart-body").unwrap()..];
+        assert_eq!(
+            plot.matches("class=\"ui-chart-path ui-chart-s1\" d=").count(),
+            1,
+            "{plot}"
+        );
+        assert!(!plot.contains("class=\"ui-chart-path ui-chart-s2\""), "{plot}");
+        assert_eq!(plot.matches("class=\"ui-chart-dot ui-chart-s2\"").count(), 2, "{plot}");
+        let out = html(&s, &pts(&|i| X::Day(20_454 + i)));
+        let plot = &out[out.find("ui-chart-body").unwrap()..];
+        assert!(plot.contains("class=\"ui-chart-path ui-chart-s2\" d=\"M"), "{plot}");
+    }
+
+    /// A-m6 : à la plus petite largeur, le premier et le dernier libellé de
+    /// catégorie s'écrivent à leur bord ; un nombre long se coupe.
+    #[test]
+    fn edge_labels_stay_inside_the_plot() {
+        let s = spec(ChartKind::Bar);
+        let pts: Vec<Point> = (0..8).map(|i| pt(&format!("Category {i}"), 1)).collect();
+        let out = html(&s, &pts);
+        // Sous la barre là où il tient, au bord gauche à la plus petite
+        // largeur : jamais les deux à la fois.
+        assert!(
+            out.contains("<text class=\"ui-chart-x ui-chart-h1\" x=\"6.25%\" y=\"256\">Category 0</text>"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "<text class=\"ui-chart-x ui-chart-x-start ui-chart-h2 ui-chart-h3 ui-chart-h4\" x=\"0%\" y=\"256\">Category 0</text>"
+            ),
+            "{out}"
+        );
+        let big = html(&s, &[at(X::Num(i64::MAX, 0), 1, 0), at(X::Num(1, 0), 2, 0)]);
+        assert!(big.contains(">9,223,372,036,8…</text>"), "{big}");
+        assert!(big.contains("<title>9,223,372,036,854,775,807: 1</title>"), "{big}");
+        // Barres couchées : le libellé se coupe pour tenir à côté d'une
+        // très longue valeur.
+        let mut h = spec(ChartKind::Bar);
+        h.horizontal = true;
+        let out = html(
+            &h,
+            &[
+                pt("A rather long label here", i64::MAX),
+                pt("A rather long label here", i64::MAX),
+            ],
+        );
+        assert!(out.contains(">A rath…</text>"), "{out}");
+    }
+
+    /// A-m1, A-m14 : la coupe est dite dans la table ; beaucoup de barres
+    /// n'ont pas de filet sur un écran étroit ; un axe de dates garde un
+    /// seul style par largeur.
+    #[test]
+    fn the_cut_is_said_and_dense_bars_lose_their_rule() {
+        let mut s = spec(ChartKind::Bar);
+        s.cut = Some((500, 1_203));
+        let out = html(&s, &[pt("a", 1)]);
+        assert!(out.contains("<summary>Data (500 / 1,203)</summary>"), "{out}");
+        let many: Vec<Point> = (0..60).map(|i| pt(&format!("c{i}"), 1)).collect();
+        assert!(html(&spec(ChartKind::Bar), &many).contains("class=\"ui-chart-plot ui-chart-dense\""));
+        assert!(!html(&spec(ChartKind::Bar), &many[..10]).contains("ui-chart-dense"));
+        // Soixante jours : « Oct 1 » à la semaine, « Oct » au mois, chacun à
+        // ses largeurs, jamais ensemble.
+        let days: Vec<Point> = (0..60).map(|d| at(X::Day(20_697 + d), 1, 0)).collect();
+        let out = html(&spec(ChartKind::Area), &days);
+        let labels: Vec<(&str, &str)> = out
+            .split("<text class=\"ui-chart-x")
+            .skip(1)
+            .map(|t| {
+                (
+                    &t[..t.find('"').unwrap()],
+                    &t[t.find('>').unwrap() + 1..t.find("</text>").unwrap()],
+                )
+            })
+            .collect();
+        for tier in 1..=4 {
+            let h = format!("ui-chart-h{tier}");
+            let shown: Vec<&str> = labels.iter().filter(|l| !l.0.contains(&h)).map(|l| l.1).collect();
+            let with_day = shown
+                .iter()
+                .filter(|l| l.chars().any(|c| c.is_ascii_digit()) && !l.contains("20"))
+                .count();
+            assert!(with_day == 0 || with_day + 1 >= shown.len(), "tier {tier}: {shown:?}");
+        }
     }
 
     /// Le temps de rendu, relevé pour `docs/08-decisions.md` : affiché par

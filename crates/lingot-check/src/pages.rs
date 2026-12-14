@@ -664,10 +664,19 @@ pub fn compile_pages(
             "E0508",
             pages[0].span,
             format!("no page is declared for the login path \"{}\"", cfg.login_page),
-            format!(
-                "declare `page \"{}\" () render \"login.html\";` or change `login_page` in lingot.toml",
-                cfg.login_page
-            ),
+            // Rapport n° 69 : la correction menait à E0506 quand le gabarit
+            // manquait. Elle dit les deux choses à écrire.
+            if templates.contains_key("login.html") {
+                format!(
+                    "declare `page \"{}\" () render \"login.html\";` or change `login_page` in lingot.toml",
+                    cfg.login_page
+                )
+            } else {
+                format!(
+                    "write two things: the declaration `page \"{}\" () render \"login.html\";`, and the file `templates/login.html`: `<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><h1>Sign in</h1><form lingot-action=\"auth_login\" lingot-then=\"/\"><label>Email <input type=\"email\" name=\"email\"></label><label>Password <input type=\"password\" name=\"password\"></label><button>Sign in</button></form></body></html>`; or change `login_page` in lingot.toml",
+                    cfg.login_page
+                )
+            },
         );
     }
 

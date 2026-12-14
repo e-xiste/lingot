@@ -841,6 +841,90 @@ pub(crate) fn policy_controls(schema: &Schema, policy: &Policy, p: usize, trust:
     }
 }
 
+/// La règle prouve-t-elle, pour la ligne de `table` dont la clé est `:p`,
+/// que sa colonne `col` désigne une ligne de `d` que l'utilisateur atteint ?
+/// (rapport n° 69, B-m1 ; forme (R) de `authority.rs`.) Comme `controls`,
+/// la colonne lue tenant la place du paramètre : un `exists` non nié dont
+/// une étape `y` porte `y.id = :p` au premier niveau, et où `y.col` est
+/// égalée, au premier niveau de sa requête ou d'un `exists` non nié de
+/// premier niveau, à une colonne de confiance d'une étape atteinte depuis
+/// l'utilisateur. `a and b` : un terme ; `a or b` : chaque branche ; un rôle
+/// global prouvé contrôle tout. Jamais pour un compte.
+pub(crate) fn policy_row_controls(
+    schema: &Schema,
+    policy: &Policy,
+    table: usize,
+    p: usize,
+    col: usize,
+    d: usize,
+    trust: &Trust,
+) -> bool {
+    match policy {
+        Policy::Expr(e) => d != TABLE_AUTH_USER && row_controls(schema, e, (table, p, col, d), trust, 0),
+        _ => false,
+    }
+}
+
+fn row_controls(schema: &Schema, e: &CExpr, row: (usize, usize, usize, usize), trust: &Trust, depth: u8) -> bool {
+    let (table, p, col, d) = row;
+    if global(schema, e, trust, depth) {
+        return true;
+    }
+    match e {
+        CExpr::And(v) => v.iter().any(|x| row_controls(schema, x, row, trust, depth)),
+        CExpr::Or(v) => v.iter().all(|x| row_controls(schema, x, row, trust, depth)),
+        CExpr::Exists { query, negated: false } => {
+            if depth < OR_DEPTH
+                && let Some(variants) = or_variants(schema, query, trust, depth)
+            {
+                return variants.into_iter().all(|q| {
+                    let e = CExpr::Exists {
+                        query: Box::new(q),
+                        negated: false,
+                    };
+                    row_controls(schema, &e, row, trust, depth + 1)
+                });
+            }
+            let eqs = top_eqs(query);
+            // La ligne même : sa clé égale au paramètre.
+            let Some(y) = eqs
+                .iter()
+                .find(|e| e.table == table && e.col == 0 && matches!(e.rhs, CExpr::Param(i) if *i == p))
+                .map(|e| e.slot)
+            else {
+                return false;
+            };
+            // `z.k = y.col`, `z` atteinte sans passer par `y.col` (`grow` ne
+            // traverse pas une colonne qui n'est pas de confiance), `z.k` de
+            // confiance et de domaine `d`.
+            let proves = |eqs: &[TopEq], reached: &[usize]| {
+                eqs.iter().any(|e| {
+                    matches!(*e.rhs, CExpr::Col { slot, col: c } if slot == y && c == col)
+                        && e.slot != y
+                        && reached.contains(&e.slot)
+                        && trust.trusted(e.table, e.col)
+                        && domain(schema, e.table, e.col) == Some(d)
+                })
+            };
+            if proves(&eqs, &reach(schema, query, &eqs, trust, &[])) {
+                return true;
+            }
+            top_terms(query).into_iter().any(|t| {
+                let CExpr::Exists {
+                    query: sub,
+                    negated: false,
+                } = t
+                else {
+                    return false;
+                };
+                let sub_eqs = top_eqs(sub);
+                proves(&sub_eqs, &reach(schema, sub, &sub_eqs, trust, &[]))
+            })
+        }
+        _ => false,
+    }
+}
+
 /// Lignes créées par l'action : (variable, table). Seule la clé d'une ligne
 /// créée la désigne : ni une valeur lue, ni un nombre de lignes, ni une autre
 /// colonne rendue par `returning`, ni le compte d'un `auth_login`, qui
@@ -1196,6 +1280,12 @@ pub fn detail(schema: &Schema, table: usize, why: &Uncovered, names: &[ParamDef]
 }
 
 /// Correction proposée pour une écriture non couverte, selon son cas.
+/// `frees` : l'écriture pose une colonne identifiante (un compte, une
+/// référence). Sous `unscoped`, cette colonne deviendrait libre et les
+/// règles qui s'y fient seraient refusées à leur tour (rapport n° 69,
+/// B-m2) : la dérogation n'est alors pas proposée, chaque ligne à coller
+/// doit compiler.
+#[allow(clippy::too_many_arguments)]
 pub fn fix(
     schema: &Schema,
     action: &str,
@@ -1204,6 +1294,7 @@ pub fn fix(
     table: usize,
     why: &Uncovered,
     names: &[ParamDef],
+    frees: bool,
 ) -> String {
     let t = &schema.tables[table];
     let tn = &t.name;
@@ -1241,9 +1332,11 @@ pub fn fix(
             schema.tables[target].name, schema.tables[target].name
         ),
     });
-    ways.push(format!(
-        "if this write is not tied to the user (a stock, a counter, a token), say so: `policy {action}: {};` (listed by `lingot access`; an administrator's action needs none: a proven global role covers it, `lingot://recettes/roles`)",
-        unscoped_with(schema, rule, unscoped, table)
-    ));
+    if !frees {
+        ways.push(format!(
+            "if this write is not tied to the user (a stock, a counter, a token), say so: `policy {action}: {};` (listed by `lingot access`; an administrator's action needs none: a proven global role covers it, `lingot://recettes/roles`)",
+            unscoped_with(schema, rule, unscoped, table)
+        ));
+    }
     format!("{}. Accepted forms: `lingot://erreurs/E0305`", ways.join("; "))
 }
