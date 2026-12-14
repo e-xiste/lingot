@@ -461,6 +461,12 @@ enum Ticks {
     /// un seul style ; (place, libellé, paliers où elle n'en est pas).
     Tiered(Vec<(f64, String, [bool; 4])>),
 }
+/// Une série regroupée : son nom et ses valeurs exactes (rang de la
+/// colonne, somme).
+type Folded = (String, Vec<(usize, i128)>);
+/// Un sommet d'une courbe : rang de la colonne, abscisse, les deux bornes
+/// de la valeur (d'où elle part, où elle arrive), valeur exacte.
+type Vertex = (usize, f64, f64, f64, i128);
 
 struct Draw<'a> {
     spec: &'a Spec<'a>,
@@ -472,7 +478,7 @@ struct Draw<'a> {
     slots: Vec<usize>,
     /// Au-delà de huit séries : chaque série et ses valeurs exactes (rang de
     /// la colonne, somme), pour la table des données.
-    folded: Option<Vec<(String, Vec<(usize, i128)>)>>,
+    folded: Option<Vec<Folded>>,
     /// Axe continu (dates ou nombres sous une courbe).
     continuous: bool,
     /// Graduations de l'axe continu.
@@ -864,7 +870,7 @@ impl Draw<'_> {
             let shown: usize = self.cells.iter().flatten().filter(|c| c.is_some()).count();
             for s in 0..ns {
                 let slot = self.slots[s];
-                let pts: Vec<(usize, f64, f64, f64, i128)> = tops[s]
+                let pts: Vec<Vertex> = tops[s]
                     .iter()
                     .enumerate()
                     .filter(|(c, _)| !self.cols[*c].off)
@@ -878,7 +884,7 @@ impl Draw<'_> {
                 // montrerait une valeur qui n'existe pas. Sur un axe
                 // continu, une série a ses propres instants : ils se
                 // relient. Une aire empilée compte zéro.
-                let mut runs: Vec<&[(usize, f64, f64, f64, i128)]> = Vec::new();
+                let mut runs: Vec<&[Vertex]> = Vec::new();
                 let mut from = 0;
                 for k in 1..=pts.len() {
                     if k == pts.len() || (!self.continuous && !stacked && pts[k].0 != pts[k - 1].0 + 1) {
