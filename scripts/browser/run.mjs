@@ -1189,7 +1189,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 K1 K2 F E R S L X MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 K1 K2 F E R S L X MAP MOD G".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1273,7 +1273,8 @@ page "/events/{id}" (id id) load event = event(id => :id) render "event.html" la
     console.error("events application refused:\n" + checked.stdout + checked.stderr);
   }
 }
-const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/layout", "/booking", "/settings"];
+// 14 décembre 2026 : la page des graphiques en fait partie.
+const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/layout", "/booking", "/settings", "/charts"];
 await test("W1 at 320 px no page of the showcase scrolls sideways", async () => {
   ok(shown, "showcase served");
   await edge(320, 640, async () => {
@@ -3219,6 +3220,202 @@ await test("X24 the header of the showcase: its title is whole at 320 px, and th
     }
     eq(await page.eval(`(() => { const [cur, other] = [document.querySelector("header nav a[aria-current]"), document.querySelector("header nav a:not([aria-current])")]; return Number(getComputedStyle(cur).fontWeight) > Number(getComputedStyle(other).fontWeight); })()`), true, "the current link is seen, by its weight");
   });
+});
+// ---- G : graphiques (`ui="chart"`, 14 décembre 2026), page `/charts` ----
+// Le contraste d'une couleur peinte (`fill` ou `stroke`) contre le fond de
+// la carte qui la porte.
+const paintRatio = (el, prop) => `(() => {
+  const lum = (c) => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const e = ${el};
+  let bg = e.closest(".ui-card") || document.body;
+  let back = getComputedStyle(bg).backgroundColor;
+  if (/, 0\\)$/.test(back)) back = getComputedStyle(document.body).backgroundColor;
+  const [a, b] = [lum(getComputedStyle(e)[${JSON.stringify(prop)}]), lum(back)];
+  return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+})()`;
+const chartOf = (id) => `document.querySelector("[aria-labelledby=${id}].ui-chart")`;
+await test("G1 every chart of the showcase is drawn by the server: marks, legend, table, no script and no policy violation", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/charts"));
+  const r = await page.eval(`(() => {
+    const charts = [...document.querySelectorAll("figure.ui-chart")];
+    return {
+      charts: charts.length,
+      drawn: charts.filter((c) => c.querySelector("svg rect, svg path")).length,
+      tables: charts.filter((c) => c.querySelector("details.ui-chart-data table tbody tr")).length,
+      empty: charts.filter((c) => c.querySelector(".ui-chart-empty")).map((c) => c.textContent.trim()),
+      points: document.querySelectorAll("data").length,
+      inline: document.querySelectorAll(".ui-chart [style], .ui-chart script, .ui-chart a").length,
+      scripts: [...document.scripts].map((x) => x.src.split("/").pop().split(".")[0].replace(/-[0-9a-f]+$/, "")).join(","),
+      sparks: [...document.querySelectorAll("span.ui-chart-sparkline")].map((x) => [x.getAttribute("role"), x.getBoundingClientRect().width > 30, x.querySelectorAll("path").length]),
+      legends: [...document.querySelectorAll("[aria-labelledby=c-regions] .ui-chart-legend li")].map((l) => l.textContent),
+      bars: document.querySelectorAll("[aria-labelledby=c-revenue] rect").length,
+      thousand: document.querySelectorAll("[aria-labelledby=c-long] .ui-chart-dot").length,
+      other: [...document.querySelectorAll("[aria-labelledby=c-langs] .ui-chart-legend li")].pop().textContent.trim(),
+    };
+  })()`);
+  eq([r.charts, r.drawn, r.tables], [20, 19, 19], "20 charts, 19 drawn with their table");
+  eq(r.empty, ["No sale recorded yet"], "the chart without row says so");
+  eq([r.points, r.inline], [0, 0], "no <data> left, no inline style, script or link in a chart");
+  ok(!/chart/.test(r.scripts), "no module for charts: " + r.scripts);
+  eq(r.sparks, [["img", true, 2], ["img", true, 2]], "two sparklines, each a line and its last point");
+  eq(r.legends, ["North", "South", "West"], "one legend entry per series");
+  eq([r.bars, r.thousand], [12, 1000], "twelve bars; a thousand points where the bound is declared");
+  eq(r.other, "Other 140 11%", "past the seventh part, the rest is grouped and named");
+  eq(await page.eval(`window.__csp`), [], "content policy violations");
+});
+await test("G2 from 320 to 1600 px no label of a chart overlaps another, nothing leaves its card, the page does not scroll sideways", async () => {
+  ok(shown, "showcase served");
+  const faults = `(() => {
+    const out = [];
+    const vis = (t) => t.checkVisibility() && getComputedStyle(t).display !== "none";
+    for (const c of document.querySelectorAll("figure.ui-chart")) {
+      const name = c.getAttribute("aria-labelledby");
+      const box = (c.closest(".ui-card") || c).getBoundingClientRect();
+      const xs = [...c.querySelectorAll("text.ui-chart-x")].filter(vis).map((t) => t.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+      xs.forEach((r, i) => { if (i && r.left < xs[i - 1].right + 2) out.push(name + " x labels touch at " + Math.round(r.left)); });
+      const plot = c.querySelector(".ui-chart-body .ui-chart-plot");
+      if (plot && !xs.length) out.push(name + " has no x label");
+      const ys = [...c.querySelectorAll(".ui-chart-axis text")].map((t) => t.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      ys.forEach((r, i) => { if (i && r.top < ys[i - 1].bottom - 1) out.push(name + " y labels touch"); });
+      for (const t of [...c.querySelectorAll("text, rect, .ui-chart-legend li")].filter(vis)) {
+        const r = t.getBoundingClientRect();
+        if (r.width && (r.left < box.left - 1 || r.right > box.right + 1)) { out.push(name + " " + t.tagName + " leaves its card: " + Math.round(r.left) + ".." + Math.round(r.right) + " of " + Math.round(box.left) + ".." + Math.round(box.right)); break; }
+      }
+      const rows = [...c.querySelectorAll("text.ui-chart-label")].map((t) => [t.getBoundingClientRect(), t.nextElementSibling]).filter((p) => p[1] && p[1].classList.contains("ui-chart-value"));
+      for (const [l, v] of rows) if (l.right > v.getBoundingClientRect().left - 2) { out.push(name + " label over its value"); break; }
+    }
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth) out.push("page scrolls sideways");
+    return out;
+  })()`;
+  const shownLabels = `document.querySelectorAll("[aria-labelledby=c-revenue] text.ui-chart-x").length - [...document.querySelectorAll("[aria-labelledby=c-revenue] text.ui-chart-x")].filter((t) => getComputedStyle(t).display === "none").length`;
+  const counts = [];
+  for (const width of [320, 360, 480, 768, 1024, 1280, 1600]) {
+    await edge(width, 900, async () => {
+      await page.goto(sc("/charts"));
+      eq(await page.eval(faults), [], `at ${width} px`);
+      counts.push(await page.eval(shownLabels));
+    });
+  }
+  ok(counts[0] >= 3 && counts[0] < 12 && Math.max(...counts) === 12, "more labels where there is room: " + counts.join(","));
+});
+await test("G3 a chart is named, its drawing is hidden from a screen reader and its table is read and opened with the keyboard", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/charts"));
+  eq(await page.name("[aria-labelledby=c-result].ui-chart"), { role: "figure", name: "Result by quarter" }, "a figure, named by its heading");
+  eq(await page.eval(`${chartOf("c-result")}.getAttribute("aria-describedby")`), "c-result-about", "its description is kept");
+  eq(await page.name("span.ui-chart-sparkline"), { role: "image", name: "Revenue over twelve months, rising" }, "a sparkline is an image with a text");
+  eq(await page.eval(`[...document.querySelectorAll(".ui-chart svg")].every((s) => s.closest("[aria-hidden=true]"))`), true, "every drawing is hidden: the table says the same");
+  const t = `${chartOf("c-result")}.querySelector("details")`;
+  eq(await page.eval(`[${t}.open, ${t}.querySelector("summary").textContent]`), [false, "Data"], "closed at first");
+  await page.eval(`${t}.querySelector("summary").focus()`);
+  eq(await page.eval(`getComputedStyle(document.activeElement).outlineStyle`), "solid", "the focus of the summary shows");
+  await page.key("Enter");
+  const table = await page.eval(`(() => { const d = ${t}; const rows = [...d.querySelectorAll("tbody tr")].map((r) => [...r.cells].map((c) => c.textContent).join("|"));
+    return { open: d.open, caption: d.querySelector("caption").textContent, head: [...d.querySelectorAll("thead th")].map((h) => h.textContent + ":" + h.scope).join(" "), rows, scoped: [...d.querySelectorAll("tbody th")].every((h) => h.scope === "row") }; })()`);
+  eq([table.open, table.caption, table.head, table.scoped], [true, "Result", "Quarter:col Products:col Services:col Licences:col", true], "Enter opens a table with headers");
+  eq(table.rows, ["Q1|1,200.00|-450.00|300.00", "Q2|900.00|-800.00|150.00", "Q3|-300.00|-200.00|500.00", "Q4|1,600.00|250.00|-120.00"], "every value, negative ones too");
+  // Le texte venu des données est du texte, sur l'axe, dans l'infobulle et
+  // dans la table.
+  const esc = await page.eval(`(() => { const c = ${chartOf("c-pages")}; return [c.querySelectorAll("b, img, script").length, [...c.querySelectorAll("text.ui-chart-label")].pop().textContent, [...c.querySelectorAll("title")].pop().textContent, [...c.querySelectorAll("tbody th")].pop().textContent]; })()`);
+  eq(esc, [0, 'Écart <b>&amp; "quotes"', 'Écart <b>&amp; "quotes": 12', 'Écart <b>&amp; "quotes"'], "markup in the data is shown, not run");
+});
+await test("G4 a mark says its value on hover without script, and grows under the pointer", async () => {
+  ok(shown, "showcase served");
+  await edge(1280, 900, async () => {
+    await page.goto(sc("/charts"));
+    const titles = await page.eval(`(() => { const q = (id, sel) => ${"document.querySelector(`[aria-labelledby=${id}].ui-chart ${sel}`)"}; return [q("c-revenue", "rect title").textContent, q("c-regions", "rect title").textContent, q("c-load", ".ui-chart-dot title").textContent, q("c-browsers", ".ui-chart-slices path title").textContent, q("c-huge", "rect title").textContent, q("c-tiny", ".ui-chart-dot title").textContent, q("c-fr", "rect title").textContent.replace(/[  ]/g, " ")]; })()`);
+    ok(/^January 1, 2026: \d\d,\d{3}\.\d\d$/.test(titles[0]), "a bar: " + titles[0]);
+    ok(/^North · January 1, 2026: \d+$/.test(titles[1]), "a bar of a series: " + titles[1]);
+    ok(/^December 12, 2026 at 12:00 AM: 0\.\d{6}$/.test(titles[2]), "a point at an hour: " + titles[2]);
+    eq(titles[3], "Chrome: 6,510 (69%)", "a part of a pie");
+    eq([titles[4], titles[5]], ["2022: 812,000,000,000", "T1: 0.000012"], "very large and very small numbers, exact");
+    ok(/^1 janvier 2026: \d\d \d{3},\d\d$/.test(titles[6]), "in French: " + titles[6]);
+    const axes = await page.eval(`["c-huge", "c-tiny", "c-fr", "c-result"].map((id) => [...document.querySelectorAll("[aria-labelledby=" + id + "] .ui-chart-axis text")].map((t) => t.textContent.replace(/ /g, " ")).join(" "))`);
+    eq(axes, ["0 1T 2T 3T", "0.000010 0.000015 0.000020 0.000025", "0 20 k 40 k 60 k", "-1,000 0 1,000 2,000"], "round ticks, short on a large scale, with a zero line under negative values");
+    const dot = `${chartOf("c-load")}.querySelector(".ui-chart-dot")`;
+    await page.eval(`${dot}.scrollIntoView({ block: "center" })`);
+    await page.move(1, 1);
+    const before = await page.eval(`getComputedStyle(${dot}).strokeWidth`);
+    const [x, y] = await page.eval(`(() => { const r = ${dot}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await page.move(x, y);
+    eq([before, await page.eval(`[getComputedStyle(${dot}).strokeWidth, ${dot}.matches(":hover")]`)], ["6px", ["12px", true]], "the point under the pointer grows");
+    await page.move(1, 1);
+    // Mille points : aucun n'est montré, chacun répond au survol.
+    eq(await page.eval(`(() => { const d = ${chartOf("c-long")}.querySelector(".ui-chart-dot"); return [getComputedStyle(d).strokeOpacity, getComputedStyle(d).pointerEvents]; })()`), ["0", "stroke"], "hidden points keep a hover target");
+    // Un point reste rond dans un dessin étiré.
+    eq(await page.eval(`(() => { const r = ${dot}.getBoundingClientRect(); return Math.abs(r.width - r.height) < 1.5 && r.width >= 5 && r.width <= 8; })()`), true, "a round point of 6 px");
+  });
+});
+await test("G5 in the four themes, light and dark: axis texts at 4.5:1, every series color at 3:1, lines told apart by their dashes", async () => {
+  ok(shown, "showcase served");
+  const low = [];
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/charts`));
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        const t = `${theme}${dark ? " dark" : ""}`;
+        await page.goto(sc("/charts"));
+        for (const [what, el, prop, min] of [
+          ["axis value", `document.querySelector(".ui-chart-axis text")`, "fill", 4.5],
+          ["axis label", `document.querySelector("text.ui-chart-x")`, "fill", 4.5],
+          ["bar label", `document.querySelector("text.ui-chart-label")`, "fill", 4.5],
+          ["bar value", `document.querySelector("text.ui-chart-value")`, "fill", 4.5],
+          ["legend", `document.querySelector(".ui-chart-legend li")`, "color", 4.5],
+          ["legend share", `document.querySelector(".ui-chart-legend small")`, "color", 4.5],
+          ["table title", `document.querySelector(".ui-chart-data summary")`, "color", 4.5],
+          ["empty text", `document.querySelector(".ui-chart-empty")`, "color", 4.5],
+          ["total", `document.querySelector("text.ui-chart-total")`, "fill", 4.5],
+          ["one series", `document.querySelector("[aria-labelledby=c-revenue] rect")`, "fill", 3],
+          ["baseline", `document.querySelector(".ui-chart-base")`, "stroke", 3],
+          ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`series ${n}`, `document.querySelector("[aria-labelledby=c-langs] .ui-chart-slices .ui-chart-s${n}")`, "fill", 3]),
+          ...[1, 2, 3].map((n) => [`line ${n}`, `document.querySelector("[aria-labelledby=c-visits] .ui-chart-path.ui-chart-s${n}")`, "stroke", 3]),
+        ]) {
+          const r = await page.eval(paintRatio(el, prop));
+          if (r < min) low.push(`${t} ${what} ${r}`);
+        }
+        const dashes = await page.eval(`[1, 2, 3].map((n) => getComputedStyle(document.querySelector("[aria-labelledby=c-visits] .ui-chart-path.ui-chart-s" + n)).strokeDasharray)`);
+        if (new Set(dashes).size !== 3) low.push(`${t} dashes ${dashes.join("/")}`);
+        const fills = await page.eval(`[1, 2, 3, 4, 5, 6, 7, 8].map((n) => getComputedStyle(document.querySelector("[aria-labelledby=c-langs] .ui-chart-slices .ui-chart-s" + n)).fill)`);
+        if (new Set(fills).size !== 8) low.push(`${t} colors ${fills.join("/")}`);
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "contrasts too low, or series that look the same");
+});
+await test("G6 a chart in a lingot-live zone is redrawn when another visitor writes, without reloading the page", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/charts"));
+  const live = `document.querySelector("[lingot-live] .ui-chart")`;
+  const votes = `(() => { const c = ${live}; const l = [...c.querySelectorAll("text.ui-chart-label")].find((t) => t.textContent === "Nora"); return [Number(l.nextElementSibling.textContent), c.querySelectorAll("rect").length, [...c.querySelectorAll("tbody tr")].find((r) => r.cells[0].textContent === "Nora").cells[1].textContent]; })()`;
+  const before = await page.eval(votes);
+  eq([before[1], String(before[0])], [4, before[2]], "four bars; the table says the same number");
+  await page.eval(`window.__mark = 1; ${live}.querySelector("details").open = true`);
+  // Un autre visiteur vote : la même requête que le formulaire, hors de la page.
+  const form = `[...document.querySelectorAll("form[action='/_action/vote'], form")].find((f) => f.textContent.includes("Vote Nora"))`;
+  const status = await page.eval(`fetch(${form}.action, { method: "POST", body: new URLSearchParams(new FormData(${form})), redirect: "manual" }).then((r) => r.status || r.type)`);
+  ok([200, 303, "opaqueredirect"].includes(status), "the vote is taken: " + status);
+  await until(`${votes}[0] === ${before[0] + 1}`, "the bar of Nora grew", 8000);
+  const after = await page.eval(votes);
+  eq([after[1], after[2]], [4, String(before[0] + 1)], "redrawn whole: bars and table");
+  eq(await page.eval(`[window.__mark, window.__csp.length]`), [1, 0], "no reload, no policy violation");
+});
+await test("G7 printed, a chart keeps its colors and stays in one piece; forced colors outline its marks", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/charts"));
+  try {
+    await page.send("Emulation.setEmulatedMedia", { media: "print" });
+    const c = chartOf("c-regions");
+    eq(await page.eval(`[getComputedStyle(${c}).printColorAdjust, getComputedStyle(${c}).breakInside, getComputedStyle(${c}.querySelector("summary")).display, getComputedStyle(${c}.querySelector("rect")).fill !== "none", ${c}.querySelector("svg.ui-chart-plot").getBoundingClientRect().width > 100]`), ["exact", "avoid", "none", true, true], "print: exact colors, no break inside, no closed table title");
+    await page.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "forced-colors", value: "active" }] });
+    eq(await page.eval(`getComputedStyle(${c}.querySelector("rect")).strokeWidth`), "1px", "forced colors: each bar has an outline");
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "forced-colors", value: "none" }, { name: "prefers-color-scheme", value: "light" }] });
+  }
 });
 await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: cspWatch.identifier });
 

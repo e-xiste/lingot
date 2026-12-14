@@ -519,17 +519,22 @@ impl Draw<'_> {
             esc_text(label, out);
             out.push_str("</text>");
         };
+        // (place, libellé, classes des paliers où il est masqué).
+        let mut all: Vec<(f64, &str, String)> = Vec::new();
+        let edge = self.ticks.is_some();
         match &self.ticks {
             Some(Ticks::Tiered(ticks)) => {
-                for (pos, label, classes) in ticks {
-                    text(*pos, classes, label, true);
-                }
+                all.extend(
+                    ticks
+                        .iter()
+                        .map(|(pos, label, classes)| (*pos, label.as_str(), classes.clone())),
+                );
             }
             Some(Ticks::Even(ticks)) => {
                 let chars = ticks.iter().map(|t| t.1.chars().count()).max().unwrap_or(1);
                 for (i, (pos, label)) in ticks.iter().enumerate() {
                     if let Some(classes) = hidden(i, ticks.len(), chars) {
-                        text(*pos, &classes, label, true);
+                        all.push((*pos, label, classes));
                     }
                 }
             }
@@ -537,9 +542,41 @@ impl Draw<'_> {
                 let chars = self.cols.iter().map(|c| c.short.chars().count()).max().unwrap_or(1);
                 for (i, col) in self.cols.iter().enumerate() {
                     if let Some(classes) = hidden(i, self.cols.len(), chars) {
-                        text(col.pos, &classes, &col.short, false);
+                        all.push((col.pos, &col.short, classes));
                     }
                 }
+            }
+        }
+        // Garde géométrique : à chaque palier, un libellé qui toucherait le
+        // précédent encore montré est masqué (un libellé de bord, ancré à
+        // son bord, s'étend d'un seul côté).
+        for (t, width) in TIERS.iter().enumerate() {
+            let class = format!(" ui-chart-h{}", t + 1);
+            let mut right = f64::NEG_INFINITY;
+            for (pos, label, classes) in all.iter_mut() {
+                if classes.contains(&class) {
+                    continue;
+                }
+                let w = label.chars().count() as f64 * CHAR;
+                let at = *pos * width;
+                let left = if edge && *pos < 0.04 {
+                    at
+                } else if edge && *pos > 0.96 {
+                    at - w
+                } else {
+                    at - w / 2.0
+                };
+                if left < right + 8.0 {
+                    classes.push_str(&class);
+                } else {
+                    right = left + w;
+                }
+            }
+        }
+        for (pos, label, classes) in &all {
+            // Masqué à tous les paliers : pas écrit.
+            if classes.matches("ui-chart-h").count() < TIERS.len() {
+                text(*pos, classes, label, edge);
             }
         }
     }

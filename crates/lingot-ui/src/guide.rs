@@ -877,7 +877,7 @@ pub const GUIDES: &[Guide] = &[
             ),
             (
                 "E0549",
-                "500 points au plus : une vue à `limit` plus grand déclare `data-chart-max=\"2000\"`",
+                "500 points au plus : une vue à `limit` plus grand déclare `data-chart-max=\"1000\"`",
             ),
             (
                 "",

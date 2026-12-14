@@ -42,3 +42,14 @@ table meetings (
   ends_at   timestamp not null,
   kind      meeting_kind not null
 );
+
+-- Graphiques (14 décembre 2026) : des ventes par mois et par région, à dates
+-- fixes pour que le relevé ne change pas.
+enum sale_region ('north', 'south', 'west');
+
+table sales (
+  id      id primary key,
+  month   date not null,
+  region  sale_region not null,
+  amount  decimal(2) not null
+);
