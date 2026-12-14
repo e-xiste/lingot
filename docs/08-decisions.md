@@ -5572,3 +5572,72 @@ Tout texte venu des données (libellés, séries, valeurs) passe par l'échappem
 - Abréviations des grands nombres propres à l'anglais (`K`, `M`, `B`, `T`), au français (`k`, `M`, `Md`, `Bn`) et à l'allemand (`Tsd.`, `Mio.`, `Mrd.`, `Bio.`) ; les autres langues prennent les préfixes du système international (`k`, `M`, `G`, `T`).
 
 **Face à l'objectif.** *Rapidité* : un graphique s'écrit en une ligne de gabarit autour d'une vue, sans bibliothèque à choisir, à charger ni à rendre accessible ; une colonne du mauvais type ou une option sans objet est dite à la vérification, avec la ligne corrigée. *Coût* : une fiche MCP de moins de 2 000 octets remplace la lecture de la documentation d'une bibliothèque ; aucun aller-retour pour les axes, la légende, le mode sombre ou le mobile, que le serveur règle. *Performance* : aucun JavaScript, de 0,6 à 1,3 Ko de CSS compressé seulement pour qui dessine, 0,07 ms de rendu pour 100 points ; en contrepartie le HTML porte le dessin (3 Ko compressés pour 100 points), d'où la borne de 500 points. *Capacité* : rien n'est retiré ; les types non livrés et l'interaction riche gardent la voie du module client déclaré, et la borne se relève par déclaration. Ce qui retire un confort humain : pas de configuration de couleurs, d'axes ni de légende à régler ; le serveur décide.
+
+## Rapport n° 69 : largeur propre d'un graphique, lignes sans valeur d'axe, valeur lue sur la ligne prouvée (14 décembre 2026)
+
+Rapport `essais/rapport-testeur-69.md` : deux lots, les graphiques rendus par le serveur (A) et le contrôle des écritures (B).
+
+### A-M1 : un graphique dans une rangée avait une largeur de 0 px
+
+**Cause.** `.ui-chart` était un conteneur de requêtes (`container-type: inline-size`), ce qui annule sa largeur propre : dans une rangée `flex`, un bloc `inline-block` ou une cellule de table sans largeur, le graphique mesurait 0 px (12 px dans la cellule). Le serveur écrivait le bon SVG, que personne ne voyait.
+
+**Correction.** Le conteneur de requêtes est le corps du dessin (`.ui-chart-body`), plus l'élément. L'élément reçoit une largeur propre par un pseudo-élément sans hauteur (`::before`, deux espaces sans chasse séparées de `word-spacing: 20rem`) : sa largeur préférée est 20rem et sa largeur minimale 0, donc il rétrécit sur un écran étroit sans jamais élargir la page ; `flex-grow: 1` lui fait partager une rangée. Sous 10rem, les libellés de l'axe horizontal sont masqués plutôt que superposés. Écartés : `min-width: 20rem` (fait défiler la page à 320 px) ; `width: 100%` (sans effet dans une rangée `flex` dont la largeur dépend des enfants) ; une erreur de vérification sur le parent (Lingot ne connaît pas la mise en page d'une classe de l'application).
+
+**Vérifié au navigateur** (Chrome, 320, 768 et 1 280 px) : rangée `flex` 0 → 2 × 609 px à 1 280 ; `inline-block` 0 → 320 ; cellule 12 → 320 ; grille et bloc inchangés ; aucun défilement latéral. Essai navigateur **G8** (échoue sur le binaire d'avant : « two charts share the row: 0,0 »), et une section « Side by side » dans la vitrine, que G2 parcourt de 320 à 1 600 px.
+
+### A-M2 : une ligne dont `data-x` ou `data-series` est `null`
+
+Avant : la ligne était omise, et une vue dont la colonne de série était toute `null` donnait « graphique vide » alors qu'elle rendait des lignes. Décision : la ligne est **gardée**. Sans série, elle va dans une série à part ; sans valeur d'axe, dans une catégorie à part ; les deux sont nommées par un sixième texte facultatif de `data-chart-labels` (`—` sinon). Sur l'axe continu d'une courbe, une ligne sans date n'a pas de place : hors du dessin, dans la table ; seule, elle est un point. `data-y` `null` reste un point omis. Écarté : refuser à la vérification une colonne qui admet `null` (une vue groupée par une colonne facultative est légitime, et `coalesce` ne se devine pas).
+
+### Lot A, mineurs
+
+- **A-m1 (coupe muette).** Une vue paginée se juge par le plus de lignes qu'une page rend (`page n max m`), comme un `limit`. `data-chart-max` va de 1 à 1 000 (au lieu de 10 000 : aucune vue ne rend plus). Si le serveur coupe malgré tout, le titre de la table le dit : `Data (500 / 1,203)`.
+- **A-m2, A-m3.** Au-delà de huit séries ou parts, les sept plus grandes (somme des valeurs absolues) sont dessinées dans l'ordre de la vue et les plus petites regroupées ; la table garde chaque série et chaque part avec sa valeur exacte (en longueur au-delà de huit séries).
+- **A-m4.** Un texte des données qui porte de l'écriture de droite à gauche ou un caractère de sens est isolé (`<bdi>` dans la légende et la table, U+2068 et U+2069 dans le SVG et les `<title>`) ; les caractères de contrôle ne sont pas écrits.
+- **A-m5.** Les sommes sont tenues sur 128 bits et écrites entières (trois `i64::MAX` : `27,670,116,110,564,327,421`), plus de saturation.
+- **A-m6.** À la plus petite largeur, le premier et le dernier libellé de catégorie s'ancrent à leur bord ; un libellé numérique long se coupe comme un texte ; un nom de série long se coupe dans la légende (points de suspension, nom entier au survol et dans la table) ; sous des barres couchées, le libellé se coupe pour tenir à côté d'une très longue valeur.
+- **A-m8.** Une part écrit `<0.1%` plutôt que `0%`, et `>99%` plutôt que `100%` quand elle n'est pas seule.
+- **A-m9.** Sur un axe de catégories, une courbe se coupe à la catégorie où sa série n'a pas de point ; un point isolé garde sa marque. Un axe continu relie les instants d'une série.
+- **A-m10 (admis à tort).** E0549 : graphique dans `<textarea>`, `<select>`, `<option>`, `<title>`, `<svg>` ; directement dans `<tr>`, `<table>`, `<ul>`, `<ol>`, `<dl>` ; `<figure>` dans `<p>`, un titre, `<button>`, `<label>`, `<span>`, `<summary>`. E0518 : `aria-labelledby` d'un graphique vers un `id` absent du gabarit. E0549 : `data-y="{{one.n}}"`, valeur d'une autre vue que celle de la boucle ; `<data data-y>` hors d'un graphique.
+- **A-m11.** Les messages nomment `{{else}}` et la seconde boucle. Les options sans objet restent en E0517 (le code des options de tout composant) : la fiche, la spécification et la fiche E0549 sont alignées sur le vérificateur, plutôt que l'inverse, qui aurait donné deux codes à une même faute selon le composant.
+- **A-m12.** `lingot-live` réécrit sa zone : un `<details>` ouvert reste ouvert et le focus posé sur son `<summary>` y reste. Essai navigateur **G9**.
+- **A-m13.** Un partiel qu'aucun gabarit n'inclut reste vérifié mais n'ajoute plus rien à la feuille (4 535 octets pour un graphique jamais servi).
+- **A-m14.** Plus de vingt-quatre barres : pas de filet entre elles sous 40rem (le filet mangeait la barre) ; un axe de dates n'a qu'un style de libellé par largeur.
+
+### B-m1 : approuver une demande d'accès par son `id`
+
+`insert into members (board_id, user_id) select r.board_id, r.user_id from requests r where r.id = :req` était refusé (E0305) sous une règle qui prouve pourtant que l'appelant possède le tableau de cette demande, et la correction proposée vidait l'action de son sens. **Admis par preuve**, forme (R) : une colonne identifiante `x.c` lue sur la ligne `x.id = :p` est sûre quand un `exists` non nié de la règle lit la même table par le même paramètre (`y.id = :p`) et relie `y.c` à l'utilisateur, par jointure ou par `exists` imbriqué, sur des colonnes de confiance ; dans chaque branche d'un `or`, ou sous un rôle global prouvé ; jamais pour `auth_user`. La colonne lue n'a pas à être de confiance : la règle l'éprouve pour cette ligne, à l'exécution, avant l'écriture.
+
+Solidité : la règle et l'instruction lisent la même ligne (clé primaire, même paramètre) dans la même transaction ; ce que la règle établit de `y.c` vaut donc pour `x.c`. Restent refusés (essai `the_proof_is_about_that_row_and_that_column`) : la règle qui ne prouve que le demandeur, celle qui prouve une autre colonne, une autre ligne, une branche d'`or` sans preuve, un `exists` nié, `authenticated`. Batteries du testeur rejouées : n1 24 refus / 1 admis, n2 6 / 1, n3 1 / 3, identiques à avant ; l1 13 → 14 admis (ce cas seul) ; batteries du rapport n° 68 identiques. La recette `partage` porte le cas.
+
+### B-m2, E0508, proxy
+
+- **B-m2.** Quand l'`update` refusé pose une colonne identifiante, la correction d'E0305 ne propose plus `unscoped (<table>)` : la ligne compilait là où elle était collée et faisait refuser une autre règle (la colonne devenait libre, rapport n° 68). Chaque ligne proposée compile (essai `every_line_the_fix_offers_compiles`).
+- **E0508 puis E0506.** Sans `templates/login.html`, la correction donne les deux choses à écrire, la déclaration et le fichier entier ; appliquées telles quelles, l'application passe.
+- **B-m3.** `[server] proxies` déclaré et port joignable sans le mandataire : la spécification et la recette `extensions-vues` disent que le port ne doit s'atteindre que par lui, et que qui épuise le compte d'une adresse le ferme à ses voisins jusqu'à la fin de la minute. Le serveur écrit une fois au journal la première requête venue d'une adresse non locale sans `X-Forwarded-For`. Il ne peut pas détecter un en-tête forgé : la protection est le réseau.
+
+### Poids mesurés
+
+CSS ajouté par un graphique (brut / gzip) : `bar` 4 115 / 985 (avant 3 748 / 892) ; `bar horizontal` 3 789 / 909 ; `line` 4 902 / 1 141 ; `area` 4 493 / 1 080 ; `pie`, `donut` 3 822 / 919 ; `sparkline` 2 266 / 614 ; les six 6 158 / 1 396, sous le plafond inchangé de 1 400. Vitrine : 129 479 / 21 004 (budget déclaré 170 000 / 26 000, inchangé). JavaScript : `lingot-live` gagne la mémoire des `<details>` ouverts. Ressources MCP : `lingot://spec` inchangée (11 990).
+
+### Essais
+
+Nouveaux : `crates/lingot-check/tests/rapport_69.rs` (9), `crates/lingot-mcp/tests/rapport_69.rs` (1), huit essais du rendu dans `crates/lingot-web/src/render/chart.rs`, un dans `crates/lingot-web/src/app.rs`, G8 et G9 dans `scripts/browser/run.mjs`.
+
+Modifiés à dessein (changement de règle voulu) :
+
+- `crates/lingot-web/src/render/chart.rs`, `series_have_a_legend_a_color_each_and_fold_past_eight` : le reste regroupe les plus petites séries, et la table garde chaque série.
+- `crates/lingot-web/tests/chart.rs`, `a_page_draws_its_charts_from_the_rows_of_its_views` : une ligne sans série ou sans valeur d'axe est dessinée (A-M2), donc les parts du camembert changent ; la légende d'un camembert isole le nom (`<bdi>`).
+- `crates/lingot-check/tests/chart.rs` : le message d'E0518 dit « 4 to 6 » textes.
+- `scripts/browser/run.mjs`, G1 : 23 graphiques dans la vitrine au lieu de 20 (la section « Side by side »).
+- `crates/lingot-mcp/src/resources.rs`, plafonds relevés avec leur raison : fiche `chart` 2 000 → 2 400, `recettes/partage` 2 000 → 3 100, `recettes/extensions-vues` 3 400 → 3 600, `ref/acces` 6 400 → 6 700, `erreurs/E0305` 1 800 → 2 000.
+
+### Limites
+
+- Un libellé de capitales larges, sous des barres couchées à 320 px, peut encore passer sous sa valeur : le serveur compte 6,6 px par caractère.
+- Dans une rangée `flex` sans retour à la ligne de plus de deux graphiques à 320 px, chacun devient très étroit : `flex-wrap` est la forme à écrire (vitrine).
+- La correction d'E0305 pour un `insert ... on conflict do update` propose encore `unscoped`.
+- La forme (R) ne suit qu'une lecture par clé primaire (`x.id = :p`) ; une ligne désignée par une clé unique composée n'est pas reconnue.
+- L'avertissement d'accès direct ne voit pas un `X-Forwarded-For` forgé.
+
+**Face à l'objectif.** *Rapidité* : un agent pose deux graphiques dans une rangée et les voit, sans chercher pourquoi le dessin mesure 0 px (la faute ne se voyait qu'au navigateur, que l'agent n'a pas) ; un graphique mal placé, une valeur prise hors de la ligne ou une vue paginée trop longue sont dits à la vérification, avec la ligne corrigée. *Coût* : l'approbation par `id` compile sans détour ni dérogation ; les corrections d'E0305 et d'E0508 se collent telles quelles, un aller-retour de moins chacune ; la fiche du graphique grossit de 355 octets pour dire quatre choses que le testeur avait trouvées par l'erreur. *Performance* : un graphique coûte environ 100 octets compressés de CSS de plus, aucun script ; un partiel jamais inclus n'en coûte plus (4,5 Ko de moins dans ce cas) ; le rendu garde son temps (sommes sur 128 bits, tri des séries seulement au-delà de huit). *Capacité* : rien n'est retiré. Les refus nouveaux (place, `data-chart-max` au-delà de 1 000, valeur hors de la ligne) portent sur des écritures qui ne dessinaient rien ou mentaient ; la forme (R) admet un cas légitime que le contrôle refusait. Défavorable : `data-chart-max` perd la plage de 1 001 à 10 000, qu'aucune vue ne pouvait remplir.
