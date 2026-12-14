@@ -17,7 +17,7 @@ begin
 end;
 ```
 
-- Types : `int`, `decimal(s)`, `bool`, `text`, `json`, `file` (E0552) ; un `id`, une `date` : en `int` ou `text`. Fichier reçu, fichier produit, export : `lingot://recettes/extensions-fichiers`.
+- Types : `int`, `decimal(s)`, `bool`, `text`, `json`, `file` (E0552) ; un `id` n'y passe pas et ne se convertit pas (passe une autre colonne) ; une `date` : `extract(champ from x)`, un `int`. Fichier reçu, fichier produit, export : `lingot://recettes/extensions-fichiers`.
 - Appel : `let v = f(args);` dans une action, ou colonne d'une vue (`lingot://recettes/extensions-vues`), rien d'autre (E0553). Un argument ne lit pas de table ; `null` rend `null`, sans appel. Résultat `text`, `json`, `file` : `null` admis ; après `check :v is not null else '...'`, il ne l'est plus.
 - Plusieurs lignes : rends un `json`, puis `insert ... select ... from json_each(:doc, '') e`.
 - Où : arguments tirés des seuls paramètres : avant la transaction, sans retenir les autres écritures. Argument venu d'un `let ... = select` : dans la transaction, garde-le court (`lingot explain <app> <action>`).

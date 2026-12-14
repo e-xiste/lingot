@@ -102,6 +102,18 @@
 //! colonne ne couvre alors aucune écriture, sinon l'inscrit réécrivait par
 //! (A) une autre colonne de compte (`set staff_id = session.user_id where
 //! client_id = session.user_id`), restée de confiance, et prenait la ligne.
+//!
+//! **Référence libre** (rapport n° 68, M1). La même chose vaut pour toute
+//! colonne identifiante : `update cases set client_ref = :client where id =
+//! :case_id` sous `unscoped (cases)` range le dossier d'un autre sous le
+//! client de l'appelant. Une référence libre ne relie donc rien, nulle part
+//! (`Trust::holds`) : ni la corrélation d'un `exists` vers la ligne qui la
+//! porte, ni le passage d'une ligne atteinte à celle qui la porte
+//! (`writes::grow`, donc toute chaîne de références et toute règle), ni
+//! `colonne = :p` sur elle (formes (C) et (E), racines de `reach_of`).
+//! Contrairement à la colonne de compte libre, elle ne couvre aucune
+//! écriture, pas même celle d'un titre : rien ne s'y « inscrit », on y
+//! déplace la ligne d'un autre.
 
 use crate::ir::*;
 use crate::roles::Globals;
@@ -158,10 +170,11 @@ pub struct Trust {
     /// Rôles globaux prouvés (12 décembre 2026, `roles::Globals`) : une
     /// branche de règle qui en exige un couvre toute écriture.
     pub(crate) global: Rc<Globals>,
-    /// Colonnes de compte *libres* (rapport n° 67, M2) : (table, colonne,
-    /// action). L'action y met un compte dans une ligne existante sous
-    /// `unscoped (table)`, sans rôle global prouvé : `colonne =
-    /// session.user_id` ne dit plus à qui est la ligne.
+    /// Colonnes identifiantes *libres* (rapport n° 67, M2 ; toute référence
+    /// depuis le rapport n° 68, M1) : (table, colonne, action). L'action y
+    /// met une valeur dans une ligne existante sous `unscoped (table)`, sans
+    /// rôle global prouvé : `colonne = session.user_id` ne dit plus à qui
+    /// est la ligne, et une référence libre ne dit plus à quoi elle tient.
     free: Vec<(usize, usize, String)>,
 }
 
@@ -264,13 +277,37 @@ impl Trust {
         }
     }
 
-    /// L'action qui rend la colonne de compte *libre* : elle y met un compte
-    /// dans une ligne qu'elle ne contrôle pas (`unscoped`), sans rôle global.
+    /// L'action qui rend la colonne identifiante *libre* : elle y met une
+    /// valeur dans une ligne qu'elle ne contrôle pas (`unscoped`), sans rôle
+    /// global.
     pub fn free_by(&self, table: usize, col: usize) -> Option<&str> {
         self.free
             .iter()
             .find(|f| f.0 == table && f.1 == col)
             .map(|f| f.2.as_str())
+    }
+
+    /// Rapport n° 68 (M1) : la colonne `col` d'une ligne dit-elle à quoi la
+    /// ligne tient ? Non si elle est libre : n'importe qui a pu ranger la
+    /// ligne d'un autre sous la sienne (`update cases set client_ref =
+    /// :mine` sous `unscoped (cases)`). La clé `id` le dit toujours. Une
+    /// colonne libre consultée est notée, pour nommer la cause du refus.
+    pub(crate) fn holds(&self, table: usize, col: usize) -> bool {
+        if col == 0 || self.free_by(table, col).is_none() {
+            return true;
+        }
+        self.missed.borrow_mut().push((table, col));
+        false
+    }
+
+    /// Comme `self`, la référence libre `only` (toutes si `None`) tenue pour
+    /// de confiance : pour chercher la colonne dont dépend un refus. Les
+    /// colonnes de compte libres restent libres (leur refus a son propre
+    /// message, `writes::free_note`).
+    fn freed(mut self, schema: &Schema, only: Option<(usize, usize)>) -> Trust {
+        self.free
+            .retain(|f| id_domain(schema, f.0, f.1) == Some(TABLE_AUTH_USER) || only.is_some_and(|o| o != (f.0, f.1)));
+        self
     }
 
     /// La colonne est-elle de confiance ? `id` l'est toujours.
@@ -434,14 +471,14 @@ impl Trust {
         let mut seen: Vec<(usize, usize)> = self.missed.borrow().clone();
         seen.sort_unstable();
         seen.dedup();
-        if seen.is_empty() || !pass(&self.like(schema, true)) {
+        if seen.is_empty() || !pass(&self.like(schema, true).freed(schema, None)) {
             return Vec::new();
         }
         let single: Vec<(usize, usize)> = seen
             .iter()
             .copied()
             .filter(|&(t, c)| {
-                let mut one = self.like(schema, false);
+                let mut one = self.like(schema, false).freed(schema, Some((t, c)));
                 one.ok = self.ok.clone();
                 one.ok[t][c] = true;
                 pass(&one)
@@ -761,6 +798,9 @@ impl<'a> Ctx<'a> {
             .iter()
             .filter(|e| {
                 matches!(e.rhs, CExpr::Param(_))
+                    // Rapport n° 68 (M1) : une ligne rangée librement sous
+                    // la ligne désignée n'est pas atteinte.
+                    && self.trust.holds(e.table, e.col)
                     && domain(self.schema, e.table, e.col)
                         .is_some_and(|d| d != TABLE_AUTH_USER && self.safe_expr(e.rhs, d))
             })
@@ -993,9 +1033,9 @@ struct Unsafe<'a> {
     value: Option<&'a CExpr>,
     /// Sous `unscoped`.
     unscoped: bool,
-    /// Un compte non nul écrit dans une ligne existante sous une dérogation
-    /// `unscoped (M)` que le rôle ne couvre pas : la colonne est *libre*
-    /// (rapport n° 67, M2).
+    /// Une valeur non nulle écrite dans une colonne identifiante d'une ligne
+    /// existante sous une dérogation `unscoped (M)` que le rôle ne couvre
+    /// pas : la colonne est *libre* (rapports n° 67, M2, et n° 68, M1).
     free: bool,
     /// Un `update` ou un `do update` qui réattribue une ligne à un autre
     /// compte (rapport n° 36, MA).
@@ -1101,7 +1141,7 @@ fn unsafe_writes<'a>(
                     unscoped: true,
                     // Un compte mis dans la ligne trouvée, non contrôlée :
                     // la colonne est libre (rapport n° 67, M2).
-                    free: id_domain(schema, table, col) == Some(TABLE_AUTH_USER) && !Val::E(e).is_null(),
+                    free: !Val::E(e).is_null(),
                     reassign: false,
                     insert: false,
                     read: None,
@@ -1140,7 +1180,9 @@ fn unsafe_writes<'a>(
             // met un compte. Quiconque appelle l'action s'y inscrit (ou y
             // inscrit qui il veut) : la colonne ne prouve plus rien, pas même
             // par la forme (A) de `writes.rs`.
-            let free = exempt && reassign && !v.is_null();
+            // Rapport n° 68 (M1) : de même pour une référence. La ligne d'un
+            // autre est rangée sous celle de l'appelant.
+            let free = exempt && others.is_none() && !v.is_null();
             let ok = if reassign {
                 ctx.reassign_safe(v)
             } else {
@@ -1489,6 +1531,20 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
             Some((why, f)) => (format!("{text} ({why})"), format!("in action `{an}`, {f}; or {fix}")),
             None => (text, fix),
         }
+    };
+    // Rapport n° 68 (M1) : une référence libre. L'erreur nomme l'action et
+    // sa dérogation, et la correction vise la ligne, pas seulement la valeur.
+    let (text, fix) = if u.free && d != TABLE_AUTH_USER {
+        (
+            format!(
+                "{text}; `{an}` does so under `unscoped ({tn})`, on a row it does not control, so whoever may call `{an}` files any row of `{tn}` under a row of `{dn}` of their own"
+            ),
+            format!(
+                "make the policy of `{an}` control the row of `{tn}` it updates and remove `{tn}` from its `unscoped` (a proven global role does: `lingot://recettes/roles`), or let only an `insert` write `{tn}.{cn}`"
+            ),
+        )
+    } else {
+        (text, fix)
     };
     Bad {
         action: act.name.clone(),

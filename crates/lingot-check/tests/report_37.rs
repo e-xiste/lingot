@@ -408,21 +408,64 @@ fn unscoped_on_the_container_declares_the_open_move() {
     assert!(review.contains("move_entry"), "{review}");
     // `unscoped` sur la table écrite exempte le choix de la ligne, pas sa
     // destination.
-    let e = refused(
-        "action move_any(id id, other id) as begin update entries set list_id = :other where id = :id; end;
-policy move_any: authenticated unscoped (entries);",
-        "move_any",
-    );
-    assert!(e.message.contains("the row would move into a row of `lists`"), "{e:?}");
+    //
+    // Rapport n° 68 (M1), changement de règle voulu : `entries.list_id`,
+    // écrite ainsi, est une référence libre. `edit_entry`, qui relie la ligne
+    // à l'utilisateur par elle, est refusée aussi ; la correction du dépôt ne
+    // propose plus le déplacement ouvert (`unscoped (entries, lists)`), qui
+    // ne compile plus : quiconque déplacerait l'entrée d'un autre dans sa
+    // liste, puis la modifierait.
+    let any = "action move_any(id id, other id) as begin update entries set list_id = :other where id = :id; end;";
+    let res = check(&app(&format!(
+        "{any}\npolicy move_any: authenticated unscoped (entries);"
+    )));
+    let moved = res
+        .errors
+        .iter()
+        .find(|e| e.message.starts_with("action `move_any` (app.lingot:"))
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert_eq!(moved.code, "E0305");
     assert!(
-        e.fix
-            .contains("`policy move_any: authenticated unscoped (entries, lists);`"),
-        "{e:?}"
+        moved.message.contains("the row would move into a row of `lists`"),
+        "{moved:?}"
     );
-    ok(
-        "action move_any(id id, other id) as begin update entries set list_id = :other where id = :id; end;
-policy move_any: authenticated unscoped (entries, lists);",
+    assert!(
+        moved.fix.contains("`policy move_any: is_member(:other);`")
+            && moved
+                .fix
+                .contains("make that policy control the row of `entries` it updates as well"),
+        "{moved:?}"
     );
+    assert!(!moved.fix.contains("unscoped (entries, lists)"), "{moved:?}");
+    let relying = res
+        .errors
+        .iter()
+        .find(|e| e.message.starts_with("action `edit_entry` "))
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(
+        relying
+            .message
+            .contains("`move_any` does so under `unscoped (entries)`"),
+        "{relying:?}"
+    );
+    assert_eq!(res.errors.len(), 2, "{:#?}", res.errors);
+    // Le déplacement ouvert, déclaré : refusé pour la même raison.
+    let res = check(&app(&format!(
+        "{any}\npolicy move_any: authenticated unscoped (entries, lists);"
+    )));
+    assert_eq!(res.errors.len(), 1, "{:#?}", res.errors);
+    assert!(
+        res.errors[0].message.starts_with("action `edit_entry` ")
+            && res.errors[0]
+                .message
+                .contains("`move_any` does so under `unscoped (entries)`"),
+        "{:#?}",
+        res.errors
+    );
+    // La correction appliquée : la règle contrôle la ligne et la valeur.
+    ok(&format!(
+        "{any}\npolicy move_any: {EDITOR_OF_ENTRY} and is_member(:other);"
+    ));
 }
 
 #[test]

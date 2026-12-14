@@ -479,6 +479,15 @@ pub(crate) struct Trace {
     /// L'adresse du client : sans compte, c'est elle qui porte le débit des
     /// appels d'extension faits par les vues (13 décembre 2026).
     pub peer: Option<IpAddr>,
+    /// Carburant que les lectures de vues de la requête ont dépensé en
+    /// appels d'extension (rapport n° 68, m8) : au journal, `ext_fuel`.
+    pub ext_fuel: std::cell::Cell<u64>,
+}
+
+impl Trace {
+    fn spent(&self, fuel: u64) {
+        self.ext_fuel.set(self.ext_fuel.get().saturating_add(fuel));
+    }
 }
 
 /// Attache le message interne d'une erreur 5xx à la réponse (jamais envoyé
@@ -849,7 +858,9 @@ fn mark(mut r: Resp, why: &str) -> Resp {
     }
     // La part d'appels d'extension de l'appelant est comptée par minute :
     // toute réponse qui la dit épuisée (action, vue, page) dit quand revenir.
-    if why == "extension_rate_limited" && !r.headers().contains_key(header::RETRY_AFTER) {
+    // `handle` y met le délai réel (rapport n° 68, m6) ; hors de lui, la
+    // minute entière.
+    if (why == "extension_rate_limited" || why == "extension_busy") && !r.headers().contains_key(header::RETRY_AFTER) {
         r.headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
     }
@@ -2243,7 +2254,9 @@ fn exec_status(e: &ExecError) -> StatusCode {
         ExecError::Failed(code) if code == "extension_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         // Rapport n° 61, M1 : la part d'appels d'extension de cet appelant
         // est dépensée pour la minute.
-        ExecError::Failed(code) if code == "extension_rate_limited" => StatusCode::TOO_MANY_REQUESTS,
+        ExecError::Failed(code) if code == "extension_rate_limited" || code == "extension_busy" => {
+            StatusCode::TOO_MANY_REQUESTS
+        }
         ExecError::BadCursor | ExecError::Failed(_) | ExecError::Bound(..) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -2642,15 +2655,66 @@ impl App {
         }
         let unknown = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
         let who = crate::extgate::Caller::of(user, operator, peer.unwrap_or(unknown));
-        let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
+        let ext = &program.config.ext;
+        let budgets = program.config.ext_budgets_per_minute;
+        let per_minute = u64::from(budgets).saturating_mul(ext.fuel);
+        // Rapport n° 68 (M2) : le carburant d'un compte se compte aussi à
+        // l'adresse de son client. Des comptes neufs ouverts depuis une
+        // même adresse partagent `address_budgets_per_minute`.
+        let address = match (who, peer) {
+            (crate::extgate::Caller::Account(_), Some(p)) => {
+                Some(crate::extgate::Caller::Address(crate::limiter::client_block(p)))
+            }
+            _ => None,
+        };
+        let address_per_minute = u64::from(ext.address_budgets_per_minute.max(budgets)).saturating_mul(ext.fuel);
         let left = match who {
             crate::extgate::Caller::Operator => u64::MAX,
-            _ => per_minute.saturating_sub(self.ext_gate.spent(who)),
+            _ => per_minute
+                .saturating_sub(self.ext_gate.spent(who))
+                .min(address.map_or(u64::MAX, |a| address_per_minute.saturating_sub(self.ext_gate.spent(a)))),
         };
-        let (out, cost) = lingot_exec::ext::metered(left, request, f);
-        let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
+        // La part des fils du serveur, prise au premier appel de la lecture.
+        // Un export tourne sur un fil de calcul, sous ses propres bornes.
+        let admit: Option<lingot_exec::ext::Admit> = (who != crate::extgate::Caller::Operator && request.is_none())
+            .then(|| {
+                let (gate, percent) = (self.ext_gate.clone(), ext.view_share_percent);
+                std::sync::Arc::new(move || match gate.view_enter(percent) {
+                    Ok(pass) => Ok(Box::new(pass) as Box<dyn std::any::Any>),
+                    Err(_) => Err("extension_busy"),
+                }) as lingot_exec::ext::Admit
+            });
+        let (out, cost) = lingot_exec::ext::metered_behind(left, request, admit, f);
+        let share = crate::extgate::Share::of(ext, budgets);
         self.ext_gate.spend(who, cost.fuel, share);
+        if let Some(a) = address {
+            self.ext_gate.spend(a, cost.fuel, share);
+        }
+        if who != crate::extgate::Caller::Operator {
+            self.ext_gate
+                .view_fuel
+                .fetch_add(cost.fuel, std::sync::atomic::Ordering::Relaxed);
+        }
         (out, cost.fuel)
+    }
+
+    /// Supervision des lectures à appels (rapport n° 68) : carburant
+    /// dépensé depuis le démarrage, refus faute de place, (en cours, en
+    /// attente), places.
+    pub fn ext_view_fuel(&self) -> u64 {
+        self.ext_gate.view_fuel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn ext_view_busy(&self) -> u64 {
+        self.ext_gate.view_busy.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn ext_views_now(&self) -> (usize, usize) {
+        self.ext_gate.views_now()
+    }
+
+    pub fn ext_view_places(&self, percent: u32) -> usize {
+        self.ext_gate.view_places(percent)
     }
 
     /// Ouvre une lecture pour une requête qui a pris `program`. Refusée si
@@ -3357,6 +3421,22 @@ impl App {
         }
         never_public_with_cookie(&mut resp);
         let status = resp.status().as_u16();
+        // Rapport n° 68 (m6) : `Retry-After` dit le délai réel. Le compte
+        // d'un appelant repart à la bascule de la minute ; une lecture
+        // refusée faute de place revient quand la file est servie.
+        if status == 429 {
+            let wait = match resp.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok()) {
+                Some("extension_rate_limited") => Some(self.ext_gate.minute_left()),
+                Some("extension_busy") => {
+                    let ext = &live.program.config.ext;
+                    Some(self.ext_gate.view_retry(ext.view_share_percent, ext.view_fuel))
+                }
+                _ => None,
+            };
+            if let Some(v) = wait.and_then(|s| HeaderValue::from_str(&s.to_string()).ok()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+        }
         let end = Instant::now();
         let total_us = end.saturating_duration_since(start).as_micros() as u64;
         let now = self.monitor.wall(end);
@@ -3389,21 +3469,26 @@ impl App {
             }
             use crate::monitor::journal::{Entry, EntryKind, request_level};
             let level = request_level(status, code);
-            if self.monitor.journal.admit(level, now) {
-                self.monitor.journal.send_admitted(Entry {
-                    at: now,
-                    level,
-                    kind: EntryKind::Request,
-                    id: request_id,
-                    route: live.routes.list[slot].name.clone(),
-                    method,
-                    status,
-                    total_us,
-                    exec_us: trace.exec_us,
-                    user: trace.user,
-                    code: code.unwrap_or("").to_string(),
-                    msg: String::new(),
-                });
+            let entry = || Entry {
+                at: now,
+                level,
+                kind: EntryKind::Request,
+                id: request_id,
+                route: live.routes.list[slot].name.clone(),
+                method,
+                status,
+                total_us,
+                exec_us: trace.exec_us,
+                ext_fuel: trace.ext_fuel.get(),
+                user: trace.user,
+                code: code.unwrap_or("").to_string(),
+                msg: String::new(),
+            };
+            // Un export en flux écrit sa ligne à la fin (rapport n° 68, m7).
+            if let Some(later) = resp.extensions().get::<crate::csv::Later>() {
+                later.hold(self, entry());
+            } else if self.monitor.journal.admit(level, now) {
+                self.monitor.journal.send_admitted(entry());
             }
         }
         // Un 404 ne dit rien, pas même un identifiant : il reste identique,
@@ -3454,6 +3539,7 @@ impl App {
                 status,
                 total_us,
                 exec_us: 0,
+                ext_fuel: 0,
                 user: None,
                 code: code.unwrap_or("").to_string(),
                 msg: String::new(),
@@ -3661,7 +3747,7 @@ impl App {
             let (view, res) = if load.alts.is_empty() {
                 match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
                     Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
-                        let (res, _) = self.metered(program, client.user, false, trace.peer, None, || {
+                        let (res, fuel) = self.metered(program, client.user, false, trace.peer, None, || {
                             run_view_sharing(
                                 &program.schema,
                                 r,
@@ -3674,6 +3760,7 @@ impl App {
                                 &spent,
                             )
                         });
+                        trace.spent(fuel);
                         (view, seal_next(res, &key, name, sort_key, &args))
                     }
                     Err(_) if anon => return Err(self.login_redirect(live)),
@@ -3698,9 +3785,10 @@ impl App {
                         limit: *limit,
                     })
                     .collect();
-                let ((i, res), _) = self.metered(program, client.user, false, trace.peer, None, || {
+                let ((i, res), fuel) = self.metered(program, client.user, false, trace.peer, None, || {
                     run_view_first(&program.schema, r, &calls, caller, now, &spent)
                 });
+                trace.spent(fuel);
                 let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
                 (*view, seal_next(res, key, name, sort_key, args))
             };
@@ -4540,9 +4628,10 @@ impl App {
         }
         let started = Instant::now();
         let arg = Value::Text(q.unwrap_or("").into());
-        let (found, _) = self.metered(program, client.user, false, Some(peer), None, || {
+        let (found, fuel) = self.metered(program, client.user, false, Some(peer), None, || {
             run_view(&program.schema, &r, view, &[arg], client.user, None, now)
         });
+        trace.spent(fuel);
         trace.exec_us = started.elapsed().as_micros() as u64;
         match found {
             Ok(res) => {
@@ -4567,7 +4656,9 @@ impl App {
                 r
             }
             Err(ExecError::Forbidden) => json_error(StatusCode::FORBIDDEN, "forbidden"),
-            Err(ExecError::Failed(code)) => json_error(StatusCode::BAD_REQUEST, &code),
+            // Rapport n° 68 (M3) : la vue d'une référence peut appeler un
+            // module ; ses refus gardent leur statut (429, 500).
+            Err(e @ ExecError::Failed(_)) => json_error(exec_status(&e), exec_code(&e)),
             Err(ExecError::Bound(code, _)) => json_error(StatusCode::BAD_REQUEST, code),
             Err(e) => internal(
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
@@ -4669,7 +4760,10 @@ impl App {
         // `HEAD` : les en-têtes seuls ; rien n'est lu de plus.
         if !head {
             let _ = tx.try_send(Ok(rest));
-            crate::csv::spawn(self.clone(), job, max, tx, slot);
+            // Une seule ligne de journal, à la fin du flux (rapport n° 68).
+            let later = crate::csv::Later::default();
+            r.extensions_mut().insert(later.clone());
+            crate::csv::spawn(self.clone(), job, max, tx, slot, later);
         }
         r.extensions_mut().insert(crate::csv::Streamed::new(rx));
         r
@@ -5422,6 +5516,9 @@ impl App {
                     }
                     ExecError::Failed(code) if code == "extension_rate_limited" => {
                         "this account has spent its fuel of the minute, before or in the transaction, or has too many calls waiting: wait for the next minute, or raise `[extensions] budgets_per_minute` (`lingot access` shows both accounts)".to_string()
+                    }
+                    ExecError::Failed(code) if code == "extension_busy" => {
+                        "the reads of views that call a module hold their share of the server threads and this one waited over a second: retry after `Retry-After`, or raise `[extensions] view_share_percent` in lingot.toml".to_string()
                     }
                     other => exec_message(other),
                 };
@@ -7230,9 +7327,10 @@ impl App {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
                     let c = opened(api.target);
-                    let (res, _) = self.metered(program, user, api.operator, Some(peer), None, || {
+                    let (res, fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
                         run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now)
                     });
+                    trace.spent(fuel);
                     seal_next(
                         res,
                         &key_of(api.target),
@@ -7257,9 +7355,10 @@ impl App {
                         })
                         .collect();
                     let spent = std::cell::Cell::new(0u64);
-                    let ((i, res), _) = self.metered(program, user, api.operator, Some(peer), None, || {
+                    let ((i, res), fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
                         run_view_first(&program.schema, &r, &calls, caller, now, &spent)
                     });
+                    trace.spent(fuel);
                     view = pick(targets[i]);
                     seal_next(
                         res,
@@ -7367,10 +7466,11 @@ impl App {
                             };
                             // L'horloge est relue : l'action vient d'écrire.
                             let now = self.clock.now();
-                            self.metered(program, user, api.operator, Some(peer), None, || {
+                            let (res, fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
                                 run_view_sized(&program.schema, &r, view, &vargs, caller, None, None, now)
-                            })
-                            .0
+                            });
+                            trace.spent(fuel);
+                            res
                         })
                     };
                     trace.exec_us = started.elapsed().as_micros() as u64;

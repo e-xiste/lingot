@@ -582,6 +582,47 @@ struct Meter {
 
 thread_local! {
     static METER: std::cell::Cell<Option<Meter>> = const { std::cell::Cell::new(None) };
+    static ADMIT: std::cell::RefCell<Option<Admission>> = const { std::cell::RefCell::new(None) };
+}
+
+/// La porte que le serveur met devant les appels par ligne d'une lecture
+/// (rapport n° 68, M2) : appelée une fois, juste avant le premier appel de
+/// la lecture (après la règle d'accès, le tri et la page : une lecture
+/// refusée ou vide n'attend rien). Elle rend une place, tenue jusqu'à la fin
+/// de la lecture, ou le code du refus.
+pub type Admit = std::sync::Arc<dyn Fn() -> Result<Box<dyn std::any::Any>, &'static str>>;
+
+enum Admission {
+    /// Pas encore d'appel dans cette lecture.
+    Asked(Admit),
+    /// La place tenue.
+    Held(#[allow(dead_code)] Box<dyn std::any::Any>),
+    Refused(&'static str),
+}
+
+/// Prend la place de la lecture au premier appel ; rend le code du refus.
+fn admitted() -> Result<(), &'static str> {
+    ADMIT.with_borrow_mut(|a| match a.take() {
+        None => Ok(()),
+        Some(Admission::Asked(ask)) => match ask() {
+            Ok(held) => {
+                *a = Some(Admission::Held(held));
+                Ok(())
+            }
+            Err(code) => {
+                *a = Some(Admission::Refused(code));
+                Err(code)
+            }
+        },
+        Some(Admission::Refused(code)) => {
+            *a = Some(Admission::Refused(code));
+            Err(code)
+        }
+        held => {
+            *a = held;
+            Ok(())
+        }
+    })
 }
 
 /// Ce que les lectures faites sous `metered` ont coûté en appels par ligne.
@@ -600,6 +641,18 @@ pub struct Metered {
 /// (export en plusieurs paquets ; l'appelant du serveur garde le reste
 /// d'un paquet à l'autre). Rend ce que les appels ont coûté.
 pub fn metered<T>(caller_left: u64, request_fuel: Option<(u64, u64)>, f: impl FnOnce() -> T) -> (T, Metered) {
+    metered_behind(caller_left, request_fuel, None, f)
+}
+
+/// Comme `metered`, les appels derrière la porte `admit` (rapport n° 68,
+/// M2) : la part des fils du serveur que les lectures à appels tiennent.
+pub fn metered_behind<T>(
+    caller_left: u64,
+    request_fuel: Option<(u64, u64)>,
+    admit: Option<Admit>,
+    f: impl FnOnce() -> T,
+) -> (T, Metered) {
+    let outer_admit = ADMIT.replace(admit.map(Admission::Asked));
     let outer = METER.replace(Some(Meter {
         caller_left,
         request: request_fuel,
@@ -607,6 +660,8 @@ pub fn metered<T>(caller_left: u64, request_fuel: Option<(u64, u64)>, f: impl Fn
         calls: 0,
     }));
     let out = f();
+    // La place est rendue ici, la lecture finie.
+    drop(ADMIT.replace(outer_admit));
     let done = METER.replace(outer);
     let m = done.map_or(Metered::default(), |m| Metered {
         fuel: m.spent,
@@ -647,6 +702,11 @@ pub(crate) fn view_call(
     };
     if caller == 0 {
         return Err(ExecError::Failed("extension_rate_limited".into()));
+    }
+    // La part des fils du serveur : une lecture qui a trop attendu sa place
+    // n'appelle pas, et ne coûte rien à l'appelant.
+    if let Err(code) = admitted() {
+        return Err(ExecError::Failed(code.into()));
     }
     // Le forfait de l'instance : le temps de la créer, que l'interpréteur
     // ne compte pas (`Module::instance_fuel`).

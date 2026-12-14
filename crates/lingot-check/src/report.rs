@@ -1284,6 +1284,16 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         u64::from(d.caller_waiting),
     );
     num(
+        "[extensions] view_share_percent",
+        u64::from(e.view_share_percent),
+        u64::from(d.view_share_percent),
+    );
+    num(
+        "[extensions] address_budgets_per_minute",
+        u64::from(e.address_budgets_per_minute),
+        u64::from(d.address_budgets_per_minute),
+    );
+    num(
         "[auth] password_min_length",
         c.password_min_length as u64,
         DEFAULT_PASSWORD_MIN_LENGTH as u64,
@@ -2140,6 +2150,16 @@ pub fn view_call_lines(p: &Program) -> Vec<String> {
             first.limits.fuel,
             first.limits.fuel / per_row.max(1),
             lingot_ext::caps::FUEL.1
+        ));
+    }
+    // Rapport n° 68 (M2) : les deux bornes communes à toutes ces lectures.
+    if !out.is_empty() {
+        let (c, e) = (&p.config, &p.config.ext);
+        out.push(format!(
+            "reads that call a module hold at most {} % of the server threads at once (`[extensions] view_share_percent`); one that waits more than 1 s for its place gets `429 extension_busy`. The accounts of one client address share {} budgets of `fuel` per minute for these reads (`[extensions] address_budgets_per_minute`), each account {} (`budgets_per_minute`)",
+            e.view_share_percent,
+            e.address_budgets_per_minute.max(c.ext_budgets_per_minute),
+            c.ext_budgets_per_minute,
         ));
     }
     out

@@ -202,6 +202,9 @@ pub struct Entry {
     pub status: u16,
     pub total_us: u64,
     pub exec_us: u64,
+    /// Carburant dépensé par les lectures de vues de la requête en appels
+    /// d'extension (rapport n° 68, m8) ; 0 : aucun appel.
+    pub ext_fuel: u64,
     pub user: Option<u64>,
     pub code: String,
     /// Phrase fixe d'un événement (jamais une valeur).
@@ -221,6 +224,7 @@ impl Entry {
             status: 0,
             total_us: 0,
             exec_us: 0,
+            ext_fuel: 0,
             user: None,
             code: code.to_string(),
             msg: msg.to_string(),
@@ -702,6 +706,9 @@ fn text_line(e: &Entry, out: &mut impl std::io::Write) {
         e.total_us,
         e.exec_us
     );
+    if e.ext_fuel > 0 {
+        let _ = write!(out, " ext_fuel={}", e.ext_fuel);
+    }
     if !e.code.is_empty() {
         let _ = write!(out, " error={:?}", e.code);
     }
@@ -733,6 +740,9 @@ pub fn json_line(e: &Entry, out: &mut String) {
     }
     if e.kind == EntryKind::Request || e.total_us > 0 {
         let _ = write!(out, ",\"dur_us\":{},\"db_us\":{}", e.total_us, e.exec_us);
+    }
+    if e.ext_fuel > 0 {
+        let _ = write!(out, ",\"ext_fuel\":{}", e.ext_fuel);
     }
     if let Some(u) = e.user {
         let _ = write!(out, ",\"user\":{u}");
@@ -993,6 +1003,8 @@ pub struct Found {
     pub status: u16,
     pub dur_us: u64,
     pub db_us: u64,
+    /// Carburant des appels d'extension des lectures de la requête.
+    pub ext_fuel: u64,
     pub user: Option<u64>,
     pub code: String,
     pub msg: String,
@@ -1016,6 +1028,7 @@ pub fn parse_line(line: &str) -> Option<Found> {
         status: n("status").unwrap_or(0) as u16,
         dur_us: n("dur_us").unwrap_or(0) as u64,
         db_us: n("db_us").unwrap_or(0) as u64,
+        ext_fuel: n("ext_fuel").unwrap_or(0) as u64,
         user: n("user").map(|u| u as u64),
         code: s("code"),
         msg: s("msg"),
@@ -1260,10 +1273,32 @@ mod tests {
             status,
             total_us: 1200,
             exec_us: 300,
+            ext_fuel: 0,
             user: Some(12),
             code: code.into(),
             msg: String::new(),
         }
+    }
+
+    /// Rapport n° 68 (m8) : le carburant dépensé par les lectures d'une
+    /// requête se lit au journal, et seulement quand il y en a.
+    #[test]
+    fn the_fuel_of_extension_calls_is_written_and_read_back() {
+        let mut e = entry(Level::Info, "GET /offers", 200, "");
+        let (mut line, mut out) = (String::new(), Vec::new());
+        json_line(&e, &mut line);
+        text_line(&e, &mut out);
+        assert!(!line.contains("ext_fuel"), "{line}");
+        assert!(!String::from_utf8(out).unwrap().contains("ext_fuel"));
+        assert_eq!(parse_line(line.trim()).unwrap().ext_fuel, 0);
+        e.ext_fuel = 512_000;
+        let (mut line, mut out) = (String::new(), Vec::new());
+        json_line(&e, &mut line);
+        text_line(&e, &mut out);
+        assert!(line.contains(",\"ext_fuel\":512000"), "{line}");
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(" exec_us=300 ext_fuel=512000"), "{text}");
+        assert_eq!(parse_line(line.trim()).unwrap().ext_fuel, 512_000);
     }
 
     #[test]

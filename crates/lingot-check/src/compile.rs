@@ -376,6 +376,18 @@ const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = 
 
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
+/// Correction d'un argument du mauvais type (rapport n° 68, m4). Un `id`
+/// ne se convertit pas et ne se déclare pas (E0552) : « change the type
+/// declared » ne s'appliquait pas.
+fn ext_arg_fix(shape: &str, found: Option<ColType>) -> String {
+    match found {
+        Some(ColType::Id) => format!(
+            "{shape}; an `id` never crosses into a module (a module never names a row) and converts to nothing: pass another column of the row, an `int` or a `text`"
+        ),
+        _ => format!("{shape}; change the argument or the type declared by the `extern function`"),
+    }
+}
+
 /// E0553, appel d'extension hors de ses deux places.
 fn ext_misplaced(name: &str) -> String {
     format!(
@@ -5378,7 +5390,7 @@ impl<'a> Compiler<'a> {
                         func.name,
                         self.tname(*pty)
                     ),
-                    format!("{shape}; change the argument or the type declared by the `extern function`"),
+                    ext_arg_fix(&shape, t.ty),
                 );
                 ok = false;
                 continue;
@@ -5489,7 +5501,7 @@ impl<'a> Compiler<'a> {
                         func.name,
                         self.tname(*pty)
                     ),
-                    format!("{shape}; change the argument or the type declared by the `extern function`"),
+                    ext_arg_fix(&shape, t.ty),
                 );
                 ok = false;
                 continue;

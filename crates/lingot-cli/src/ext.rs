@@ -253,9 +253,53 @@ const RUST_RESERVED: [&str; 52] = [
     "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
 ];
 
+/// Noms que le kit exporte lui-même (rapport n° 68, m5) : une fonction de ce
+/// nom entre en conflit avec lui, et `cargo` ou `lingot check` le disaient
+/// sans correction.
+const KIT_EXPORTS: [&str; 2] = ["memory", "lingot_alloc"];
+
+/// `src` sans ses commentaires (`// ...` et `/* ... */`, imbriqués compris),
+/// chacun remplacé par une espace. Les chaînes ne sont pas lues : le bloc
+/// `export!` n'en porte pas.
+fn without_comments(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let (mut i, mut depth, mut from) = (0, 0usize, 0);
+    while i < b.len() {
+        if depth == 0 && b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
+            out.push_str(&src[from..i]);
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            from = i;
+        } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            if depth == 0 {
+                out.push_str(&src[from..i]);
+            }
+            depth += 1;
+            i += 2;
+        } else if depth > 0 && b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                out.push(' ');
+                from = i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if depth == 0 {
+        out.push_str(&src[from..]);
+    }
+    out
+}
+
 /// Le premier nom de fonction ou de paramètre du bloc `export! { ... }` qui
 /// est un mot réservé de Rust : (mot, « a function » ou « a parameter »).
 fn reserved_in_export(src: &str) -> Option<(String, &'static str)> {
+    // Rapport n° 68 (m5) : `/* c */ fn match(...)` cachait le mot.
+    let src = &without_comments(src);
     // L'appel de la macro, pas sa mention dans un commentaire : `export!`
     // suivi de son accolade.
     let body = src
@@ -269,6 +313,9 @@ fn reserved_in_export(src: &str) -> Option<(String, &'static str)> {
         let (name, params) = rest.split_once('(')?;
         let name = name.trim();
         if RUST_RESERVED.contains(&name) {
+            return Some((name.to_string(), "a function"));
+        }
+        if KIT_EXPORTS.contains(&name) {
             return Some((name.to_string(), "a function"));
         }
         let params = params.split(')').next().unwrap_or("");
@@ -302,14 +349,33 @@ pub fn build(app: &str, name: &str) -> ExitCode {
     if let Ok(src) = std::fs::read_to_string(dir.join("src/lib.rs"))
         && let Some((word, what)) = reserved_in_export(&src)
     {
+        // Un paramètre ne se renomme que dans le module ; `make_` n'a de
+        // sens que pour une fonction.
+        let (why, fix) = if what == "a parameter" {
+            (
+                "a reserved word of Rust",
+                format!(
+                    "rename the parameter in `src/lib.rs` (the function and its line in `export!`): `{word}_` or a fuller name such as `{word}_value`, then `lingot ext build {app} {name}`"
+                ),
+            )
+        } else {
+            (
+                if KIT_EXPORTS.contains(&word.as_str()) {
+                    "a name every module already exports for Lingot (its memory, its allocator)"
+                } else {
+                    "a reserved word of Rust"
+                },
+                format!(
+                    "rename it in `src/lib.rs` (the function and its line in `export!`) and in the declaration of the application: `{word}_` or a fuller name such as `make_{word}`, then `lingot ext build {app} {name}`"
+                ),
+            )
+        };
         return fail(
             &format!(
-                "`{}/src/lib.rs` exports {what} named `{word}`, a reserved word of Rust: `lingot_kit::export!` cannot declare it",
+                "`{}/src/lib.rs` exports {what} named `{word}`, {why}: `lingot_kit::export!` cannot declare it",
                 dir.display()
             ),
-            &format!(
-                "rename it in `src/lib.rs` (the function and its line in `export!`) and in the declaration of the application: `{word}_` or a fuller name such as `make_{word}`, then `lingot ext build {app} {name}`"
-            ),
+            &fix,
         );
     }
     let ext = Path::new(app).join("ext");
@@ -397,6 +463,25 @@ pub fn build(app: &str, name: &str) -> ExitCode {
 #[cfg(test)]
 mod reserved_tests {
     use super::reserved_in_export;
+
+    /// Rapport n° 68 (m5).
+    #[test]
+    fn a_block_comment_does_not_hide_a_reserved_word() {
+        let src = "lingot_kit::export! {\n    /* c */ fn match(n: int) -> int;\n}\n";
+        assert_eq!(reserved_in_export(src), Some(("match".to_string(), "a function")));
+        let src = "/* export! { fn gen(n: int) -> int; } */\nlingot_kit::export! {\n    fn ok(n: int) -> int; // fn type(n: int)\n}\n";
+        assert_eq!(reserved_in_export(src), None);
+        let src = "lingot_kit::export! {\n    fn /* a /* nested */ b */ gen(n: int) -> int;\n}\n";
+        assert_eq!(reserved_in_export(src), Some(("gen".to_string(), "a function")));
+    }
+
+    #[test]
+    fn a_name_the_kit_exports_itself_is_found() {
+        for name in ["memory", "lingot_alloc"] {
+            let src = format!("lingot_kit::export! {{\n    fn {name}(n: int) -> int;\n}}\n");
+            assert_eq!(reserved_in_export(&src), Some((name.to_string(), "a function")));
+        }
+    }
 
     /// Rapport n° 67 (m11) : `gen` est réservé depuis l'édition 2024.
     #[test]

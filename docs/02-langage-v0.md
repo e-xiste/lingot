@@ -3269,7 +3269,7 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 - **La fonction** est déclarée `(doc json) returns file` (E0605 sinon). Elle reçoit la réponse de la vue telle qu'une route `expose` la rendrait : `{"rows": [{...}, ...]}` pour une liste, un objet pour une vue `returns one` (404 si aucune ligne). Elle rend le fichier, ou `null` (404).
 - **La vue** ne rend pas un fichier (E0605) et sa règle n'est pas `operator` (E0306). La route lit **toutes** les pages de la vue, par paquets, chacun dans sa propre transaction de lecture, règle et `check` jugés à chaque paquet (comme `as csv`) ; `cursor`, `limit` et `sort` ne se passent pas (E0605). Le document s'arrête à `[extensions] file_bytes` octets de JSON ou à `[server] max_export_rows` lignes : `too_costly` (400) au-delà, sans appel.
 - **L'accès est celui de la vue**, jugé avant tout appel : anonyme renvoyé à `login_page`, règle refusée 403. Un appelant que la règle écarte ne fait rien tourner.
-- **L'appel** se fait hors du fil d'écriture et hors de toute transaction, sous `[extensions] fuel` et sous le partage entre appelants (`budgets_per_minute`, `caller_share_percent`, `caller_waiting`) : `extension_rate_limited` (429, `Retry-After: 60`), `too_costly` (400), `extension_failed` (500).
+- **L'appel** se fait hors du fil d'écriture et hors de toute transaction, sous `[extensions] fuel` et sous le partage entre appelants (`budgets_per_minute`, `caller_share_percent`, `caller_waiting`) : `extension_rate_limited` (429, `Retry-After` : ce qui reste de la minute), `too_costly` (400), `extension_failed` (500).
 - **La réponse** est celle d'un `download` : octets exacts, type reconnu au contenu (`application/octet-stream` pour un CSV ou un texte), `Content-Disposition: attachment` avec le nom nettoyé, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. Rien n'est rangé : le fichier est produit à chaque demande. Pour un CSV simple, `download ... as csv` reste la voie sans module, en flux et sans borne de taille.
 
 ### Bornes déclarées : `[extensions]` (11 décembre 2026)
@@ -3286,6 +3286,8 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 | `caller_share_percent` | 25 | 1 | 100 | Part des fils de calcul qu'un appelant tient à la fois. |
 | `caller_waiting` | 16 | 1 | 1 024 | Requêtes à appel qu'un appelant a en cours ou en attente. |
 | `budgets_per_minute` | 30 | 1 | 100 000 | Budgets (`fuel`) qu'un appelant dépense par minute. |
+| `address_budgets_per_minute` | 120 | 1 | 100 000 | Budgets (`fuel`) que tous les comptes d'une même adresse dépensent par minute en lectures de vues à appels (14 décembre 2026). Jamais moins que `budgets_per_minute`. |
+| `view_share_percent` | 50 | 1 | 100 | Part des fils du serveur que tiennent à la fois les lectures de vues à appels ; un fil au moins (14 décembre 2026). |
 
 Hors de ces bornes : E0130, dont la correction donne le défaut et le plafond. Les bornes valent pour toute l'application, pas par fonction : le carburant se compte par action, et un seul endroit se relit. Relever `transaction_fuel` allonge l'attente des autres écritures ; relever `fuel` ne coûte qu'aux fils de calcul et au débit de l'appelant. Repère mesuré : lire un CSV de 10 000 lignes coûte environ 900 millions d'unités (155 ms).
 
@@ -3310,7 +3312,7 @@ view my_offers() as
   - `[extensions] view_fuel` (20 000 000 d'unités par défaut, de 100 000 à 1 000 000 000) : le carburant de tous les appels d'une lecture de la vue. Un appel seul reste borné par `fuel`, et par `memory_bytes`, `text_bytes`, `json_bytes`.
   - Chaque appel compte, en plus des instructions du module, le forfait de son instance : 8 000 unités, plus une par 256 octets de mémoire que le module déclare au départ (8 512 pour le module de l'exemple). L'interpréteur ne compte que les instructions : sans ce forfait, une fonction de quatre instructions coûtait 4 unités et 9,7 µs.
   - Dépassement : `too_costly` (400), la lecture entière est refusée, jamais une page partielle ; la sortie du serveur nomme la fonction, la borne, la clé à relever et son plafond. Piège du module sur une ligne : `extension_failed` (500), lecture entière refusée.
-  - Débit : le compte par minute de l'appelant (le compte, sinon l'adresse ; `budgets_per_minute` × `fuel`), celui des actions. Épuisé : `extension_rate_limited` (429, `Retry-After: 60`), avant tout appel. Une lecture qui échoue est comptée pour tout son budget restant.
+  - Débit : le compte par minute de l'appelant (le compte, sinon l'adresse ; `budgets_per_minute` × `fuel`), celui des actions. Épuisé : `extension_rate_limited` (429, `Retry-After` : ce qui reste de la minute), avant tout appel. Depuis le 14 décembre 2026, les comptes d'une même adresse partagent en plus un compte d'adresse, et ces lectures ne tiennent qu'une part des fils (voir « Rapport n° 68 »). Une lecture qui échoue est comptée pour tout son budget restant.
 - **Chemins de lecture.** Page (`load`), mise en page (`layout ... load`), zone `lingot-live` (la page est rejouée par sa route), API (`expose view`), sélecteur (`reference`), export `download ... as csv`. L'export fait un appel par ligne exportée et par colonne calculée ; tous ses paquets partagent `[extensions] fuel`. Refusé à la vérification : `download ... through f` sur une vue qui appelle déjà par ligne (E0605, la correction donne `as csv`).
 - **Sécurité.** La règle d'accès de la vue est jugée avant tout appel. Le module ne reçoit que les valeurs des arguments écrits dans la vue, pour des lignes que la règle laisse lire.
 - **Ce que disent les outils.** `lingot check` : une note par vue, « at most N calls per read, under `[extensions] view_fuel` », le forfait d'un appel, et une seconde note quand une lecture pleine ne tient pas dans la borne (`cannot render a full read`) ; une note par export CSV, avec le nombre de lignes que `fuel` laisse exporter au mieux. `lingot access` : la vue sous `called by: view <nom> (per row)`, et sous la vue `extension: f from ext/m.wasm as `col`, once per rendered row (at most N per read)` ; en JSON, la clé `extensions` de la vue et `callers` de la fonction. `lingot explain <app> <vue>` : une étape `Call f(args) as col`, et `extension calls at most: N per read` (`extension_calls_bound` en JSON).
@@ -3744,3 +3746,39 @@ Elle couvre toujours ce que la dérogation a déclaré : modifier une autre colo
 
 - `lingot compact <app>`, serveur arrêté : compacte le fichier de données et rend les pages libres au système ; affiche la taille avant et après.
 - `lingot ext build` refuse, avant `cargo`, un module dont le bloc `export!` déclare une fonction ou un paramètre nommé par un mot réservé de Rust (`gen`, `type`, `match`...), et dit de le renommer.
+
+## Rapport n° 68 (14 décembre 2026) : référence libre, part des lectures à appels
+
+### Référence libre
+
+La règle du rapport n° 67 vaut pour toute colonne identifiante, pas seulement pour une colonne de compte. Une colonne `references T(id)` est **libre** quand un `update` ou un `on conflict ... do update` y met une valeur autre que `null` dans une action qui déclare `unscoped` sur sa table, sans qu'une forme ordinaire ni un rôle global prouvé ne couvre la ligne écrite. Contrôler la valeur ne suffit pas (`check my_client(:client)`) : quiconque appelle l'action range la ligne de son choix sous une ligne à lui.
+
+Une référence libre ne prouve rien, où qu'elle soit et par quelque chaîne qu'on y arrive :
+
+- elle ne relie plus la ligne écrite à l'utilisateur dans une forme (B) (`where id = :p and my_client(client_ref)`), ni dans une règle (`exists (... join clients k on k.id = c.client_ref ...)`), ni au milieu d'une chaîne de références, ni à travers une table de membres remplie depuis elle ;
+- comparée à un paramètre contrôlé, elle ne couvre rien (forme (C)) ;
+- elle ne couvre ni l'écriture d'une autre colonne, ni la suppression, ni l'émission d'un jeton ; un `do update` sur elle ne vaut pas la forme (E).
+
+Une colonne de compte libre garde la règle du rapport n° 67 (elle couvre ce que la dérogation a déclaré), à une précision près : comparée à un paramètre (`where staff_id = :me` sous `:me = session.user_id`), elle ne couvre plus rien non plus.
+
+Conséquence pour le conteneur gardé (rapport n° 37) : le déplacement ouvert d'une ligne, `policy move_any: authenticated unscoped (entries, lists);`, n'est admis que si aucune action ne relie une ligne de `entries` à l'utilisateur par la colonne déplacée ; sinon la correction dit de contrôler la ligne et la valeur.
+
+Restent admis : la référence que seul un `insert` écrit ; celle qu'un `update` déplace quand la règle contrôle la ligne (`policy attach: manages(:case_id) and my_client(:client)`) ; la remise à `null`. L'erreur est E0305 sur l'action qui s'appuie sur la colonne ; elle nomme l'action `unscoped` et sa dérogation, et la correction vise celle-ci : faire contrôler la ligne par sa règle et retirer la table de `unscoped`, ou ne laisser qu'un `insert` écrire la colonne.
+
+### Lectures de vues qui appellent un module
+
+- **Part des fils.** Ces lectures ne tiennent à la fois que `[extensions] view_share_percent` des fils du serveur (50 % par défaut, un fil au moins). Une lecture prend sa place à son premier appel ; sans place, elle attend, son fil rendu au serveur. Après 1 s d'attente, ou si 32 lectures par place attendent déjà : `extension_busy` (429), sans carburant compté, avec `Retry-After` (le temps de servir la file, 1 s au moins). Les pages sans appel et les actions gardent les autres fils. L'opérateur et les exports CSV (qui ont leurs propres places) n'y passent pas.
+- **Compte par adresse.** Les lectures des comptes d'une même adresse (un bloc /48 en IPv6) dépensent aussi un compte commun de `address_budgets_per_minute` × `fuel` unités par minute (120 budgets par défaut, jamais moins que `budgets_per_minute`). Épuisé : `extension_rate_limited` pour tout compte de cette adresse, y compris un compte neuf. Les visiteurs sans compte de l'adresse gardent le leur. Les actions ne dépensent pas ce compte.
+- **`Retry-After`** dit le délai réel : ce qui reste de la minute pour `extension_rate_limited` (de 1 à 60), le temps de la file pour `extension_busy`.
+- **`too_costly`** nomme la borne épuisée : quand la mémoire du module ne grandit plus faute de carburant, c'est `view_fuel` (ou `fuel`), pas `memory_bytes`.
+- **Sélecteur `reference`.** Le libellé de sa vue peut être l'appel d'une fonction `text` (`select l.id, week_label(...) as label`) ; une ligne dont l'appel rend `null` n'est pas listée.
+- **Mise en page.** Une mise en page qui charge une vue à appels (`layout "base.html" load h = v();`) fait dépenser le compte à chaque page : l'appelant épuisé reçoit 429 sur toutes. Y charger une vue sans appel, ou ranger la valeur dans une colonne.
+- **`sort (...)`** : E0410 ne propose pas l'alias d'un appel. Une fonction nommée comme un agrégat (`count`) : E0207, seule.
+- **Supervision.** Une requête qui a dépensé du carburant en lectures porte `ext_fuel=<unités>` au journal (`lingot logs`, texte et JSON). `lingot monitor` montre le carburant dépensé depuis le démarrage, les lectures en cours et en attente, les places, les refus `extension_busy` (bloc `extensions` en JSON).
+- **`lingot check`** annonce la part et le compte par adresse dès qu'une vue appelle.
+
+### Commandes
+
+- `lingot compact <app>` sans fichier de données : `error[no_data_file]`, code 1, rien n'est créé.
+- `lingot ext build` lit le bloc `export!` sans ses commentaires, et refuse aussi une fonction nommée `memory` ou `lingot_alloc` (noms que tout module exporte déjà).
+- Un export CSV en flux laisse une ligne de journal, à la fin du flux : coupé, elle porte la méthode, le statut envoyé (200) et le code de la coupure.

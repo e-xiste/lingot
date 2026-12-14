@@ -141,8 +141,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://erreurs/E0305",
-        1_700,
-        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation",
+        1_800,
+        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation ; la clé étrangère libre : rapport n° 68",
     ),
     (
         "lingot://erreurs/E0404",
@@ -231,8 +231,13 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/extensions-vues",
-        2_300,
-        "l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture",
+        3_400,
+        "l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture ; rapport n° 68 : la part des fils, le compte par adresse, la mise en page qui ferme toute l'interface à l'appelant épuisé et le libellé d'un `reference`, quatre pièges qu'un agent ne devine pas",
+    ),
+    (
+        "lingot://ref/acces",
+        6_400,
+        "rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (
         "lingot://erreurs/E0553",
