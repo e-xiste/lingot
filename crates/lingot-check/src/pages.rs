@@ -2882,7 +2882,8 @@ fn chart(
                 None
             }
         },
-        None if matches!(c.messages, crate::i18n::Keys::Absent) => {
+        // Un sparkline n'écrit ni nombre ni date : il se passe de langue.
+        None if matches!(c.messages, crate::i18n::Keys::Absent) && s.kind != K::Sparkline => {
             c.err(
                 "E0549",
                 s.span,

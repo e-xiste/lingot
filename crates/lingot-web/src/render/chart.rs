@@ -29,14 +29,14 @@ use std::fmt::Write;
 /// Largeur du système de coordonnées des formes.
 const W: f64 = 1000.0;
 /// Largeurs de tracé supposées, en pixels, pour chaque palier de la feuille
-/// (moins de 30 rem, 30, 48, 68 rem et plus), axe des valeurs retiré.
-const TIERS: [f64; 4] = [200.0, 400.0, 680.0, 980.0];
+/// (moins de 26 rem, 26, 40, 60 rem et plus), axe des valeurs retiré.
+const TIERS: [f64; 4] = [200.0, 330.0, 540.0, 840.0];
 /// Largeur moyenne d'un caractère d'un libellé (12 px, chiffres tabulaires).
 const CHAR: f64 = 6.6;
 /// Séries ou parts de couleur distincte.
 const SLOTS: usize = lingot_ui::components::CHART_SERIES;
 /// Au-delà, les points d'une courbe ne se montrent qu'au survol.
-const DOTS: usize = 60;
+const DOTS: usize = 30;
 
 /// Ce que l'axe montre pour un point.
 #[derive(Clone, Debug, PartialEq)]
@@ -307,18 +307,14 @@ fn time_ticks(loc: &Locale, a: i64, b: i64, most: usize) -> Vec<(i64, String)> {
         if t < a {
             t += step;
         }
-        let mut first = true;
         while t <= b {
             let mut l = String::new();
-            if step < DAY && t.rem_euclid(DAY) != 0 && !first {
+            if step < DAY && t.rem_euclid(DAY) != 0 {
                 loc.time(t, &mut l);
-            } else if step < DAY && t.rem_euclid(DAY) != 0 {
-                short_date(loc, t, Grain::Time, false, &mut l);
             } else {
                 short_date(loc, t, Grain::Day, false, &mut l);
             }
             out.push((t, l));
-            first = false;
             t += step;
         }
         return out;
@@ -380,6 +376,16 @@ fn hidden(i: usize, n: usize, chars: usize) -> Option<String> {
     shown.then_some(out)
 }
 
+/// Graduations d'un axe continu.
+enum Ticks {
+    /// Des nombres à pas constant : (place, libellé) ; ceux qui ne tiennent
+    /// pas se masquent un sur deux, un sur trois...
+    Even(Vec<(f64, String)>),
+    /// Des dates : chaque palier de largeur a ses graduations rondes ;
+    /// (place, libellé, classes des paliers où elle n'en est pas).
+    Tiered(Vec<(f64, String, String)>),
+}
+
 struct Draw<'a> {
     spec: &'a Spec<'a>,
     cols: Vec<Col>,
@@ -388,8 +394,8 @@ struct Draw<'a> {
     /// Noms des séries dessinées (le reste regroupé), et leur couleur.
     names: Vec<String>,
     slots: Vec<usize>,
-    /// Graduations de l'axe continu : (place, libellé).
-    ticks: Option<Vec<(f64, String)>>,
+    /// Graduations de l'axe continu.
+    ticks: Option<Ticks>,
     unit: f64,
 }
 
@@ -512,7 +518,12 @@ impl Draw<'_> {
             out.push_str("</text>");
         };
         match &self.ticks {
-            Some(ticks) => {
+            Some(Ticks::Tiered(ticks)) => {
+                for (pos, label, classes) in ticks {
+                    text(*pos, classes, label, true);
+                }
+            }
+            Some(Ticks::Even(ticks)) => {
                 let chars = ticks.iter().map(|t| t.1.chars().count()).max().unwrap_or(1);
                 for (i, (pos, label)) in ticks.iter().enumerate() {
                     if let Some(classes) = hidden(i, ticks.len(), chars) {
@@ -611,16 +622,11 @@ impl Draw<'_> {
             out,
             "</svg><svg class=\"ui-chart-plot\" height=\"{height}\" aria-hidden=\"true\">"
         );
-        for t in &ticks {
-            let class = if (*t - base).abs() < scale.step * 1e-6 {
-                "ui-chart-base"
-            } else {
-                "ui-chart-grid"
-            };
+        for t in ticks.iter().filter(|t| (**t - base).abs() >= scale.step * 1e-6) {
             let y = fnum(py(*t));
             let _ = write!(
                 out,
-                "<line class=\"{class}\" x1=\"0\" x2=\"100%\" y1=\"{y}\" y2=\"{y}\"/>"
+                "<line class=\"ui-chart-grid\" x1=\"0\" x2=\"100%\" y1=\"{y}\" y2=\"{y}\"/>"
             );
         }
         let _ = write!(
@@ -714,7 +720,7 @@ impl Draw<'_> {
                 if pts.len() > 1 {
                     let _ = write!(out, "<path class=\"ui-chart-path ui-chart-s{slot}\" d=\"{d}\"/>");
                 }
-                let hit = if shown > DOTS && pts.len() > 1 {
+                let hit = if (shown > DOTS || sp.kind == ChartKind::Area) && pts.len() > 1 {
                     " ui-chart-hit"
                 } else {
                     ""
@@ -734,7 +740,13 @@ impl Draw<'_> {
                 }
             }
         }
-        out.push_str("</svg>");
+        // La ligne de base par-dessus les formes : le contour des barres
+        // ne la coupe pas.
+        let _ = write!(
+            out,
+            "</svg><line class=\"ui-chart-base\" x1=\"0\" x2=\"100%\" y1=\"{0}\" y2=\"{0}\"/>",
+            fnum(py(base))
+        );
         self.x_labels(top + plot_h + 18.0, out);
         out.push_str("</svg></div>");
     }
@@ -1024,12 +1036,10 @@ fn sparkline(spec: &Spec, points: &[Point], out: &mut String) {
     let last = vals.len() - 1;
     let _ = write!(
         out,
-        "<path class=\"ui-chart-dot ui-chart-s0\" d=\"M{} {}h0\"><title>",
+        "<path class=\"ui-chart-dot ui-chart-s0\" d=\"M{} {}h0\"/></svg>",
         fnum(x(last)),
         fnum(y(vals[last]))
     );
-    exact(spec.loc, i128::from(points[last].y), spec.scale, out);
-    out.push_str("</title></path></svg>");
 }
 
 /// Dessine un graphique : ce qui s'écrit entre sa balise et sa fermeture.
@@ -1188,12 +1198,12 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
         *cell = Some(cell.unwrap_or(0) + i128::from(p.y));
     }
     // Graduations d'un axe continu.
-    let ticks: Option<Vec<(f64, String)>> = continuous.then(|| {
-        let most = (TIERS[3] / 70.0) as usize;
-        match first {
-            Some(X::Num(_, scale)) => {
-                let unit = 10f64.powi(i32::from(*scale));
-                let s = Scale::new(lo as f64 / unit, hi as f64 / unit, 8.0, *scale == 0, loc);
+    let ticks: Option<Ticks> = match first {
+        _ if !continuous || hi == lo => None,
+        Some(X::Num(_, scale)) => {
+            let unit = 10f64.powi(i32::from(*scale));
+            let s = Scale::new(lo as f64 / unit, hi as f64 / unit, 8.0, *scale == 0, loc);
+            Some(Ticks::Even(
                 s.ticks()
                     .into_iter()
                     .filter(|t| *t * unit >= lo as f64 - 1e-9 && *t * unit <= hi as f64 + 1e-9)
@@ -1202,18 +1212,34 @@ pub fn draw(spec: &Spec, points: &[Point], out: &mut String) {
                         s.label(loc, t, &mut l);
                         (place((t * unit).round() as i64), l)
                     })
-                    .collect()
-            }
-            _ => time_ticks(loc, lo, hi, most)
-                .into_iter()
-                .map(|(t, l)| (place(t), l))
-                .collect(),
+                    .collect(),
+            ))
         }
-    });
-    let ticks: Option<Vec<(f64, String)>> = match ticks {
-        // Une seule valeur sur l'axe : son libellé.
-        Some(t) if t.is_empty() || hi == lo => None,
-        t => t,
+        _ => {
+            // Du palier le plus large au plus étroit : une graduation
+            // garde le libellé du premier palier qui la montre.
+            let sets: Vec<Vec<(i64, String)>> = TIERS
+                .iter()
+                .map(|w| time_ticks(loc, lo, hi, (*w / 64.0) as usize))
+                .collect();
+            let mut all: Vec<(i64, String, String)> = Vec::new();
+            for (t, label) in sets.iter().rev().flatten() {
+                if all.iter().any(|a| a.0 == *t) {
+                    continue;
+                }
+                let mut classes = String::new();
+                for (k, set) in sets.iter().enumerate() {
+                    if !set.iter().any(|x| x.0 == *t) {
+                        let _ = write!(classes, " ui-chart-h{}", k + 1);
+                    }
+                }
+                all.push((*t, label.clone(), classes));
+            }
+            all.sort_by_key(|a| a.0);
+            Some(Ticks::Tiered(
+                all.into_iter().map(|(t, l, c)| (place(t), l, c)).collect(),
+            ))
+        }
     };
     let d = Draw {
         spec,

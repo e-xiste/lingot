@@ -910,7 +910,7 @@ pub const CHART_LABELS_MORE: usize = 1;
 /// Points dessinés par un graphique, au plus, sans `data-chart-max`.
 pub const CHART_MAX_POINTS: usize = 500;
 /// La plus grande borne qu'un `data-chart-max` déclare.
-pub const CHART_MAX_DECLARED: usize = 100_000;
+pub const CHART_MAX_DECLARED: usize = 10_000;
 
 /// Couleurs de série d'un graphique : au-delà, le reste est regroupé.
 pub const CHART_SERIES: usize = 8;

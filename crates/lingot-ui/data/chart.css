@@ -157,31 +157,31 @@
 }
 
 /* Jamais la couleur seule : chaque série a aussi son trait. */
-.ui-chart-path.ui-chart-s2 {
+.ui-chart-line .ui-chart-path.ui-chart-s2 {
     stroke-dasharray: 7 4;
 }
 
-.ui-chart-path.ui-chart-s3 {
+.ui-chart-line .ui-chart-path.ui-chart-s3 {
     stroke-dasharray: 2 4;
 }
 
-.ui-chart-path.ui-chart-s4 {
+.ui-chart-line .ui-chart-path.ui-chart-s4 {
     stroke-dasharray: 9 4 2 4;
 }
 
-.ui-chart-path.ui-chart-s5 {
+.ui-chart-line .ui-chart-path.ui-chart-s5 {
     stroke-dasharray: 12 5;
 }
 
-.ui-chart-path.ui-chart-s6 {
+.ui-chart-line .ui-chart-path.ui-chart-s6 {
     stroke-dasharray: 2 4 2 4 9 4;
 }
 
-.ui-chart-path.ui-chart-s7 {
+.ui-chart-line .ui-chart-path.ui-chart-s7 {
     stroke-dasharray: 4 3;
 }
 
-.ui-chart-path.ui-chart-s8 {
+.ui-chart-line .ui-chart-path.ui-chart-s8 {
     stroke-dasharray: 14 4 2 4;
 }
 
@@ -197,7 +197,7 @@
 /* Un point : un trait de longueur nulle à bout rond, que l'étirement ne
    déforme pas. Sa cible de survol est plus large que lui. */
 .ui-chart-dot {
-    stroke-width: 7px;
+    stroke-width: 6px;
     pointer-events: stroke;
 }
 
@@ -345,7 +345,7 @@
     display: none;
 }
 
-@container (min-width: 30rem) {
+@container (min-width: 26rem) {
     .ui-chart-h1 {
         display: inline;
     }
@@ -355,7 +355,7 @@
     }
 }
 
-@container (min-width: 48rem) {
+@container (min-width: 40rem) {
     .ui-chart-h2 {
         display: inline;
     }
@@ -365,7 +365,7 @@
     }
 }
 
-@container (min-width: 68rem) {
+@container (min-width: 60rem) {
     .ui-chart-h3 {
         display: inline;
     }

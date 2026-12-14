@@ -1,0 +1,138 @@
+<h1 class="text-3xl font-bold">Charts</h1>
+<p class="text-surface-500 dark:text-surface-400">Drawn by the server, in SVG, from the rows of a view: no script, no library. Hover a mark to read its value; every chart has its table under “Data”. Sales so far: <span ui="chart sparkline" aria-label="Revenue over twelve months, rising">{{#each revenue.rows as r}}<data data-y="{{r.amount}}"></data>{{/each}}</span> and load <span ui="chart sparkline small" aria-label="Server load over two days">{{#each cpu.rows as r}}<data data-y="{{r.rate}}"></data>{{/each}}</span>.</p>
+
+<div class="grid gap-6 lg:grid-cols-2">
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-revenue">
+  <h2 id="c-revenue" class="text-lg font-semibold">Revenue by month</h2>
+  <figure ui="chart bar" lang="en" aria-labelledby="c-revenue" data-chart-labels="Month|Revenue|Data|No revenue yet">
+    {{#each revenue.rows as r}}<data data-x="{{r.day}}" data-y="{{r.amount}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-regions">
+  <h2 id="c-regions" class="text-lg font-semibold">Units sold by region</h2>
+  <figure ui="chart bar" lang="en" aria-labelledby="c-regions" data-chart-labels="Month|Units|Data|No sale yet">
+    {{#each regions.rows as r}}<data data-x="{{r.day}}" data-y="{{r.units}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-result">
+  <h2 id="c-result" class="text-lg font-semibold">Result by quarter</h2>
+  <p id="c-result-about" class="text-sm text-surface-500 dark:text-surface-400">Stacked, with losses under the zero line.</p>
+  <figure ui="chart bar stacked" lang="en" aria-labelledby="c-result" aria-describedby="c-result-about" data-chart-labels="Quarter|Result|Data|No result yet">
+    {{#each result.rows as r}}<data data-x="{{r.label}}" data-y="{{r.amount}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-pages">
+  <h2 id="c-pages" class="text-lg font-semibold">Most viewed pages</h2>
+  <figure ui="chart bar horizontal" lang="en" aria-labelledby="c-pages" data-chart-labels="Page|Views|Data|No view yet">
+    {{#each pages.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-budget">
+  <h2 id="c-budget" class="text-lg font-semibold">Budget by team</h2>
+  <figure ui="chart bar horizontal stacked" lang="en" aria-labelledby="c-budget" data-chart-labels="Team|Budget|Data|No budget yet">
+    {{#each budget.rows as r}}<data data-x="{{r.label}}" data-y="{{r.amount}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-budget2">
+  <h2 id="c-budget2" class="text-lg font-semibold">Budget by team, side by side</h2>
+  <figure ui="chart bar horizontal small" lang="en" aria-labelledby="c-budget2" data-chart-labels="Team|Budget|Data|No budget yet">
+    {{#each budget.rows as r}}<data data-x="{{r.label}}" data-y="{{r.amount}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3 lg:col-span-2" aria-labelledby="c-visits">
+  <h2 id="c-visits" class="text-lg font-semibold">Visits by day</h2>
+  <figure ui="chart line" lang="en" aria-labelledby="c-visits" data-chart-labels="Day|Visits|Data|No visit yet">
+    {{#each visits.rows as r}}<data data-x="{{r.day}}" data-y="{{r.units}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-load">
+  <h2 id="c-load" class="text-lg font-semibold">Server load by hour</h2>
+  <figure ui="chart line zero" lang="en" aria-labelledby="c-load" data-chart-labels="Hour|Load|Data|No measure yet">
+    {{#each cpu.rows as r}}<data data-x="{{r.at}}" data-y="{{r.rate}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-traffic">
+  <h2 id="c-traffic" class="text-lg font-semibold">Traffic by source</h2>
+  <figure ui="chart area stacked" lang="en" aria-labelledby="c-traffic" data-chart-labels="Month|Visits (thousands)|Data|No visit yet">
+    {{#each traffic.rows as r}}<data data-x="{{r.day}}" data-y="{{r.units}}" data-series="{{r.series}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-area">
+  <h2 id="c-area" class="text-lg font-semibold">Revenue, as an area</h2>
+  <figure ui="chart area small" lang="en" aria-labelledby="c-area" data-chart-labels="Month|Revenue|Data|No revenue yet">
+    {{#each revenue.rows as r}}<data data-x="{{r.day}}" data-y="{{r.amount}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-browsers">
+  <h2 id="c-browsers" class="text-lg font-semibold">Browsers</h2>
+  <figure ui="chart pie" lang="en" aria-labelledby="c-browsers" data-chart-labels="Browser|Visits|Data|No visit yet">
+    {{#each browsers.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-langs">
+  <h2 id="c-langs" class="text-lg font-semibold">Languages</h2>
+  <p id="c-langs-about" class="text-sm text-surface-500 dark:text-surface-400">Eleven parts: past the seventh, the rest is grouped.</p>
+  <figure ui="chart donut" lang="en" aria-labelledby="c-langs" aria-describedby="c-langs-about" data-chart-labels="Language|Speakers|Data|No speaker yet|Other">
+    {{#each langs.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+</div>
+
+<h2 class="text-xl font-semibold">Edge cases</h2>
+<div class="grid gap-6 lg:grid-cols-3">
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-none">
+  <h3 id="c-none" class="font-semibold">No row</h3>
+  <figure ui="chart bar" lang="en" aria-labelledby="c-none" data-chart-labels="Month|Sales|Data|No sale recorded yet">
+    {{#each none.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-one">
+  <h3 id="c-one" class="font-semibold">One value</h3>
+  <figure ui="chart bar small" lang="en" aria-labelledby="c-one" data-chart-labels="Item|Count|Data|Nothing yet">
+    {{#each one.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-one-line">
+  <h3 id="c-one-line" class="font-semibold">One value, as a line</h3>
+  <figure ui="chart line small" lang="en" aria-labelledby="c-one-line" data-chart-labels="Item|Count|Data|Nothing yet">
+    {{#each one.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-huge">
+  <h3 id="c-huge" class="font-semibold">Very large numbers</h3>
+  <figure ui="chart bar small" lang="en" aria-labelledby="c-huge" data-chart-labels="Year|Requests|Data|Nothing yet">
+    {{#each huge.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-tiny">
+  <h3 id="c-tiny" class="font-semibold">Very small numbers</h3>
+  <figure ui="chart line small" lang="en" aria-labelledby="c-tiny" data-chart-labels="Test|Error rate|Data|Nothing yet">
+    {{#each tiny.rows as r}}<data data-x="{{r.label}}" data-y="{{r.rate}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-fr">
+  <h3 id="c-fr" class="font-semibold">In French</h3>
+  <figure ui="chart bar small" lang="fr" aria-labelledby="c-fr" data-chart-labels="Mois|Chiffre d'affaires|Données|Aucune vente">
+    {{#each revenue.rows as r}}<data data-x="{{r.day}}" data-y="{{r.amount}}"></data>{{/each}}
+  </figure>
+</section>
+</div>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-long">
+  <h2 id="c-long" class="text-lg font-semibold">A thousand points</h2>
+  <p class="text-sm text-surface-500 dark:text-surface-400">A chart draws 500 points unless it declares more: <code>data-chart-max="1000"</code>.</p>
+  <figure ui="chart line" lang="en" aria-labelledby="c-long" data-chart-max="1000" data-chart-labels="Day|Index|Data|Nothing yet">
+    {{#each long.rows as r}}<data data-x="{{r.day}}" data-y="{{r.amount}}"></data>{{/each}}
+  </figure>
+</section>
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-live">
+  <h2 id="c-live" class="text-lg font-semibold">Kept up to date</h2>
+  <p class="text-sm text-surface-500 dark:text-surface-400">This chart is in a <code>lingot-live</code> zone: a vote, here or in another window, redraws it without reloading the page.</p>
+  <div lingot-live>
+    <figure ui="chart bar horizontal" lang="en" aria-labelledby="c-live" data-chart-labels="Answer|Votes|Data|No vote yet">
+      {{#each poll.rows as p}}<data data-x="{{p.label}}" data-y="{{p.votes}}"></data>{{/each}}
+    </figure>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    {{#each poll.rows as p}}<form lingot-action="vote"><input type="hidden" name="id" value="{{p.id}}"><button ui="button outlined small">Vote {{p.label}}</button></form>{{/each}}
+  </div>
+</section>

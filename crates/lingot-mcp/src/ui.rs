@@ -37,6 +37,11 @@ view notes_list(q text = null) as
   order by n.title, n.id
   page 20 sort (title, due);
 policy notes_list: authenticated;
+view notes_by_color() as
+  select n.color, count(*) as total from notes n
+  where n.owner = session.user_id
+  group by n.color order by n.color limit 10;
+policy notes_by_color: authenticated;
 action add_note(title text, body text = '', color color = 'gray', pinned bool = false, due date = null, scan file = null) as
 begin
   check length(:title) between 1 and 120 else 'title_length';
@@ -81,6 +86,7 @@ policy rate: authenticated;
 page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/\" (q text = null, sort text = null, cursor text = null, day date = null)
   load notes = notes_list(q => :q, sort => :sort, cursor => :cursor)
+  load stats = notes_by_color()
   render \"home.html\" layout \"base.html\";
 ";
     pub const BASE: &str = "<!doctype html>\n<html lang=\"en\">\n<head><title>Notes</title></head>\n<body><h1>Notes</h1>{{> content}}</body>\n</html>\n";
@@ -89,7 +95,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null, day date = null
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` (budget de JavaScript monté pour la carte) et `[map]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)`, `confirm(code text)`, `rate(score int)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor, day date)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` (budget de JavaScript monté pour la carte) et `[map]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, `delete_note(id)`, `pin_note(id)` (qui relit `find_notes` pour l'`id`), `link_notes(notes json)`, `confirm(code text)`, `rate(score int)` ; vue `find_notes(q)` (`id`, `label`, `limit 10`) ; `page \"/\" (q, sort, cursor, day date)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` et `stats = notes_by_color()` (`color`, `total` : `count(*)` par couleur, `limit 10`) dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.
