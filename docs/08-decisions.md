@@ -5387,3 +5387,98 @@ Défaut de l'essai, pas du rendu. `markdown::tests::rendering_time_is_linear_fro
 L'essai compare maintenant 16 Kio à 256 Kio : linéaire donne 16 (jusqu'à 32 avec ce doublement), quadratique 256, le seuil est 64. Une première correction, de 64 à 256 Kio sous le seuil de 8, a été essayée et écartée : elle échouait encore 9 fois sur 15. Le compte d'opérations, qui est la garantie déterministe, reste affirmé de 16 à 64 Kio. Le nom de l'essai est gardé.
 
 **Face à l'objectif.** *Rapidité* et *coût* : une suite qui échoue au hasard fait relancer et relire pour rien ; c'est du travail refait en moins. *Performance* : sans effet sur l'application ; la mesure confirme un rendu linéaire jusqu'à 1 Mio. *Capacité* : sans effet.
+
+## Rapport n° 68 : référence libre, part des lectures à appels, délai réel (14 décembre 2026)
+
+Le testeur a attaqué la livraison du 13 décembre (appel d'extension par ligne) et la règle du rapport n° 67. Un défaut de sécurité (M1), un défaut de service (M2), une promesse non tenue (M3), onze mineurs.
+
+### M1 : une référence écrite sous `unscoped` ne prouve plus rien
+
+**Défaut.** La règle du n° 67 ne visait que les colonnes de compte. `action attach(case_id, client)` sous `policy attach: authenticated unscoped (cases)` écrit `cases.client_ref = :client` en contrôlant le client (`check my_client(:client)`), pas le dossier. `action promote` écrit ensuite `staff_id = session.user_id where id = :case_id and my_client(client_ref)` : forme (B), admise. `lingot check` rendait `ok` ; à l'exécution, un compte devenait référent du dossier d'un autre, qui recevait 403. Même chemin pour émettre un jeton (g3).
+
+**Règle.** Toute colonne identifiante (`references ...`, colonne de compte) est **libre** quand un `update` ou un `on conflict ... do update` y met une valeur autre que `null` dans une action qui déclare `unscoped` sur sa table, sans qu'une forme ordinaire ni un rôle global prouvé ne couvre la ligne écrite. Une référence libre ne prouve rien, où qu'elle soit : ni corrélation d'une forme (B), ni saut d'une chaîne, ni graine de ce que la règle atteint, ni forme (C) (paramètre comparé à elle), ni forme (E) (`do update` sur elle), ni émission d'un jeton. Elle ne couvre aucune écriture, pas même celle d'une autre colonne : à la différence d'une colonne de compte libre (où le compte s'inscrit lui-même, et dont la dérogation déclare ce qu'il fait ensuite de la ligne), une référence libre désigne la ligne d'un tiers. La colonne de compte libre garde donc la règle du n° 67, à un trou près, fermé : comparée à un paramètre (`where staff_id = :me`, `:me` contrôlé), elle ne couvre plus rien.
+
+Code : `Trust::holds(table, colonne)` dans `crates/lingot-check/src/authority.rs` (faux pour une colonne libre, et la cause est gardée pour le message), consulté par les graines et les sauts de `reach_of`, par `tied_steps`, `grow` et `param_covers` dans `writes.rs`.
+
+**Erreur.** E0305 sur l'action qui s'appuie sur la colonne. Le message nomme l'action `unscoped`, sa dérogation et ce qu'elle permet (« `attach` does so under `unscoped (cases)`, on a row it does not control, so whoever may call `attach` files any row of `cases` under a row of `clients` of their own »). La correction vise cette action et compile : `policy attach: manages(:case_id) and my_client(:client);` sans `unscoped`, ou la colonne écrite par le seul `insert`.
+
+**Les trois variantes admises par `check` et non exécutées par le testeur.** Toutes fermées, chacune avec son essai :
+
+- g1 sans le `check my_client(:client)` : refusée (la valeur n'entre pas dans la règle, seule la ligne compte) ;
+- g2, écriture du titre par `my_client(client_ref)` : refusée. Choix le plus strict : une référence libre ne couvre aucune écriture ;
+- g5, règle qui joint par `client_ref` (`exists (... join clients k on k.id = c.client_ref ...)`) : refusée, la règle ne contrôle plus `:case_id`.
+
+Fermées en plus, trouvées en les écrivant : paramètre contrôlé comparé à la référence (forme (C)), référence libre au milieu d'une chaîne, suppression, `on conflict do update`, colonne de compte libre comparée à un paramètre. Le blanchiment par une table de membres remplie depuis la référence était déjà refusé ; il a son essai.
+
+**Admis** (un essai chacun) : la référence que seul un `insert` écrit ; celle qu'un `update` déplace sous une règle qui contrôle la ligne ; la remise à `null` sous dérogation ; la dérogation seule, sans action qui s'appuie sur la colonne.
+
+**Applications.** `examples/{extension,lingot-run,notes,site,ui}/app` et `demo/{fil,notes,reservations}/app` rendent `ok`, sans retouche ; la copie de l'application du banc n° 3 aussi.
+
+### M2 : les lectures à appels ne prennent plus tout le serveur
+
+**Défaut.** Une lecture s'exécute sur un fil du serveur. Huit clients qui relisent une page à appels lourds tiennent les quatre fils ; le compte de carburant étant par compte, un compte neuf par boucle rouvre un budget entier.
+
+**Deux bornes.**
+
+1. **Part des fils.** Les lectures de vues à appels tiennent à la fois au plus `[extensions] view_share_percent` des fils (50 % par défaut, de 1 à 100, un fil au moins). La place se prend au premier appel d'une ligne : une lecture qui n'appelle pas (aucune ligne, règle qui refuse) ne la prend pas. Sans place, la lecture attend sur une variable de condition, son fil rendu au serveur (`block_in_place`). Après 1 s, ou si 32 lectures par place attendent déjà : `extension_busy` (429), sans carburant compté. L'opérateur et les exports CSV (qui ont leurs places) n'y passent pas.
+2. **Compte par adresse.** Les lectures des comptes d'une même adresse dépensent aussi un compte commun, `[extensions] address_budgets_per_minute` × `fuel` par minute (120 budgets par défaut, soit quatre comptes pleins ; jamais moins que `budgets_per_minute`). Les visiteurs sans compte gardent leur compte d'adresse à eux.
+
+`lingot check` annonce les deux dès qu'une vue appelle ; `lingot access` liste les deux clés.
+
+**Mesure** (4 cœurs, `release`, protocole du testeur : `essais/testeur-68/hammer3.py`, 8 processus qui ouvrent des comptes neufs et relisent une page à appels ; la victime alterne une page sans appel et une action ; fenêtres de 3 s ; p50 / p99 en ms).
+
+| | Page sans appel | Action | Paires par fenêtre |
+|---|---|---|---|
+| Au repos | 0,21 / 0,51 | 2,8 / 8,8 | 599 |
+| Avant (`6f5fba1`) | 25 à 37 / 58 à 68 | 47 à 54 / 70 à 199 | 35 à 45 |
+| Après, part 50 %, compte d'adresse neutralisé | 0,19 à 0,23 / 3,9 à 4,6 | 2,8 à 3,6 / 9,4 à 17,5 | 720 à 780 |
+| Après, part 25 %, compte d'adresse neutralisé | 0,18 à 0,20 / 0,4 à 1,6 | 2,5 à 3,1 / 10,9 à 16,6 | |
+| Après, défauts (50 %, 120 budgets) | 0,21 à 0,28 / 3,9 à 8,6 | 3,0 à 6,6 / 13,6 à 30,9 | 295 à 673 |
+
+Lectures à appels servies aux marteleurs : 2 052 avant (16 comptes) ; 1 573 à 50 % ; 1 089 à 25 % ; aux défauts, 905 puis le compte d'adresse est épuisé (8 935 refus 429 en 13 s, autant de tentatives d'inscription : c'est alors l'inscription, une écriture, qui charge la victime dans les deux dernières fenêtres).
+
+**Défaut retenu : 50 %.** La médiane de la victime est celle du repos dès 50 % ; 25 % ne gagne que sur le p99 (4 ms contre 1 ms) et retire un tiers des lectures servies. Sur quatre cœurs, 50 % laisse deux fils aux autres requêtes.
+
+### M3 : le sélecteur `reference` prend une vue qui appelle
+
+La décision du 13 décembre promettait ce chemin ; E0524 le refusait (« the label may be null ») et sa correction (`coalesce` autour de l'appel) donnait E0553. Le libellé peut maintenant être l'appel d'une fonction `text`. Le serveur ne liste pas une ligne dont le libellé est `null` (il le faisait déjà). Les refus de cette route gardent leur statut (429, 500) au lieu de 400. Coût : une lecture de 50 lignes au plus par frappe, sous `view_fuel` et sous les deux bornes de M2.
+
+### Mineurs
+
+- **m1.** `too_costly` nommait `memory_bytes` quand `memory.grow` échouait faute de carburant. Si la mémoire tenue plus 64 octets par unité restante reste sous `memory_bytes`, c'est le carburant qui a cédé : `view_fuel` ou `fuel` est nommé. Rejoué sur le cas du testeur.
+- **m2.** `lingot compact` sans fichier de données : `error[no_data_file]`, code 1, rien n'est créé.
+- **m3.** E0410 ne propose plus l'alias d'un appel d'extension ni d'une sous-requête.
+- **m4.** La recette disait « un `id` : en `int` ou `text` » ; aucune conversion n'existe. Recette corrigée ; E0553 sur un argument `id` dit de passer une autre colonne de la ligne.
+- **m5.** `lingot ext build` lit `export!` sans ses commentaires (`/* c */ fn match` passait), refuse `memory` et `lingot_alloc`, et propose `<mot>_value` pour un paramètre au lieu de `make_<mot>`.
+- **m6.** `Retry-After` dit le délai réel : ce qui reste de la minute (`extension_rate_limited`), le temps de servir la file (`extension_busy`).
+- **m7.** Un export en flux écrivait une ligne « 200 » dès ses en-têtes, puis, coupé, une seconde ligne sans méthode ni statut. Une seule ligne, à la fin du flux, avec la durée entière et le code de la coupure.
+- **m8.** `ext_fuel` par requête au journal (`lingot logs`, texte et JSON) ; bloc `extensions` de `lingot monitor` (carburant depuis le démarrage, lectures en cours et en attente, places, refus).
+- **m9.** Documenté dans la recette `extensions-vues` et la spécification : une mise en page qui charge une vue à appels ferme toute l'interface à l'appelant épuisé.
+- **m10.** Non traité. Il n'existe pas de borne sur la taille d'une réponse ; en créer une serait un mur de plus sans mesure pour le fixer. La taille reste bornée par `view_fuel` et `text_bytes`. Noté en limite.
+- **m11.** `extern function count(...)` : E0207 seule ; le E0214 en cascade est retiré.
+
+### Essais modifiés à dessein
+
+- `crates/lingot-web/tests/extension_views.rs`, `a_caller_that_loops_on_a_page_spends_its_own_share_only` ; `crates/lingot-web/tests/extension_files.rs`, `a_view_is_exported_through_a_module_under_its_rule_and_its_bounds` ; `crates/lingot-cli/tests/rapport_63.rs`, `m2_a_through_route_judges_the_caller_before_it_reads_the_view` : `Retry-After: 60` devient « de 1 à 60 » (m6).
+- `crates/lingot-check/tests/extern_views.rs`, `check_access_and_explain_show_the_calls_and_their_bound` : `lingot check` écrit une ligne de plus, la part et le compte par adresse (M2).
+- `crates/lingot-web/tests/monitor.rs`, `hot_path_cost_per_request` (mesure ignorée) : le champ `ext_fuel` de l'entrée de journal (m8). `crates/lingot-web/tests/csv_export.rs` : l'aide `Served` garde l'application, pour lire le journal ; aucune assertion changée.
+
+Essais nouveaux : `crates/lingot-check/tests/rapport_68.rs` (19), `crates/lingot-web/tests/rapport_68.rs` (3 : l'attaque refusée au chargement, l'attaque rejouée sur l'application corrigée, le compte par adresse), `crates/lingot-cli/tests/rapport_68.rs` (4), `csv_export.rs` (1), essais unitaires de `extgate.rs` (4), `journal.rs` (1), `lingot-cli/src/ext.rs` (2).
+
+### Ressources MCP
+
+`recettes/extensions-vues` passe de 2 211 à 3 070 octets (plafond déclaré relevé de 2 300 à 3 400) ; `ref/acces` de 5 976 à 6 288 (plafond déclaré 6 400) ; fiche E0305, plafond 1 800 ; `recettes/extensions` 2 867 (plafond 2 900). `lingot://spec` inchangé, 11 990 octets.
+
+### Limites
+
+- Une lecture lourde **sans** appel de module dégrade toujours les autres : hors du périmètre de ce rapport.
+- Sur une machine à un cœur, la part vaut un fil, donc tout le serveur : aucune protection.
+- Le compte par minute est une fenêtre fixe : deux budgets peuvent se suivre de part et d'autre de la bascule.
+- Le compte par adresse ne vaut que pour les lectures, pas pour les actions ; derrière une adresse partagée (bureau, opérateur mobile), 120 budgets servent tout le monde : relever `address_budgets_per_minute`.
+- Les exports CSV ne passent pas par la part des fils ; ils ont leurs 8 places.
+- Une référence posée par `insert` sous dérogation, puis la ligne supprimée et réinsérée par qui ne la contrôle pas, n'est pas vue comme libre : `insert` n'est pas contrôlé, et la suppression doit l'être.
+- `extension_busy` est couvert par les essais unitaires de la porte et par la mesure, pas par un essai HTTP : le provoquer demande une charge, donc un essai fragile.
+- m1 n'a pas d'essai automatique (aucun module d'essai n'alloue assez) : rejoué à la main sur le module du testeur.
+- m10 : la taille d'une réponse n'a pas de borne propre.
+
+**Face à l'objectif.** *Rapidité* : une erreur de plus à la vérification, qui nomme l'action fautive et donne une ligne `policy` qui compile, au lieu d'une faille trouvée en production ; le sélecteur à libellé calculé s'écrit du premier coup ; cinq corrections proposées qui ne s'appliquaient pas s'appliquent. *Coût* : rien à déclarer de plus pour une application honnête, les huit du dépôt compilent sans retouche ; deux clés nouvelles ont un défaut mesuré. Prix : la recette `extensions-vues` prend 860 octets. *Performance* : sous l'attaque mesurée, une page ordinaire reste à 0,2 ms au lieu de 25 à 37 ; une lecture à appels peut attendre jusqu'à 1 s puis recevoir 429 quand la moitié des fils est prise, et le débit de ces lectures sous charge baisse d'un quart. C'est le prix du partage, relevable. *Capacité* : rien n'est retiré. Une référence se déplace toujours, sous une règle qui contrôle la ligne ou sous un rôle prouvé ; la part et le compte d'adresse se relèvent par déclaration jusqu'à 100 % et 100 000 budgets. Défavorable : un bureau entier derrière une adresse et très consommateur de lectures à appels atteint le compte par défaut et doit le relever ; `lingot check` l'annonce.

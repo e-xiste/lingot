@@ -2672,9 +2672,7 @@ impl App {
             crate::extgate::Caller::Operator => u64::MAX,
             _ => per_minute
                 .saturating_sub(self.ext_gate.spent(who))
-                .min(address.map_or(u64::MAX, |a| {
-                    address_per_minute.saturating_sub(self.ext_gate.spent(a))
-                })),
+                .min(address.map_or(u64::MAX, |a| address_per_minute.saturating_sub(self.ext_gate.spent(a)))),
         };
         // La part des fils du serveur, prise au premier appel de la lecture.
         // Un export tourne sur un fil de calcul, sous ses propres bornes.

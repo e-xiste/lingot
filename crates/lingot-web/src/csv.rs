@@ -254,12 +254,7 @@ impl Later {
     }
 }
 
-fn emit(
-    app: &App,
-    mut e: crate::monitor::journal::Entry,
-    held: std::time::Instant,
-    code: Option<String>,
-) {
+fn emit(app: &App, mut e: crate::monitor::journal::Entry, held: std::time::Instant, code: Option<String>) {
     e.total_us = e.total_us.saturating_add(held.elapsed().as_micros() as u64);
     if let Some(code) = code {
         e.level = crate::monitor::journal::Level::Warn;

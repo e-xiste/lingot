@@ -537,7 +537,7 @@ fn compact(app: &str) -> ExitCode {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|_| ".".into());
         eprintln!(
-            "lingot: error[no_data_file]: there is no data file `{}` to compact (looked for from `{cwd}`); nothing was created\n  fix: `[data] path` is read from the directory the command runs in: run `lingot compact .` from the directory the server is started in",
+            "lingot: error[no_data_file]: there is no data file `{}` to compact (looked for from `{cwd}`); nothing was created\n  fix: `[data] path` is read from the directory the command runs in: run `lingot compact {app}` from the directory `lingot serve` runs in",
             data.display()
         );
         return ExitCode::from(1);

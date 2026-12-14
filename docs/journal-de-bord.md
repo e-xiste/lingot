@@ -1365,3 +1365,26 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Le forfait d'instance est calé sur cette machine. Le compter par mesure de temps le rendrait dépendant de la charge ; le garder en unités le garde reproductible.
 - Filtrer ou trier sur une valeur calculée passe par une colonne rangée. Si un banc montre que des agents butent dessus, une colonne « calculée à l'écriture » déclarée dans la table serait la suite.
 
+## Rapport n° 68 : référence libre, part des lectures à appels, délai réel (14 décembre 2026)
+
+**Fait.** Les constats du rapport n° 68. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- M1 (sécurité) : une référence qu'un `update` écrit sous `unscoped`, sans que la ligne soit contrôlée, est libre et ne prouve plus rien (forme (B), règle, chaîne, forme (C), jeton, upsert). E0305 nomme l'action `unscoped` ; la correction compile. Les trois variantes relevées par le testeur sont fermées, et cinq autres.
+- M2 : les lectures de vues à appels tiennent au plus `view_share_percent` des fils (50 %), attendent 1 s puis reçoivent `429 extension_busy` ; les comptes d'une même adresse partagent `address_budgets_per_minute` (120).
+- M3 : le libellé d'un `ui="reference"` peut être l'appel d'une fonction.
+- Mineurs m1 à m9 et m11 traités ; m10 noté en limite.
+
+**Écarts à la spécification.** Section « Rapport n° 68 » ajoutée à `docs/02-langage-v0.md` ; deux clés `[extensions]`. Changements de règle : E0305 refuse davantage (référence libre) ; `Retry-After` n'est plus toujours 60 ; `lingot check` écrit une ligne de plus. Cinq essais modifiés à dessein, listés dans la décision.
+
+**Mesures** (4 cœurs, `release`, 8 marteleurs à comptes neufs).
+
+- Page sans appel de la victime, p50 / p99 : 0,21 / 0,51 ms au repos ; 25 à 37 / 58 à 68 ms avant ; 0,21 à 0,28 / 3,9 à 8,6 ms après.
+- Action de la victime : 47 à 54 / 70 à 199 ms avant ; 3,0 à 6,6 / 13,6 à 30,9 ms après.
+- Lectures à appels servies aux marteleurs en 13 s : 2 052 avant ; 905 après, puis refus du compte d'adresse.
+- Ressources MCP : `lingot://spec` 11 990 octets ; `recettes/extensions-vues` 3 070 ; `ref/acces` 6 288.
+
+**Questions ouvertes.**
+
+- Une lecture lourde sans appel de module dégrade toujours les autres requêtes : faut-il une part des fils pour toute lecture au-delà d'un coût ?
+- m10 : une borne sur la taille totale d'une réponse, ou une note de `lingot check` quand lignes × `text_bytes` dépasse un seuil ?
+- Le compte par minute en fenêtre fixe laisse passer deux budgets autour de la bascule ; une fenêtre glissante coûterait un peu de mémoire par appelant.

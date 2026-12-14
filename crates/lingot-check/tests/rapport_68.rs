@@ -55,7 +55,8 @@ fn refused(source: &str, action: &str, col: &str, by: &str, table: &str) {
     assert!(hit.1.contains(&format!("action `{by}`")), "{}", hit.1);
     assert!(hit.1.contains(&format!("`unscoped ({table})`")), "{}", hit.1);
     assert!(
-        hit.2.contains(&format!("make the policy of `{by}` control the row of `{table}`")),
+        hit.2
+            .contains(&format!("make the policy of `{by}` control the row of `{table}`")),
         "{}",
         hit.2
     );
@@ -279,8 +280,7 @@ policy mine: authenticated;",
 
 // ---- M3, m3, m11 : fonctions d'extension dans une vue ----
 
-const EXT_TOML: &str =
-    "name = \"r68\"\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/r.redb\"\n[ui]\n";
+const EXT_TOML: &str = "name = \"r68\"\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/r.redb\"\n[ui]\n";
 
 const EXT_BASE: &str = "
 table listings (
@@ -308,7 +308,8 @@ fn ext_errors(extra: &str, page: &str) -> Vec<(String, String, String)> {
         "/../../examples/extension/app/ext/tarifs.wasm"
     ))
     .unwrap();
-    let source = format!("{EXT_BASE}{extra}\npage \"/\" () load c = one(id => 1) render \"p.html\" layout \"base.html\";\n");
+    let source =
+        format!("{EXT_BASE}{extra}\npage \"/\" () load c = one(id => 1) render \"p.html\" layout \"base.html\";\n");
     check(&SourceSet {
         toml: Some(EXT_TOML.into()),
         files: vec![("app.lingot".into(), source)],
@@ -385,4 +386,39 @@ policy counted: authenticated;
     assert_eq!(errs[0].0, "E0207");
     assert_eq!(errs[0].1, "`count` is a built-in function");
     assert_eq!(errs[0].2, "choose another name, for example `app_count`");
+}
+
+#[test]
+fn an_id_passed_to_a_module_gets_a_fix_that_applies() {
+    // m4 : « change the argument or the type declared » ; or un `id` ne se
+    // convertit pas, et E0552 refuse de le déclarer.
+    let src = "
+view listed() as
+  select l.id, week_label(l.id, l.season) as r from listings l
+  where l.owner = session.user_id order by l.id limit 10;
+policy listed: authenticated;
+";
+    let errs = ext_errors(src, "");
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "E0553");
+    assert_eq!(
+        errs[0].1,
+        "argument `base_cents` of `week_label` is a `int`, found a `id`"
+    );
+    assert!(
+        errs[0].2.contains("an `id` never crosses into a module")
+            && errs[0].2.contains("pass another column of the row"),
+        "{}",
+        errs[0].2
+    );
+    assert!(
+        !errs[0].2.contains("change the argument or the type declared"),
+        "{}",
+        errs[0].2
+    );
+    // La correction appliquée : une autre colonne de la ligne.
+    assert_eq!(
+        ext_errors(&src.replace("week_label(l.id,", "week_label(l.base_cents,"), ""),
+        vec![]
+    );
 }

@@ -2944,13 +2944,7 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
         ExprKind::Call { name, .. } => !c.externs.contains_key(name) && !c.broken_externs.contains_key(name),
         _ => true,
     };
-    let names: Vec<String> = v
-        .select
-        .items
-        .iter()
-        .filter(sortable)
-        .filter_map(&out_name)
-        .collect();
+    let names: Vec<String> = v.select.items.iter().filter(sortable).filter_map(&out_name).collect();
     let mut seen: Vec<&str> = Vec::new();
     let mut keys: Vec<(&ast::Ident, ast::Expr)> = Vec::new();
     for id in &v.sort {

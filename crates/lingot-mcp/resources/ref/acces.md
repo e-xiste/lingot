@@ -10,7 +10,7 @@ Complète `lingot://spec` (forme d'une règle, règle des écritures en une phra
 
 Hors `operator`, `public` compris, le `where` de chaque `update` et `delete` porte en `and` l'une de ces égalités :
 
-- `<colonne de compte> = session.user_id` (colonne `references auth_user(id)` ou `default session.user_id`). Colonne **libre** (un `update` y met un compte sous `unscoped`, sans rôle prouvé) : elle ne couvre ni le `set` d'un compte ou d'une clé étrangère, ni l'émission d'un jeton ;
+- `<colonne de compte> = session.user_id` (colonne `references auth_user(id)` ou `default session.user_id`). Colonne **libre** (un `update` y met un compte sous `unscoped`, sans rôle prouvé) : elle ne couvre ni le `set` d'un compte ou d'une clé étrangère, ni l'émission d'un jeton. Une clé étrangère libre (`update cases set client_ref = :c` sous `unscoped (cases)`) ne prouve rien, ni dans un `exists`, ni dans une règle, ni par une chaîne : fais contrôler la ligne par la règle (`policy attach: manages(:case_id) and my_client(:c);`), sans `unscoped`, ou ne l'écris que par `insert` ;
 - un `exists` relié à la ligne par une clé étrangère de même cible, et qui porte cette égalité : `and can_read(notebook_id)` ;
 - `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'`or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.

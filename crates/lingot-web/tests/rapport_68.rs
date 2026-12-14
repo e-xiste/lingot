@@ -299,7 +299,10 @@ async fn the_attack_replayed_on_the_corrected_application_is_refused() {
     let rename = format!("{{\"case_id\":{case},\"title\":\"B\"}}");
     assert_eq!(post(s.port, &alice, "/api/rename", &rename).await.status, 200);
     // Et la référente range toujours son dossier sous son propre client.
-    assert_eq!(post(s.port, &alice, "/api/clients", "{\"name\":\"C\"}").await.status, 200);
+    assert_eq!(
+        post(s.port, &alice, "/api/clients", "{\"name\":\"C\"}").await.status,
+        200
+    );
     let own = id_of(&get(s.port, HOME, &alice, "/api/clients").await.body);
     let attach = format!("{{\"case_id\":{case},\"client\":{own}}}");
     assert_eq!(post(s.port, &alice, "/api/attach", &attach).await.status, 200);
@@ -347,9 +350,7 @@ async fn served(port: u16, from: &str, bearer: &str) -> (u32, Option<Resp>) {
 async fn the_accounts_of_one_address_share_a_budget_for_their_reads() {
     // Un compte : 4 budgets d'un million d'unités par minute. Son adresse :
     // 6 budgets, tous comptes confondus.
-    let toml = format!(
-        "{TOML}[extensions]\nfuel = 1000000\nbudgets_per_minute = 4\naddress_budgets_per_minute = 6\n"
-    );
+    let toml = format!("{TOML}[extensions]\nfuel = 1000000\nbudgets_per_minute = 4\naddress_budgets_per_minute = 6\n");
     let s = start("address", &toml, &format!("{ITEMS}{PAGES}")).await;
     let office = "198.51.100.7";
     let first = account(s.port, office, "a1").await;
@@ -367,7 +368,10 @@ async fn the_accounts_of_one_address_share_a_budget_for_their_reads() {
     let second = account(s.port, office, "a2").await;
     let (n2, refused) = served(s.port, office, &second).await;
     let refused = refused.expect("the second account is never refused");
-    assert!(n2 >= 1 && n2 < n1, "{n2} reads served to the second account, {n1} to the first");
+    assert!(
+        n2 >= 1 && n2 < n1,
+        "{n2} reads served to the second account, {n1} to the first"
+    );
     assert_eq!(refused.status, 429);
     // Un compte neuf de la même adresse : refusé à sa première lecture.
     // Avant, chaque compte neuf rouvrait un budget entier.

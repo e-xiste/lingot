@@ -305,9 +305,8 @@ impl Trust {
     /// colonnes de compte libres restent libres (leur refus a son propre
     /// message, `writes::free_note`).
     fn freed(mut self, schema: &Schema, only: Option<(usize, usize)>) -> Trust {
-        self.free.retain(|f| {
-            id_domain(schema, f.0, f.1) == Some(TABLE_AUTH_USER) || only.is_some_and(|o| o != (f.0, f.1))
-        });
+        self.free
+            .retain(|f| id_domain(schema, f.0, f.1) == Some(TABLE_AUTH_USER) || only.is_some_and(|o| o != (f.0, f.1)));
         self
     }
 

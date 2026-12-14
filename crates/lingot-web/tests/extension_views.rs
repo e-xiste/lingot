@@ -145,7 +145,13 @@ async fn send(port: u16, method: &str, path: &str, body: &str) -> (u16, String) 
 /// la minute, pas toujours 60.
 fn retry_after(head: &str) -> u64 {
     head.lines()
-        .find_map(|l| l.to_ascii_lowercase().strip_prefix("retry-after: ")?.trim().parse().ok())
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("retry-after: ")?
+                .trim()
+                .parse()
+                .ok()
+        })
         .unwrap_or_else(|| panic!("no Retry-After: {head}"))
 }
 

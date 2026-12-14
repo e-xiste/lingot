@@ -517,7 +517,12 @@ async fn a_cut_export_leaves_one_line_in_the_journal() {
     assert_eq!(found.len(), 1, "{}", found.len());
     let line = &found[0];
     assert_eq!(
-        (line.method.as_str(), line.status, line.code.as_str(), line.level.as_str()),
+        (
+            line.method.as_str(),
+            line.status,
+            line.code.as_str(),
+            line.level.as_str()
+        ),
         ("GET", 200, "export_too_large", "warn")
     );
     assert!(line.msg.contains("CSV export interrupted"), "{}", line.msg);

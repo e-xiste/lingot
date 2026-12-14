@@ -505,10 +505,7 @@ pub(crate) fn grow(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, mut
             ] {
                 // Rapport n° 68 (M1) : `b` rangée sous `a` par une référence
                 // libre (écrite sous `unscoped`) n'est pas un contenu de `a`.
-                if reached.contains(&a)
-                    && !reached.contains(&b)
-                    && trust.trusted(ac.0, ac.1)
-                    && trust.holds(bc.0, bc.1)
+                if reached.contains(&a) && !reached.contains(&b) && trust.trusted(ac.0, ac.1) && trust.holds(bc.0, bc.1)
                 {
                     reached.push(b);
                     grown = true;
@@ -902,6 +899,7 @@ pub fn write_covered(
 
 /// (C) et (D) pour une égalité `colonne = :p` de la ligne écrite ; note dans
 /// `why` de quoi écrire la correction.
+#[allow(clippy::too_many_arguments)]
 fn param_covers(
     schema: &Schema,
     policy: &Policy,

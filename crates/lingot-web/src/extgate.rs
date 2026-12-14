@@ -278,7 +278,11 @@ impl ExtGate {
         // (un seul fil, fil de calcul, essai) elle se fait sur place.
         let worker = tokio::runtime::Handle::try_current()
             .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
-        let entered = if worker { tokio::task::block_in_place(wait) } else { wait() };
+        let entered = if worker {
+            tokio::task::block_in_place(wait)
+        } else {
+            wait()
+        };
         if entered {
             Ok(pass())
         } else {
