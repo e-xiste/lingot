@@ -3,19 +3,22 @@
 # Plage de ports du site : 88xx (POC Lingot 8800, POC Symfony 8801, Réservations 8802, Fil 8803, Notes 8804, Vitrine des composants 8805, lingot.run en Lingot 8806). Aucune donnée durable : les bases
 # sont en mémoire et chaque démarrage recharge le jeu de démonstration.
 # Secret dans /var/www/lingot-poc/shared/app.env (APP_SECRET).
-# Supervision d'une démo (APP = reservations, fil, notes, ui ou site) : l'application est dans /apps/$APP, pas dans le dossier de départ.
+# Supervision d'une démo (APP = reservations, fil, notes, ui, site ou todo) : l'application est dans /apps/$APP, pas dans le dossier de départ.
 #   docker exec -w /apps/fil lingot-poc-fil lingot monitor app     puis ouvrir l'adresse avec https://fil.lingot.run à la place de http://localhost:8080 (60 s, une fois)
 #   docker exec -w /apps/fil lingot-poc-fil lingot logs app --follow
 services:
-  lingot:
-    image: lingot-poc/lingot:${VERSION:?VERSION non définie — voir /var/www/lingot-poc/.env}
-    container_name: lingot-poc-lingot
+  # La Todo du POC, livraison A : servie depuis le 15 décembre 2026 par l'image des démos (binaire courant).
+  todo:
+    image: lingot-poc/demos:${DEMOS_VERSION:?DEMOS_VERSION non définie — voir /var/www/lingot-poc/.env}
+    container_name: lingot-poc-todo
     restart: unless-stopped
+    environment:
+      APP: todo
     ports:
       - "127.0.0.1:8800:8080"
     read_only: true
     tmpfs:
-      - /srv/data:uid=65534,gid=65534,size=256m
+      - /apps/todo/data:uid=65534,gid=65534,size=256m
     deploy:
       resources:
         limits:
@@ -28,7 +31,7 @@ services:
         max-file: "3"
 
   symfony:
-    image: lingot-poc/symfony:${VERSION}
+    image: lingot-poc/symfony:${VERSION:?VERSION non définie — voir /var/www/lingot-poc/.env}
     container_name: lingot-poc-symfony
     restart: unless-stopped
     depends_on:
