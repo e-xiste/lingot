@@ -1443,3 +1443,26 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - La forme (R) ne reconnaît qu'une lecture par clé primaire ; faut-il l'étendre à une clé unique composée ?
 - La correction d'E0305 pour un `on conflict do update` propose encore `unscoped` : à resserrer comme celle de l'`update`.
 - Un libellé de capitales larges peut encore passer sous sa valeur à 320 px (barres couchées) : mesurer le texte demanderait les métriques de la police au serveur.
+
+## Banc n° 4 : débit déclaré, série par ligne, rôle sous rôle global, un curseur par liste, `unaccent` (14 décembre 2026)
+
+**Fait.** Les blocages et frictions du banc n° 4. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- Débit déclaré dans la règle : `limit <n> [failures] per interval '<durée>' [by account]`, par adresse cliente par défaut ; 429 `rate_limited` et `Retry-After`, `request.retry_after` dans la page d'un formulaire ; `lingot access` (texte, JSON) ; note de `lingot check` pour une action `public` sans limite ; E0307.
+- Série agrégée par ligne : un `array(...)` admet `group by`, y compris sur `generate_series` avec jointure gauche.
+- E0305 : un rôle écrit sous un rôle global prouvé est admis quand chaque épreuve de ce rôle admet le rôle global à côté ; sinon la correction commence par `unscoped (<table>)`. Une invitation trouvée par jeton puis recopiée rend une seule erreur, dont la correction montre la place tenue par la ligne de membre sans compte.
+- Deux listes paginées dans une page : un paramètre `<liste>_cursor` par liste.
+- `unaccent(t)` pour trier sans casse ni accents ; l'ordre d'un `text` nu ne change pas.
+- Documentation : recette `debit`, « Inviter dans une équipe » dans `roles`, `ref/vues`, `recherche`, `images`, `exploitation`, fiches d'erreurs ; spécification, section « Banc n° 4 : ajouts » ; site (accès, langage, commandes, avancement), en français et en anglais.
+
+**Écarts à la spécification.** Ajouts : `limit` dans `policy`, `request.retry_after`, `unaccent`, agrégat groupé dans un `array`, curseur nommé `<liste>_cursor`, E0307. Changements de règle : E0404 n'est plus rendu pour un `array` groupé ; E0305 admet le rôle écrit sous un rôle global prouvé ; E0212 refuse deux chargements sur le même curseur. Trois essais MCP modifiés à dessein (nombre de ressources, blocs de la recette `roles`, plafonds), listés dans la décision.
+
+**Mesures.**
+
+MESURES
+
+**Questions ouvertes.**
+
+- Les compteurs de débit vivent en mémoire, par serveur. Un déploiement à plusieurs serveurs compte par serveur : faut-il un compte partagé, et à quel coût par appel ?
+- Admettre l'invitation recopiée d'une autre table demande une analyse d'autorité transitive ; la forme prouvée (la place dans la table d'arrivée) suffit au banc.
+- Une collation par langue pour `order by` : aujourd'hui une colonne de clé écrite par l'application.

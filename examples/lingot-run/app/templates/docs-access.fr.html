@@ -99,6 +99,8 @@ policy set_role: is_admin() unscoped (profiles);</code></pre>
 <li>Un rôle par conteneur (<code>members.role</code> d'un carnet) n'est pas global : voir <a href="#roles">Colonnes de rôle</a>.</li>
 </ul>
 
+<p><strong>Nommer un responsable.</strong> Une action dont la règle exige le rôle global peut écrire le rôle d'une autre table (<code>insert into members (..., role) values (..., 'manager')</code> sous <code>policy invite_manager: is_admin();</code>) sans <code>unscoped</code>, si chaque règle qui éprouve ce rôle admet l'administrateur à côté (<code>exists (... and m.role = 'manager') or is_admin()</code>). Sinon l'erreur donne la ligne à écrire, <code>unscoped (members)</code>, et dit la forme qui s'en passe.</p>
+
 <h2 id="jeton-prouve">Jeton prouvé : l'invitation sans dérogation</h2>
 {{#code lingot}}
 action invite(case_id id) as
@@ -132,6 +134,8 @@ policy join_case: public;
 <li><strong>Échéance</strong> : <code>invite_until &gt; now()</code> dans le <code>where</code>, et l'action qui pose le jeton écrit l'échéance avec lui.</li>
 </ul>
 <p><code>lingot access</code> nomme l'écriture couverte (<code>token proven: cases.invite (...)</code>, et une entrée <code>"kind": "token"</code> en JSON). Les colonnes écrites sous le jeton restent des preuves : une action du client qui passe par <code>cases.client_id</code> n'a pas à déclarer de dérogation à son tour. Un jeton faux défait toute l'action, le compte ouvert par <code>auth_signup</code> compris. Un lien survit à la perte de contrôle de son émetteur : l'action qui change le référent d'un dossier le révoque (<code>invite = null, invite_until = null</code>). Le mot de passe oublié par jeton reste une dérogation (<code>unscoped (auth_user)</code>).</p>
+
+<p><strong>Inviter dans une équipe.</strong> La place est la ligne de membre sans compte (<code>user_id</code> nul, <code>invite</code>, <code>invite_until</code>), que l'acceptation met à jour en une instruction. Une table d'invitations recopiée dans les membres (<code>insert into members ... select ... from invitations</code>) n'est pas prouvée : <code>lingot check</code> rend une seule erreur, dont la correction montre cette forme.</p>
 
 <h2 id="autorite">Tables d'autorité</h2>
 <p>Une règle s'appuie souvent sur une table de membres : <code>can_edit</code> lit <code>members</code>. Cette table ne prouve quelque chose que si personne ne peut y écrire librement. Si une action laisse chacun s'inscrire dans n'importe quel carnet, <code>can_edit(:notebook_id)</code> ne contrôle plus rien.</p>
@@ -334,6 +338,21 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li>Derrière un mandataire, déclarez-le (<code>[server] proxies = 1</code>) pour que le client soit la bonne adresse. Le port de l'application ne doit alors s'atteindre que par le mandataire (écoute locale, pare-feu) : atteint directement, il croit un <code>X-Forwarded-For</code> forgé, et chaque compte tenu par adresse se contourne. Lingot écrit une fois au journal la première requête directe sans cet en-tête.</li>
 </ul>
 
+<h2 id="debit">Débit déclaré : borner une action ou une vue</h2>
+<p>Une action <code>public</code> qui juge un code ou écrit pour un anonyme se borne dans sa règle, sans table ni compteur à tenir :</p>
+<pre><code>policy open_tracking: public limit 10 failures per interval '10 minutes';
+policy forgot_password: public limit 5 per interval '10 minutes';
+policy export_notes: authenticated limit 30 per interval '1 minute' by account;</code></pre>
+<ul>
+<li><code>limit &lt;n&gt; [failures] per interval '&lt;durée&gt;' [by account]</code> suit la règle, avant <code>unscoped</code>. <code>n</code> va de 1 à 100 000, la durée d'une seconde à un jour, sur une fenêtre glissante.</li>
+<li>Le compte est tenu par adresse cliente : l'adresse IPv4, les préfixes /64 et /48 en IPv6, l'adresse transmise par le mandataire déclaré (<code>[server] proxies</code>). Un visiteur qui épuise son compte ne ferme rien aux autres. <code>by account</code> compte par compte connecté.</li>
+<li><code>failures</code> : seuls les appels refusés comptent (un <code>check</code>, la règle, une erreur). La limite atteinte, même le bon code est refusé. Sans ce mot, chaque appel compte.</li>
+<li>Au-delà, le code est <code>rate_limited</code> : 429 et <code>Retry-After</code> exact par l'API ; par un formulaire, retour à la page, où <code>request.error</code> vaut <code>rate_limited</code> et <code>request.retry_after</code> les secondes à attendre.</li>
+<li>Une vue se borne de la même façon ; sa page ou sa route répond 429.</li>
+<li>L'opérateur, les tâches planifiées et les effets ne sont pas comptés. Les compteurs vivent en mémoire, bornés, par serveur : un redémarrage les vide.</li>
+<li><code>lingot access</code> liste chaque limite, en texte et en JSON. <code>lingot check</code> note une action <code>public</code> qui écrit ou juge une saisie sans limite, et donne la ligne à écrire.</li>
+</ul>
+
 <h2 id="oidc">Connexion par un fournisseur d'identité (OIDC)</h2>
 <p>Un compte peut aussi se connecter par Google, Microsoft ou tout fournisseur OpenID Connect. Rien à écrire dans la source : une section de <code>lingot.toml</code> par fournisseur, et un lien dans la page de connexion.</p>
 {{#code toml}}
@@ -375,4 +394,4 @@ guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows o
 <li>Deux issues : une règle qui contrôle le paramètre (par la colonne de compte, ou par la table de membres), ou <code>public</code> si le contenu est vraiment public par lien. Un catalogue que tout compte peut lire est signalé aussi : c'est alors voulu, et la correction le dit.</li>
 <li>En JSON, le champ <code>guessable</code> de la vue : <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code> ; absent sans signalement. <code>lingot check</code> ne le refuse pas : c'est un point de relecture.</li>
 </ul>
-<p class="next"><a href="/docs/data/">Page suivante : Données et API</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#regles">Règles d'accès</a></li><li><a href="#ecritures">Contrôle des écritures</a></li><li><a href="#unscoped">Dérogation unscoped</a></li><li><a href="#role-global">Rôle global prouvé : l'administrateur sans dérogation</a></li><li><a href="#jeton-prouve">Jeton prouvé : l'invitation sans dérogation</a></li><li><a href="#autorite">Tables d'autorité</a></li><li><a href="#depot">Insérer dans un conteneur gardé</a></li><li><a href="#roles">Colonnes de rôle</a></li><li><a href="#derives">Droits dérivés</a></li><li><a href="#donne">Rôle donné par un membre</a></li><li><a href="#comptes">Inscription et connexion dans une action</a></li><li><a href="#mot-de-passe">Mot de passe oublié ou changé</a></li><li><a href="#jetons">Jetons d'API</a></li><li><a href="#sessions">Sessions et limites de connexion</a></li><li><a href="#oidc">Connexion par un fournisseur d'identité (OIDC)</a></li><li><a href="#relire">Relire la sécurité</a></li></ul></nav></div>
+<p class="next"><a href="/docs/data/">Page suivante : Données et API</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#regles">Règles d'accès</a></li><li><a href="#ecritures">Contrôle des écritures</a></li><li><a href="#unscoped">Dérogation unscoped</a></li><li><a href="#role-global">Rôle global prouvé : l'administrateur sans dérogation</a></li><li><a href="#jeton-prouve">Jeton prouvé : l'invitation sans dérogation</a></li><li><a href="#autorite">Tables d'autorité</a></li><li><a href="#depot">Insérer dans un conteneur gardé</a></li><li><a href="#roles">Colonnes de rôle</a></li><li><a href="#derives">Droits dérivés</a></li><li><a href="#donne">Rôle donné par un membre</a></li><li><a href="#comptes">Inscription et connexion dans une action</a></li><li><a href="#mot-de-passe">Mot de passe oublié ou changé</a></li><li><a href="#jetons">Jetons d'API</a></li><li><a href="#sessions">Sessions et limites de connexion</a></li><li><a href="#debit">Débit déclaré : borner une action ou une vue</a></li><li><a href="#oidc">Connexion par un fournisseur d'identité (OIDC)</a></li><li><a href="#relire">Relire la sécurité</a></li></ul></nav></div>

@@ -5641,3 +5641,87 @@ Modifiés à dessein (changement de règle voulu) :
 - L'avertissement d'accès direct ne voit pas un `X-Forwarded-For` forgé.
 
 **Face à l'objectif.** *Rapidité* : un agent pose deux graphiques dans une rangée et les voit, sans chercher pourquoi le dessin mesure 0 px (la faute ne se voyait qu'au navigateur, que l'agent n'a pas) ; un graphique mal placé, une valeur prise hors de la ligne ou une vue paginée trop longue sont dits à la vérification, avec la ligne corrigée. *Coût* : l'approbation par `id` compile sans détour ni dérogation ; les corrections d'E0305 et d'E0508 se collent telles quelles, un aller-retour de moins chacune ; la fiche du graphique grossit de 355 octets pour dire quatre choses que le testeur avait trouvées par l'erreur. *Performance* : un graphique coûte environ 100 octets compressés de CSS de plus, aucun script ; un partiel jamais inclus n'en coûte plus (4,5 Ko de moins dans ce cas) ; le rendu garde son temps (sommes sur 128 bits, tri des séries seulement au-delà de huit). *Capacité* : rien n'est retiré. Les refus nouveaux (place, `data-chart-max` au-delà de 1 000, valeur hors de la ligne) portent sur des écritures qui ne dessinaient rien ou mentaient ; la forme (R) admet un cas légitime que le contrôle refusait. Défavorable : `data-chart-max` perd la plage de 1 001 à 10 000, qu'aucune vue ne pouvait remplir.
+
+## Banc n° 4 : débit déclaré, série par ligne, rôle sous rôle global, un curseur par liste, `unaccent` (14 décembre 2026)
+
+Banc `essais/banc-4/` : un agent a écrit une application de suivi d'interventions avec la documentation MCP pour seule source. Elle fonctionne, mais quatre endroits l'ont détourné du but, et trois précisions manquaient.
+
+### 1. Débit déclaré pour un anonyme
+
+**Constat.** Le suivi public (un code à huit chiffres) devait être protégé des essais en série. Rien ne bornait une action `public` : l'agent a écrit une table `track_guard`, un compteur global et une fenêtre, sous `unscoped`. Un seul visiteur fermait donc le suivi à tous.
+
+**Décision.** La limite s'écrit dans la règle : `policy a: <règle> limit <n> [failures] per interval '<durée>' [by account];`.
+
+- Clé par défaut : l'adresse cliente, par la source d'adresse de la limite de connexion (mandataire déclaré, /64 et /48 en IPv6). `by account` pour un compte ; `by address` ne s'écrit pas (c'est le défaut, refusé à la lecture avec la correction).
+- `failures` **est livré** : seuls les appels refusés comptent. C'est le cas du banc (dix codes faux), et sans lui un utilisateur légitime qui consulte souvent serait refusé. La place est prise avant l'exécution et rendue au succès : dix requêtes simultanées ne passent pas à onze, et une requête abandonnée garde sa place.
+- Refus : code `rate_limited`, 429 et `Retry-After` exact (API, module, page d'une vue bornée) ; formulaire : 303 vers la page, `request.error` et `request.retry_after`.
+- Mémoire bornée : fenêtre glissante exacte, 65 536 clés et 1 048 576 instants par règle ; au-delà, les clés nouvelles partagent un compte. Aucun coût pour une unité sans limite (un `Option` lu).
+- Visible : `lingot access` (texte et `--json`), et une note de `lingot check` pour chaque action `public` sans limite qui écrit ou juge une saisie, avec la ligne à écrire.
+- Erreur nouvelle : E0307 (bornes, `by account` sous `public`, limite sous `operator`).
+
+**Écarté.** Une section `[limits]` de `lingot.toml` : la limite se lirait loin de la règle qu'elle borne, et `lingot access` devrait la rapprocher. Un compteur en base : une écriture par appel refusé, soit le coût que la limite veut éviter.
+
+### 2. Série agrégée par ligne dans un `array(...)`
+
+**Constat.** Un sparkline par atelier (interventions par semaine) demandait un `array` agrégé, refusé par E0404 dont la correction disait de retirer `array`. L'agent a tenu une table `weekly_counts` à la main.
+
+**Décision.** Un `array(select ...)` admet les agrégats avec `group by`, sur une table ou sur un `generate_series` avec jointure gauche (zéro pour une période vide). Les bornes d'un `array` restent (égalité avec la ligne, `order by`, `limit` ≤ 100). Le coût est annoncé par `lingot explain` (`Collect array, one sub-plan per row`, `Aggregate n group column(s)`) et tenu par le budget de lecture. Sans `group by`, l'agrégat est une valeur : E0404 reste, et sa correction donne les deux formes.
+
+### 3. E0305 : des corrections qui mènent au but
+
+**a. Rôle écrit sous un rôle global prouvé.** `policy invite_manager: is_admin();` qui insère un membre `'manager'` était refusé, et la correction demandait à l'administrateur d'être lui-même responsable. Admis par preuve (justification `Global` de `roles.rs`) : la règle de l'action exige un rôle global prouvé, et dans chaque règle de l'application chaque épreuve que la valeur écrite satisfait siège dans un `or` dont une branche admet ce rôle. Le porteur passait déjà ces règles : il ne donne rien qu'il n'ait. Quand une épreuve n'admet pas le rôle global à côté, l'erreur reste et sa correction commence par la ligne `policy a: <règle> unscoped (<table>);`, puis dit la forme qui s'en passe. Le rôle global lui-même ne se donne pas par ce chemin.
+
+**b. Invitation recopiée.** Une table `invitations` recopiée dans `members` par `insert ... select` donnait sept erreurs, dont cinq conséquences. **Non admise** : prouver la copie demande de suivre le rôle et le conteneur d'une table à l'autre (qui a écrit la ligne d'invitation, sous quelle règle, et que le jeton n'est rendu qu'à son émetteur), soit une seconde analyse d'autorité transitive dans `roles.rs` et `authority.rs`. Le coût et le risque sont ceux des rapports n° 67 et n° 68, pour une forme qui a un équivalent prouvé plus court. **Livré** : une seule erreur, à la première action qui recopie ; elle nomme les autres et compte les E0305 retenues ; sa correction montre la forme prouvée, « la place est la ligne de membre sans compte », avec les trois instructions. La recette `roles` gagne « Inviter dans une équipe ». Voie pour l'admettre plus tard : étendre la forme (T) à une ligne lue par jeton dont chaque colonne recopiée est contrôlée par la règle de l'action qui l'a écrite.
+
+**Contre-épreuve.** Les essais des rapports n° 67 et n° 68 (`crates/lingot-check/tests/rapport_67.rs`, `rapport_68.rs`) passent sans modification. Essais négatifs ajoutés (`tests/banc_4.rs`) : une règle sans le rôle global n'écrit pas le rôle, que les épreuves l'admettent ou non ; une épreuve sans `or <rôle global>` garde l'erreur ; le rôle global ne se donne pas.
+
+### 4. Deux listes paginées dans une page
+
+**Constat.** Le curseur devait venir du paramètre `cursor` : une page ne portait qu'une liste paginée, et l'agent a fait deux pages.
+
+**Décision.** `cursor => :p` accepte un paramètre nommé `cursor` ou finissant par `_cursor`. Deux chargements ne partagent pas leur curseur (E0212, la correction nomme `<chargement>_cursor`). Le composant `paginator` écrit déjà ses liens dans le paramètre de son chargement et garde le reste de la requête. La règle du rapport n° 49 (pas `:sort` ni `:q` comme curseur) tient : le suffixe est exigé.
+
+### 5. Tri d'un texte accentué
+
+**Constat.** « Éléonore » se range après « Mme » : un `text` se trie octet par octet.
+
+**Décision.** L'ordre d'un `text` nu **ne change pas**. Le changer toucherait le codage des clés de chaque index sur un `text`, donc une migration de tous les fichiers de données par `lingot migrate`, et rendrait les égalités par index (`unique`, `starts_with`) dépendantes d'une table de pliage. Livré à la place : `unaccent(t)`, la forme sans casse ni accents que `matches` cherche déjà (`lingot-store`, même table). `order by unaccent(c.name), c.id` trie en mémoire sous `limit` ; pour une vue `page n`, l'application range la clé dans une colonne et l'index sert. Aucun fichier de données ne change. Limite : ce n'est pas une collation par langue (`ä` suit `a`, pas la règle suédoise), et le tri d'une vue paginée demande la colonne de clé.
+
+### 6. Documentation
+
+`ref/vues` (série par ligne, `unaccent`), `ref/expressions`, `ref/gabarits` (`request.retry_after`), recette nouvelle `debit`, `recettes/roles` (inviter dans une équipe), `recettes/recherche` (deux listes), `recettes/images` (un PNG opaque ressort `image/jpeg`), `recettes/exploitation` (précision après le code de `X-Lingot-Error`, jeton `_csrf` d'une page sans formulaire), fiches E0307, E0404, E0212, E0522, E0305.
+
+### Preuve par le banc
+
+Sur une copie de `essais/banc-4/app` : le plafond global `track_guard` est remplacé par `limit 10 failures per interval '10 minutes'` (table et compteur supprimés) ; `weekly_counts` est supprimée, le sparkline lit un `array` groupé sur `generate_series(0, 11)` ; la page de recherche est fusionnée dans celle de l'atelier (`found_cursor`) ; `unscoped` : 4 → 2 (restent `reset_password` et `client_decide`, qui écrivent sous un jeton d'une autre table). 11 tables → 9, 16 pages → 15, `lingot check` : `ok`. Servie : dix codes faux d'une adresse rendent `unknown_code`, le onzième `rate_limited`, et la page affiche le délai.
+
+### Mesures
+
+MESURES
+
+### Essais
+
+Nouveaux : `crates/lingot-check/tests/banc_4.rs` (11), `crates/lingot-web/tests/banc_4.rs` (6), `crates/lingot-mcp/tests/banc_4.rs` (3), six essais unitaires de `crates/lingot-web/src/declared.rs`, un cas E0307 dans `crates/lingot-check/tests/errors.rs`.
+
+Modifiés à dessein (changement de règle voulu) :
+
+- `crates/lingot-mcp/tests/mcp.rs` : 71 → 72 ressources (recette `debit`).
+- `crates/lingot-mcp/tests/banc_3.rs` : la recette `roles` porte trois blocs de code au lieu de deux.
+- `crates/lingot-mcp/src/resources.rs`, plafonds relevés avec leur raison : `recettes/roles` 4 200 → 6 000, `recettes/exploitation` 3 400 → 3 800, `erreurs/E0305` 2 000 → 2 300, `erreurs/E0404` 1 150 → 1 250 ; déclarés : `recettes/debit`, `recettes/recherche`, `recettes/images` 2 200, `erreurs/E0212` 1 200.
+
+Aucun essai de vérification ni d'exécution existant n'est modifié : les messages qu'ils lisent sont gardés (`cannot aggregate`, « the page parameter named `cursor` »).
+
+### Dépendances
+
+Aucune.
+
+### Limites
+
+- Les compteurs de débit sont en mémoire, par serveur : un redémarrage les vide, et deux serveurs derrière un répartiteur comptent chacun.
+- `failures` compte tout appel qui n'aboutit pas une fois sa place prise (règle, `check`, erreur d'exécution), sans distinguer la cause.
+- Un export `as csv` ou `through` d'une vue bornée compte chaque appel, `failures` ou non ; un chargement de `layout` rendu sans requête d'un client n'est pas compté.
+- L'invitation recopiée d'une autre table reste refusée (une erreur, forme prouvée dans la correction).
+- Quand une invitation recopiée est en cause, les autres E0305 de la source sont retenues jusqu'à sa correction (le message dit combien) : une E0305 sans rapport attend le `check` suivant.
+- `unaccent` n'est pas une collation par langue ; l'ordre d'un `text` nu reste celui des octets.
+
+**Face à l'objectif.** *Rapidité* : l'agent borne une action anonyme en une ligne au lieu d'une table, d'un compteur et d'une fenêtre ; il pose un sparkline par ligne sans table tenue à la main, deux listes dans une page sans la scinder, et lit une erreur au lieu de sept quand il recopie une invitation, avec la forme à écrire. *Coût* : moins de source à écrire et à relire (deux tables, une page et deux dérogations de moins sur le banc), et les corrections proposées compilent telles quelles ; la note de `lingot check` dit la ligne de débit avant qu'un testeur la réclame. *Performance* : une unité sans limite ne paie rien ; une unité bornée paie une table en mémoire, sans écriture en base ; le refus d'un appel au-delà de la limite ne lit rien. La série par ligne coûte un sous-plan par ligne, annoncé, là où la table tenue à la main coûtait une écriture par création. *Capacité* : rien n'est retiré. L'invitation recopiée reste refusée, mais sa forme équivalente est donnée et `unscoped` reste ouvert ; le tri par collation de langue n'existe pas, la voie est une colonne de clé écrite par l'application ou une fonction d'extension.

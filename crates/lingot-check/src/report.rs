@@ -4038,7 +4038,9 @@ pub fn global_roles_line(p: &Program) -> Option<String> {
 /// par `auth_signup` ou `auth_login` ont déjà leur limite par adresse. La
 /// note porte la ligne à écrire.
 pub fn unlimited_public_notes(p: &Program) -> Vec<String> {
-    p.actions
+    // (action, ligne à écrire).
+    let lines: Vec<(&str, String)> = p
+        .actions
         .iter()
         .filter(|a| {
             a.builtin.is_none()
@@ -4065,20 +4067,42 @@ pub fn unlimited_public_notes(p: &Program) -> Vec<String> {
                 return None;
             }
             let rest = a.policy_text.strip_prefix("public").unwrap_or("");
-            let (what, limit) = if checks {
-                (
-                    "judges what an anonymous caller sends (a code, a token)",
-                    "limit 10 failures per interval '10 minutes'",
-                )
+            let limit = if checks {
+                "limit 10 failures per interval '10 minutes'"
             } else {
-                ("writes for an anonymous caller", "limit 30 per interval '1 minute'")
+                "limit 30 per interval '1 minute'"
             };
-            Some(format!(
-                "action `{0}` is `public`, {what}, and declares no limit: anyone calls it without bound; add one to its rule, `policy {0}: public {limit}{rest};` (per client address; `failures` counts refused calls only, without it every call counts; beyond: 429 `rate_limited`)",
-                a.name
-            ))
+            Some((a.name.as_str(), format!("`policy {}: public {limit}{rest};`", a.name)))
         })
-        .collect()
+        .collect();
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    // Une seule note, six lignes au plus : une vitrine de treize actions
+    // publiques ne remplit pas la sortie de `lingot check`.
+    const SHOWN: usize = 6;
+    let shown: Vec<&str> = lines.iter().take(SHOWN).map(|l| l.1.as_str()).collect();
+    let more: Vec<String> = lines.iter().skip(SHOWN).map(|l| format!("`{}`", l.0)).collect();
+    let subject = match lines.as_slice() {
+        [one] => format!(
+            "action `{}` is `public`, writes or judges what an anonymous caller sends, and declares no limit",
+            one.0
+        ),
+        _ => format!(
+            "{} `public` actions write or judge what an anonymous caller sends, and declare no limit",
+            lines.len()
+        ),
+    };
+    vec![format!(
+        "{subject}: anyone calls {} without bound; add one to the rule, {}{} (per client address; `failures` counts refused calls only, for an action that judges a code or a token; without it every call counts; beyond: 429 `rate_limited`; `lingot://recettes/debit`)",
+        if lines.len() == 1 { "it" } else { "them" },
+        shown.join(" "),
+        if more.is_empty() {
+            String::new()
+        } else {
+            format!(", and the same for {}", more.join(", "))
+        }
+    )]
 }
 
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
