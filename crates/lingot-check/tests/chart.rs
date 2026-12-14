@@ -258,7 +258,7 @@ fn the_shape_of_a_chart_is_checked() {
         (
             CHART.replace("Month|Sales|Data|No sale yet", "Month|Sales"),
             "E0518",
-            "`data-chart-labels` names 2 texts, a chart takes 4 to 5",
+            "`data-chart-labels` names 2 texts, a chart takes 4 to 6",
         ),
         (
             CHART.replace("Month|Sales|Data|No sale yet", "Month||Data|None"),

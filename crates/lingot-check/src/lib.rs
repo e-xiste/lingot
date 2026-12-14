@@ -3797,7 +3797,19 @@ fn check_writes(
                 covered = false;
                 continue;
             }
-            let fix = writes::fix(&c.schema, &a.name.name, rule_text, unscoped, table, &why, &all_params);
+            let frees = sets
+                .iter()
+                .any(|(k, _)| authority::id_domain(&c.schema, table, *k).is_some());
+            let fix = writes::fix(
+                &c.schema,
+                &a.name.name,
+                rule_text,
+                unscoped,
+                table,
+                &why,
+                &all_params,
+                frees,
+            );
             // Rapport n° 66 : l'action écrit un rôle sans en tenir un. La
             // règle de chaque unité qui éprouve ce rôle est refusée avec la
             // correction (`policy a: is_admin();`), qui couvre aussi cette

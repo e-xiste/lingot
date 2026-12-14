@@ -892,6 +892,28 @@ pub(crate) fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> 
         .unwrap_or(peer)
 }
 
+/// Rapport n° 69 (B-m3). Avec `proxies` déclaré, une requête venue d'une
+/// autre machine sans `X-Forwarded-For` n'est pas passée par le mandataire
+/// (il l'écrit toujours) : le port est joignable sans lui, et qui s'y
+/// connecte choisit son adresse, donc un compte de débit par requête. Dit
+/// une fois, sur la sortie d'erreur. La boucle locale (sonde de santé) ne
+/// dit rien.
+fn direct_behind_proxy(proxies: usize, headers: &HeaderMap, conn: IpAddr) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if proxies == 0 || conn.is_loopback() || headers.contains_key("x-forwarded-for") {
+        return;
+    }
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("{}", direct_warning(proxies, conn));
+    }
+}
+
+fn direct_warning(proxies: usize, conn: IpAddr) -> String {
+    format!(
+        "lingot: warning: `[server] proxies = {proxies}`, but a request came from {conn} without `X-Forwarded-For`: this port is reachable without the proxy. Whoever connects to it directly writes the header and chooses its own address: a new rate-limit account at each request. Let only the proxy reach the port (a firewall rule, or a private network)."
+    )
+}
+
 /// Une entrée de `X-Forwarded-For` : `ip`, `ip:port`, `[v6]` ou `[v6]:port`.
 fn forwarded_ip(entry: &str) -> Option<IpAddr> {
     entry
@@ -3041,6 +3063,7 @@ impl App {
         // L'adresse de la connexion elle-même (mandataire, tunnel ou client
         // direct), avant `X-Forwarded-For`.
         let conn = peer;
+        direct_behind_proxy(live.program.config.proxies, req.headers(), conn);
         let peer = client_addr(live.program.config.proxies, req.headers(), peer);
         let path = req.uri().path().to_string();
         let api_path = is_api(&path);
@@ -7559,6 +7582,23 @@ mod tests {
         set_cookie(&mut p, ANON_COOKIE, "a", 60, false);
         never_public_with_cookie(&mut p);
         assert_eq!(p.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[test]
+    fn a_direct_request_behind_a_declared_proxy_is_told() {
+        let text = direct_warning(1, "203.0.113.7".parse().unwrap());
+        assert!(
+            text.contains("`[server] proxies = 1`") && text.contains("203.0.113.7"),
+            "{text}"
+        );
+        assert!(text.contains("Let only the proxy reach the port"), "{text}");
+        // Sans mandataire déclaré, depuis la boucle locale ou avec l'en-tête :
+        // rien (la fonction ne s'arrête pas, elle ne dit rien).
+        let mut h = HeaderMap::new();
+        direct_behind_proxy(0, &h, "203.0.113.7".parse().unwrap());
+        direct_behind_proxy(1, &h, "127.0.0.1".parse().unwrap());
+        h.insert("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        direct_behind_proxy(1, &h, "203.0.113.7".parse().unwrap());
     }
 
     #[test]

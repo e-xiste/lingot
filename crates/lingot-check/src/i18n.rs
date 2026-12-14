@@ -336,6 +336,29 @@ impl Locale {
         }
     }
 
+    /// Une somme plus large qu'un `i64` (rapport n° 69, A-m5) : la valeur
+    /// exacte d'un `int` (`scale` 0) ou d'un `decimal(scale)`, groupée.
+    pub fn wide(&self, n: i128, scale: u8, out: &mut String) {
+        if n < 0 {
+            out.push('-');
+        }
+        let all = n.unsigned_abs().to_string();
+        let scale = usize::from(scale);
+        let (int, frac) = if all.len() > scale {
+            all.split_at(all.len() - scale)
+        } else {
+            ("0", all.as_str())
+        };
+        push_grouped(self, int, out);
+        if scale > 0 {
+            out.push_str(self.decimal);
+            for _ in frac.len()..scale {
+                out.push('0');
+            }
+            out.push_str(frac);
+        }
+    }
+
     /// Tranche 6 (12 décembre 2026), pour l'agenda : le nom court d'un jour
     /// de la semaine (0 : lundi), tiré de CLDR.
     pub fn weekday(&self, day: usize) -> &'static str {

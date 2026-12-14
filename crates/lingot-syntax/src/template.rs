@@ -1325,6 +1325,11 @@ struct ChartOpen {
     lang: Option<String>,
     /// Le point : `data-x`, `data-y`, `data-series`.
     point: Option<(SchedPath, (Vec<String>, Span), SchedPath)>,
+    /// Boucles ouvertes dans le graphique, et la moitié `{{else}}` de l'une
+    /// d'elles en cours de lecture (rapport n° 69, A-m11) : le message
+    /// nomme ce qui est écrit.
+    loops: usize,
+    in_else: bool,
 }
 
 /// Un chemin lu sur un agenda (`{{params.day}}`, `{{m.starts_at}}`), s'il est écrit.
@@ -1348,6 +1353,8 @@ const T6_ATTRS: &[&str] = &[
 ];
 
 const CHART_FIX: &str = "write the chart as one loop over its points, each an empty `<data>`: `<figure ui=\"chart bar\" lang=\"en\" aria-label=\"Sales by month\" data-chart-labels=\"Month|Sales|Data|No data\">{{#each sales.rows as s}}<data data-x=\"{{s.month}}\" data-y=\"{{s.amount}}\"></data>{{/each}}</figure>`; Lingot draws the axes, the marks, the legend and the table of the data";
+
+const ELSE_IN_CHART_FIX: &str = "remove the `{{else}}` half: Lingot draws the empty chart itself, and says so with the fourth text of `data-chart-labels`";
 
 const SCHED_FIX: &str = "write the agenda as one loop over its events, each a link: `<div ui=\"scheduler\" aria-label=\"Team agenda\" data-scheduler-date=\"{{params.day}}\" data-scheduler-labels=\"Previous|Next|Today|Day|Week|Month|No event\">{{#each meetings.rows as m}}<a href=\"/meetings/{{m.id}}\" data-start=\"{{m.starts_at}}\" data-end=\"{{m.ends_at}}\">{{m.title}}</a>{{/each}}</div>`; Lingot writes the header, the days and the place of each event";
 
@@ -1908,6 +1915,9 @@ impl<'a> P<'a> {
                         // Une liste peut être vide : son texte ne nomme rien.
                         let k = self.interactive.len();
                         let before = self.take_text(k);
+                        if let Some(c) = &mut self.chart {
+                            c.loops += 1;
+                        }
                         self.each_depth += 1;
                         let outer_body = std::mem::replace(&mut self.in_each_body, true);
                         let body = self.nodes();
@@ -1935,7 +1945,13 @@ impl<'a> P<'a> {
                                         "the `{{else}}` of a loop is shown when the list is empty and takes no condition: write `{{else}}{{#if ...}} ... {{/if}}{{/each}}`; `{{else if}}` continues an `{{#if}}`",
                                     );
                                 }
+                                if let Some(c) = &mut self.chart {
+                                    c.in_else = true;
+                                }
                                 let (els, stop2) = self.nodes()?;
+                                if let Some(c) = &mut self.chart {
+                                    c.in_else = false;
+                                }
                                 self.expect_close(stop2, "each", span)?;
                                 els
                             }
@@ -4758,6 +4774,11 @@ impl<'a> P<'a> {
                 &mut t6,
                 lang,
             )?;
+            // Rapport n° 69, A-m10 : `aria-labelledby` nomme un `id` du
+            // gabarit, sinon le graphique n'a pas de nom.
+            if !aria_label_seen && let Some(v) = &labelledby_value {
+                self.labelledby_refs.push((v.clone(), tag_span));
+            }
         }
         let t6 = self.chart_child(&name, closed_here, tag_span, t6)?;
         // Ce que l'agenda ne lit pas reste écrit : `data-start` sur une ligne
@@ -7486,6 +7507,64 @@ impl<'a> P<'a> {
         if closed {
             return self.fail("E0549", sp, "an empty `ui=\"chart\"`", CHART_FIX);
         }
+        // Rapport n° 69, A-m10 : là où le navigateur n'écrit pas d'élément
+        // (le balisage se lit en texte ou disparaît), et là d'où il sort
+        // un bloc.
+        let own = self.open_elems.last().cloned().unwrap_or_default();
+        let around = &self.open_elems[..self.open_elems.len().saturating_sub(1)];
+        if let Some(e) = around.iter().find(|e| {
+            matches!(
+                e.as_str(),
+                "textarea" | "option" | "optgroup" | "select" | "datalist" | "title" | "svg"
+            )
+        }) {
+            return self.fail(
+                "E0549",
+                sp,
+                format!("a `ui=\"chart\"` inside `<{e}>`"),
+                format!(
+                    "write the chart after the closing `</{e}>`, not inside: a browser shows no element in a `<{e}>` (the markup is read as text, or dropped)"
+                ),
+            );
+        }
+        if let Some(e) = around.last().filter(|e| {
+            matches!(
+                e.as_str(),
+                "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "ul" | "ol" | "dl"
+            )
+        }) {
+            let (cell, end) = match e.as_str() {
+                "tr" => ("<td>", "</td>"),
+                "ul" | "ol" => ("<li>", "</li>"),
+                "dl" => ("<dd>", "</dd>"),
+                _ => ("<tr><td>", "</td></tr>"),
+            };
+            return self.fail(
+                "E0549",
+                sp,
+                format!("a `ui=\"chart\"` right inside `<{e}>`"),
+                format!(
+                    "wrap the chart: `{cell}<{own} ui=\"chart\" ...>...</{own}>{end}`; a browser moves out of a `<{e}>` what is not one of its own children"
+                ),
+            );
+        }
+        if own != "span"
+            && let Some(e) = around.iter().find(|e| {
+                matches!(
+                    e.as_str(),
+                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "button" | "span" | "label" | "summary" | "legend"
+                )
+            })
+        {
+            return self.fail(
+                "E0549",
+                sp,
+                format!("a `<{own} ui=\"chart\">` inside `<{e}>`"),
+                format!(
+                    "write the chart after the closing `</{e}>`: a `<{e}>` holds text, and a browser ends a `<p>` where a `<{own}>` starts; inside a sentence, write a sparkline, `<span ui=\"chart sparkline\" aria-label=\"Sales, rising\">{{{{#each sales.rows as s}}}}<data data-y=\"{{{{s.amount}}}}\"></data>{{{{/each}}}}</span>`"
+                ),
+            );
+        }
         let has = |c: &str| classes.contains(&c);
         let kind = [
             ("ui-chart-line", ChartKind::Line),
@@ -7513,7 +7592,7 @@ impl<'a> P<'a> {
         let all = lingot_ui::components::CHART_LABELS;
         let most = all.len() + lingot_ui::components::CHART_LABELS_MORE;
         let fix = format!(
-            "give the chart its texts, in the language of the page, separated by `|`: `data-chart-labels=\"{}\"` (the name of the axis, the name of the value, the title of the table of the data, and what an empty chart says; a fifth one, optional, names what is grouped past {} series or parts: `|Other`)",
+            "give the chart its texts, in the language of the page, separated by `|`: `data-chart-labels=\"{}\"` (the name of the axis, the name of the value, the title of the table of the data, and what an empty chart says; two more, optional: what names the smallest series or parts grouped past {}, and what names a `null` `data-x` or `data-series`: `|Other|None`)",
             all.join("|"),
             lingot_ui::components::CHART_SERIES
         );
@@ -7579,7 +7658,7 @@ impl<'a> P<'a> {
                             at,
                             "`data-chart-max` is not a number of points",
                             format!(
-                                "write how many points the chart may draw, a whole number from 1 to {}: `data-chart-max=\"2000\"`; without it, a chart draws {} points at most",
+                                "write how many points the chart may draw, a whole number from 1 to {} (no view returns more rows): `data-chart-max=\"1000\"`; without it, a chart draws {} points at most",
                                 lingot_ui::components::CHART_MAX_DECLARED,
                                 lingot_ui::components::CHART_MAX_POINTS
                             ),
@@ -7610,6 +7689,8 @@ impl<'a> P<'a> {
             max,
             lang,
             point: None,
+            loops: 0,
+            in_else: false,
         });
         Ok(())
     }
@@ -7632,17 +7713,32 @@ impl<'a> P<'a> {
             );
         }
         let Some(s) = self.chart.clone().filter(|s| s.span != sp) else {
+            // Un point hors de tout graphique ne dessine rien (rapport
+            // n° 69, A-m10).
+            if name == "data" && self.chart.is_none() && t6.iter().any(|a| a.0 == "data-y") {
+                return self.fail("E0549", sp, "the point of a chart outside a `ui=\"chart\"`", CHART_FIX);
+            }
             return Ok(t6);
         };
         const OWN: [&str; 3] = ["data-x", "data-y", "data-series"];
         let (own, rest): (Vec<_>, Vec<_>) = t6.into_iter().partition(|a| OWN.contains(&a.0));
         let direct = self.open_elems.len() + usize::from(closed) == s.level + 1;
+        if s.in_else {
+            return self.fail(
+                "E0549",
+                sp,
+                "`{{else}}` in the loop of a `ui=\"chart\"`",
+                ELSE_IN_CHART_FIX,
+            );
+        }
         let msg = if name != "data" || !direct {
             Some(format!("a `<{name}>` in a `ui=\"chart\"` that is not a point"))
         } else if !own.iter().any(|a| a.0 == "data-y") {
             Some("the point of a chart has no `data-y`".to_string())
         } else if self.depth != s.depth + 1 || self.each_depth != s.each + 1 {
             Some("the point of a chart is not right inside the `{{#each}}` of its `ui=\"chart\"`".to_string())
+        } else if s.point.is_some() && s.loops > 1 {
+            Some("a second `{{#each}}` in a `ui=\"chart\"`".to_string())
         } else if s.point.is_some() {
             Some("a second `<data>` in the loop of a `ui=\"chart\"`".to_string())
         } else if let Some((a, ..)) = rest.first() {
@@ -7718,7 +7814,7 @@ impl<'a> P<'a> {
                 "E0549",
                 s.span,
                 "`{{else}}` in the loop of a `ui=\"chart\"`",
-                "remove the `{{else}}` half: Lingot draws the empty chart itself, and says so with the fourth text of `data-chart-labels`",
+                ELSE_IN_CHART_FIX,
             );
         }
         // Le point ne porte rien d'autre : la balise vide, une fois lus

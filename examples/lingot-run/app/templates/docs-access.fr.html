@@ -31,6 +31,7 @@ policy catalogue:      public;
 <li><strong>La règle contrôle le paramètre</strong> : <code>notebook_id = :notebook_id</code>, quand la règle vérifie <code>:notebook_id</code> pour la même table (ici <code>notebooks</code>). Le droit sur le conteneur vaut pour son contenu.</li>
 <li><strong>Un <code>exists</code> relie la ligne à l'utilisateur</strong> : <code>and can_edit(notebook_id)</code>, corrélé à la ligne par une clé étrangère.</li>
 <li><strong>La ligne vient d'être créée</strong> : <code>id = :x</code>, où <code>:x</code> vient d'un <code>let x = insert ... returning id</code> de la même action.</li>
+<li><strong>La valeur est lue sur une ligne que la règle prouve</strong> : <code>insert into members (board_id, user_id) select r.board_id, r.user_id from requests r where r.id = :req</code> est admis quand la règle lit la même ligne par la même clé et relie la colonne recopiée à l'utilisateur, <code>policy approve: exists (select 1 from requests r where r.id = :req and owns(r.board_id));</code>. C'est l'approbation d'une demande par son <code>id</code>, sans dérogation. Une règle qui ne prouve que le demandeur, ou une autre colonne, reste refusée.</li>
 </ul>
 {{#code lingot}}
 action clear_pinned(notebook_id id) as
@@ -330,7 +331,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li><code>[auth] login_attempts_per_minute</code> (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes ; au-delà, <code>rate_limited</code>. Une réussite ne remet rien à zéro.</li>
 <li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>
 <li>Le hachage des mots de passe passe par une file bornée, avec au plus 10 demandes à la fois par client (l'adresse IPv4, ou le préfixe /64 en IPv6) : une rafale reçoit <code>rate_limited</code> au lieu de retenir le serveur.</li>
-<li>Derrière un mandataire, déclarez-le (<code>[server] proxies = 1</code>) pour que le client soit la bonne adresse.</li>
+<li>Derrière un mandataire, déclarez-le (<code>[server] proxies = 1</code>) pour que le client soit la bonne adresse. Le port de l'application ne doit alors s'atteindre que par le mandataire (écoute locale, pare-feu) : atteint directement, il croit un <code>X-Forwarded-For</code> forgé, et chaque compte tenu par adresse se contourne. Lingot écrit une fois au journal la première requête directe sans cet en-tête.</li>
 </ul>
 
 <h2 id="oidc">Connexion par un fournisseur d'identité (OIDC)</h2>

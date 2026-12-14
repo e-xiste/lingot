@@ -90,6 +90,9 @@ struct LoadList {
     /// La borne écrite de la vue (`limit n`), pour qu'un agenda dise quand
     /// elle est atteinte (rapport n° 64, m2).
     limit: Option<usize>,
+    /// Le plus de lignes qu'une page de la vue rend (`page n max m` : `m` ;
+    /// `page n` : `n`), pour la borne d'un graphique (rapport n° 69, A-m1).
+    page_most: Option<usize>,
 }
 
 fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
@@ -112,6 +115,7 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
                 default_sort: v.default_sort.clone(),
                 backward,
                 limit: v.query.limit.and_then(|n| usize::try_from(n).ok()),
+                page_most: v.query.page_max.or(v.query.page).and_then(|n| usize::try_from(n).ok()),
             })
         })
         .collect()
@@ -660,10 +664,19 @@ pub fn compile_pages(
             "E0508",
             pages[0].span,
             format!("no page is declared for the login path \"{}\"", cfg.login_page),
-            format!(
-                "declare `page \"{}\" () render \"login.html\";` or change `login_page` in lingot.toml",
-                cfg.login_page
-            ),
+            // Rapport n° 69 : la correction menait à E0506 quand le gabarit
+            // manquait. Elle dit les deux choses à écrire.
+            if templates.contains_key("login.html") {
+                format!(
+                    "declare `page \"{}\" () render \"login.html\";` or change `login_page` in lingot.toml",
+                    cfg.login_page
+                )
+            } else {
+                format!(
+                    "write two things: the declaration `page \"{}\" () render \"login.html\";`, and the file `templates/login.html`: `<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><h1>Sign in</h1><form lingot-action=\"auth_login\" lingot-then=\"/\"><label>Email <input type=\"email\" name=\"email\"></label><label>Password <input type=\"password\" name=\"password\"></label><button>Sign in</button></form></body></html>`; or change `login_page` in lingot.toml",
+                    cfg.login_page
+                )
+            },
         );
     }
 
@@ -2914,20 +2927,26 @@ fn chart(
     };
     // La borne : celle du graphique, que la vue ne dépasse pas.
     let max = s.max.map_or(lingot_ui::components::CHART_MAX_POINTS, |m| m.0);
-    let limit = match &src {
-        Src::LoadRows { load } => env.lists.get(*load).and_then(|l| l.as_ref()).and_then(|l| l.limit),
-        _ => None,
+    // Une vue paginée rend jusqu'à son `max` (`?limit=`), sinon sa page :
+    // elle se juge comme un `limit` (rapport n° 69, A-m1).
+    let (limit, paged) = match &src {
+        Src::LoadRows { load } => match env.lists.get(*load).and_then(|l| l.as_ref()) {
+            Some(l) => (l.limit.or(l.page_most), l.limit.is_none()),
+            None => (None, false),
+        },
+        _ => (None, false),
     };
     if let Some(limit) = limit.filter(|l| *l > max) {
         c.err(
             "E0549",
             s.max.map_or(s.span, |m| m.1),
             format!(
-                "the view of this chart returns up to {limit} rows, the chart draws {max} points at most"
+                "the view of this chart returns up to {limit} rows{}, the chart draws {max} points at most",
+                if paged { " a page" } else { "" }
             ),
             format!(
-                "declare the bound on the chart, `data-chart-max=\"{limit}\"` (up to {}; the page grows with it: a mark and a row of the table for each point), or lower the `limit` of the view to {max}, or group its rows (`group by`) so that it returns fewer",
-                lingot_ui::components::CHART_MAX_DECLARED
+                "declare the bound on the chart, `data-chart-max=\"{limit}\"` (the page grows with it: a mark and a row of the table for each point), or lower the `{}` of the view to {max}, or group its rows (`group by`) so that it returns fewer",
+                if paged { "page ... max" } else { "limit" }
             ),
         );
         ok = false;
@@ -2950,6 +2969,24 @@ fn chart(
                     | ColType::Decimal(_)
             ),
         };
+        // Rapport n° 69, A-m10 : une valeur de la ligne, pas de la page
+        // (chaque marque aurait la même).
+        if p.0.first() != Some(&s.var) {
+            c.err(
+                "E0549",
+                p.1,
+                format!(
+                    "`{attr}` reads `{}`, which is not a value of the row `{}`",
+                    p.0.join("."),
+                    s.var
+                ),
+                format!(
+                    "read a column of the row of the loop, `{attr}=\"{{{{{}.<column>}}}}\"`: every point would have the same value otherwise; a value of another view goes in the view of the chart (a join, or a column of its own)",
+                    s.var
+                ),
+            );
+            return None;
+        }
         match resolve(c, env, &p.0, p.1) {
             Some(Resolved::Scalar(src, ty)) if fits(ty) => Some((src, ty)),
             Some(_) => {

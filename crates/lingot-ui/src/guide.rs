@@ -846,7 +846,7 @@ pub const GUIDES: &[Guide] = &[
                 " aria-label=\"Notes by color\"",
             ),
             req(
-                "`data-chart-labels` : 4 textes (axe, valeur, titre de la table, graphique vide), un 5e facultatif (le reste au-delà de 8 séries ou parts), ou un `{{t}}` ; pas sur un sparkline",
+                "`data-chart-labels` : 4 textes (axe, valeur, titre de la table, graphique vide), 5e et 6e facultatifs, ou un `{{t}}` ; pas sur un sparkline",
                 "E0518",
                 " data-chart-labels=\"Color|Notes|Data|No note yet\"",
             ),
@@ -869,19 +869,27 @@ pub const GUIDES: &[Guide] = &[
         rules: &[
             (
                 "E0549",
-                "contenu : un `{{#each}}` (sans `{{else}}`) d'un `<data>` vide ; Lingot écrit axes ronds, légende, `<title>` au survol et la table des données (`<details>`)",
+                "contenu : un `{{#each}}` (sans `{{else}}`) d'un `<data>` vide, chaque valeur une colonne de la ligne ; Lingot écrit axes, légende, `<title>` au survol et la table des données (`<details>`, valeurs exactes)",
             ),
             (
                 "E0549",
-                "`data-series` (`text`, `enum`) : une couleur par valeur, légende ; pas sur `pie`, `donut`, `sparkline`. `horizontal` : `bar` ; `stacked` : `bar`, `area` ; `zero` : `line`, `sparkline` ; `sparkline` : sur `<span>`",
+                "`data-series` (`text`, `enum`) : une couleur par valeur ; pas sur `pie`, `donut`, `sparkline`",
+            ),
+            (
+                "E0517",
+                "`horizontal` : `bar` ; `stacked` : `bar`, `area` ; `zero` : `line`, `sparkline` ; `sparkline` : sur `<span>`",
             ),
             (
                 "E0549",
-                "500 points au plus : une vue à `limit` plus grand déclare `data-chart-max=\"1000\"`",
+                "500 points au plus : une vue à `limit` ou `page ... max` plus grand déclare `data-chart-max` (1000 au plus)",
+            ),
+            (
+                "E0549",
+                "place : pas dans `<p>`, un titre, `<button>`, `<textarea>`, `<select>` ; dans `<tr>` ou `<ul>`, sous `<td>` ou `<li>` (un sparkline tient dans une phrase)",
             ),
             (
                 "",
-                "la vue groupe et ordonne (`group by`, `order by`) ; même `data-x` et même série : sommés ; `data-y` `null` : point omis ; `line`, `area` sur dates ou nombres : axe continu ; `pie` : parts positives ; aucun JavaScript, marche en `lingot-live`",
+                "la vue groupe et ordonne ; même `data-x` et même série : sommés ; `data-y` `null` : point omis ; `data-x` ou série `null` : gardés, nommés par un 6e texte (`—` sinon) ; au-delà de 8 séries ou parts, les plus petites sous le 5e ; `line`, `area` sur dates ou nombres : axe continu ; large de 20rem si le parent ne dit rien (rangée `flex`, cellule) ; sans JavaScript, marche en `lingot-live`",
             ),
         ],
         example: "<figure ui=\"chart bar\" lang=\"en\" aria-label=\"Notes by color\" data-chart-labels=\"Color|Notes|Data|No note yet\">\n  {{#each stats.rows as s}}<data data-x=\"{{s.color}}\" data-y=\"{{s.total}}\"></data>{{/each}}\n</figure>\n<p>Trend <span ui=\"chart sparkline\" aria-label=\"Notes by color\">{{#each stats.rows as s}}<data data-y=\"{{s.total}}\"></data>{{/each}}</span></p>",

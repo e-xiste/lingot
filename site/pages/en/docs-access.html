@@ -36,6 +36,7 @@ policy catalogue:      public;
 <li><strong>The rule controls the parameter</strong>: <code>notebook_id = :notebook_id</code>, when the rule checks <code>:notebook_id</code> for the same table (here <code>notebooks</code>). The right on the container covers its content.</li>
 <li><strong>An <code>exists</code> ties the row to the user</strong>: <code>and can_edit(notebook_id)</code>, correlated with the row through a foreign key.</li>
 <li><strong>The row was just created</strong>: <code>id = :x</code>, where <code>:x</code> comes from a <code>let x = insert ... returning id</code> in the same action.</li>
+<li><strong>The value is read on a row the rule proves</strong>: <code>insert into members (board_id, user_id) select r.board_id, r.user_id from requests r where r.id = :req</code> is accepted when the rule reads the same row by the same key and ties the copied column to the user, <code>policy approve: exists (select 1 from requests r where r.id = :req and owns(r.board_id));</code>. This is approving a request by its <code>id</code>, with no exemption. A rule that only proves the requester, or another column, is still refused.</li>
 </ul>
 ```lingot
 action clear_pinned(notebook_id id) as
@@ -335,7 +336,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li><code>[auth] login_attempts_per_minute</code> (10 by default) counts failures per email address and per client over the last sixty seconds; beyond that, <code>rate_limited</code>. A success resets nothing.</li>
 <li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>
 <li>Password hashing goes through a bounded queue, with at most 10 requests at a time per client (the IPv4 address, or the /64 prefix in IPv6): a burst gets <code>rate_limited</code> instead of holding the server.</li>
-<li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address.</li>
+<li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address. The port of the application must then be reachable through the proxy only (local listening, firewall): reached directly, it trusts a forged <code>X-Forwarded-For</code>, and every count kept by address can be bypassed. Lingot writes once to the log the first direct request without that header.</li>
 </ul>
 
 <h2 id="oidc">Sign-in through an identity provider (OIDC)</h2>

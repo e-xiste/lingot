@@ -151,8 +151,18 @@ async fn a_page_draws_its_charts_from_the_rows_of_its_views() {
     assert!(!bars.contains("south"));
     assert!(bars.contains("<title>north · Tea: 120.50</title>"));
     assert!(bars.contains("<title>west · Tea: 30.00</title>"));
-    // Une série `null` et une valeur `null` : la ligne n'est pas un point.
-    assert!(!bars.contains("pepper") && !bars.contains("Milk"), "{bars}");
+    // Rapport n° 69 (A-M2) : une ligne sans série reste dessinée, dans une
+    // série à part (un tiret sans sixième texte) ; seule une valeur `null`
+    // fait qu'une ligne n'est pas un point.
+    assert!(
+        bars.contains("ui-chart-s4\" width=\"10\" height=\"10\" rx=\"2\"/></svg>—</li>"),
+        "{bars}"
+    );
+    assert!(
+        bars.contains("<title>— · Salt &amp; \"pepper\": 99.00</title>"),
+        "{bars}"
+    );
+    assert!(!bars.contains("Milk"), "{bars}");
     // Le texte des données est échappé, partout où il est écrit.
     assert!(!body.contains("<img src=x"), "{body}");
     assert!(bars.contains("&lt;img src=x onerror=alert(1)&gt;: -12.25</title>"));
@@ -176,11 +186,16 @@ async fn a_page_draws_its_charts_from_the_rows_of_its_views() {
     assert!(hours.contains("ui-chart-s0") && !hours.contains("ui-chart-legend"));
 
     // Anneau d'une vue groupée, dans une zone tenue à jour ; le groupe
-    // sans région (`null` sur l'axe) n'est pas une part.
+    // sans région (`null` sur l'axe) est une part, nommée d'un tiret
+    // (rapport n° 69, A-M2).
     let pie = chart(&body, "pie", "</figure>");
-    assert!(pie.contains("north <b>108.25</b> <small>78%</small>"), "{pie}");
-    assert!(pie.contains("west <b>30.00</b>"), "{pie}");
-    assert!(pie.contains("<text class=\"ui-chart-total\" y=\"3\">138."), "{pie}");
+    assert!(
+        pie.contains("<bdi>north</bdi> <b>108.25</b> <small>46%</small>"),
+        "{pie}"
+    );
+    assert!(pie.contains("<bdi>west</bdi> <b>30.00</b>"), "{pie}");
+    assert!(pie.contains("<bdi>—</bdi> <b>99.00</b> <small>42%</small>"), "{pie}");
+    assert!(pie.contains("<text class=\"ui-chart-total\" y=\"3\">237."), "{pie}");
 
     // Aucune ligne : l'état vide, avec le texte du gabarit, échappé.
     let none = chart(&body, "none", "</figure>");

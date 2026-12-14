@@ -47,3 +47,27 @@ end;
 ```
 
 Inviter par adresse sous `m.role = 'owner'`, à un rôle plus bas (`check :role <> 'owner' else 'bad_role';`) : `insert into members (notebook_id, user_id, role) select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);` après `check exists (...) else 'user_not_found';`. Boutons : la vue rend `m.role`, le gabarit teste `{{#if notebook.role != 'reader'}}`.
+
+## Demande d'accès approuvée par son `id`
+
+```sql
+table requests (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id id not null default session.user_id references auth_user(id) on delete cascade,
+  unique (notebook_id, user_id)
+);
+
+action approve(request_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+    select r.notebook_id, r.user_id, 'reader' from requests r where r.id = :request_id
+    on conflict do nothing;
+  delete from requests where id = :request_id;
+end;
+policy approve: exists (select 1 from requests r
+  join members m on m.notebook_id = r.notebook_id
+  where r.id = :request_id and m.user_id = session.user_id and m.role = 'owner');
+```
+
+Aucun `unscoped` : la règle prouve la ligne que l'action lit par sa clé (`r.id = :request_id`) et la colonne recopiée (`r.notebook_id`). Une règle qui ne prouve que le demandeur (`r.user_id = session.user_id`) reste refusée (E0305). Demander : `insert into requests (notebook_id) values (:notebook_id) on conflict do nothing;` sous `authenticated`.

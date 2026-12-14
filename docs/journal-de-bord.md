@@ -1416,3 +1416,30 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Lecture au clavier marque par marque : la table des données en tient lieu ; un module d'amélioration progressive, chargé sur les seules pages à graphique, donnerait une infobulle au focus.
 - Une vue paginée est coupée au maximum du graphique sans que la page le dise : faut-il un texte « données partielles », comme le huitième texte de l'agenda ?
 - Nuage de points et jauge sont les deux types demandés le plus souvent après ceux-ci : à livrer si un banc les réclame.
+
+## Rapport n° 69 : largeur propre d'un graphique, lignes sans valeur d'axe, valeur lue sur la ligne prouvée (14 décembre 2026)
+
+**Fait.** Les constats du rapport n° 69. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- A-M1 : un graphique a une largeur propre (20rem) là où son parent n'en donne pas ; le conteneur de requêtes est le corps du dessin. Vérifié au navigateur à 320, 768 et 1 280 px, essai G8, section « Side by side » de la vitrine.
+- A-M2 : une ligne dont `data-x` ou `data-series` est `null` est gardée, nommée par un sixième texte (`—` sinon).
+- Lot A, mineurs : vue paginée jugée comme un `limit`, `data-chart-max` de 1 à 1 000, coupe dite dans la table ; les plus petites séries regroupées, table exacte ; isolement du sens d'écriture ; sommes sur 128 bits ; libellés de bord, nombres longs, légende coupée ; `<0.1%` et `>99%` ; courbe coupée à la catégorie sans point ; six placements refusés (E0549, E0518) ; messages `{{else}}` et seconde boucle ; fiche alignée sur E0517 ; `lingot-live` garde `<details>` ouvert et focus (G9) ; partiel jamais inclus hors de la feuille.
+- B-m1 : la valeur recopiée d'une ligne que la règle prouve est sûre (forme (R)) ; la recette `partage` porte l'approbation d'une demande par son `id`.
+- B-m2, E0508 : les corrections proposées compilent telles quelles. B-m3 : la spécification et la recette disent que le port ne s'atteint que par le mandataire ; avertissement au journal du serveur.
+
+**Écarts à la spécification.** Section « Graphiques » revue (place, largeur, données, nombre de points) ; « Tables d'autorité » gagne une valeur sûre ; `[server] proxies` gagne sa mise en garde. Changements de règle : E0549 refuse davantage (place, valeur hors de la ligne, vue paginée au-delà de la borne, `data-chart-max` au-delà de 1 000) ; E0305 admet la forme (R). Quatre essais modifiés à dessein et cinq plafonds MCP relevés, listés dans la décision.
+
+**Mesures.**
+
+- CSS d'un graphique (brut / gzip) : `bar` 4 115 / 985 ; `line` 4 902 / 1 141 ; `sparkline` 2 266 / 614 ; les six 6 158 / 1 396 (plafond 1 400). Vitrine : 129 479 / 21 004.
+- Navigateur, avant → après : rangée `flex` 0 → 2 × 609 px à 1 280 px ; `inline-block` 0 → 320 ; cellule 12 → 320 ; aucun défilement latéral à 320 px.
+- Batteries d'attaque du testeur : refus identiques à avant (n1 24, n2 6, n3 1 ; n° 68 : 22, 16, 7, 11) ; un cas légitime de plus admis (l1 13 → 14).
+- Ressources MCP : `lingot://spec` 11 990 octets ; fiche `chart` 2 355 ; `recettes/partage` 3 075 ; `recettes/extensions-vues` 3 531 ; `ref/acces` 6 631.
+- Vérifications finales : `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; `cargo test --no-fail-fast` 2 274 réussis, 0 échec, 13 ignorés (2 255 avant, 19 nouveaux) ; navigateur 179/180 (H3 seul, déjà en échec sur cette machine ; 177/178 avant, G8 et G9 ajoutés). Une première passe a rendu 178/180 : E3 (cellule éditable) a échoué une fois, puis a passé seul et à la seconde passe entière ; essai instable, non lié à ce lot. `lingot check` rend `ok` sur les huit applications.
+
+**Questions ouvertes.**
+
+- Le plafond CSS de `chart` (1 400 octets compressés) est atteint à 4 octets près : le prochain ajout demandera de le relever ou d'alléger.
+- La forme (R) ne reconnaît qu'une lecture par clé primaire ; faut-il l'étendre à une clé unique composée ?
+- La correction d'E0305 pour un `on conflict do update` propose encore `unscoped` : à resserrer comme celle de l'`update`.
+- Un libellé de capitales larges peut encore passer sous sa valeur à 320 px (barres couchées) : mesurer le texte demanderait les métriques de la police au serveur.

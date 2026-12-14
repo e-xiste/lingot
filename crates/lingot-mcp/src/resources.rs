@@ -88,8 +88,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ui/composants/chart",
-        2_000,
-        "six types, trois attributs du point, les textes, la borne et ce que la vue doit faire (grouper, ordonner) : sans eux un agent ne peut pas écrire le graphique",
+        2_400,
+        "rapport n° 69 : où un graphique se place, ce que devient une ligne à valeur `null`, le code des options (E0517) et la largeur propre, quatre choses que l'agent testeur a trouvées par l'erreur ou par un dessin vide ; six types, trois attributs du point, les textes, la borne et ce que la vue doit faire (grouper, ordonner) : sans eux un agent ne peut pas écrire le graphique",
     ),
     (
         "lingot://ui/composants/scheduler",
@@ -150,8 +150,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://erreurs/E0305",
-        1_800,
-        "la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation ; la clé étrangère libre : rapport n° 68",
+        2_000,
+        "rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, sans quoi la fiche laisse croire qu'approuver par un `id` demande `unscoped` ; la déclaration `unguarded` d'une vue, refusée ailleurs : rapport n° 62 ; le rôle global prouvé et l'erreur unique par cause : banc n° 3 ; le jeton prouvé, forme (T) : 13 décembre 2026, sans cette phrase la fiche enseigne encore `unscoped` pour une invitation ; la clé étrangère libre : rapport n° 68",
     ),
     (
         "lingot://erreurs/E0404",
@@ -234,19 +234,24 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "le fichier en cours de rangement compte dans les quotas, et `lingot storage` compte les objets sans ligne : rapport n° 63",
     ),
     (
+        "lingot://recettes/partage",
+        3_100,
+        "rapport n° 69 : la demande d'accès approuvée par son `id`, avec la règle qui prouve la ligne lue ; sans ce cas un agent recevait E0305 et une correction qui vidait l'action de son sens",
+    ),
+    (
         "lingot://recettes/extensions-module",
         2_400,
         "la convention nue reste documentée à côté du kit, `file` compris",
     ),
     (
         "lingot://recettes/extensions-vues",
-        3_400,
-        "l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture ; rapport n° 68 : la part des fils, le compte par adresse, la mise en page qui ferme toute l'interface à l'appelant épuisé et le libellé d'un `reference`, quatre pièges qu'un agent ne devine pas",
+        3_600,
+        "rapport n° 69 : derrière un proxy déclaré, le port ne s'atteint que par lui, et qui épuise le compte d'une adresse le ferme à ses voisins ; l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture ; rapport n° 68 : la part des fils, le compte par adresse, la mise en page qui ferme toute l'interface à l'appelant épuisé et le libellé d'un `reference`, quatre pièges qu'un agent ne devine pas",
     ),
     (
         "lingot://ref/acces",
-        6_400,
-        "rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
+        6_700,
+        "rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (
         "lingot://erreurs/E0553",

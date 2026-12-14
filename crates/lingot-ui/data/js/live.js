@@ -31,7 +31,15 @@
           // Un module monté sur la zone (module client, carte) la met à
           // jour lui-même : il reçoit la zone relue.
           if (!now[i].dispatchEvent(new CustomEvent("lingot:live", { detail: next[i], cancelable: true }))) continue;
-          now[i].innerHTML = next[i].innerHTML;
+          // Ce que le visiteur a déplié reste déplié, et le focus posé sur
+          // un `<summary>` y reste (la table des données d'un graphique).
+          var z = now[i], a = document.activeElement;
+          var at = z.contains(a) && a.tagName === "SUMMARY" ? [].indexOf.call(z.querySelectorAll("summary"), a) : -1;
+          var open = [].map.call(z.querySelectorAll("details"), function (d) { return d.open; });
+          z.innerHTML = next[i].innerHTML;
+          var d = z.querySelectorAll("details");
+          if (d.length === open.length) open.forEach(function (o, k) { if (o) d[k].open = true; });
+          if (at >= 0 && (a = z.querySelectorAll("summary")[at])) a.focus();
         }
       })
       .catch(function () {})
