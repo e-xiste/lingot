@@ -1459,7 +1459,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 
 **Mesures.**
 
-MESURES
+- Débit : 265 ns par appel compté (`cargo test -p lingot-web --release declared::tests::cost -- --ignored`, un fil, machine à 4 cœurs) ; une unité sans limite ne paie rien.
+- Banc, copie de l'application : 11 → 9 tables, 16 → 15 pages, `unscoped` 4 → 2, source `.lingot` 712 → 683 lignes, gabarits 37 715 → 36 185 octets.
+- `lingot://spec` : 11 993 octets (plafond 12 000).
+- Suite entière : 2 300 réussis, 0 échec, 14 ignorés (avant : 2 274, 0, 13 ; 26 essais nouveaux, un essai de mesure ignoré). `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; `lingot check` rend `ok` sur les huit applications de `examples/` et `demo/`.
 
 **Questions ouvertes.**
 
