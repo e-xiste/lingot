@@ -1388,3 +1388,31 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Une lecture lourde sans appel de module dégrade toujours les autres requêtes : faut-il une part des fils pour toute lecture au-delà d'un coût ?
 - m10 : une borne sur la taille totale d'une réponse, ou une note de `lingot check` quand lignes × `text_bytes` dépasse un seuil ?
 - Le compte par minute en fenêtre fixe laisse passer deux budgets autour de la bascule ; une fenêtre glissante coûterait un peu de mémoire par appelant.
+
+## Graphiques rendus par le serveur : `ui="chart"` (14 décembre 2026)
+
+**Fait.** Un composant `chart` : le serveur dessine en SVG, dans le HTML de la page, les lignes d'une vue. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- Syntaxe : `<figure ui="chart bar" lang="en" aria-label="..." data-chart-labels="Month|Sales|Data|No sale yet">{{#each sales.rows as s}}<data data-x="{{s.month}}" data-y="{{s.amount}}" data-series="{{s.region}}"></data>{{/each}}</figure>`.
+- Six types (`bar`, `line`, `area`, `pie`, `donut`, `sparkline`), options `horizontal`, `stacked`, `zero`, `small`, `large` ; borne de 500 points, relevée par `data-chart-max`.
+- Vérification : E0549 (forme, types des colonnes, options, langue, borne), chaque faute avec une correction qui compile.
+- Rendu : axes ronds, libellés masqués par palier de largeur (requêtes de conteneur) et garde géométrique, légende, valeurs négatives, état vide, dates en axe continu, `<title>` par marque, table des données repliée. Aucun JavaScript ; marche dans une zone `lingot-live`.
+- Vitrine : page `/charts` (vingt graphiques, cas limites) ; catalogue du site : trois démonstrations ; fiche MCP `lingot://ui/composants/chart` ; spécification, section « Graphiques ».
+
+**Écarts à la spécification.** Section « Graphiques » et ligne E0549 ajoutées à `docs/02-langage-v0.md` ; ligne `chart` au tableau des composants. Aucune dépendance ajoutée. Aucun budget relevé.
+
+**Mesures** (4 cœurs, `release`).
+
+- CSS ajouté à la feuille d'une application (brut / gzip) : `bar` 3 748 / 892 ; `line` 4 535 / 1 044 ; `area` 4 126 / 987 ; `pie`, `donut` 3 477 / 835 ; `sparkline` 2 125 / 567 ; tout 5 638 / 1 273. JavaScript : 0.
+- Vitrine : feuille de 123 393 à 128 854 octets (19 872 à 20 873 compressés), budget déclaré 170 000 / 26 000 inchangé.
+- Rendu d'une courbe à deux séries : 10 points 0,02 ms et 3 537 octets (859 compressés) ; 100 points 0,07 ms et 19 036 (3 095) ; 1 000 points 0,55 ms et 170 548 (26 082).
+- Ressources MCP : `lingot://spec` 11 990 octets, inchangé ; `lingot://ui` sous son plafond relevé de 6 000 à 6 300.
+- Vérifications : `cargo test --no-fail-fast` 2 255 réussis, 0 échec, 13 ignorés (base 2 236 : 19 essais nouveaux) ; `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; suite navigateur 177 réussis sur 178 (base 170 sur 171 ; H3 échoue déjà sur cette machine ; G1 à G7 nouveaux) ; `lingot check` `ok` sur les huit applications de `examples/` et `demo/` ; `check-site.py` 0 faute ; `check-decisions.py` 0.
+
+**Captures relues** (vitrine, 320 et 1 280 px, clair et sombre). Corrigé après lecture : la ligne de base coupée par le filet des barres ; les tirets posés sur les aires ; des graduations d'heures ambiguës (« 6:00 PM » puis « 12:00 PM » sans jour) ; des points trop gros sur les courbes denses ; à 320 px, « Jan 2024 » et « Jan 2025 » qui se touchaient sur la courbe de mille points (garde géométrique ajoutée).
+
+**Questions ouvertes.**
+
+- Lecture au clavier marque par marque : la table des données en tient lieu ; un module d'amélioration progressive, chargé sur les seules pages à graphique, donnerait une infobulle au focus.
+- Une vue paginée est coupée au maximum du graphique sans que la page le dise : faut-il un texte « données partielles », comme le huitième texte de l'agenda ?
+- Nuage de points et jauge sont les deux types demandés le plus souvent après ceux-ci : à livrer si un banc les réclame.
