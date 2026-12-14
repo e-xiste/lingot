@@ -426,6 +426,11 @@ pub struct Scope {
     pub chosen: Vec<String>,
     /// Parmi ces paramètres, ceux que la règle de la vue ne lit pas.
     pub unruled: Vec<String>,
+    /// Tables atteintes par une valeur (rapport n° 70, A-M4) : aucune
+    /// égalité ne les lie par une clé (`id`, `references`), un paramètre ou
+    /// le compte ; toute ligne qui porte la valeur est lue, de qui qu'elle
+    /// soit. `interventions.client_name = workshops.name`.
+    pub by_value: Vec<String>,
     /// Texte source des conditions qui dépendent de `session.user_id`.
     pub conds: Vec<String>,
     /// Vue `authenticated` seulement : les paramètres identifiants qui
@@ -785,6 +790,66 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                 for t in tables {
                     push_once(&mut scope.filters, p.schema.tables[t].name.clone());
                 }
+            }
+        }
+    }
+    // Rapport n° 70, A-M4 : une table que rien ne lie par une clé. La
+    // requête et ses sous-requêtes se jugent de même : une jointure ou un
+    // `array(...)` par une valeur lit hors de ce que la ligne extérieure
+    // cloisonne.
+    for q in &queries {
+        let tops = top_eqs(q);
+        for s in q.steps.iter().filter(|s| !s.unbounded) {
+            let mut eqs: Vec<(usize, &CExpr)> = tops.iter().filter(|e| e.slot == s.slot).map(|e| (e.col, e.rhs)).collect();
+            match &s.access {
+                Access::Point { id } => eqs.push((0, id)),
+                Access::Range { eq, eq_cols, .. } | Access::Search { eq, eq_cols, .. } => {
+                    eqs.extend(eq_cols.iter().copied().zip(eq.iter()));
+                }
+                Access::Scan => {}
+            }
+            let mut terms = Vec::new();
+            s.on.iter().for_each(|e| crate::writes::conj(e, &mut terms));
+            for t in terms {
+                if let CExpr::Cmp(CmpOp::Eq, a, b) = t {
+                    for (x, y) in [(a, b), (b, a)] {
+                        if let CExpr::Col { slot, col } = **x
+                            && slot == s.slot
+                        {
+                            eqs.push((col, y));
+                        }
+                    }
+                }
+            }
+            let is_key = |t: usize, c: usize| c == 0 || p.schema.tables[t].cols[c].references.is_some();
+            let keyed = |col: usize, rhs: &CExpr| match rhs {
+                CExpr::Col { slot, col: c2 } => {
+                    is_key(s.table, col) && table_of.get(slot).is_some_and(|t2| is_key(*t2, *c2))
+                }
+                // Un paramètre, le compte, un élément de `json_each` : dits
+                // ailleurs (`chosen`, `by`, E0223). Un littéral ne lie rien.
+                e => crate::compile::any_expr(e, &|x| {
+                    matches!(
+                        x,
+                        CExpr::Param(_) | CExpr::SessionUser | CExpr::EachValue(_) | CExpr::EachIndex(_)
+                    )
+                }),
+            };
+            if eqs.iter().any(|(c, r)| keyed(*c, r)) {
+                continue;
+            }
+            let other = eqs.iter().find_map(|(c, r)| {
+                let mut slots = Vec::new();
+                crate::compile::slots_of(r, &mut slots);
+                slots.retain(|x| *x != s.slot && table_of.contains_key(x));
+                let with = match r {
+                    CExpr::Col { slot, col } => name(*table_of.get(slot)?, *col),
+                    _ => format!("a value computed from {}", p.schema.tables[*table_of.get(slots.first()?)?].name),
+                };
+                Some(format!("{} = {with}", name(s.table, *c)))
+            });
+            if let Some(o) = other {
+                push_once(&mut scope.by_value, o);
             }
         }
     }
@@ -1869,7 +1934,7 @@ pub fn access_json(p: &Program) -> String {
             // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
             let reach = match &e.scope {
                 Some(s) => format!(
-                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
+                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{},\"by_value\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
                     json_str(s.kind),
                     json_list(&s.by),
                     json_list(&s.children),
@@ -1879,6 +1944,7 @@ pub fn access_json(p: &Program) -> String {
                     json_list(&s.filters),
                     json_list(&s.chosen),
                     json_list(&s.unruled),
+                    json_list(&s.by_value),
                     json_list(&s.conds),
                     json_list(&e.routes),
                     e.api
@@ -2352,6 +2418,15 @@ fn review_first(
             ),
         ),
         (
+            "views that reach a table by a value, not by a reference, a parameter or the account",
+            names(
+                entries
+                    .iter()
+                    .filter(|e| !open(e) && e.scope.as_ref().is_some_and(|s| !s.by_value.is_empty()))
+                    .collect(),
+            ),
+        ),
+        (
             "views reading a table without the predicate most other views apply to it",
             unguarded
                 .iter()
@@ -2673,6 +2748,12 @@ pub fn access_text(p: &Program) -> String {
                     format!(" (the rule does not read :{})", s.unruled.join(", :"))
                 };
                 out.push_str(&format!("  chosen: {}{unruled}\n", s.chosen.join(", ")));
+            }
+            if !s.by_value.is_empty() {
+                out.push_str(&format!(
+                    "  by value: {} (no reference links these rows: every row that carries the value is read, whoever owns it)\n",
+                    s.by_value.join(", ")
+                ));
             }
             // Tout compte connecté choisit le conteneur : la correction suit.
             for g in &s.guessable {

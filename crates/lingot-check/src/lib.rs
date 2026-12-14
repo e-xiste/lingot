@@ -1049,6 +1049,8 @@ pub fn check(src: &SourceSet) -> Checked {
         file_view: false,
         in_where: 0,
         view_scan: compile::ViewScan::No,
+        series_scan: Vec::new(),
+        array_link: None,
         paged_view: false,
         ext_view: false,
         effects: Vec::new(),
@@ -2879,6 +2881,16 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     // Déclaration fautive : la requête se juge comme si elle était bonne,
     // pour ne pas ajouter une erreur de parcours.
     c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
+    // Vue menée par une suite : les tables jointes qu'elle déclare lire
+    // pour tous les comptes (rapport n° 70).
+    c.series_scan = if v.select.series.is_some() {
+        v.scan
+            .iter()
+            .filter_map(|id| c.schema.tables.iter().position(|t| t.name == id.name))
+            .collect()
+    } else {
+        Vec::new()
+    };
     c.paged_view = v.page.is_some();
     c.ext_view = true;
     c.history_from = true;
@@ -2888,6 +2900,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.search_view = false;
     c.file_view = false;
     c.view_scan = compile::ViewScan::No;
+    c.series_scan = Vec::new();
     c.paged_view = false;
     c.ext_view = false;
     let (policy, policy_text) = pol?;
@@ -2927,8 +2940,17 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         );
         return None;
     }
-    if scan_ok == Some(compile::ViewScan::Declared) && !p.query.steps.iter().any(|s| s.unbounded) {
-        let id = &v.scan[0];
+    for id in v.scan.iter().filter(|_| scan_ok == Some(compile::ViewScan::Declared)) {
+        // Vue menée par une suite : chaque table nommée doit en avoir besoin.
+        let ti = c.schema.tables.iter().position(|t| t.name == id.name);
+        if p
+            .query
+            .steps
+            .iter()
+            .any(|s| s.unbounded && (v.select.series.is_none() || Some(s.table) == ti))
+        {
+            continue;
+        }
         c.err(
             "E0406",
             id.span,
@@ -3449,11 +3471,14 @@ fn declared_scan(c: &mut Compiler, v: &ast::ViewDecl, unit: &Unit) -> Option<com
                 "name the table once",
             );
             ok = false;
+        } else if filtered.is_none() && sel.joins.iter().any(|j| j.table.table.name == id.name) {
+            // Une table jointe à une suite, lue par la valeur de la suite
+            // seule : le planificateur dira si la déclaration sert (E0406).
         } else if filtered != Some(&id.name) {
             let joined = sel.joins.iter().any(|j| j.table.table.name == id.name);
             let fix = match filtered {
                 Some(t) => format!("only the first table of the view can be scanned: write `scan ({t})` if `{t}` has no bounding equality, or remove `scan (...)`; a joined table and a subquery are always reached by an equality"),
-                None => "remove `scan (...)`: this view starts from `generate_series`, and the tables it joins are reached by an equality".to_string(),
+                None => "remove `scan (...)`: this view starts from `generate_series`; only a table it joins by the value of the series alone can be named".to_string(),
             };
             c.err(
                 "E0406",
