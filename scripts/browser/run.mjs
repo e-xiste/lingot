@@ -3254,7 +3254,7 @@ await test("G1 every chart of the showcase is drawn by the server: marks, legend
       other: [...document.querySelectorAll("[aria-labelledby=c-langs] .ui-chart-legend li")].pop().textContent.trim(),
     };
   })()`);
-  eq([r.charts, r.drawn, r.tables], [20, 19, 19], "20 charts, 19 drawn with their table");
+  eq([r.charts, r.drawn, r.tables], [23, 22, 22], "23 charts, 22 drawn with their table");
   eq(r.empty, ["No sale recorded yet"], "the chart without row says so");
   eq([r.points, r.inline], [0, 0], "no <data> left, no inline style, script or link in a chart");
   ok(!/chart/.test(r.scripts), "no module for charts: " + r.scripts);
@@ -3423,6 +3423,67 @@ await test("G7 printed, a chart keeps its colors and stays in one piece; forced 
   } finally {
     await page.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "forced-colors", value: "none" }, { name: "prefers-color-scheme", value: "light" }] });
   }
+});
+// Rapport n° 69 (A-M1) : un graphique a une largeur à lui là où son parent
+// ne lui en donne pas. Avant, un conteneur de requêtes (`container-type`)
+// lui donnait une largeur propre nulle : 0 px dans une rangée, 12 px dans
+// une cellule.
+await test("G8 a chart keeps a width of its own in a flex row, in a table cell and in an inline block, and never widens the page", async () => {
+  ok(shown, "showcase served");
+  const side = `(() => {
+    const card = document.querySelector("[aria-labelledby=c-side]");
+    const w = (e) => Math.round(e.getBoundingClientRect().width);
+    const [a, b] = [...card.querySelectorAll(".flex-wrap > .ui-chart")];
+    const cell = card.querySelector("td .ui-chart");
+    // Le même graphique, posé un instant dans un bloc en ligne et dans une
+    // rangée qui ne passe pas à la ligne : sa largeur propre, sans la page.
+    const probe = (display, n) => { const d = document.createElement("div"); d.style.display = display; for (let i = 0; i < n; i++) d.append(a.cloneNode(true)); const block = document.createElement("div"); block.append(d); card.append(block); const r = [...d.children].map(w); block.remove(); return r; };
+    return {
+      row: [w(a), w(b)], same: Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 2,
+      cell: w(cell), plot: w(cell.querySelector(".ui-chart-plot")),
+      inline: probe("inline-block", 1), nowrap: probe("flex", 2),
+      bars: [...a.querySelectorAll("rect")].filter((r) => r.getBoundingClientRect().width >= 2).length,
+      inner: w(card) - 2 * parseFloat(getComputedStyle(card).paddingLeft),
+      wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  })()`;
+  await edge(1280, 900, async () => {
+    await page.goto(sc("/charts"));
+    const r = await page.eval(side);
+    ok(r.same && r.row[0] > 320 && r.row[1] > 320, "two charts share the row: " + r.row);
+    ok(Math.abs(r.row[0] - r.row[1]) <= 1, "in equal parts: " + r.row);
+    eq([r.cell, r.inline], [320, [320]], "20rem in a cell of an auto table and in an inline block");
+    ok(r.plot > 250, "the drawing has the width of its chart: " + r.plot);
+    ok(r.nowrap[0] > 320 && r.nowrap[0] === r.nowrap[1] && r.nowrap[0] + r.nowrap[1] <= r.inner + 1, "a row that does not wrap shares its width too: " + r.nowrap);
+    eq([r.bars, r.wide], [12, false], "twelve bars one can see; the page is not wider than the window");
+  });
+  for (const width of [320, 768]) {
+    await edge(width, 900, async () => {
+      await page.goto(sc("/charts"));
+      const r = await page.eval(side);
+      ok(!r.wide, `at ${width} px the page does not scroll sideways`);
+      ok(r.row.every((x) => x >= Math.min(r.inner, 320) - 1 && x <= r.inner + 1), `at ${width} px each chart of the row fits its card: ${r.row} in ${r.inner}`);
+      ok(r.inline[0] <= r.inner + 1 && r.inline[0] >= Math.min(r.inner, 320) - 1, `at ${width} px the inline block shrinks to its card: ${r.inline} in ${r.inner}`);
+      if (width === 320) ok(!r.same, "on a narrow screen the second chart wraps under the first");
+    });
+  }
+});
+// Rapport n° 69 (A-m12) : la zone tenue à jour est réécrite entière ; la
+// table qu'un lecteur a ouverte reste ouverte, et le focus reste sur son
+// titre.
+await test("G9 a chart redrawn in a lingot-live zone keeps its data table open and the focus on its title", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/charts"));
+  const live = `document.querySelector("[lingot-live] .ui-chart")`;
+  const nora = `Number([...${live}.querySelectorAll("tbody tr")].find((r) => r.cells[0].textContent === "Nora").cells[1].textContent)`;
+  const before = await page.eval(nora);
+  await page.eval(`(() => { const d = ${live}.querySelector("details"); d.open = true; d.querySelector("summary").focus(); d.__old = 1; })()`);
+  eq(await page.eval(`document.activeElement.tagName`), "SUMMARY", "the title of the table has the focus");
+  const form = `[...document.querySelectorAll("form")].find((f) => f.textContent.includes("Vote Nora"))`;
+  await page.eval(`fetch(${form}.action, { method: "POST", body: new URLSearchParams(new FormData(${form})), redirect: "manual" }).then((r) => r.status)`);
+  await until(`${nora} === ${before + 1}`, "the table of the chart is rewritten", 8000);
+  const r = await page.eval(`(() => { const d = ${live}.querySelector("details"); return [d.__old === undefined, d.open, document.activeElement === d.querySelector("summary"), d.querySelector("table").getBoundingClientRect().height > 20]; })()`);
+  eq(r, [true, true, true, true], "a new element, still open, focus on its title, table shown");
 });
 await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: cspWatch.identifier });
 

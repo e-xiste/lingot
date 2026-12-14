@@ -78,6 +78,29 @@
 </section>
 </div>
 
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="c-side">
+  <h2 id="c-side" class="text-lg font-semibold">Side by side</h2>
+  <p class="text-sm text-surface-500 dark:text-surface-400">A chart has a width of its own (20rem) where its parent gives it none: in a row (<code>flex flex-wrap</code>), each takes its share and wraps under the other on a narrow screen; in a table cell, it keeps its width.</p>
+  <div class="flex flex-wrap gap-6">
+    <figure ui="chart bar small" lang="en" aria-label="Revenue by month, in a row" data-chart-labels="Month|Revenue|Data|No revenue yet">
+      {{#each revenue.rows as r}}<data data-x="{{r.day}}" data-y="{{r.amount}}"></data>{{/each}}
+    </figure>
+    <figure ui="chart donut small" lang="en" aria-label="Browsers, in a row" data-chart-labels="Browser|Visits|Data|No visit yet">
+      {{#each browsers.rows as r}}<data data-x="{{r.label}}" data-y="{{r.units}}"></data>{{/each}}
+    </figure>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="text-sm">
+      <tbody><tr>
+        <th scope="row" class="pr-4 text-left font-medium">Load</th>
+        <td><figure ui="chart line small" lang="en" aria-label="Server load, in a table cell" data-chart-labels="Hour|Load|Data|No measure yet">
+          {{#each cpu.rows as r}}<data data-x="{{r.at}}" data-y="{{r.rate}}"></data>{{/each}}
+        </figure></td>
+      </tr></tbody>
+    </table>
+  </div>
+</section>
+
 <h2 class="text-xl font-semibold">Edge cases</h2>
 <div class="grid gap-6 lg:grid-cols-3">
 <section ui="card" class="flex flex-col gap-3" aria-labelledby="c-none">
