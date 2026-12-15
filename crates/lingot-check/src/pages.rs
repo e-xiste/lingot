@@ -2279,7 +2279,7 @@ fn view_args(
                             if cn == "cursor" {
                                 format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into that parameter; a second paged list of the same page takes its own, named `<list>_cursor`")
                             } else {
-                                format!("declare `{cn} text = null` on the {owner} and pass `cursor => :{cn}`: another list of this page already reads `:cursor`, and each paged list has its own cursor parameter, named `cursor` or ending in `_cursor`")
+                                format!("declare `{cn} text = null` on the {owner} and pass `cursor => :{cn}`: another list of this page already reads `:cursor`, and each paged list has its own cursor parameter, `cursor` or `<list>_cursor`")
                             },
                         );
                         ok = false;
