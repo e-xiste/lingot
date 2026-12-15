@@ -1,0 +1,54 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	frankenphp {
+		num_threads {$THREADS:2}
+		php_ini {
+			opcache.enable 1
+			opcache.validate_timestamps 0
+			opcache.memory_consumption 128
+			opcache.interned_strings_buffer 16
+			opcache.max_accelerated_files 20000
+			realpath_cache_size 4096K
+			realpath_cache_ttl 600
+			memory_limit 128M
+			expose_php 0
+			display_errors 0
+			upload_max_filesize 12M
+			post_max_size 16M
+			date.timezone UTC
+		}
+		worker {
+			file {$APP_DIR}/public/index.php
+			num {$WORKERS}
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root {$APP_DIR}/public
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+	# Un seul fichier statique, servi pour son URL exacte et elle seule. La comparaison porte sur le chemin tel que
+	# reçu : Caddy, sinon, résout « .. », « . » et « // » avant de comparer, et /x/../static/app.css rendrait la feuille.
+	# Tout le reste va au worker Symfony, sans recherche de fichier : aucun nom venu d'une URL ne devient un chemin.
+	@static expression `{http.request.orig_uri.path} == "/static/app.css"`
+	handle @static {
+		file_server
+	}
+	# Le contrôleur frontal n'a pas d'URL publique : /index.php et /index.php/... ne doublent aucune page.
+	@front expression `{http.request.orig_uri.path}.startsWith("/index.php")`
+	handle @front {
+		respond 404
+	}
+	handle {
+		rewrite * /index.php
+		php
+	}
+}

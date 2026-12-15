@@ -1,0 +1,21 @@
+{% extends 'base.html.twig' %}
+{% block title %}Codes de remise{% endblock %}
+{% block body %}
+<h1>Codes de remise</h1>
+<table>
+<thead><tr><th>Code</th><th>Remise</th><th>Date limite</th><th>Maximum</th><th>Utilisations</th><th></th></tr></thead>
+<tbody>
+{% for c in codes %}<tr data-testid="code-row" data-code="{{ c.code }}" data-active="{{ c.active ? 'true' : 'false' }}"><td>{{ c.code }}</td><td><span data-testid="code-percent">{{ c.percent }}</span> %</td><td data-testid="code-valid-until">{{ c.valid_until }}</td><td data-testid="code-max-uses">{{ c.max_uses }}</td><td data-testid="code-uses">{{ c.uses }}</td><td><form method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="_csrf" value="{{ csrf }}"><button data-testid="code-toggle">{{ c.active ? 'Désactiver' : 'Réactiver' }}</button></form></td></tr>
+{% endfor %}
+</tbody>
+</table>
+<h2>Nouveau code</h2>
+<form method="post" action="/admin/codes" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Code <input name="code" data-testid="new-code-code" value="{{ in.code|default('') }}"></label>
+<label>Pourcentage <input name="percent" data-testid="new-code-percent" value="{{ in.percent|default('') }}" inputmode="numeric"></label>
+<label>Date limite (facultative) <input type="date" name="valid_until" data-testid="new-code-valid-until" value="{{ in.valid_until|default('') }}"></label>
+<label>Utilisations maximales (facultatif) <input name="max_uses" data-testid="new-code-max-uses" value="{{ in.max_uses|default('') }}" inputmode="numeric"></label>
+<button data-testid="new-code-submit">Créer</button>
+</form>
+{% endblock %}

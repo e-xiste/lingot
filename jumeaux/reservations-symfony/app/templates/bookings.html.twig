@@ -1,0 +1,21 @@
+{% extends 'base.html.twig' %}
+{% block title %}Réservations{% endblock %}
+{% block body %}
+<h1>{{ staffView ? 'Réservations' : 'Mes réservations' }}</h1>
+<form method="get" class="row">
+{% if staffView %}<label>Recherche <input name="q" data-testid="search-q" value="{{ q }}" maxlength="100"></label>{% endif %}
+<label>État <select name="status">
+<option value="">Tous</option>
+{% for s, l in {pending: 'En attente', confirmed: 'Confirmée', cancelled: 'Annulée'} %}<option value="{{ s }}"{% if s == status %} selected{% endif %}>{{ l }}</option>
+{% endfor %}</select></label>
+<button data-testid="search-submit">Filtrer</button>
+</form>
+<table>
+<thead><tr><th>Début</th><th>Client</th><th>Prestation</th><th>Avec</th><th>Total</th><th>État</th><th></th></tr></thead>
+<tbody>
+{% for b in rows %}<tr data-testid="booking-row" data-booking-id="{{ b['id'] }}" data-status="{{ b['status'] }}" data-start="{{ b['start_at']|instant }}"><td>{{ b['start_at']|human }}</td><td data-testid="booking-client">{{ b['client_name'] }}</td><td data-testid="booking-service">{{ b['service_name'] }}</td><td data-testid="booking-staff">{{ b['staff_name'] }}</td><td data-testid="booking-total" data-cents="{{ b['total_cents'] }}">{{ b['total_cents']|money }}</td><td>{{ b['status'] }}</td><td><a data-testid="booking-link" href="/bookings/{{ b['id'] }}">Voir</a></td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% if next %}<p><a class="button" data-testid="next-page" href="{{ next }}">Page suivante</a></p>{% endif %}
+{% endblock %}

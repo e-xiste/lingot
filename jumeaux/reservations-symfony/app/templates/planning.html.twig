@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+{% block title %}Planning{% endblock %}
+{% block body %}
+<h1>Planning</h1>
+<form method="get" action="/staff/planning" class="row">
+<label>Jour <input type="date" name="date" value="{{ date }}"></label>
+<label>Membre <select name="staff_id">
+{% for s in staff %}<option value="{{ s.id }}"{% if s.id == staffId %} selected{% endif %}>{{ s.name }}</option>
+{% endfor %}</select></label>
+<button>Afficher</button>
+</form>
+<p>Occupation : <strong data-testid="occupancy" data-minutes="{{ minutes }}" data-percent="{{ percent }}">{{ percent }} % ({{ minutes }} min)</strong></p>
+<table>
+<thead><tr><th>Début</th><th>Fin</th><th>Client</th><th>Prestation</th><th>État</th><th></th></tr></thead>
+<tbody>
+{% for b in rows %}<tr data-testid="planning-row" data-booking-id="{{ b['id'] }}" data-start="{{ b['start_at']|instant }}" data-end="{{ b['end_at']|instant }}" data-status="{{ b['status'] }}"><td>{{ b['start_at']|date('H:i', 'UTC') }}</td><td>{{ b['end_at']|date('H:i', 'UTC') }}</td><td>{{ b['client_name'] }}</td><td>{{ b['service_name'] }}</td><td>{{ b['status'] }}</td><td><a href="/bookings/{{ b['id'] }}">Voir</a></td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

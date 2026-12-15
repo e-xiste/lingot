@@ -1,0 +1,18 @@
+parameters:
+    env(TEST_TOKEN): ''   # absente ou vide : les points /_test/ répondent 404
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        bind:
+            string $clockFile: '%env(CLOCK_FILE)%'
+            string $secret: '%env(APP_SECRET)%'
+            string $testToken: '%env(TEST_TOKEN)%'
+
+    App\:
+        resource: '../src/'
+
+    Doctrine\DBAL\Connection:
+        factory: ['App\DbFactory', 'create']
+        arguments: ['%env(int:DB_PORT)%', '%env(DB_PASSWORD)%']

@@ -1,0 +1,16 @@
+{% extends 'base.html.twig' %}
+{% block title %}Chiffre d'affaires{% endblock %}
+{% block body %}
+<h1>Chiffre d'affaires</h1>
+<form method="get" action="/admin/stats" class="row">
+<label>Du <input type="date" name="from" value="{{ from }}"></label>
+<label>Au <input type="date" name="to" value="{{ to }}"></label>
+<button>Calculer</button>
+</form>
+<dl>
+<dt>Réservations confirmées</dt><dd data-testid="stats-bookings">{{ n }}</dd>
+<dt>Chiffre d'affaires</dt><dd data-testid="stats-revenue" data-cents="{{ revenue }}">{{ revenue|money }}</dd>
+<dt>Remises accordées</dt><dd data-testid="stats-discounts" data-cents="{{ discounts }}">{{ discounts|money }}</dd>
+<dt>Panier moyen</dt><dd data-testid="stats-average" data-cents="{{ average }}">{{ average|money }}</dd>
+</dl>
+{% endblock %}

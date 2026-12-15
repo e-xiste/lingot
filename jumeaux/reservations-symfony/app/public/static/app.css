@@ -1,0 +1,34 @@
+:root{--ink:#1c2430;--soft:#5d6878;--line:#dde2ea;--bg:#f6f7f9;--brand:#1f5fbf;--bad:#b3261e}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;padding:.75rem 1.5rem;background:#fff;border-bottom:1px solid var(--line)}
+header nav{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
+.brand{font-weight:700;font-size:1.2rem;text-decoration:none;color:var(--ink)}
+main{max-width:64rem;margin:0 auto;padding:1.5rem}
+h1{font-size:1.6rem;margin:0 0 1rem}
+h2{font-size:1.15rem;margin:1.5rem 0 .5rem}
+a{color:var(--brand)}
+form{margin:0}
+.stack{display:grid;gap:.75rem;max-width:26rem}
+.stack label{display:grid;gap:.25rem}
+.row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin:0 0 1rem}
+input,select,button,.button{font:inherit;padding:.45rem .7rem;border:1px solid var(--line);border-radius:.4rem;background:#fff;color:var(--ink)}
+button,.button{background:var(--brand);border-color:var(--brand);color:#fff;cursor:pointer;text-decoration:none;display:inline-block}
+button.danger{background:#fff;border-color:var(--bad);color:var(--bad)}
+.error,.notice{padding:.6rem .9rem;border-radius:.4rem;background:#fdecea;color:var(--bad);border:1px solid #f3c1bc}
+.notice{background:#e8f1fd;color:var(--ink);border-color:#bcd3f3}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:1rem}
+.card{background:#fff;border:1px solid var(--line);border-radius:.6rem;padding:1rem}
+.card h2{margin:0}
+.card p{color:var(--soft)}
+.slots{display:flex;flex-wrap:wrap;gap:.5rem}
+.slots a{padding:.4rem .7rem;background:#fff;border:1px solid var(--line);border-radius:.4rem;text-decoration:none}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line)}
+th,td{padding:.5rem .7rem;text-align:left;border-bottom:1px solid var(--line)}
+th{font-size:.85rem;color:var(--soft)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1.5rem;background:#fff;border:1px solid var(--line);border-radius:.6rem;padding:1rem}
+dt{color:var(--soft)}
+dd{margin:0}
+.files{padding-left:1.2rem}
+.files form{display:inline}
+code{word-break:break-all}
