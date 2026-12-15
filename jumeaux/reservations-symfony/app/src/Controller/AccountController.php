@@ -32,7 +32,7 @@ final class AccountController extends Web
             $password = (string) $r->request->get('password', '');
             if (!mb_check_encoding($name, 'UTF-8') || mb_strlen($name) < 1 || mb_strlen($name) > 100) {
                 $error = 'Le nom doit compter de 1 à 100 caractères.';
-            } elseif (\strlen($email) > 200 || false === filter_var($email, \FILTER_VALIDATE_EMAIL)) {
+            } elseif (!mb_check_encoding($email, 'UTF-8') || \strlen($email) > 200 || !preg_match('/^[^@\s]+@[^@\s]+\.[^@\s]+$/Du', $email)) {
                 $error = 'Adresse e-mail invalide.';
             } elseif (mb_strlen($password) < 8) {
                 $error = 'Le mot de passe doit compter au moins 8 caractères.';

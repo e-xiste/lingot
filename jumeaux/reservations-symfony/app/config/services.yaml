@@ -1,3 +1,6 @@
+parameters:
+    env(TEST_TOKEN): ''   # absente ou vide : les points /_test/ répondent 404
+
 services:
     _defaults:
         autowire: true
@@ -5,7 +8,7 @@ services:
         bind:
             string $clockFile: '%env(CLOCK_FILE)%'
             string $secret: '%env(APP_SECRET)%'
-            string $testToken: '%env(default::TEST_TOKEN)%'
+            string $testToken: '%env(TEST_TOKEN)%'
 
     App\:
         resource: '../src/'
