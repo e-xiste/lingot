@@ -17,4 +17,6 @@ lingot check examples/lingot-run/app           # vérifier
 cd site && npx wrangler deploy                # secours statique sur workers.dev seulement
 ```
 
+Une page « Lingot face à Symfony » par démo (`/demos/<démo>/`) est écrite par `python3 site/compare.py` depuis `mesures/` et `site/compare/` (`<démo>.json`, `<démo>.fr.html`, `<démo>.en.html`) : on modifie ces sources, pas la page produite dans `pages/`. Mode d'emploi dans `mesures/comparer/README.md`.
+
 Les chiffres du site viennent de `docs/journal-de-bord.md` et de `mesures/` : quand ils changent, les pages `index.html` et `poc.html` des deux langues se mettent à jour à la main.

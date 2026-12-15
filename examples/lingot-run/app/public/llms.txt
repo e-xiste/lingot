@@ -29,7 +29,8 @@ The binary speaks MCP over standard input and output: `lingot mcp`. With Claude 
 
 ## Optional
 
-- [Live demos](https://lingot.run/demos/): A booking app, a social network, shared notebooks and the POC to-do app, written in Lingot by AI agents and served online. Create an account and try them.
+- [Live demos](https://lingot.run/demos/): Five applications written in Lingot by AI agents and served online, each compared with its Symfony twin as the trials go. Create an account and try them.
+- [Bookings: Lingot versus Symfony](https://lingot.run/demos/reservations/): The same appointment booking app written twice, blind, in Lingot and in Symfony, from the same specification and against the same suite of 312 tests. Development, load, and what Symfony does better.
 - [POC](https://lingot.run/poc/): Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations.
 - [Progress](https://lingot.run/progress/): What is done, what is in progress and what remains before a complete framework, updated with every delivery.
 - [Source code](https://github.com/e-xiste/lingot): MIT license.

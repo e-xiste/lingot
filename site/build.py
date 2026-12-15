@@ -351,6 +351,10 @@ def llms(metas: dict) -> str:
         return f"- [{label}]({ORIGIN}{path}): {en[path]['description']}"
 
     docs = "\n".join(item(href, label) for href, label in LANGS["en"]["docs"])
+    # Une page par démo comparée à sa jumelle Symfony (`site/compare.py`), sous /demos/<démo>/.
+    versus = "\n".join(
+        item(path, en[path]["title"]) for path in sorted(en) if path.startswith("/demos/") and path != "/demos/"
+    )
     return f"""# Lingot
 
 > Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: not for production.
@@ -376,6 +380,7 @@ The binary speaks MCP over standard input and output: `lingot mcp`. With Claude 
 ## Optional
 
 - [Live demos]({ORIGIN}/demos/): {en['/demos/']['description']}
+{versus}
 - [POC]({ORIGIN}/poc/): {en['/poc/']['description']}
 - [Progress]({ORIGIN}/progress/): {en['/progress/']['description']}
 - [Source code]({GITHUB}): MIT license.

@@ -5,6 +5,7 @@
 page "/" () cache interval '1 hour' render "index.html" layout "base.html";
 page "/components/" () cache interval '1 hour' render "components.html" layout "base.html";
 page "/demos/" () cache interval '1 hour' render "demos.html" layout "base.html";
+page "/demos/reservations/" () cache interval '1 hour' render "demos-reservations.html" layout "base.html";
 page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 page "/docs/access/" () cache interval '1 hour' render "docs-access.html" layout "base.html";
 page "/docs/agents/" () cache interval '1 hour' render "docs-agents.html" layout "base.html";

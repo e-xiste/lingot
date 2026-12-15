@@ -29,6 +29,12 @@ Des observations écrites à la main pour une campagne (réductions, contrôles 
 
 Défauts : 20 s d'échauffement, 40 s de mesure, 3 répétitions, niveaux 1, 16 et 64 (Réservations, 11 scénarios : environ 105 minutes par livraison ; la campagne du 15 décembre 2026 a pris `--warmup 15 --duration 30` pour tenir en 90 minutes). Une mesure à plus de 0,1 % d'erreurs est marquée invalide. Le générateur de charge tourne sur la machine mesurée : le compte rendu le dit.
 
+## Publier la comparaison sur le site
+
+1. Copier `site/compare/reservations.json`, `reservations.fr.html` et `reservations.en.html` sous le nom de la démo ; dans le `.json`, donner la campagne (`mesures`), la page (`demos-<démo>`), les adresses en ligne (vide tant qu'une version n'est pas servie) et les libellés des scénarios et des pages dans les deux langues ; dans les deux pages, réécrire le texte et le tableau de développement.
+2. `python3 site/compare.py` remplace les blocs `{{cmp ...}}` (tableaux, barres ; liste en tête du script) par les chiffres des deux JSON et écrit `site/pages/{fr,en}/demos-<démo>.html`. Ajouter à la main l'encart `<aside class="versus">` de `site/pages/{fr,en}/demos.html`.
+3. `python3 site/build.py && python3 scripts/check-site.py` (refuse une page produite qui n'est plus à jour, une section manquante, un lien vers une jumelle absente de `SYMFONY_LIVE`), puis `python3 examples/lingot-run/tools/import.py`.
+
 ## Ajouter une démo
 
 Créer `demos/<démo>/` avec trois sortes de fichiers.

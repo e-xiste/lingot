@@ -1,0 +1,37 @@
+{
+  "mesures": "2026-12-15-reservations",
+  "page": "demos-reservations",
+  "en_ligne": {
+    "lingot": "https://reservations.lingot.run/",
+    "symfony": ""
+  },
+  "ecriture": ["A3"],
+  "scenarios": {
+    "P1": { "fr": ["Page publique", "GET /"], "en": ["Public page", "GET /"] },
+    "P2": { "fr": ["Liste du client", "GET /bookings"], "en": ["Client's list", "GET /bookings"] },
+    "P3": { "fr": ["Détail d'une réservation", "GET /bookings/{id}"], "en": ["Booking detail", "GET /bookings/{id}"] },
+    "P4": { "fr": ["Créneaux libres", "GET /services/{id}/slots"], "en": ["Free slots", "GET /services/{id}/slots"] },
+    "P5": { "fr": ["Liste du personnel, filtrée", "GET /staff/bookings?status="], "en": ["Staff list, filtered", "GET /staff/bookings?status="] },
+    "P6": { "fr": ["Recherche, terme fréquent", "GET /staff/bookings?q="], "en": ["Search, frequent term", "GET /staff/bookings?q="] },
+    "P7": { "fr": ["Recherche, aucun résultat", "GET /staff/bookings?q="], "en": ["Search, no result", "GET /staff/bookings?q="] },
+    "P8": { "fr": ["Chiffre d'affaires sur un an", "GET /admin/stats"], "en": ["Revenue over one year", "GET /admin/stats"] },
+    "A1": { "fr": ["API : liste du client", "GET /api/bookings"], "en": ["API: client's list", "GET /api/bookings"] },
+    "A2": { "fr": ["API : liste du personnel", "GET /api/bookings"], "en": ["API: staff list", "GET /api/bookings"] },
+    "A3": { "fr": ["API : création", "POST /api/bookings"], "en": ["API: creation", "POST /api/bookings"] }
+  },
+  "pages": {
+    "accueil": { "fr": "Page publique", "en": "Public page" },
+    "connexion": { "fr": "Connexion", "en": "Login" },
+    "liste_client": { "fr": "Liste du client", "en": "Client's list" },
+    "detail": { "fr": "Détail d'une réservation", "en": "Booking detail" },
+    "creneaux": { "fr": "Créneaux libres", "en": "Free slots" },
+    "liste_personnel": { "fr": "Liste du personnel", "en": "Staff list" },
+    "recherche": { "fr": "Recherche", "en": "Search" },
+    "planning": { "fr": "Planning", "en": "Planning" },
+    "stats": { "fr": "Chiffre d'affaires", "en": "Revenue" }
+  },
+  "froid": {
+    "base_arretee": { "fr": "Démarrage à froid, base de Symfony arrêtée", "en": "Cold start, Symfony's database stopped" },
+    "base_lancee": { "fr": "Démarrage à froid, base de Symfony déjà lancée", "en": "Cold start, Symfony's database already running" }
+  }
+}
