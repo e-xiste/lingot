@@ -426,6 +426,11 @@ pub struct Scope {
     pub chosen: Vec<String>,
     /// Parmi ces paramètres, ceux que la règle de la vue ne lit pas.
     pub unruled: Vec<String>,
+    /// Tables atteintes par une valeur (rapport n° 70, A-M4) : aucune
+    /// égalité ne les lie par une clé (`id`, `references`), un paramètre ou
+    /// le compte ; toute ligne qui porte la valeur est lue, de qui qu'elle
+    /// soit. `interventions.client_name = workshops.name`.
+    pub by_value: Vec<String>,
     /// Texte source des conditions qui dépendent de `session.user_id`.
     pub conds: Vec<String>,
     /// Vue `authenticated` seulement : les paramètres identifiants qui
@@ -785,6 +790,82 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                 for t in tables {
                     push_once(&mut scope.filters, p.schema.tables[t].name.clone());
                 }
+            }
+        }
+    }
+    // Rapport n° 70, A-M4 : une table que rien ne lie par une clé. La
+    // requête et ses sous-requêtes se jugent de même : une jointure ou un
+    // `array(...)` par une valeur lit hors de ce que la ligne extérieure
+    // cloisonne.
+    for q in &queries {
+        let tops = top_eqs(q);
+        for s in q.steps.iter().filter(|s| !s.unbounded) {
+            let mut eqs: Vec<(usize, &CExpr)> = tops
+                .iter()
+                .filter(|e| e.slot == s.slot)
+                .map(|e| (e.col, e.rhs))
+                .collect();
+            match &s.access {
+                Access::Point { id } => eqs.push((0, id)),
+                Access::Range { eq, eq_cols, .. } | Access::Search { eq, eq_cols, .. } => {
+                    eqs.extend(eq_cols.iter().copied().zip(eq.iter()));
+                }
+                Access::Scan => {}
+            }
+            let mut terms = Vec::new();
+            s.on.iter().for_each(|e| crate::writes::conj(e, &mut terms));
+            for t in terms {
+                if let CExpr::Cmp(CmpOp::Eq, a, b) = t {
+                    for (x, y) in [(a, b), (b, a)] {
+                        if let CExpr::Col { slot, col } = **x
+                            && slot == s.slot
+                        {
+                            eqs.push((col, y));
+                        }
+                    }
+                }
+            }
+            let series = |e: &CExpr| crate::compile::any_expr(e, &|x| matches!(x, CExpr::SeriesValue(_)));
+            let is_key = |t: usize, c: usize| c == 0 || p.schema.tables[t].cols[c].references.is_some();
+            let keyed = |col: usize, rhs: &CExpr| match rhs {
+                CExpr::Col { slot, col: c2 } => {
+                    is_key(s.table, col) && table_of.get(slot).is_some_and(|t2| is_key(*t2, *c2))
+                }
+                // Un paramètre, le compte, un élément de `json_each` : dits
+                // ailleurs (`chosen`, `by`, E0223). Un littéral ne lie rien.
+                // La valeur d'une suite ne lie rien non plus : `x.day =
+                // :d - g.value` lit ce jour pour tous les conteneurs.
+                e => {
+                    !series(e)
+                        && crate::compile::any_expr(e, &|x| {
+                            matches!(
+                                x,
+                                CExpr::Param(_) | CExpr::SessionUser | CExpr::EachValue(_) | CExpr::EachIndex(_)
+                            )
+                        })
+                }
+            };
+            if eqs.iter().any(|(c, r)| keyed(*c, r)) {
+                continue;
+            }
+            let other = eqs.iter().find_map(|(c, r)| {
+                if series(r) {
+                    return Some(format!("{} = a value of generate_series", name(s.table, *c)));
+                }
+                let mut slots = Vec::new();
+                crate::compile::slots_of(r, &mut slots);
+                slots.retain(|x| *x != s.slot && table_of.contains_key(x));
+                let with = match r {
+                    CExpr::Col { slot, col } => name(*table_of.get(slot)?, *col),
+                    _ => format!(
+                        "a value computed from {}",
+                        p.schema.tables[*table_of.get(slots.first()?)?].name
+                    ),
+                };
+                Some(format!("{} = {with}", name(s.table, *c)))
+            });
+            if let Some(o) = other {
+                push_once(&mut scope.by_value, o);
             }
         }
     }
@@ -1869,7 +1950,7 @@ pub fn access_json(p: &Program) -> String {
             // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
             let reach = match &e.scope {
                 Some(s) => format!(
-                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
+                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{}{},\"where\":{}}},\"routes\":{},\"api\":{}",
                     json_str(s.kind),
                     json_list(&s.by),
                     json_list(&s.children),
@@ -1879,6 +1960,12 @@ pub fn access_json(p: &Program) -> String {
                     json_list(&s.filters),
                     json_list(&s.chosen),
                     json_list(&s.unruled),
+                    // Seulement quand il y a quelque chose à dire.
+                    if s.by_value.is_empty() {
+                        String::new()
+                    } else {
+                        format!(",\"by_value\":{}", json_list(&s.by_value))
+                    },
                     json_list(&s.conds),
                     json_list(&e.routes),
                     e.api
@@ -2352,6 +2439,15 @@ fn review_first(
             ),
         ),
         (
+            "views that reach a table by a value, not by a reference, a parameter or the account",
+            names(
+                entries
+                    .iter()
+                    .filter(|e| !open(e) && e.scope.as_ref().is_some_and(|s| !s.by_value.is_empty()))
+                    .collect(),
+            ),
+        ),
+        (
             "views reading a table without the predicate most other views apply to it",
             unguarded
                 .iter()
@@ -2673,6 +2769,12 @@ pub fn access_text(p: &Program) -> String {
                     format!(" (the rule does not read :{})", s.unruled.join(", :"))
                 };
                 out.push_str(&format!("  chosen: {}{unruled}\n", s.chosen.join(", ")));
+            }
+            if !s.by_value.is_empty() {
+                out.push_str(&format!(
+                    "  by value: {} (no reference links these rows: every row that carries the value is read, whoever owns it)\n",
+                    s.by_value.join(", ")
+                ));
             }
             // Tout compte connecté choisit le conteneur : la correction suit.
             for g in &s.guessable {
@@ -3361,8 +3463,20 @@ impl Ex<'_> {
                         Some(e) => format!(", {}", self.expr(e, params)),
                         None => String::new(),
                     };
+                    // Bornes littérales : le nombre de valeurs est connu.
+                    let int = |e: &CExpr| match e {
+                        CExpr::Const(Value::Int(n)) => Some(i128::from(*n)),
+                        _ => None,
+                    };
+                    let values = match (int(&g.first), int(&g.last), g.step.as_ref().map_or(Some(1), int)) {
+                        (Some(a), Some(b), Some(st)) if st > 0 => format!(
+                            "at most {SERIES_MAX_VALUES} values ({} here)",
+                            ((b - a) / st + 1).max(0)
+                        ),
+                        _ => format!("at most {SERIES_MAX_VALUES} values"),
+                    };
                     format!(
-                        "Series generate_series({}, {}{step}), at most {SERIES_MAX_VALUES} values",
+                        "Series generate_series({}, {}{step}), {values}",
                         self.expr(&g.first, params),
                         self.expr(&g.last, params)
                     )
@@ -4103,6 +4217,95 @@ pub fn unlimited_public_notes(p: &Program) -> Vec<String> {
             format!(", and the same for {}", more.join(", "))
         }
     )]
+}
+
+/// Rapport n° 70 : ce qu'un débit déclaré ou une suite laisse à dire.
+///
+/// - A-M2 : au-delà de `LIMIT_EXACT` appels, le compte se tient par
+///   périodes d'un trente-et-unième de fenêtre ; quand la période dépasse la
+///   minute, un refus peut durer nettement plus qu'un compte exact.
+/// - A-m4 : `failures` sur une vue qui rend une liste ne compte rien (une
+///   liste vide est une réponse).
+/// - A-m5 : la borne d'une suite lue dans un paramètre, sur une vue
+///   `public` : l'appelant choisit jusqu'à 1 000 valeurs par lecture.
+pub fn declared_notes(p: &Program) -> Vec<String> {
+    let mut out = Vec::new();
+    let span = |micros: i64| {
+        let s = (micros + 30) / 31 / 1_000_000;
+        if s >= 60 {
+            format!("{} minutes", (s + 59) / 60)
+        } else {
+            format!("{s} seconds")
+        }
+    };
+    let limits = p
+        .views
+        .iter()
+        .map(|v| ("view", v.name.as_str(), &v.limit))
+        .chain(p.actions.iter().map(|a| ("action", a.name.as_str(), &a.limit)));
+    for (kind, name, limit) in limits {
+        let Some(l) = limit else { continue };
+        if l.count > crate::ir::LIMIT_EXACT && l.micros / 31 >= 60_000_000 {
+            out.push(format!(
+                "the limit of {kind} `{name}` (`limit {}`) is counted by periods of {} (a 31st of the window; up to {} calls per window the count is exact): never more than {} calls in the window, but a refused caller may wait up to {} more than an exact count would ask, and `Retry-After` says so; for an exact wait, lower the number or shorten the window",
+                l.text(),
+                span(l.micros),
+                crate::ir::LIMIT_EXACT,
+                l.count,
+                span(l.micros),
+            ));
+        }
+    }
+    for v in &p.views {
+        if let Some(l) = v.limit.as_ref().filter(|l| l.failures)
+            && !v.returns_one
+            && v.checks.is_empty()
+        {
+            let every = Limit {
+                failures: false,
+                ..l.clone()
+            };
+            out.push(format!(
+                "the limit of view `{}` counts `failures`, but this view lists rows and has no `check`: an empty list is an answer, so nothing is ever counted; count every read, `policy {}: {};`",
+                v.name,
+                v.name,
+                Limit::in_policy(Some(&every), &v.policy_text)
+            ));
+        }
+        if v.policy != Policy::Public {
+            continue;
+        }
+        let mut queries = Vec::new();
+        data_queries(&v.query, &mut queries);
+        let mut free: Vec<&str> = Vec::new();
+        for g in queries
+            .iter()
+            .filter_map(|q| q.series.as_deref())
+            .filter(|g| g.each.is_none())
+        {
+            for e in [&g.first, &g.last].into_iter().chain(&g.step) {
+                crate::compile::visit_expr_ref(e, &mut |x| {
+                    if let CExpr::Param(i) = x
+                        && let Some(def) = v.params.get(*i)
+                        && !v
+                            .checks
+                            .iter()
+                            .any(|k| crate::compile::any_expr(&k.cond, &|y| *y == CExpr::Param(*i)))
+                        && !free.contains(&def.name.as_str())
+                    {
+                        free.push(&def.name);
+                    }
+                });
+            }
+        }
+        for name in free {
+            out.push(format!(
+                "view `{}` is `public` and a bound of its `generate_series` is the parameter `:{name}`: any caller asks for up to {SERIES_MAX_VALUES} values, and each one costs a read of the joined tables (per row, inside an `array(...)`); bound it before the `select`, `check :{name} between 0 and 31 else 'bad_{name}'`, or write the bounds as literals",
+                v.name
+            ));
+        }
+    }
+    out
 }
 
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {

@@ -175,7 +175,7 @@ pub(crate) fn same_row(schema: &Schema, a: (usize, usize), b: (usize, usize)) ->
     }
 }
 
-fn conj<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
+pub(crate) fn conj<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
     match e {
         CExpr::And(v) => v.iter().for_each(|x| conj(x, out)),
         other => out.push(other),

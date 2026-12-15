@@ -2771,6 +2771,12 @@ impl App {
     pub fn set_live(&self, live: Live) {
         self.reloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let live = Arc::new(live);
+        // `lingot dev` (rapport n° 70, A-m3) : un rechargement vide les
+        // comptes, pour qu'un essai refusé ne reste pas fermé toute la
+        // fenêtre. `lingot serve` les garde : recharger ne rouvre rien.
+        if self.dev {
+            self.declared.clear();
+        }
         // Les débits déclarés sont ceux du nouveau programme.
         self.declared.keep(|action, name| {
             let p = &live.program;
@@ -3717,7 +3723,7 @@ impl App {
         // Débit déclaré des vues de la page (banc n° 4) : une lecture de
         // chacune. Une page refusée garde les places d'une règle `failures`.
         let limited = page.loads.iter().flat_map(|l| l.calls().map(|c| &program.views[c.0]));
-        let passes = match self.limit_views(limited, client.user, false, trace.peer) {
+        let passes = match self.limit_views_now(limited, client.user, trace.peer) {
             Ok(p) => p,
             Err(wait) => {
                 trace.retry_after = Some(wait);
@@ -4302,7 +4308,10 @@ impl App {
             );
         };
         // Débit déclaré de la vue (banc n° 4). Un export compte chaque appel.
-        let passes = match self.limit_views(std::iter::once(view), client.user, false, Some(peer)) {
+        let passes = match self
+            .limit_views(std::iter::once(view), client.user, false, Some(peer))
+            .await
+        {
             Ok(p) => p,
             Err(wait) => {
                 trace.retry_after = Some(wait);
@@ -4708,7 +4717,7 @@ impl App {
         }
         let started = Instant::now();
         let arg = Value::Text(q.unwrap_or("").into());
-        let passes = match self.limit_views(std::iter::once(view), client.user, false, Some(peer)) {
+        let passes = match self.limit_views_now(std::iter::once(view), client.user, Some(peer)) {
             Ok(p) => p,
             Err(wait) => {
                 trace.retry_after = Some(wait);
@@ -5558,7 +5567,7 @@ impl App {
             }
         }
         // Le débit déclaré se juge comme pour un formulaire.
-        let done = match self.limit_action(action, user, false, conn) {
+        let done = match self.limit_action(action, user, false, conn).await {
             Err(_) => Err(ExecError::Failed("rate_limited".into())),
             Ok(pass) => {
                 let done = self
@@ -5629,7 +5638,7 @@ impl App {
 
     /// Débit déclaré d'une action (`limit ...`, banc n° 4) : compte l'appel,
     /// ou rend les secondes à attendre. L'opérateur n'a pas de débit.
-    fn limit_action(
+    async fn limit_action(
         &self,
         action: &lingot_check::ir::Action,
         user: Option<u64>,
@@ -5639,13 +5648,10 @@ impl App {
         match &action.limit {
             Some(limit) if !operator => self
                 .declared
-                .enter(
-                    true,
-                    &action.name,
-                    limit,
-                    crate::declared::Who { user, peer },
-                    self.clock.now(),
-                )
+                .admit(true, &action.name, limit, crate::declared::Who { user, peer }, || {
+                    self.clock.now()
+                })
+                .await
                 .map(Some),
             _ => Ok(None),
         }
@@ -5654,7 +5660,7 @@ impl App {
     /// Débit déclaré des vues d'une requête : compte une lecture de chacune,
     /// ou rend les secondes à attendre. Sans adresse connue (rendu interne),
     /// rien n'est compté.
-    fn limit_views<'v>(
+    async fn limit_views<'v>(
         &self,
         views: impl Iterator<Item = &'v View>,
         user: Option<u64>,
@@ -5665,14 +5671,41 @@ impl App {
         let (Some(peer), false) = (peer, operator) else {
             return Ok(passes);
         };
+        let limited: Vec<(&str, &lingot_check::ir::Limit)> = views
+            .filter_map(|v| v.limit.as_ref().map(|l| (v.name.as_str(), l)))
+            .collect();
+        for (name, limit) in limited {
+            passes.push(
+                self.declared
+                    .admit(false, name, limit, crate::declared::Who { user, peer }, || {
+                        self.clock.now()
+                    })
+                    .await?,
+            );
+        }
+        Ok(passes)
+    }
+
+    /// `limit_views` pour le rendu d'une page et la recherche d'une
+    /// référence, qui ne sont pas asynchrones.
+    fn limit_views_now<'v>(
+        &self,
+        views: impl Iterator<Item = &'v View>,
+        user: Option<u64>,
+        peer: Option<IpAddr>,
+    ) -> Result<Vec<crate::declared::Pass>, u64> {
+        let mut passes = Vec::new();
+        let Some(peer) = peer else {
+            return Ok(passes);
+        };
         for v in views {
             if let Some(limit) = &v.limit {
-                passes.push(self.declared.enter(
+                passes.push(self.declared.admit_now(
                     false,
                     &v.name,
                     limit,
                     crate::declared::Who { user, peer },
-                    self.clock.now(),
+                    || self.clock.now(),
                 )?);
             }
         }
@@ -7051,7 +7084,7 @@ impl App {
         }
         // Débit déclaré de l'action (banc n° 4) : au-delà, `rate_limited`,
         // sans rien exécuter.
-        let pass = match self.limit_action(action, client.user, false, peer) {
+        let pass = match self.limit_action(action, client.user, false, peer).await {
             Ok(p) => p,
             Err(wait) => {
                 trace.retry_after = Some(wait);
@@ -7498,7 +7531,7 @@ impl App {
             let limited = std::iter::once(api.target)
                 .chain(api.alts.iter().copied())
                 .map(|v| &program.views[v]);
-            let passes = match self.limit_views(limited, user, api.operator, Some(peer)) {
+            let passes = match self.limit_views(limited, user, api.operator, Some(peer)).await {
                 Ok(p) => p,
                 Err(wait) => {
                     trace.retry_after = Some(wait);
@@ -7612,7 +7645,10 @@ impl App {
                     self.run(live, api.target, args, user, None, peer, false, Placed::new())
                         .await
                 }
-                _ => match self.limit_action(&program.actions[api.target], user, api.operator, peer) {
+                _ => match self
+                    .limit_action(&program.actions[api.target], user, api.operator, peer)
+                    .await
+                {
                     Err(wait) => {
                         trace.retry_after = Some(wait);
                         Err(ExecError::Failed("rate_limited".into()))

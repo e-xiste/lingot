@@ -1285,8 +1285,11 @@ pub struct Limit {
     pub interval: String,
 }
 
-/// Bornes d'un débit déclaré : la mémoire du compteur suit `count` (un
-/// instant par appel compté) et la durée de la fenêtre.
+/// Bornes d'un débit déclaré. La mémoire d'une clé ne dépend ni de `count`
+/// ni de la durée : jusqu'à `LIMIT_EXACT` appels, un instant par appel
+/// (fenêtre glissante exacte) ; au-delà, 31 périodes par fenêtre (rapport
+/// n° 70).
+pub const LIMIT_EXACT: u32 = 16;
 pub const LIMIT_MAX_COUNT: u64 = 100_000;
 pub const LIMIT_MAX_MICROS: i64 = 86_400_000_000;
 

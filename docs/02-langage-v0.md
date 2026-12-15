@@ -3824,7 +3824,7 @@ policy <vue ou action>: <règle> [limit <n> [failures] per interval '<durée>' [
                         [unscoped (...)] [unguarded (...)];
 ```
 
-- `n` de 1 à 100 000 ; la durée d'une seconde à un jour ; la fenêtre est glissante et exacte (chaque appel compté garde son instant).
+- `n` de 1 à 100 000 ; la durée d'une seconde à un jour ; la fenêtre est glissante et exacte (chaque appel compté garde son instant). (Révisé le 15 décembre 2026 : section « Rapport n° 70 ».)
 - Le compte est tenu **par adresse cliente** : l'adresse IPv4, le /64 et le /48 en IPv6 (les deux doivent avoir de la place), l'adresse transmise par le mandataire quand `[server] proxies` est déclaré. C'est la source d'adresse de la limite de connexion. `by address` ne s'écrit pas : c'est le défaut (refusé à la lecture, la correction le dit).
 - `by account` : le compte est tenu par compte connecté ; la règle n'est pas `public` (E0307).
 - `failures` : seuls les appels refusés comptent (règle, `check`, erreur d'exécution). La place est prise avant l'exécution et rendue si l'appel réussit ; une requête abandonnée la garde. La limite atteinte, tout appel est refusé, le bon code compris. Sans `failures`, chaque appel compte.
@@ -3871,3 +3871,40 @@ array(select g.value as back, count(j.id) as n
 ### `unaccent(t)`
 
 `unaccent(text)` rend le texte en minuscules, sans accents (la forme que cherche `matches` : `Éléonore` donne `eleonore`, `œ` donne `oe`), nul pour nul. Un `text` se compare et se trie octet par octet : `order by unaccent(c.name), c.id` trie sans casse ni accents, en mémoire, sous `limit`. Pour une vue `page n`, l'application range la clé dans une colonne qu'elle écrit (`name_key`, `unaccent(:name)`) et trie par elle : l'index sert, aucun fichier de données ne change de format. L'ordre d'un `text` nu reste celui des octets.
+
+## Rapport n° 70 (15 décembre 2026) : lecture liée, débit garanti, `unaccent`
+
+Décision : `docs/08-decisions.md`, « Rapport n° 70 ». Ce qui suit remplace, là où les deux diffèrent, la section « Banc n° 4 ».
+
+### Une table lue dans un `array(...)` est liée à la ligne extérieure
+
+Sous une règle autre que `public` et `operator`, chaque table d'un `array(select ...)` porte une égalité avec une colonne de la ligne extérieure (`x.workshop_id = w.id`), que la sous-requête parte d'une suite ou non. Une égalité avec `g.value` ne lie rien : la table serait lue pour tous les conteneurs, sous une règle qui n'en prouve qu'un. **E0404**, dont la correction est la jointure récrite (`left join interventions x on x.workshop_id = w.id and x.day = today() - g.value`), à coller telle quelle. Une suite sans table (`array(select g.value from generate_series(0, 6) g ...)`) n'a rien à lier. Sous `public`, la règle ne cloisonne rien : l'`array` mené par une suite reste admis comme au 6 décembre.
+
+Hors d'un `array`, une vue menée par une suite qui joint une table par la seule valeur de la suite reste admise (la lecture est bornée par l'index, comme une égalité avec un paramètre), et `lingot access` le dit.
+
+`lingot access` écrit une ligne `by value:` (`--json` : `"by_value"`, présent seulement quand il y a quelque chose à dire) pour une vue qui atteint une table par la valeur d'une suite (`interventions.day = a value of generate_series`) ou par une égalité sur une colonne qui n'est ni clé, ni référence, ni paramètre, ni compte (`x.client_name = w.name`) : admis (une jointure par code est légitime), mais les lignes lues sont celles de tous les conteneurs qui portent la valeur. Ces vues ouvrent la liste « review first ».
+
+`lingot explain` écrit le nombre de valeurs d'une suite à bornes littérales (`at most 1000 values (12 here)`). `lingot check` note une vue `public` dont une borne de suite est un paramètre, avec la garde à écrire (`check :n between 0 and 31 else 'bad_n'`).
+
+### Débit déclaré : ce qui est garanti
+
+- **Le compte.** Jusqu'à 16 appels par fenêtre, une fenêtre glissante exacte. Au-delà, la fenêtre est découpée en 31 périodes et le compte se tient par période : jamais plus de `n` appels comptés dans une fenêtre ; un refus peut durer une période de plus qu'un compte exact. `lingot check` le note quand la période dépasse une minute. La mémoire d'une clé ne dépend plus de `n` ni de la durée.
+- **La clé.** L'adresse IPv4 ; le /64 en IPv6. Un /48 suit 64 de ses /64 à part ; les suivants comptent ensemble dans le /48. Dix échecs d'un /64 ne ferment plus ses voisins.
+- **Table pleine.** 32 768 clés par règle, par famille d'adresses et par niveau. Le niveau plein, une adresse nouvelle compte avec son préfixe : /24 puis /16 en IPv4, /48 puis /32 en IPv6, sous la même limite. Une adresse déjà suivie garde son compte. Remplir la table ne ferme donc l'action à personne d'autre qu'aux voisins de préfixe de qui la remplit, et n'ouvre rien : un préfixe compte plus large, jamais moins. `by account` : 65 536 comptes suivis, les suivants partagent un compte.
+- **`failures`.** Seul un appel refusé compte, à sa fin. Un appel en cours réserve une place ; quand échecs inscrits et appels en cours atteignent la limite, un appel de plus attend la fin d'un autre, une seconde au plus (puis 429, `Retry-After: 1`). Des appels justes simultanés passent tous ; des appels faux simultanés ne sont jamais jugés plus de `n` fois. `Retry-After` est le délai réel jusqu'à la première place.
+- **Ce qui compte comme un échec.** Un `check` refusé, une erreur d'exécution, la règle refusée à un compte connecté (403), une requête abandonnée. Un anonyme renvoyé à la connexion (401) n'est pas compté : rien n'a été jugé.
+- **`lingot dev`** vide les compteurs à chaque rechargement de la source ; `lingot serve` les garde jusqu'au redémarrage.
+- **Place de la limite.** Après la règle, avant `unscoped` / `unguarded` ; écrite après, E0101 donne la ligne entière dans l'ordre. Une page et un `download` n'en portent pas : E0101 dit de l'écrire dans la règle de la vue. Une correction qui récrit une règle (E0305, E0409) garde sa limite.
+- `lingot check` note aussi `failures` sur une vue de liste sans `check` (rien n'y échoue), avec la ligne sans `failures`.
+
+### `unaccent(t)`
+
+La clé est celle du texte décomposé : une lettre précomposée (`ệ`) et la même en marques combinantes ont une clé. Sont pliés : latin, grec et cyrillique accentués (`й` donne `и`), ligatures (`ﬁ` donne `fi`), formes de pleine chasse. Les marques combinantes arabes et hébraïques sont retirées. Au-delà de 65 536 octets la clé est coupée, sur une limite de caractère : un texte long ne fait plus échouer la liste qu'il trie. Une clé déjà rangée dans une colonne (`name_key`) se recalcule pour les caractères nouvellement pliés. `matches` garde son pliage.
+
+### Curseurs, invitation recopiée, graphiques
+
+- E0212 : la correction du curseur d'une seconde liste nomme d'emblée `<chargement>_cursor` ; le message nomme le paramètre écrit.
+- E0305, invitation recopiée : la correction ne montre que la forme prouvée (la place est la ligne de la table d'arrivée) ; la voie `unscoped`, qui ne compilait pas telle quelle, n'est plus proposée.
+- E0549 : un `<figure ui="chart">` est refusé dans un élément de phrase (`<em>`, `<strong>`, `<small>`, `<a>`, `<pre>`, `<dt>`, `<code>`…) ; tout graphique l'est dans `<template>` et `<noscript>`. Un sparkline reste admis dans une phrase.
+- Dans une rangée `flex` sans retour à la ligne, les figures partagent la largeur et le disque d'un camembert rétrécit avec la sienne ; un sparkline y garde sa largeur.
+- Le rendu n'annonce plus de coupe (`Data (500 / 1 203)`) : la vérification refuse déjà une vue qui rendrait plus de points que le graphique n'en dessine, la branche n'était pas atteignable.

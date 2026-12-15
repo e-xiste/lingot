@@ -201,6 +201,15 @@ pub struct Compiler<'a> {
     pub in_where: u32,
     /// Parcours déclaré de la vue en cours de compilation.
     pub view_scan: ViewScan,
+    /// Correction d'un `array(...)` mené par une suite dont une table n'est
+    /// liée à la ligne extérieure par aucune égalité (rapport n° 70).
+    /// Consommé par la requête de l'`array`.
+    pub array_link: Option<String>,
+    /// La vue en cours est `public` (ou sa règle est en erreur) : sa règle
+    /// ne cloisonne rien, un `array(...)` mené par une suite y lit une table
+    /// par la seule valeur de la suite, comme avant le rapport n° 70. Posé
+    /// pour toute la requête de la vue.
+    pub open_view: bool,
     /// La vue en cours de compilation est paginée (`page n`) : son tri vient
     /// de l'index de sa première table. Consommé par la requête de la vue.
     pub paged_view: bool,
@@ -3402,6 +3411,11 @@ impl<'a> Compiler<'a> {
             v if mode == SelMode::View => v,
             _ => ViewScan::No,
         };
+        let array_link = std::mem::take(&mut self.array_link).filter(|_| mode == SelMode::Array);
+        // Dans l'`array` d'une vue dont la règle cloisonne, la valeur d'une
+        // suite ne lie pas la table lue (rapport n° 70, A-M4).
+        let tied = mode == SelMode::Array && !self.open_view && !unit.operator;
+        let array_link = array_link.filter(|_| tied);
         let paged_view = std::mem::take(&mut self.paged_view) && mode == SelMode::View;
         let ext_view = std::mem::take(&mut self.ext_view) && mode == SelMode::View;
         // Vue de téléchargement : `returns one`, une colonne `file` seule.
@@ -3756,7 +3770,7 @@ impl<'a> Compiler<'a> {
             let pick = {
                 let cand_score = |this: &Self, si: usize, bound: &[usize]| -> u8 {
                     let s = &sources[si];
-                    let (cols, selective) = eq_cols(&conjs, s, si, bound);
+                    let (cols, selective) = eq_cols(&conjs, s, si, bound, tied);
                     if cols.is_empty() {
                         0
                     } else if cols.contains(&0) {
@@ -3835,6 +3849,18 @@ impl<'a> Compiler<'a> {
                 // Seule la table filtrée d'une vue se déclare par `scan (...)`.
                 let filtered = steps.is_empty() && i == 0 && series.is_none();
                 if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) {
+                    if let Some(fix) = &array_link {
+                        self.err(
+                            "E0404",
+                            sources[i].span,
+                            format!(
+                                "`array(select ...)` is not correlated with the outer row by an equality: table `{}` is reached by the value of the series alone, which reads the rows of every account",
+                                self.schema.tables[sources[i].table].name
+                            ),
+                            fix.clone(),
+                        );
+                        return None;
+                    }
                     // La première table d'une vue peut se déclarer, même si
                     // une table jointe par un paramètre a été lue avant elle.
                     let first_table = i == 0 && series.is_none();
@@ -4668,7 +4694,16 @@ impl<'a> Compiler<'a> {
             }
             _ => sub,
         };
-        let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[])?;
+        // Rapport n° 70, A-M4 : une suite ne lie rien à la ligne extérieure.
+        // Chaque `array` qui lit une table la lie par une égalité, suite ou
+        // non : sans elle, la sous-requête lit hors de ce que la vue
+        // extérieure cloisonne.
+        let open = self.open_view || unit.operator;
+        let link = sub.series.is_some().then(|| self.array_link_fix(scopes, sub));
+        self.array_link = link.clone();
+        let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[]);
+        self.array_link = None;
+        let p = p?;
         let fix =
             "write `array(select x.a, x.b from t x where x.parent_id = p.id order by x.a, x.id limit 20) as items`";
         if sub.order_by.is_empty() {
@@ -4705,18 +4740,61 @@ impl<'a> Compiler<'a> {
             }
             d.iter().any(|x| outer.contains(x))
         });
-        // Une suite borne d'elle-même la sous-requête (1 000 valeurs au
-        // plus) : pas d'égalité exigée avec la ligne externe.
-        if !correlated && sub.series.is_none() {
+        // Une suite seule (aucune table lue) se borne d'elle-même : 1 000
+        // valeurs au plus, rien à lier. Sous une règle `public`, rien n'est
+        // cloisonné : la suite suffit, comme avant le rapport n° 70.
+        if !correlated && !(sub.series.is_some() && (open || p.query.steps.is_empty())) {
             self.err(
                 "E0404",
                 sub.span,
                 "`array(select ...)` is not correlated with the outer row by an equality",
-                fix,
+                link.as_deref().unwrap_or(fix),
             );
             return None;
         }
         Some(p)
+    }
+
+    /// La correction d'un `array(...)` mené par une suite dont la table
+    /// jointe n'est pas liée à la ligne extérieure : la jointure récrite
+    /// avec l'égalité, quand une clé étrangère relie les deux tables.
+    fn array_link_fix(&self, scopes: &[Scope], sub: &Select) -> String {
+        let tail = "a total that does not depend on the row is a view of its own, led by the series";
+        let outer: Vec<&Alias> = scopes
+            .iter()
+            .rev()
+            .flat_map(|s| &s.aliases)
+            .filter(|a| !a.series)
+            .collect();
+        for j in &sub.joins {
+            let Some(jt) = self.schema.tables.iter().position(|t| t.name == j.table.table.name) else {
+                continue;
+            };
+            let a = &j.table.alias.name;
+            let refs = |t: usize, to: usize| {
+                self.schema.tables[t]
+                    .cols
+                    .iter()
+                    .find(|c| c.references.map(|r| r.0) == Some(to))
+                    .map(|c| c.name.clone())
+            };
+            let eq = outer.iter().find_map(|o| {
+                refs(jt, o.table)
+                    .map(|c| format!("{a}.{c} = {}.id", o.name))
+                    .or_else(|| refs(o.table, jt).map(|c| format!("{a}.id = {}.{c}", o.name)))
+            });
+            if let Some(eq) = eq {
+                return format!(
+                    "link the joined table to the outer row, first in its `on`: `{}join {} {a} on {eq} and {}`; {tail}",
+                    if j.left { "left " } else { "" },
+                    j.table.table.name,
+                    crate::report::fmt_expr(&j.on)
+                );
+            }
+        }
+        format!(
+            "add to the `on` of the joined table an equality with a column of the outer row: `left join t x on x.parent_id = p.id and x.day = today() - g.value`; {tail}"
+        )
     }
 
     /// Erreur E0401 : aucune égalité ne borne l'accès à une table.
@@ -6929,7 +7007,7 @@ fn usable(c: &Conj, src: &Source, si: usize, bound: &[usize]) -> bool {
 }
 
 /// Colonnes de la source contraintes par une égalité utilisable.
-fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usize>, bool) {
+fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize], array: bool) -> (Vec<usize>, bool) {
     let mut cols = Vec::new();
     let mut selective = false;
     for c in conjs {
@@ -6944,7 +7022,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
                     let mut d = Vec::new();
                     slots_of(y, &mut d);
                     if !d.contains(&src.slot) {
-                        selective |= varies(y);
+                        selective |= if array { selects(y) } else { varies(y) };
                         if !cols.contains(&col) {
                             cols.push(col);
                         }
@@ -6958,18 +7036,32 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 
 /// L'expression dépend-elle d'un paramètre, de la session ou d'une colonne ?
 pub(crate) fn varies(e: &CExpr) -> bool {
+    depends(e, true)
+}
+
+/// Dans un `array(...)`, une égalité avec `e` lie-t-elle la table à la ligne
+/// extérieure ou à l'appelant ? Comme `varies`, sauf la valeur d'une suite
+/// (rapport n° 70, A-M4) : `x.day = today() - g.value` compare la colonne à
+/// quelques constantes, une par valeur de la suite, et lit pour chacune les
+/// lignes de tous les comptes. Elle ne lie pas plus qu'un littéral.
+fn selects(e: &CExpr) -> bool {
+    depends(e, false)
+}
+
+fn depends(e: &CExpr, series: bool) -> bool {
+    let d = |x: &CExpr| depends(x, series);
     match e {
+        CExpr::SeriesValue(_) => series,
         CExpr::Param(_)
         | CExpr::SessionUser
         | CExpr::Col { .. }
-        | CExpr::SeriesValue(_)
         | CExpr::EachValue(_)
         | CExpr::EachIndex(_)
         | CExpr::Distance(_) => true,
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => varies(a),
-        CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
-        CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(varies),
-        CExpr::Case(whens, els) => whens.iter().any(|(c, v)| varies(c) || varies(v)) || varies(els),
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => d(a),
+        CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => d(a) || d(b),
+        CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(d),
+        CExpr::Case(whens, els) => whens.iter().any(|(c, v)| d(c) || d(v)) || d(els),
         _ => false,
     }
 }

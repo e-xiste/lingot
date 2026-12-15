@@ -885,7 +885,7 @@ pub const GUIDES: &[Guide] = &[
             ),
             (
                 "E0549",
-                "place : pas dans `<p>`, un titre, `<button>`, `<textarea>`, `<select>` ; dans `<tr>` ou `<ul>`, sous `<td>` ou `<li>` (un sparkline tient dans une phrase)",
+                "place : pas dans `<p>`, un titre, `<button>`, `<a>`, `<em>` ni un autre élément de phrase (un sparkline, si), jamais dans `<textarea>`, `<select>`, `<template>` ; dans `<tr>` ou `<ul>`, sous `<td>` ou `<li>`",
             ),
             (
                 "",

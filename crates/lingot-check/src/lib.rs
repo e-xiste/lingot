@@ -1049,6 +1049,8 @@ pub fn check(src: &SourceSet) -> Checked {
         file_view: false,
         in_where: 0,
         view_scan: compile::ViewScan::No,
+        array_link: None,
+        open_view: false,
         paged_view: false,
         ext_view: false,
         effects: Vec::new(),
@@ -1366,6 +1368,14 @@ pub fn check(src: &SourceSet) -> Checked {
                 }),
         };
         if let Some(mut root) = root {
+            // Rapport n° 70, A-m9 : la seule voie proposée est la forme
+            // prouvée. `unscoped (<conteneur>)` collé tel quel ne compilait
+            // pas (les E0305 retenues reviennent une à une, sans suite).
+            if let Some(from) = root.fix.find(authority::SEAT_FIX)
+                && let Some(to) = root.fix[from..].find(authority::SEAT_FIX_END)
+            {
+                root.fix = root.fix[from..from + to + authority::SEAT_FIX_END.len()].to_string();
+            }
             let direct_others = errors.iter().filter(|e| direct(e)).count().saturating_sub(1);
             let withheld = held.saturating_sub(1 + direct_others);
             errors.retain(|e| e.code != "E0305");
@@ -1454,6 +1464,49 @@ pub fn check(src: &SourceSet) -> Checked {
         }),
         _ => None,
     };
+    // Rapport n° 70, A-m4 : une correction qui récrit la règle d'une unité
+    // à débit garde ce débit. Chaque ligne `policy <nom>: ...;` proposée
+    // sans `limit` le reçoit, après la règle, avant les dérogations.
+    for d in &decls {
+        let Decl::Policy(p) = d else { continue };
+        let Some(l) = &p.limit else { continue };
+        let limit = format!(
+            " limit {}{} per interval '{}'{}",
+            l.count,
+            if l.failures { " failures" } else { "" },
+            l.text,
+            if l.by_account { " by account" } else { "" }
+        );
+        let head = format!("`policy {}: ", p.target.name);
+        for e in errors.iter_mut().filter(|e| e.code != "E0307" && e.code != "E0101") {
+            let mut out = String::with_capacity(e.fix.len() + limit.len());
+            let mut rest = e.fix.as_str();
+            while let Some(i) = rest.find(&head) {
+                let (before, line) = rest.split_at(i + head.len());
+                out.push_str(before);
+                let Some(end) = line.find(";`") else {
+                    rest = line;
+                    break;
+                };
+                let rule = &line[..end];
+                if rule.contains(" limit ") || rule.starts_with("operator") {
+                    out.push_str(rule);
+                } else {
+                    let cut = [" unscoped (", " unguarded ("]
+                        .iter()
+                        .filter_map(|m| rule.rfind(m))
+                        .min()
+                        .unwrap_or(rule.len());
+                    out.push_str(&rule[..cut]);
+                    out.push_str(&limit);
+                    out.push_str(&rule[cut..]);
+                }
+                rest = &line[end..];
+            }
+            out.push_str(rest);
+            e.fix = out;
+        }
+    }
     Checked { program, errors }
 }
 
@@ -2883,7 +2936,9 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.ext_view = true;
     c.history_from = true;
     c.search_view = true;
+    c.open_view = !matches!(pol, Some((Policy::Authenticated | Policy::Expr(_), _)));
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
+    c.open_view = false;
     c.history_from = false;
     c.search_view = false;
     c.file_view = false;

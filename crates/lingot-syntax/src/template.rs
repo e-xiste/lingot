@@ -7515,16 +7515,21 @@ impl<'a> P<'a> {
         if let Some(e) = around.iter().find(|e| {
             matches!(
                 e.as_str(),
-                "textarea" | "option" | "optgroup" | "select" | "datalist" | "title" | "svg"
+                "textarea" | "option" | "optgroup" | "select" | "datalist" | "title" | "svg" | "template" | "noscript"
             )
         }) {
+            // Rapport n° 70, B-m3 : `<template>` et `<noscript>` gardent
+            // leur contenu hors de la page.
+            let why = match e.as_str() {
+                "template" => "a browser keeps the content of a `<template>` out of the page: the chart would never be shown".to_string(),
+                "noscript" => "a browser shows the content of a `<noscript>` only without scripts, which a chart does not need: the chart would never be shown".to_string(),
+                _ => format!("a browser shows no element in a `<{e}>` (the markup is read as text, or dropped)"),
+            };
             return self.fail(
                 "E0549",
                 sp,
                 format!("a `ui=\"chart\"` inside `<{e}>`"),
-                format!(
-                    "write the chart after the closing `</{e}>`, not inside: a browser shows no element in a `<{e}>` (the markup is read as text, or dropped)"
-                ),
+                format!("write the chart after the closing `</{e}>`, not inside: {why}"),
             );
         }
         if let Some(e) = around.last().filter(|e| {
@@ -7552,7 +7557,39 @@ impl<'a> P<'a> {
             && let Some(e) = around.iter().find(|e| {
                 matches!(
                     e.as_str(),
-                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "button" | "span" | "label" | "summary" | "legend"
+                    "p" | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "button"
+                        | "span"
+                        | "label"
+                        | "summary"
+                        | "legend"
+                        // Rapport n° 70, B-m3 : les éléments de phrase, un
+                        // lien (le graphique porte un `<details>`), `<pre>`
+                        // et `<dt>`.
+                        | "em"
+                        | "strong"
+                        | "small"
+                        | "b"
+                        | "i"
+                        | "u"
+                        | "s"
+                        | "code"
+                        | "kbd"
+                        | "mark"
+                        | "q"
+                        | "cite"
+                        | "abbr"
+                        | "sub"
+                        | "sup"
+                        | "time"
+                        | "a"
+                        | "pre"
+                        | "dt"
                 )
             })
         {
@@ -7561,7 +7598,7 @@ impl<'a> P<'a> {
                 sp,
                 format!("a `<{own} ui=\"chart\">` inside `<{e}>`"),
                 format!(
-                    "write the chart after the closing `</{e}>`: a `<{e}>` holds text, and a browser ends a `<p>` where a `<{own}>` starts; inside a sentence, write a sparkline, `<span ui=\"chart sparkline\" aria-label=\"Sales, rising\">{{{{#each sales.rows as s}}}}<data data-y=\"{{{{s.amount}}}}\"></data>{{{{/each}}}}</span>`"
+                    "write the chart after the closing `</{e}>`: a `<{e}>` holds text (a browser ends a `<p>` where a `<{own}>` starts, and a link cannot hold the data table a chart carries); inside a sentence, write a sparkline, `<span ui=\"chart sparkline\" aria-label=\"Sales, rising\">{{{{#each sales.rows as s}}}}<data data-y=\"{{{{s.amount}}}}\"></data>{{{{/each}}}}</span>`"
                 ),
             );
         }

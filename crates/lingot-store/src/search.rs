@@ -139,14 +139,91 @@ fn fold(c: char, out: &mut String) {
     }
 }
 
+/// Marque que `unaccent` retire en plus des marques combinantes générales :
+/// points et accents hébreux, voyelles brèves arabes (rapport n° 70, A-m7).
+fn mark(c: char) -> bool {
+    combining(c)
+        || matches!(c as u32,
+            0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7
+            | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED)
+}
+
+/// Ligatures et digrammes d'un seul caractère : leurs lettres.
+fn ligature(c: char) -> Option<&'static str> {
+    Some(match c {
+        'ﬀ' => "ff",
+        'ﬁ' => "fi",
+        'ﬂ' => "fl",
+        'ﬃ' => "ffi",
+        'ﬄ' => "ffl",
+        'ﬅ' | 'ﬆ' => "st",
+        'ǆ' | 'ǳ' => "dz",
+        'ǉ' => "lj",
+        'ǌ' => "nj",
+        'ſ' => "s",
+        'ƒ' => "f",
+        _ => return None,
+    })
+}
+
+/// La clé d'un caractère pour `unaccent` : celle de `fold` (la forme que
+/// `matches` cherche), étendue (rapport n° 70, A-m7) aux lettres que
+/// Unicode décompose en une lettre et des marques (`ệ`, `ȧ`, `й`, le grec
+/// polytonique), aux ligatures et aux formes de pleine chasse. Une lettre
+/// précomposée et sa forme décomposée donnent la même clé. L'index de
+/// recherche garde `fold` : le changer demanderait de reconstruire les
+/// index des fichiers de données.
+fn fold_key(c: char, out: &mut String) {
+    if c.is_ascii() {
+        out.push(c.to_ascii_lowercase());
+        return;
+    }
+    // Pleine chasse : `Ａ` vaut `a`, `１` vaut `1`.
+    if let cp @ 0xFF01..=0xFF5E = c as u32 {
+        out.push(((cp - 0xFEE0) as u8 as char).to_ascii_lowercase());
+        return;
+    }
+    for l in c.to_lowercase() {
+        if mark(l) {
+            continue;
+        }
+        if let Some(s) = strip(l).or_else(|| ligature(l)) {
+            out.push_str(s);
+        } else if let Some(b) = crate::unibase::base(l) {
+            // La lettre de base peut encore porter un trait : `ǿ` donne `ø`.
+            match strip(b) {
+                Some(s) => out.push_str(s),
+                None => out.push(b),
+            }
+        } else {
+            out.push(l);
+        }
+    }
+}
+
 /// `unaccent(text)` du langage (banc n° 4) : chaque caractère en minuscule
 /// et sans accent, le reste (espaces, ponctuation) tel quel. Deux textes qui
-/// ne diffèrent que par la casse ou les accents donnent la même clé.
+/// ne diffèrent que par la casse, les accents ou la forme Unicode
+/// (précomposée, décomposée) donnent la même clé.
 pub fn unaccent(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    unaccent_within(text, usize::MAX)
+}
+
+/// `unaccent`, coupée à `cap` octets sur une limite de caractère (rapport
+/// n° 70, A-m6) : c'est une clé de tri ou de comparaison, celle du début
+/// d'un texte trop long suffit, et une seule ligne longue ne fait pas
+/// échouer la liste qu'elle trie.
+pub fn unaccent_within(text: &str, cap: usize) -> String {
+    let mut out = String::with_capacity(text.len().min(cap));
     for c in text.chars() {
-        if !combining(c) {
-            fold(c, &mut out);
+        if mark(c) {
+            continue;
+        }
+        let before = out.len();
+        fold_key(c, &mut out);
+        if out.len() > cap {
+            out.truncate(before);
+            break;
         }
     }
     out
@@ -667,6 +744,34 @@ fn flush(w: &WriteTx, tree: usize, lists: &mut Lists, ordered: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rapport n° 70, A-m6 et A-m7.
+    #[test]
+    fn unaccent_gives_one_key_to_both_unicode_forms_and_cuts_a_long_text() {
+        // Précomposé et décomposé : la même clé.
+        assert_eq!(unaccent("Việt"), "viet");
+        assert_eq!(unaccent("Vie\u{0323}\u{0302}t"), "viet");
+        assert_eq!(unaccent("ế ấ ệ ở ữ ṩ ȧ ḉ ḗ ȁ ȑ"), "e a e o u s a c e a r");
+        // Cyrillique, grec polytonique, ligatures, pleine chasse.
+        assert_eq!(unaccent("Йод їжак ўзбек Ёж"), "иод іжак узбек еж");
+        assert_eq!(unaccent("ἀρχή ᾧ"), "αρχη ω");
+        assert_eq!(unaccent("ﬁn ﬂot oﬀre ǉ ſ ƒ"), "fin flot offre lj s f");
+        assert_eq!(unaccent("ＡＢＣ１２３！"), "abc123!");
+        // Marques hébraïques et arabes.
+        assert_eq!(unaccent("שָׁלוֹם"), "שלום");
+        assert_eq!(unaccent("مُحَمَّد"), "محمد");
+        // Ce qui était plié le reste, à l'identique.
+        assert_eq!(
+            unaccent("Éléonore Œuvre Straße Ǿ İı Łódź Þór"),
+            "eleonore oeuvre strasse o ii lodz thor"
+        );
+        assert_eq!(unaccent("日本語 🙂"), "日本語 🙂");
+        // Coupe sur une limite de caractère, sans erreur.
+        assert_eq!(unaccent_within("ééé", 2), "ee");
+        assert_eq!(unaccent_within("aœb", 2), "a");
+        assert_eq!(unaccent_within("日本", 4), "日");
+        assert_eq!(unaccent_within(&"é".repeat(100_000), 65_536).len(), 65_536);
+    }
 
     #[test]
     fn words_are_folded() {
