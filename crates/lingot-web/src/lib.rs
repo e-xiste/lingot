@@ -65,13 +65,31 @@ pub enum Mode {
     Dev,
 }
 
-/// Taille du cache de redb, en octets (`LINGOT_CACHE_MB`, 512 par défaut).
+/// Taille du cache de redb, en octets : `LINGOT_CACHE_MB`, sinon un huitième
+/// de la mémoire de la machine, entre 64 et 512 Mio (15 décembre 2026 : le
+/// défaut fixe de 512 prenait la moitié d'une machine de 1 Gio). Le cache
+/// garde les pages lues et écrites jusqu'à ce plafond et ne les rend pas :
+/// c'est lui qui fait monter la mémoire d'un serveur qui écrit.
 pub fn cache_bytes() -> usize {
     std::env::var("LINGOT_CACHE_MB")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(512)
+        .unwrap_or_else(|| default_cache_mb(machine_memory_mb()))
         << 20
+}
+
+/// Le cache par défaut, en Mio, d'une machine de `memory` Mio (`None` :
+/// inconnue).
+fn default_cache_mb(memory: Option<usize>) -> usize {
+    memory.map_or(512, |m| (m / 8).clamp(64, 512))
+}
+
+/// Mémoire de la machine, en Mio (`MemTotal` de `/proc/meminfo`).
+fn machine_memory_mb() -> Option<usize> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    let kb: usize = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb / 1024)
 }
 
 /// Vérifie la source d'une application. En cas d'erreur, rend leur texte.
@@ -2434,6 +2452,19 @@ mod r60_tests {
 
 #[cfg(test)]
 mod r59_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_cache_follows_the_memory_of_the_machine() {
+        assert_eq!(default_cache_mb(None), 512);
+        assert_eq!(default_cache_mb(Some(256)), 64);
+        assert_eq!(default_cache_mb(Some(1024)), 128);
+        assert_eq!(default_cache_mb(Some(2048)), 256);
+        assert_eq!(default_cache_mb(Some(4096)), 512);
+        assert_eq!(default_cache_mb(Some(65536)), 512);
+        // La machine des essais dit sa mémoire.
+        assert!(machine_memory_mb().is_none_or(|m| m > 0));
+    }
     use super::IdleWrite;
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

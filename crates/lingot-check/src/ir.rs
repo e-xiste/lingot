@@ -1193,16 +1193,13 @@ pub struct Step {
     /// Présélection par trigrammes (15 décembre 2026) : la table menante
     /// d'une vue, filtrée par `contains`, sans égalité qui la borne.
     pub prefilter: Option<Prefilter>,
+    /// Ce que le parcours demande à son index après ses égalités : (colonne,
+    /// décroissant, nuls d'abord). Rempli à la première passe seulement (les
+    /// index ne sont pas encore construits) ; elle en tire la demande d'un
+    /// index couvrant pour un agrégat (15 décembre 2026). Vide ensuite.
+    pub tail: Vec<(usize, bool, bool)>,
 }
 
-/// Présélection des lignes d'un parcours filtré par `contains` (15 décembre
-/// 2026). Une condition de la vue, vraie pour toute ligne rendue, est un
-/// `or` dont chaque terme est connu : l'exécution en tire, par les index de
-/// trigrammes, les lignes qui peuvent la satisfaire. Peu nombreuses, elles
-/// sont lues par leur `id` et rangées dans l'ordre de l'index du plan ;
-/// sinon (terme fréquent, motif vide, terme libre vrai) le parcours se fait
-/// comme sans présélection. Les filtres du plan restent tous évalués : la
-/// présélection ne change jamais les lignes rendues, seulement celles lues.
 /// Lignes qu'une présélection retient au plus. Elle les lit toutes pour les
 /// ranger, quand le parcours s'arrête à sa page : pour `n` lignes dans la
 /// table et une page de `p`, le parcours lit moins dès que plus de
@@ -1223,6 +1220,14 @@ pub fn prefilter_cap(rows: Option<u64>, page: Option<u64>) -> usize {
     (half as usize).clamp(PREFILTER_MIN_ROWS, PREFILTER_MAX_ROWS)
 }
 
+/// Présélection des lignes d'un parcours filtré par `contains` (15 décembre
+/// 2026). Une condition de la vue, vraie pour toute ligne rendue, est un
+/// `or` dont chaque terme est connu : l'exécution en tire, par les index de
+/// trigrammes, les lignes qui peuvent la satisfaire. Peu nombreuses, elles
+/// sont lues par leur `id` et rangées dans l'ordre de l'index du plan ;
+/// sinon (terme fréquent, motif vide, terme libre vrai) le parcours se fait
+/// comme sans présélection. Les filtres du plan restent tous évalués : la
+/// présélection ne change jamais les lignes rendues, seulement celles lues.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefilter {
     pub terms: Vec<PreTerm>,

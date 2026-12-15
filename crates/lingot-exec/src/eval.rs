@@ -72,6 +72,11 @@ struct SlotRow {
     table: usize,
     id: u64,
     buf: Vec<u8>,
+    /// Lecture « index seul » : les colonnes relues de la clé d'index, à la
+    /// place de `buf` (`decoded`). Aucune ligne n'est alors encodée pour
+    /// être aussitôt décodée, colonne par colonne.
+    vals: Vec<Value>,
+    decoded: bool,
     /// Distance au centre d'un `within(...)`, en mètres (`distance`).
     dist: i64,
 }
@@ -81,8 +86,6 @@ struct SlotRow {
 pub struct Slots {
     rows: Vec<SlotRow>,
     lead_key: Vec<u8>,
-    /// Valeurs relues d'une clé d'index (lecture « index seul »).
-    scratch: Vec<Value>,
     gkeys: Vec<Value>,
     gaggs: Vec<Value>,
 }
@@ -92,7 +95,6 @@ impl Slots {
         Slots {
             rows: (0..n).map(|_| SlotRow::default()).collect(),
             lead_key: Vec::new(),
-            scratch: Vec::new(),
             gkeys: Vec::new(),
             gaggs: Vec::new(),
         }
@@ -114,6 +116,7 @@ impl Slots {
         r.present = true;
         r.table = table;
         r.id = id;
+        r.decoded = false;
         r.buf.clear();
         r.buf.extend_from_slice(row);
     }
@@ -754,10 +757,12 @@ impl<'a, R: Reader> Exec<'a, R> {
             CExpr::SessionUser => self.user.map_or(Value::Null, Value::Id),
             CExpr::Col { slot, col } => {
                 let r = &s.rows[*slot];
-                if r.present {
-                    self.schema.tables[r.table].layout.get(&r.buf, r.id, *col)
-                } else {
+                if !r.present {
                     Value::Null
+                } else if r.decoded {
+                    r.vals[*col].clone()
+                } else {
+                    self.schema.tables[r.table].layout.get(&r.buf, r.id, *col)
                 }
             }
             // À la seconde : un instant écrit se relit tel qu'il est rendu.
@@ -1181,6 +1186,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             Access::Point { id } => {
                 if let Value::Id(id) = coerce(self.eval(id, s)?, ColType::Id) {
                     let row = &mut s.rows[st.slot];
+                    row.decoded = false;
                     if self.r.get(t.tree, &id.to_be_bytes(), &mut row.buf)? {
                         row.present = true;
                         row.table = st.table;
@@ -1213,6 +1219,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         return Ok(false);
                     }
                     let row = &mut s.rows[st.slot];
+                    row.decoded = false;
                     row.buf.clear();
                     row.buf.extend_from_slice(v);
                     row.present = true;
@@ -1351,16 +1358,23 @@ impl<'a, R: Reader> Exec<'a, R> {
                         }
                         let row = &mut s.rows[st.slot];
                         if st.index_only {
-                            // La clé porte tout ce que la requête lit : on en
-                            // refait une ligne, sans aller chercher la vraie.
-                            s.scratch.clear();
-                            s.scratch.resize(t.cols.len(), Value::Null);
-                            if !lingot_store::codec::decode_key(&idx.cols, k, &mut s.scratch) {
+                            // La clé porte tout ce que la requête lit : ses
+                            // colonnes sont relues telles quelles, sans aller
+                            // chercher la ligne.
+                            if row.vals.len() != t.cols.len() {
+                                row.vals.clear();
+                                row.vals.resize(t.cols.len(), Value::Null);
+                            }
+                            if !lingot_store::codec::decode_key(&idx.cols, k, &mut row.vals) {
                                 return Ok(true);
                             }
-                            t.layout.encode(&s.scratch, &mut row.buf);
-                        } else if !self.r.get(t.tree, &idb, &mut row.buf)? {
-                            return Ok(true);
+                            row.vals[0] = Value::Id(u64::from_be_bytes(idb));
+                            row.decoded = true;
+                        } else {
+                            row.decoded = false;
+                            if !self.r.get(t.tree, &idb, &mut row.buf)? {
+                                return Ok(true);
+                            }
                         }
                         row.present = true;
                         row.table = st.table;
@@ -1660,6 +1674,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 return Ok(Some(false));
             }
             let slot = &mut s.rows[st.slot];
+            slot.decoded = false;
             match loaded {
                 Some(r) => {
                     slot.buf.clear();
@@ -1812,6 +1827,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 return Ok(Some(false));
             }
             let slot = &mut s.rows[st.slot];
+            slot.decoded = false;
             self.read_one()?;
             if !self.r.get(t.tree, &id.to_be_bytes(), &mut slot.buf)? {
                 return Ok(None);
@@ -1976,6 +1992,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             let row = &mut s.rows[g.slot];
             row.present = true;
             row.id = i as u64;
+            row.decoded = false;
             row.buf.clear();
             row.buf.extend_from_slice(text.as_bytes());
             if self.all(&g.filter, s)? && !self.step(q, 0, s, leaf, None)? {
@@ -2195,19 +2212,27 @@ impl<'a, R: Reader> Exec<'a, R> {
                 q,
                 s,
                 &mut |ex, s| {
-                    let mut keys = Vec::with_capacity(q.group_by.len());
-                    kb.clear();
-                    for g in &q.group_by {
-                        let v = ex.eval(g, s)?;
-                        group_bytes(&v, &mut kb);
-                        keys.push(v);
-                    }
-                    let gi = match index.get(&kb) {
-                        Some(gi) => *gi,
-                        None => {
-                            index.insert(kb.clone(), groups.len());
-                            groups.push((keys, new_accs()));
-                            groups.len() - 1
+                    // Sans `group by`, un seul groupe : ni clé ni table.
+                    let gi = if q.group_by.is_empty() {
+                        if groups.is_empty() {
+                            groups.push((Vec::new(), new_accs()));
+                        }
+                        0
+                    } else {
+                        let mut keys = Vec::with_capacity(q.group_by.len());
+                        kb.clear();
+                        for g in &q.group_by {
+                            let v = ex.eval(g, s)?;
+                            group_bytes(&v, &mut kb);
+                            keys.push(v);
+                        }
+                        match index.get(&kb) {
+                            Some(gi) => *gi,
+                            None => {
+                                index.insert(kb.clone(), groups.len());
+                                groups.push((keys, new_accs()));
+                                groups.len() - 1
+                            }
                         }
                     };
                     for (ai, a) in q.aggs.iter().enumerate() {

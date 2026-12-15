@@ -2531,9 +2531,18 @@ impl<'a> Compiler<'a> {
                     None => None,
                 };
                 let list = aggs.as_mut()?;
-                list.push(AggSpec { func, arg, filter });
+                // Un agrégat écrit deux fois (`count(*)` dans une moyenne et
+                // seul, 15 décembre 2026) n'est calculé qu'une fois.
+                let spec = AggSpec { func, arg, filter };
+                let at = match list.iter().position(|a| *a == spec) {
+                    Some(at) => at,
+                    None => {
+                        list.push(spec);
+                        list.len() - 1
+                    }
+                };
                 Some(Typed {
-                    e: CExpr::Agg(list.len() - 1),
+                    e: CExpr::Agg(at),
                     ty: Some(ty),
                     nullable,
                 })
@@ -3919,6 +3928,7 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
+            let mut step_tail: Vec<(usize, bool, bool)> = Vec::new();
             let access = if let (Some(sp), true) = (&search, steps.is_empty()) {
                 // Partition : les égalités de la table cherchée à un
                 // paramètre, à la session ou à un calcul sur eux, sauf `id` ;
@@ -4011,6 +4021,7 @@ impl<'a> Compiler<'a> {
                         on: Vec::new(),
                         post: Vec::new(),
                         prefilter: None,
+                        tail: Vec::new(),
                     });
                     continue;
                 }
@@ -4019,6 +4030,9 @@ impl<'a> Compiler<'a> {
                     _ => Vec::new(),
                 };
                 let (index, eq_order) = self.request_index(src.table, &eq_set, &tail, &avoid);
+                if !self.frozen && avoid.is_empty() {
+                    step_tail = tail.clone();
+                }
                 let mut eq_exprs = Vec::new();
                 let mut eq_cols = Vec::new();
                 for col in &eq_order {
@@ -4076,6 +4090,7 @@ impl<'a> Compiler<'a> {
                 on: Vec::new(),
                 post: Vec::new(),
                 prefilter: None,
+                tail: step_tail,
             });
         }
 
@@ -7342,9 +7357,11 @@ pub fn index_only(schema: &Schema, q: &mut Query) {
         let Some(current) = t.indexes.get(*index) else {
             continue;
         };
-        let free_order =
-            (!q.sort.is_empty() || q.grouped) && q.page.is_none() && lo.is_none() && hi.is_none() && prefix.is_none();
+        // L'ordre du parcours ne compte pas : un autre index peut servir, s'il
+        // range comme celui du plan les égalités, puis la colonne bornée.
+        let free_order = (!q.sort.is_empty() || q.grouped) && q.page.is_none() && prefix.is_none();
         let n = eq.len();
+        let same = n + usize::from(lo.is_some() || hi.is_some());
         let chosen = if covers(current) {
             Some(*index)
         } else if free_order && !current.unique {
@@ -7353,8 +7370,12 @@ pub fn index_only(schema: &Schema, q: &mut Query) {
                 .filter(|&i| {
                     let ix = &t.indexes[i];
                     !ix.unique
-                        && ix.cols.len() >= n
-                        && ix.cols[..n].iter().zip(&current.cols[..n]).all(|(a, b)| a.col == b.col)
+                        && ix.cols.len() >= same
+                        && current.cols.len() >= same
+                        && ix.cols[..same]
+                            .iter()
+                            .zip(&current.cols[..same])
+                            .all(|(a, b)| a.col == b.col && a.desc == b.desc && a.nulls_first == b.nulls_first)
                         && covers(ix)
                 })
                 .collect();
@@ -7370,6 +7391,68 @@ pub fn index_only(schema: &Schema, q: &mut Query) {
             q.steps[si].index_only = true;
         }
     }
+}
+
+/// Colonnes qu'un index couvrant ajoute au plus à celles du parcours.
+const COVER_MAX_COLS: usize = 4;
+
+/// Index couvrant d'un agrégat (15 décembre 2026). Une vue groupée, sans
+/// page, dont la table menante est lue par un intervalle d'index que rien ne
+/// borne (`scan (...)` déclaré, unité `operator`) lit chaque ligne de
+/// l'intervalle pour quelques colonnes : si elles sont de largeur fixe et peu
+/// nombreuses, la demande d'index les prend à sa suite, et le parcours ne
+/// charge plus aucune ligne (`index_only`). L'index du parcours n'est pas
+/// doublé : la demande élargie sert aussi la demande d'origine.
+pub fn cover_request(schema: &Schema, q: &Query) -> Option<IndexReq> {
+    if !q.grouped || q.page.is_some() {
+        return None;
+    }
+    let st = q.steps.get(q.lead())?;
+    let Access::Range {
+        eq_cols,
+        at_most_one: false,
+        prefix: None,
+        ..
+    } = &st.access
+    else {
+        return None;
+    };
+    if !st.unbounded || st.left || matches!(st.tail.last(), Some(&(0, _, _))) {
+        return None;
+    }
+    let mut used: Vec<usize> = Vec::new();
+    visit_query(q, &mut |e| {
+        if let CExpr::Col { slot, col } = e
+            && *slot == st.slot
+            && *col != 0
+            && !used.contains(col)
+        {
+            used.push(*col);
+        }
+    });
+    let t = &schema.tables[st.table];
+    let fixed = |c: usize| !matches!(t.cols[c].ty, ColType::Text | ColType::File | ColType::Json);
+    if !used.iter().all(|&c| fixed(c)) {
+        return None;
+    }
+    let mut extra: Vec<usize> = used
+        .into_iter()
+        .filter(|c| !eq_cols.contains(c) && !st.tail.iter().any(|k| k.0 == *c))
+        .collect();
+    if extra.is_empty() || extra.len() > COVER_MAX_COLS {
+        return None;
+    }
+    extra.sort_unstable();
+    let mut eq = eq_cols.clone();
+    eq.sort_unstable();
+    let mut tail = st.tail.clone();
+    tail.extend(extra.into_iter().map(|c| (c, false, false)));
+    Some(IndexReq {
+        table: st.table,
+        eq,
+        tail,
+        avoid: Vec::new(),
+    })
 }
 
 /// Cherche un index qui sert une demande.

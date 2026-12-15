@@ -1098,6 +1098,12 @@ pub fn check(src: &SourceSet) -> Checked {
                 }
             }
         }
+        // Index couvrant d'un agrégat qui lit un intervalle non borné.
+        for v in views.iter().flatten() {
+            if let Some(req) = compile::cover_request(&c.schema, &v.query) {
+                c.reqs.insert(req);
+            }
+        }
         // Seconde passe : index figés, plans définitifs.
         let reqs = std::mem::take(&mut c.reqs);
         build_indexes(&mut c.schema, &reqs);
