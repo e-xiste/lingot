@@ -13,7 +13,7 @@ Début : 2026-12-15 16:35 (UTC du serveur).
 - 16:53 E-mail : service en panne (503) puis muet (8 s) à l'inscription ; l'inscription répond en 0,41 s ; reprises toutes les ~11 s ; application arrêtée et relancée pendant la panne ; service revenu → les deux e-mails arrivent ~10 s après, une seule fois. File vide ensuite.
 - 16:55 Grand jeu généré (script Python, 100 000 / 1 000 000 / 2 000 000 / 1 000 000, 50 000 abonnés vers le compte 1) ; import : 10,9 s dans la commande, 14,8 s pour `run.sh import`.
 - 16:56 Mesures (outil `oha` en conteneur, 64 connexions) : fil 680 req/s, p99 139 ms ; profil 930 ; message 950. Trop lent.
-- 16:58–17:15 Recherche du goulot (≈ 25 min) :
+- 16:57–17:07 Recherche du goulot (≈ 10 min) :
   - `docker-proxy` entre l'application et la base (port publié) : 23 % d'un cœur → base en réseau hôte, puis socket Unix partagé par un volume. Gain faible.
   - Journal des requêtes PostgreSQL : chaque requête est analysée et planifiée à chaque appel (planification 0,3 à 0,6 ms, plus que l'exécution). Cause : DBAL active par défaut `Pdo\Pgsql::ATTR_DISABLE_PREPARES` (lu dans `vendor/doctrine/dbal/src/Driver/PDO/PgSQL/Driver.php`). Erreur de ma part au passage : j'avais d'abord moi-même activé cette option en croyant gagner un aller-retour. Correction : option à `false` et petite couche `App\Db\Sql` qui garde les requêtes préparées d'une requête HTTP à l'autre (mode worker). Micro-mesure : 0,16 ms par requête au lieu de 0,6 ms.
   - Profilage xhprof (extension installée dans un conteneur jetable) : seules les fonctions natives apparaissent ; utile quand même pour voir que `PDOStatement::execute` dominait.

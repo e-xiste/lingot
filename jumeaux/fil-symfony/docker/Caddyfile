@@ -6,6 +6,8 @@
 		worker {
 			file /app/public/index.php
 			num {$WORKERS:8}
+			# Symfony restarts a worker every 500 requests by default.
+			env FRANKENPHP_LOOP_MAX 20000
 		}
 	}
 }
