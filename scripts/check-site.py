@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Vérifie le site construit : `python3 site/build.py && python3 scripts/check-site.py`.
 
-Trois contrôles sur `site/dist/`, bibliothèque standard seulement :
+Six contrôles sur `site/dist/`, bibliothèque standard seulement :
 1. chaque lien interne (`href`, `src` commençant par `/`) mène à un fichier ;
 2. chaque ancre (`#id`, sur la page ou sur une autre) existe dans la page visée ;
-3. chaque page anglaise a sa page française et inversement.
+3. chaque page anglaise a sa page française et inversement ;
+4. les pages de comparaison (`/demos/<démo>/`) sont celles que `site/compare.py`
+   produit depuis `mesures/` et `site/compare/` ;
+5. chacune a les sections attendues, dans les deux langues, et la page des
+   démos y mène ;
+6. aucun lien ne vise une jumelle Symfony qui n'est pas en ligne.
 Rend 1 et la liste des défauts s'il y en a.
 """
 
@@ -13,7 +18,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-DIST = Path(__file__).resolve().parent.parent / "site" / "dist"
+SITE = Path(__file__).resolve().parent.parent / "site"
+DIST = SITE / "dist"
+# Sections d'une page de comparaison : mêmes ancres dans les deux langues.
+COMPARE_IDS = ("try", "protocol", "development", "runtime", "symfony-better", "lingot-better", "limits", "sources")
+# Jumelles Symfony servies en ligne. Une adresse `*-symfony.lingot.run` absente d'ici est un lien mort.
+SYMFONY_LIVE = {"todo-symfony.lingot.run"}
 
 
 class Page(HTMLParser):
@@ -55,6 +65,8 @@ def main() -> int:
         rel = f.relative_to(DIST)
         for link in page.links:
             u = urlsplit(link)
+            if u.netloc.endswith("-symfony.lingot.run") and u.netloc not in SYMFONY_LIVE:
+                faults.append(f"{rel}: {link!r} is not online (add it to SYMFONY_LIVE once it is)")
             if u.scheme or u.netloc or link.startswith(("mailto:", "data:")):
                 continue
             if u.path:
@@ -77,6 +89,22 @@ def main() -> int:
         faults.append(f"{only}: no French page")
     for only in sorted(fr - en):
         faults.append(f"fr/{only}: no English page")
+
+    sys.path.insert(0, str(SITE))
+    import compare  # site/compare.py
+
+    faults += [f"{path}: out of date, run python3 site/compare.py" for path in compare.stale()]
+    for cfg in sorted((SITE / "compare").glob("*.json")):
+        path = f"demos/{cfg.stem}"
+        for rel in (Path(path) / "index.html", Path("fr") / path / "index.html"):
+            page = pages.get(DIST / rel)
+            if page is None:
+                faults.append(f"{rel}: comparison page not built")
+                continue
+            faults += [f"{rel}: section #{i} is missing" for i in COMPARE_IDS if i not in page.ids]
+        for rel, href in ((Path("demos/index.html"), f"/{path}/"), (Path("fr/demos/index.html"), f"/fr/{path}/")):
+            if href not in pages[DIST / rel].links:
+                faults.append(f"{rel}: no link to {href}")
 
     for line in faults:
         print(line)

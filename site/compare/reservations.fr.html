@@ -1,0 +1,150 @@
+path: /demos/reservations/
+section: demos
+title: Réservations : Lingot face à Symfony
+description: La même prise de rendez-vous écrite deux fois à l'aveugle, en Lingot et en Symfony, sur le même cahier des charges et la même suite de 312 tests. Développement, charge, et ce que Symfony fait mieux.
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Réservations : Lingot face à Symfony</h1>
+<p class="lede">Deux agents IA ont écrit la même prise de rendez-vous, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. Voici l'essai du 15 décembre 2026 : le développement, la charge, ce que Symfony fait mieux, et les limites de la mesure.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">Ce qui est comparé</h2>
+<p>Les chiffres de cette page viennent de deux livraisons écrites à l'aveugle pour cet essai, rangées dans le dossier <code>jumeaux/</code> du dépôt : <a href="{{github}}/tree/main/jumeaux/reservations-lingot">la livraison Lingot</a> et <a href="{{github}}/tree/main/jumeaux/reservations-symfony">la livraison Symfony</a>.</p>
+<p><strong>La démo Réservations en ligne est une autre version Lingot.</strong> Elle est plus ancienne, et elle a reçu depuis les composants d'interface. Aucun chiffre de cette page ne vient d'elle. Elle sert à voir l'application, pas à la mesurer.</p>
+{{cmp try}}
+<p>Les comptes de démonstration sont sur <a href="/demos/">la page des démos</a>.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">Le protocole</h2>
+<ul>
+<li><strong>Le même cahier des charges</strong> pour les deux agents : <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">une prise de rendez-vous</a> avec trois rôles, des créneaux, des codes de remise, des pièces jointes, un planning, des statistiques et une API JSON.</li>
+<li><strong>À l'aveugle.</strong> Chaque agent ne reçoit que le cahier des charges. Il ne voit ni la suite de tests ni l'autre livraison.</li>
+<li><strong>L'agent Lingot</strong> n'a qu'une source : la documentation servie par le serveur MCP de Lingot, 108 Ko.</li>
+<li><strong>L'agent Symfony</strong> choisit sa pile et lit la documentation publique. Il a pris Symfony 8.2.1, Doctrine DBAL sans ORM, PostgreSQL 18, FrankenPHP 1.14.1 en mode worker et PHP 8.6.</li>
+<li><strong>La même suite cachée de 312 tests</strong> juge chaque livraison. Pour corriger, l'agent ne reçoit que le nom des tests en échec.</li>
+<li><strong>La même machine et le même outil</strong> mesurent ensuite chaque livraison, l'une après l'autre, avec le même jeu de données, les mêmes scénarios et les mêmes comptes.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Le développement</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th></th><th class="n">Lingot</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Durée d'écriture, déclarée par l'agent</th><td class="n">24 min</td><td class="n">41 min</td></tr>
+<tr><th>Suite cachée, premier passage</th><td class="n">311 sur 312</td><td class="n">311 sur 312</td></tr>
+<tr><th>Tours de correction pour 312 sur 312</th><td class="n">1 (3 min)</td><td class="n">3 (6 min)</td></tr>
+<tr><th>Tokens consommés, tours compris</th><td class="n">environ 234 000</td><td class="n">environ 330 000</td></tr>
+<tr><th>Lignes écrites</th><td class="n">1 093 dans 25 fichiers</td><td class="n">2 368 dans 48 fichiers</td></tr>
+<tr><th>Documentation</th><td class="n">108 Ko par MCP, seule source</td><td class="n">documentation publique de la pile</td></tr>
+</tbody>
+</table>
+</div>
+<p>Les deux agents échouent à un seul test au premier passage. L'agent Lingot le corrige en un tour. L'agent Symfony bute trois tours sur le même test, qui vérifie que le nom d'un fichier envoyé ne sert jamais de chemin. La correction qui le fait passer touche la configuration du serveur frontal.</p>
+<p><strong>Un écart au protocole.</strong> Au troisième tour, l'agent Symfony a reçu une piste en plus du nom du test : regarder aussi les URL et le serveur frontal. L'agent Lingot n'a reçu que le nom.</p>
+<p>Les durées sont celles que chaque agent déclare dans son journal. Les tokens sont relevés, pas déclarés. Les lignes sont celles que chaque agent compte dans son journal ; l'outil de mesure en compte 1 103 et 2 380 dans les mêmes 25 et 48 fichiers.</p>
+</div>
+</section>
+
+<section class="band" id="runtime">
+<div class="wrap text">
+<h2 class="bar-purple">L'exécution</h2>
+<p>Jeu de données : 20 042 comptes, 50 prestations, 100 codes de remise, 200 000 réservations. Machine : AMD EPYC 7543, 4 cœurs, 15 988 Mo, Ubuntu 24.04. Outil : k6, 15 secondes d'échauffement puis 30 secondes de mesure, trois répétitions à 1, 16 et 64 connexions, médiane retenue. Aucune mesure n'est invalide : aucune répétition ne dépasse 0,1 % d'erreurs.</p>
+<p>La livraison Lingot est un binaire seul : serveur HTTP, moteur et stockage dans le même processus. La livraison Symfony tourne sous FrankenPHP avec 8 workers, et sa base PostgreSQL dans un conteneur Docker.</p>
+
+<h3>Import, démarrage, mémoire</h3>
+{{cmp measures}}
+<p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. Le démarrage à froid va du lancement à la première réponse 200. La mémoire est donnée sans double compte : la mémoire partagée entre les processus de PostgreSQL n'est comptée qu'une fois. La somme des mémoires résidentes, qui la compte plusieurs fois, donne pour Symfony 378,8 Mo au repos et 2 455,7 Mo au maximum.</p>
+<p>Le disque de Symfony est le volume de PostgreSQL, journaux de transactions compris ; la base elle-même pèse 73,6 Mo.</p>
+
+<h3>Débit à 64 connexions, en requêtes par seconde</h3>
+{{cmp throughput 64}}
+<p class="note">Le débit de la liste du personnel côté Symfony varie de 35,8 % entre ses trois répétitions (1 464, 1 004 et 1 285 requêtes par seconde) : cette ligne se lit avec prudence.</p>
+
+<h3>Temps de réponse à 64 connexions</h3>
+<p>Temps médian (p50) et 99ᵉ centile (p99) des scénarios les plus marquants.</p>
+{{cmp latency 64 P1 P3 P6 P7 P8 A3}}
+
+<h3>Création par l'API, aux trois niveaux</h3>
+{{cmp levels A3}}
+<p>Le débit de Lingot croît avec le nombre de connexions. Celui de Symfony plafonne dès 16 connexions.</p>
+
+<h3>Poids des pages</h3>
+<p>Relevé dans Chromium, cache vide : HTML et feuille de style, sans les en-têtes. Aucune des deux livraisons n'envoie de JavaScript, et chaque page prend deux requêtes des deux côtés. « Transmis » compte les octets tels que reçus, compressés quand le serveur compresse.</p>
+{{cmp weight}}
+<p>Lingot compresse en gzip, Symfony en zstd. Lingot envoie sa feuille de style sans la compresser (1 164 octets) ; Symfony compresse la sienne (2 275 octets bruts, 968 transmis).</p>
+
+<h3>Taille du livrable et dépendances</h3>
+<p>Lignes des fichiers suivis par git dans chaque livraison, sans les deux documents de livraison.</p>
+{{cmp size}}
+<p>La dépendance de Lingot est son binaire, 15,5 Mo. Celles de Symfony : 37 paquets Composer (11,0 Mo), le binaire FrankenPHP qui embarque PHP et Caddy (178,9 Mo) et l'image Docker de PostgreSQL (117,3 Mo).</p>
+</div>
+</section>
+
+<section class="band band-mist" id="symfony-better">
+<div class="wrap text">
+<h2 class="bar-red">Là où Symfony fait mieux</h2>
+<ul>
+<li><strong>L'import : 16 fois plus rapide.</strong> Symfony importe le jeu en 9,3 s, Lingot en 146,2 s. Lingot hache chaque mot de passe à l'import, au coût fixe de son moteur : environ 30 ms de processeur pour chacun des 20 042 comptes, sans réglage possible. Symfony importe avec le coût de hachage le plus bas et refait le hachage à la première connexion.</li>
+<li><strong>La recherche sans résultat : 275 fois plus de débit.</strong> À 64 connexions, Symfony sert 3 355 requêtes par seconde, Lingot 12. Le temps médian de Lingot est d'environ 5,7 s, contre 18,1 ms. À une seule connexion : 231 ms contre 0,91 ms. En Lingot, <code>contains</code> ne s'indexe pas : un terme absent fait parcourir les 200 000 réservations. Symfony sert la recherche par un index trigramme.</li>
+<li><strong>Les statistiques sur un an : 7,5 fois plus de débit.</strong> À 64 connexions, 304 requêtes par seconde contre 40. À une seule connexion, la page répond en 7,05 ms côté Symfony et en 65,5 ms côté Lingot. La livraison Symfony sert cette page par un parcours d'index seul. Le journal de la livraison Lingot relevait déjà 64 ms par requête.</li>
+<li><strong>La création par l'API à 1 et 16 connexions.</strong> À une connexion, 347 créations par seconde contre 141 ; à 16 connexions, 1 290 contre 718. Lingot ne repasse devant qu'à 64 connexions (1 545 contre 1 269), et son 99ᵉ centile y reste plus haut : 82,9 ms contre 72,6 ms.</li>
+<li><strong>La mémoire de Lingot ne redescend pas après les créations.</strong> Elle reste entre 131 et 137 Mo sur toutes les lectures, monte à 383,1 Mo pendant les créations, et vaut encore 383,2 Mo au repos après la charge.</li>
+<li><strong>Le poids transmis de six pages sur neuf.</strong> Le rapport va de ×1,06 sur la page publique (2 482 octets contre 2 639) à ×1,47 sur la page de connexion (1 476 octets contre 2 164), que Lingot envoie sans compression.</li>
+</ul>
+<h3>Ce que Lingot en fait</h3>
+<p>Les cinq premiers points sont inscrits au travail à venir de Lingot, sans date promise : le coût du hachage à l'import, une recherche de texte qui s'appuie sur un index, les agrégats sur une longue période, l'écriture à faible concurrence et la mémoire gardée après une série d'écritures.</p>
+</div>
+</section>
+
+<section class="band" id="lingot-better">
+<div class="wrap text">
+<h2 class="bar-green">Là où Lingot fait mieux</h2>
+<ul>
+<li><strong>Le développement.</strong> 24 minutes d'écriture contre 41, un tour de correction contre trois, environ 234 000 tokens contre environ 330 000, et 1 093 lignes contre 2 368.</li>
+<li><strong>Le débit des huit autres lectures</strong>, à 64 connexions : de 2,8 fois (recherche d'un terme fréquent, 1 238 requêtes par seconde contre 440) à 5,8 fois celui de Symfony (détail d'une réservation, 15 299 contre 2 656).</li>
+<li><strong>Le temps de réponse de ces lectures.</strong> À 64 connexions, le détail d'une réservation répond en 3,52 ms de médiane contre 23,2 ms, et en 12,8 ms au 99ᵉ centile contre 43,4 ms.</li>
+<li><strong>Le démarrage à froid.</strong> 32 ms, contre 298 ms pour Symfony quand sa base tourne déjà et 933 ms quand il faut la relancer.</li>
+<li><strong>La mémoire.</strong> 127,7 Mo au repos contre 217,4 Mo ; 383,1 Mo au plus fort de la charge contre 470,2 Mo.</li>
+<li><strong>Le nombre de pièces.</strong> Un processus contre 17 au repos, une dépendance de 15,5 Mo contre 39 dépendances et 307,2 Mo.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-ink" id="limits">
+<div class="wrap text">
+<h2>Ce qui limite la portée du résultat</h2>
+<ul>
+<li><strong>Un seul essai par pile.</strong> Aucune idée de la variance : un autre agent aurait pu écrire plus vite, ou buter ailleurs.</li>
+<li><strong>Une piste donnée à l'agent Symfony</strong> au troisième tour, et pas à l'agent Lingot. Le nombre de tours des deux agents ne se compare donc pas terme à terme.</li>
+<li><strong>Le générateur de charge tourne sur la machine mesurée</strong>, qui a 4 cœurs. Il prend une part du processeur, plus grande quand l'application répond vite : les débits sont inférieurs à ceux d'une machine dédiée, et les rapports sont comprimés pour les pages les plus rapides.</li>
+<li><strong>Des durées de tir réduites</strong> : 15 secondes d'échauffement et 30 secondes de mesure, au lieu des 20 et 40 prévues. À 64 connexions, la recherche sans résultat de Lingot ne compte qu'environ 370 requêtes par répétition : ses centiles hauts reposent sur peu de points.</li>
+<li><strong>Deux livraisons, pas deux technologies.</strong> Chacune est mesurée telle que livrée, avec ses réglages : nombre de workers, tampons de la base, coût de hachage des mots de passe.</li>
+<li><strong>Le cahier des charges et la suite de tests viennent du projet Lingot.</strong> Les durées d'écriture sont déclarées par les agents, pas chronométrées de l'extérieur.</li>
+<li><strong>Tout n'est pas mesuré en charge</strong> : ni les pièces jointes, ni l'inscription, ni la connexion, ni les formulaires d'écriture, ni la recherche d'un terme rare mais présent.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="sources">
+<div class="wrap text">
+<h2 class="bar-purple">Le code et les mesures brutes</h2>
+<ul>
+<li><strong>Livraison Lingot</strong> : <a href="{{github}}/tree/main/jumeaux/reservations-lingot">le code</a>, <a href="{{github}}/blob/main/jumeaux/reservations-lingot/LIVRAISON.md">la note de livraison</a> et <a href="{{github}}/blob/main/jumeaux/reservations-lingot/journal.md">le journal de l'agent</a>.</li>
+<li><strong>Livraison Symfony</strong> : <a href="{{github}}/tree/main/jumeaux/reservations-symfony">le code</a>, <a href="{{github}}/blob/main/jumeaux/reservations-symfony/LIVRAISON.md">la note de livraison</a> et <a href="{{github}}/blob/main/jumeaux/reservations-symfony/journal.md">le journal de l'agent</a>.</li>
+<li><strong>Mesures</strong> : <a href="{{github}}/blob/main/mesures/2026-12-15-reservations.md">le compte rendu complet</a>, avec tous les scénarios aux trois niveaux, <a href="{{github}}/blob/main/mesures/2026-12-15-reservations-lingot.json">la campagne de Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-15-reservations-symfony.json">celle de Symfony</a>.</li>
+<li><strong>Outil de mesure</strong> : <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, pour refaire la campagne.</li>
+</ul>
+<p>La première comparaison, sur une liste de tâches, est <a href="/poc/">sur la page du POC</a>. Les autres démos sont <a href="/demos/">sur la page des démos</a>.</p>
+</div>
+</section>

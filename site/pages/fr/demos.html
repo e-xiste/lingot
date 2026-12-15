@@ -1,12 +1,12 @@
 path: /demos/
 section: demos
 title: Démos en ligne : des applications écrites en Lingot
-description: Une prise de rendez-vous, un réseau social, des carnets de notes et la Todo du POC, écrits en Lingot par des agents IA et servis en ligne. Créez un compte et essayez.
+description: Cinq applications écrites en Lingot par des agents IA et servies en ligne, chacune comparée à sa jumelle Symfony à mesure des essais. Créez un compte et essayez.
 ---
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Démos en ligne</h1>
-<p class="lede">Des applications écrites en Lingot par des agents IA, servies telles quelles par le binaire courant. Créez un compte et essayez-les : tout est remis à zéro chaque nuit.</p>
+<p class="lede">Cinq applications écrites en Lingot par des agents IA, servies telles quelles par le binaire courant. Chacune est comparée à sa jumelle Symfony, écrite à l'aveugle sur le même cahier des charges, à mesure des essais. Créez un compte et essayez-les : tout est remis à zéro chaque nuit.</p>
 </div>
 </section>
 
@@ -21,6 +21,19 @@ description: Une prise de rendez-vous, un réseau social, des carnets de notes e
 <li><strong>Client</strong> : <code>client001@example.test</code>, ou créez votre compte (toujours client).</li>
 </ul>
 <p>Mot de passe de ces comptes : <code>demo-lingot</code>.</p>
+<aside class="versus">
+<h3>Face à Symfony</h3>
+<p>Essai du 15 décembre 2026 : deux agents écrivent l'application à l'aveugle, l'un en Lingot, l'autre en Symfony. Les chiffres viennent de ces deux livraisons, pas de la démo en ligne, qui est une version Lingot plus ancienne.</p>
+<ul>
+<li><span>Durée d'écriture</span><p class="vs-a"><i>Lingot</i><b>24 min</b></p><p class="vs-b"><i>Symfony</i>41 min</p></li>
+<li><span>Tokens consommés</span><p class="vs-a"><i>Lingot</i><b>environ 234 000</b></p><p class="vs-b"><i>Symfony</i>environ 330 000</p></li>
+<li><span>Liste du client, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>12 303 req/s</b></p><p class="vs-b"><i>Symfony</i>2 218 req/s</p></li>
+<li><span>Mémoire au repos</span><p class="vs-a"><i>Lingot</i><b>127,7 Mo</b></p><p class="vs-b"><i>Symfony</i>217,4 Mo</p></li>
+<li><span>Import du grand jeu</span><p class="vs-a"><i>Lingot</i>146,2 s</p><p class="vs-b"><i>Symfony</i><b>9,3 s</b></p></li>
+<li><span>Recherche sans résultat, à 64 connexions</span><p class="vs-a"><i>Lingot</i>12 req/s</p><p class="vs-b"><i>Symfony</i><b>3 355 req/s</b></p></li>
+</ul>
+<p><a href="/demos/reservations/">Lire la comparaison complète</a></p>
+</aside>
 </div>
 </section>
 
@@ -59,6 +72,19 @@ description: Une prise de rendez-vous, un réseau social, des carnets de notes e
 <div class="wrap text">
 <h2 class="bar-purple">La Todo du POC</h2>
 <p>Les deux livraisons de l'essai du 5 décembre, celle en Lingot et celle en Symfony, tournent aussi en ligne. Le code Lingot est celui rendu ce jour-là, servi par le binaire courant comme les autres démos. Elles sont présentées <a href="/poc/#essayer">sur la page du POC</a>, avec un compte de démonstration.</p>
+<aside class="versus">
+<h3>Face à Symfony</h3>
+<p>Essai du 5 décembre 2026, le premier : une liste de tâches partagées, jugée par une suite cachée de 95 tests et mesurée sur un million de tâches.</p>
+<ul>
+<li><span>Durée de travail de l'agent</span><p class="vs-a"><i>Lingot</i><b>8 min 27 s</b></p><p class="vs-b"><i>Symfony</i>39 min 17 s</p></li>
+<li><span>Tokens consommés</span><p class="vs-a"><i>Lingot</i><b>117 000</b></p><p class="vs-b"><i>Symfony</i>300 000</p></li>
+<li><span>Tests passés au premier tour, sur 95</span><p class="vs-a"><i>Lingot</i><b>95</b></p><p class="vs-b"><i>Symfony</i>80</p></li>
+<li><span>Page d'une liste, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>16 881 req/s</b></p><p class="vs-b"><i>Symfony</i>1 878 req/s</p></li>
+<li><span>Création par l'API, à 16 connexions</span><p class="vs-a"><i>Lingot</i>760 req/s</p><p class="vs-b"><i>Symfony</i><b>1 051 req/s</b></p></li>
+<li><span>Disque après la campagne</span><p class="vs-a"><i>Lingot</i>1 090 Mo</p><p class="vs-b"><i>Symfony</i><b>694 Mo</b></p></li>
+</ul>
+<p><a href="/poc/">Lire le POC complet</a></p>
+</aside>
 </div>
 </section>
 
@@ -68,7 +94,7 @@ description: Une prise de rendez-vous, un réseau social, des carnets de notes e
 <ul>
 <li><strong>Remise à zéro chaque nuit</strong>, à 3 h 15 (heure de Paris) : tout ce que les visiteurs créent est effacé. N'y mettez rien de personnel.</li>
 <li><strong>Les comptes de démonstration sont publics</strong> : n'importe quel visiteur peut s'y connecter et tout modifier, jusqu'à la remise à zéro. Les autres comptes du jeu de départ sont fermés. Vous pouvez aussi créer le vôtre, avec une adresse inventée ; aucun e-mail n'est envoyé.</li>
-<li><strong>Ce n'est pas un banc de mesure.</strong> Les applications partagent un petit serveur avec d'autres sites, et chacune est limitée à un demi-cœur. Les mesures sont <a href="/poc/">sur la page du POC</a> et <a href="/progress/">dans l'avancement</a>.</li>
+<li><strong>Ce n'est pas un banc de mesure.</strong> Les applications partagent un petit serveur avec d'autres sites, et chacune est limitée à un demi-cœur. Les mesures sont <a href="/poc/">sur la page du POC</a>, dans la comparaison de chaque démo et <a href="/progress/">dans l'avancement</a>.</li>
 <li><strong>Le binaire est celui du dépôt</strong> au moment du déploiement. L'empaquetage est dans <a href="{{github}}/tree/main/demo"><code>demo/</code></a>.</li>
 </ul>
 </div>
