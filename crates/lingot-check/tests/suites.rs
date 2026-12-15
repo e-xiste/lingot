@@ -692,7 +692,9 @@ policy planning: is_staff();",
     );
     let v = view(&p, "planning");
     let scalars: Vec<&CExpr> = v.query.project.iter().skip(1).collect();
-    for (e, aggs) in scalars.iter().zip([1, 4, 2, 1]) {
+    // Deux agrégats identiques n'en font qu'un (15 décembre 2026) : la
+    // moyenne lit `count(*)` trois fois et le calcule une fois.
+    for (e, aggs) in scalars.iter().zip([1, 2, 2, 1]) {
         let CExpr::Scalar(q) = e else { panic!("{e:?}") };
         assert!(q.grouped && q.group_by.is_empty());
         assert_eq!(q.aggs.len(), aggs, "{q:?}");

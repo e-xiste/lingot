@@ -5810,3 +5810,128 @@ Aucune.
 - La ligne `by value` signale, elle ne refuse pas : la relecture reste à l'auteur.
 
 **Face à l'objectif.** *Rapidité* : l'agent qui écrit une série par ligne reçoit la jointure à coller au lieu d'une vue qui compile et fuit ; une limite mal placée, un second curseur, un graphique dans un `<em>` donnent la ligne corrigée au premier essai. *Coût* : aucune table ni compteur à écrire pour tenir un débit sous attaque ; la recette dit ce qui est garanti, l'agent n'a pas à le mesurer. *Performance* : 43 ns de plus par appel compté, mémoire bornée par règle et indépendante de la limite ; le débit des vues ne bouge pas. *Capacité* : rien n'est retiré. La lecture pour tous reste possible sous `public` ou dans une vue menée par la suite, la jointure par valeur reste admise et se voit ; la seule voie fermée est une correction qui ne compilait pas. Défavorable : un refus par périodes peut durer un trente-et-unième de fenêtre de plus, et un voisin de préfixe d'un attaquant peut être refusé à tort.
+
+## Réservations : ce que la jumelle Symfony faisait mieux (15 décembre 2026)
+
+La comparaison publiée le 15 décembre donne cinq points où la jumelle Symfony de Réservations devance la version Lingot, et trois manques. Chacun a d'abord été rejoué sur cette machine (4 cœurs, disque `ext4`, jeu grand : 20 042 comptes, 200 000 réservations) avec `mesures/comparer/`, 15 s de chauffe et 30 s de tir à 1, 16 et 64 connexions, puis profilé. `jumeaux/reservations-lingot/` n'a pas changé : les corrections sont dans le framework. Les chiffres de Symfony sont ceux du compte rendu de la comparaison ; la jumelle n'a pas été relancée.
+
+**Face à l'objectif.** Rapidité : l'agent qui écrit une recherche, un tableau de bord ou un import n'a rien de plus à savoir ; la recherche et l'agrégat reçoivent leur index sans déclaration, et quand aucun index ne peut servir, `lingot check` donne la ligne à écrire. Coût : deux contournements que l'agent de Réservations avait payés disparaissent (copier l'application pour changer de port, doubler chaque vue pour mettre un montant en forme). Performance : recherche sans résultat de 4,4 à 3 973 requêtes par seconde, statistiques d'une année de 15,7 à 93,4, import de 162 à 6,5 s sous un réglage déclaré, mémoire au repos de 127 à 51 Mo. Défavorable : l'index de trigrammes coûte à l'écriture (créations : 137 → 131 req/s à une connexion) et à la migration ; l'écriture à faible concurrence reste derrière Symfony, la voie est écrite mais pas construite. Capacité : rien n'est retiré ; l'import à coût réduit est un choix déclaré, jamais un défaut.
+
+### 1. Recherche sans résultat : `contains` indexé par trigrammes
+
+**Cause mesurée.** `GET /staff/bookings?q=<absent>` : 4,4 req/s à une connexion, p50 223 ms ; 11,4 à 16, p50 1,4 s ; 10,3 à 64, p50 6,4 s (Symfony : 3 355). La vue `staff_rows` filtre `bookings` (parcours déclaré) par `contains(lower(b.client_key), lower(:q)) or contains(lower(s.name), lower(:q))` : un terme absent lit les 200 000 lignes et leur service, puis ne rend rien. Un terme fréquent s'arrête à sa page de 20 lignes : c'est l'écart entre les deux qui était le défaut.
+
+**Pourquoi pas `matches`.** L'index de recherche existant répond à une autre question : des mots entiers ou leur début, classés par pertinence. Le cahier des charges demande une sous-chaîne (« ari » trouve « Marie »). `matches` refuse aussi une table jointe et un `or`, et exige une partition ou une règle `public` ou `operator`. L'agent a donc pris la seule construction qui rendait le bon résultat.
+
+**Décision.** L'index est choisi par le vérificateur, pas déclaré : une vue qui parcourt une table sous un `contains` reçoit un index de trigrammes par colonne cherchée, tenu à l'écriture. La forme servie, la borne et le déroulé sont dans la spécification (section « `contains` », « Index de trigrammes ») ; le stockage dans `docs/03-architecture-v0.md`.
+
+- **Forme.** Une condition du premier niveau du `where` qui est un `contains`, ou un `or` de `contains` et de termes qui ne lisent aucune ligne (`:q is null`). Colonne nue ou sous `lower` ou `unaccent`, de la table parcourue ou d'une table jointe par une clé. Pour un terme joint, Lingot cherche d'abord dans la table jointe, puis remonte par un index sur la colonne de jointure, qu'il déduit aussi (`i/bookings/service_id`).
+- **Résultat inchangé.** La présélection ne fait que réduire les lignes lues : chaque candidate est relue, tous les filtres de la vue lui sont appliqués, et l'ordre et les curseurs sont ceux de l'index du plan. Les listes peuvent donc être un sur-ensemble.
+- **Jamais plus cher que le parcours.** Au-delà d'une borne de candidates (la moitié de `sqrt(lignes × page)`, entre 32 et 4 096), la présélection s'efface : un terme fréquent se sert du parcours, qui s'arrête à sa page. Une première borne fixe de 1 024 faisait lire à un terme fréquent plus que le parcours.
+- **Pas de parcours muet.** `lingot explain` écrit `Preselect by trigrams using ...`. Quand une vue parcourt une table sous un `contains` qu'aucun index ne peut servir, `lingot check` reste `ok` et écrit une note : la vue, la cause, et la condition à écrire, qui compile.
+- **Données existantes.** L'empreinte des index porte une ligne `grams` : `lingot serve` refuse un fichier d'avant et montre le plan, `lingot migrate` construit l'index (4 à 6 s pour 200 000 à 380 000 réservations).
+
+**Essayé puis écarté.** Une liste par trigramme tenue à chaque écriture, comme l'index de `matches`. La recherche était aussi rapide, mais chaque création touchait vingt à trente pages de plus : 80, 243 et 515 créations par seconde à 1, 16 et 64 connexions, contre 137, 722 et 1 549. Le format retenu pose une clé par ligne écrite (son texte plié, dans un arbre des textes récents) et verse 1 024 textes d'un coup dans des listes rangées par tranche de 65 536 `id`.
+
+**Mesures** (même protocole, import frais, binaire final).
+
+| `GET /staff/bookings?q=<absent>` | 1 connexion | 16 | 64 |
+|---|---|---|---|
+| Avant | 4,4 req/s | 11,4 | 10,3 |
+| Après | 3 973 req/s | 14 492 | 15 692 |
+| Symfony (compte rendu) | | | 3 355 |
+
+Terme fréquent (`P6`) : 326, 942, 1 346 avant (le tir à une connexion a été troublé par une compilation ; 480 à 500 aux tirs suivants) ; 497, 1 285, 1 270 après. Le terme absent est maintenant plus rapide que le terme fréquent, qui rend vingt lignes.
+
+**Poids.** Le fichier du jeu grand passe de 69 à 81 Mio (index de trigrammes sur deux colonnes, index de jointure, index couvrant du point 3). La construction laissait en plus 48 Mio de pages libres : `lingot import` compacte maintenant le fichier à la fin (0,3 s). La campagne finale a été tirée avant cette compaction et relève 129 Mio ; les 81 Mio sont mesurés sur l'import de la copie d'essai.
+
+**Limites.** Une ligne supprimée ou un texte changé laissent leurs entrées dans les listes jusqu'à la prochaine reconstruction (`lingot migrate`) : la recherche reste juste, elle relit quelques candidates de trop. Un texte de plus de 1 024 octets est toujours candidat. Un motif d'un ou deux caractères lit un intervalle de listes par tranche. L'index n'est donné qu'à la table qu'une vue parcourt : un `contains` sous une égalité de partition reste un filtre, sa lecture est déjà bornée.
+
+### 2. Import : hachage à coût réduit, déclaré
+
+**Cause mesurée.** Import du jeu grand : 162 s, dont plus de 155 à hacher 20 042 mots de passe. Le hachage était déjà parallèle sur les quatre cœurs : Argon2id à 19 Mio et deux passes coûte 30 à 32 ms de processeur par compte, et il n'y a rien à gagner de ce côté. Symfony (9,3 s) hache à un coût moindre.
+
+**Décision.** `[auth] import_password_cost = "reduced"` (défaut `"full"`). L'import hache alors à 1 Mio et une passe (0,6 ms de processeur par compte). Le hachage porte ses paramètres : à la première connexion réussie du compte, la transaction qui ouvre la session range un hachage au coût entier, sans fermer les autres sessions. La connexion calcule ce hachage entier que le mot de passe soit bon ou non : sa durée ne dit pas si un compte attend encore, ni si le mot de passe était juste.
+
+- **Visible.** `lingot access` liste le réglage parmi ceux qui touchent la sécurité. `lingot import` dit le nombre de mots de passe, le coût et le temps ; sans le réglage, il écrit une note dès que le hachage a pris 5 s, avec la ligne à écrire.
+- **Ce que cela coûte en sécurité.** Rien en ligne : les tentatives de connexion restent bornées par `login_attempts_per_minute`. Hors ligne, qui vole le fichier de données essaie les mots de passe des comptes jamais connectés depuis l'import environ 40 fois plus vite. C'est acceptable pour un jeu d'essai, une reprise de comptes dont les mots de passe seront changés, ou une migration ; c'est un choix à faire en connaissance, d'où la déclaration.
+- **Ce qui ne change pas.** Inscription, changement et réinitialisation de mot de passe hachent toujours au coût entier.
+
+**Mesures.** Import du jeu grand : 162 s au coût entier (inchangé, 145 s avec le binaire final), 6,5 s au coût réduit dont 3,2 s de hachage (Symfony : 9,3 s). L'essai est fait sur une copie, `essais/reservations-15-decembre/` (dossier non suivi), dont la seule différence avec la livraison est cette ligne sous `[auth]` de `lingot.toml` :
+
+```toml
+import_password_cost = "reduced"
+```
+
+### 3. Statistiques d'une année : index couvrant
+
+**Cause mesurée.** `GET /admin/stats` sur un an : 15,7 req/s à une connexion (63 ms), 39,5 à 16 (Symfony : 304). La vue `stats` compte et somme les réservations d'un statut sur un intervalle de dates. Trois causes, par ordre de poids : chaque entrée d'index faisait charger et décoder sa ligne (60 000 lignes pour une année) ; treize agrégats étaient calculés là où trois sont distincts (les mêmes `sum` et `count` reviennent dans plusieurs colonnes) ; la lecture « index seul », quand elle existait, réencodait une ligne factice pour la redécoder.
+
+**Décision.** Sans rien déclarer :
+
+- Une vue groupée sans `page` dont le parcours est un intervalle non borné d'un index reçoit un index **couvrant** : les colonnes de largeur fixe qu'elle lit (au plus quatre : entiers, dates, booléens, énumérations) s'ajoutent à la suite de celles du parcours (`i/bookings/status+start+discount_cents+total_cents`). `lingot explain` écrit `IndexOnlyRange`. Un texte n'est jamais ajouté à une clé.
+- Deux agrégats identiques n'en font qu'un.
+- La lecture « index seul » relit les valeurs de la clé directement.
+
+Les vues maintenues à l'écriture restent hors périmètre : l'agrégat est toujours calculé à la lecture.
+
+**Mesures.** 15,7 → 93,4 req/s à une connexion, 39,5 → 221 à 16, 42 → 222 à 64. **Reste derrière Symfony** (304) : l'itération de redb coûte environ 130 ns par entrée, soit 8 ms pour 60 000 ; PostgreSQL agrège la même plage plus vite. La suite serait un agrégat tenu par jour, c'est-à-dire une vue maintenue, exclue de ce lot.
+
+**Limite.** L'index couvrant pèse à l'écriture comme tout index (une clé plus large), et change l'empreinte : `lingot migrate` pour un fichier existant.
+
+### 4. Écriture à faible concurrence : diagnostic, voie retenue, rien de construit
+
+**Cause mesurée** (`strace` du serveur pendant `POST /api/bookings`). redb fait un `fsync` par validation ; la validation groupée de Lingot réunit les écritures arrivées pendant le `fsync` précédent.
+
+| Connexions | Créations par validation | Pages écrites par validation | `fsync` (médiane, moyenne) |
+|---|---|---|---|
+| 1 | 1 | 50 (200 Ko) | 3,1 ms, 6,5 ms |
+| 16 | 8,5 | 57 à 97 | 3,4 à 5,8 ms, 8 à 10 ms |
+| 64 | 39 | 150 | moyenne 12 ms |
+
+Le groupe ne peut pas dépasser le nombre de connexions : à 1 il vaut 1, et chaque création paie seule un `fsync` de cinquante pages dispersées (copie sur écriture : la feuille de chaque arbre touché et ses ancêtres). Sur ce disque, un `fdatasync` coûte 0,7 ms après une page écrite au hasard, 1,8 ms après 30, 5,3 ms après 100 ; après un ajout de 512 octets en fin de fichier, 1,3 ms. PostgreSQL écrit un journal séquentiel de quelques centaines d'octets par transaction : c'est tout l'écart à 1 et à 16. À 64, le groupe amortit et Lingot passe devant.
+
+**Voie retenue, non construite.** Un journal de reprise à côté du fichier redb : la transaction écrit ses changements (arbre, clé, valeur) dans un journal séquentiel synchronisé par groupe, valide dans redb sans `fsync`, et un point de contrôle durable passe toutes les quelques centaines de millisecondes ; `Store::open` rejoue le journal après une coupure. La durabilité reste entière (une écriture acquittée est sur le disque), le coût du `fsync` tombe vers 1 ms. Le gain attendu est de l'ordre de 3 à une connexion. Ce n'est pas fait dans ce lot : c'est un second chemin de durabilité (reprise, sauvegarde à chaud, passation sans coupure, `lingot migrate`, corruption partielle du journal), et une erreur y perd des données. Il demande son propre lot, avec des essais de coupure.
+
+**Écarté.** Un mode moins durable par défaut ; il pourra exister, déclaré, mais ne répond pas à la demande. Réduire les pages par création : l'index de trigrammes a été conçu pour n'en ajouter qu'une ; les autres tiennent au nombre d'arbres que touche une réservation.
+
+**Mesures** (inchangé par construction, l'index de recherche en plus). Créations par l'API : 137 → 131 req/s à une connexion, 722 → 650 à 16, 1 549 → 1 432 à 64 (Symfony : 347, 1 290, 1 269).
+
+### 5. Mémoire : hachage rendu, cache borné
+
+**Cause mesurée.** Deux, et aucune n'est celle qu'on attendait.
+
+- **Le hachage.** Un serveur démarre à 17 Mo. Après huit connexions simultanées : 114 Mo, jamais rendus. Chaque hachage Argon2 demande 19 Mio ; l'allocateur du système les garde, dans une zone par fil. La campagne ouvre ses sessions au début : d'où les 111 à 127 Mo « au repos ». Le cache du stockage n'y est pour rien (à 512, 64 ou 8 Mio de cache, le repos est le même).
+- **Le cache de redb**, 512 Mio par défaut, garde les pages lues et écrites jusqu'à son plafond : c'est lui qui monte pendant les créations (111 → 157 Mo en un tir de 60 s, davantage sur une campagne entière : 218 Mo), et qui ne redescend pas. Avec `LINGOT_CACHE_MB=8`, le même tir monte de 109 à 118 Mo, pour le même débit (1 284 créations par seconde).
+
+**Décision.**
+
+- Une seule mémoire de travail de 19 Mio est gardée d'un hachage au suivant. Un hachage simultané réserve la sienne au-dessus du seuil où l'allocateur rend la mémoire au système dès sa libération. Essayé d'abord : tout rendre à chaque fois ; la connexion passait de 19 à 34 ms (19 Mio de pages neuves à chaque hachage), d'où la mémoire gardée.
+- Le cache par défaut suit la machine : un huitième de sa mémoire, entre 64 et 512 Mio. `LINGOT_CACHE_MB` le fixe toujours. Sur une machine de 1 Gio, le défaut passe de 512 à 128 Mio.
+
+**Mesures.** Après 80 connexions par 8 : 114 Mo avant, 42 Mo après ; connexion : 19,4 ms avant, 18,7 ms après ; 60 et 59 connexions par seconde. Campagne : repos 127 → 51 Mo, maximum sous charge 218 → 144 Mo. **Limite** : le cache ne rend pas ses pages quand la charge retombe ; il est borné, pas rendu. Sur cette machine (16 Gio), le plafond par défaut reste de 512 Mio : la baisse relevée par la campagne vient du hachage, pas du cache.
+
+### 6. Port, montant, défaut calculé
+
+- **`--port`.** `lingot serve <app> --port 8081` et `lingot dev <app> --port 8081` (ou `--port=8081`) écoutent sur ce port à la place de `[server] port`, y compris pour le serveur qui prend la suite (`--takeover`). L'agent n'a plus à copier l'application pour la mesurer à côté d'une autre.
+- **`{{money}}`.** `{{money chemin 'EUR'}}` écrit un `int` en centimes comme un montant, dans la langue de la requête ou une langue nommée (`{{money b.total_cents 'EUR' 'fr'}}` : « 19,90 € »). Dix-huit devises, les règles de placement de `{{date}}`. Une vue de page n'a plus à rendre le montant en texte à côté du montant : l'agent de Réservations avait doublé des vues pour cela.
+- **Défaut calculé d'un paramètre : non ouvert.** Un paramètre de vue n'a qu'un défaut littéral (`from date = '2026-01-01'`). `from date = today()` toucherait cinq lecteurs du défaut (vue, action, page, API, formulaire) et la preuve d'accès, qui lit les paramètres. La voie, quand elle sera prise : admettre les seuls `today()` et `now()`, plus ou moins un intervalle littéral, évalués une fois par requête comme le sont déjà les défauts de colonne (`DefaultKind::Now`, `DefaultKind::Today`) ; aucun autre calcul. En attendant, la vue déclare `from date = null` et lit `coalesce(:from, today())`, qui borne l'index comme un paramètre : c'est ce que l'agent de Réservations a écrit, et rien n'est bloqué. Le coût est une répétition dans la vue.
+
+### Essais
+
+Quatre essais existants changent, pour une règle changée à dessein :
+
+- `crates/lingot-check/tests/queries.rs`, `a_paged_administration_list_scans_by_cursor` : le plan attendu de `lingot explain` porte la ligne `Preselect by trigrams ...` sous l'accès.
+- `crates/lingot-exec/tests/queries.rs`, `a_paged_scan_follows_its_cursor_across_filtered_rows` : la recherche de « b » (trois résultats, une page pleine) lisait les dix réservations et leur service (21 lignes) ; l'essai exige maintenant moins. Les lignes rendues, attendues par le même essai, n'ont pas bougé.
+- `crates/lingot-exec/tests/budget.rs` : la vue `pairs` éprouve une jointure peu sélective qui dépasse le budget de lecture ; son filtre `contains(b.name, 'absent')` est maintenant servi par l'index et ne lit presque rien. Le filtre devient `length(b.name) > 99`, qu'aucun index ne sert : l'essai éprouve toujours le budget.
+- `crates/lingot-check/tests/suites.rs`, `a_scalar_subquery_computes_over_aggregates` : la moyenne (`count(*)` trois fois, `sum` une fois) compte deux agrégats, plus quatre.
+
+Nouveaux fichiers : `crates/lingot-exec/tests/contains_index.rs` (5 : résultats identiques avec et sans index, terme absent, terme joint, après suppression et mise à jour, après versement des textes récents), `crates/lingot-exec/tests/cover_aggregate.rs` (2), `crates/lingot-web/tests/import_cost.rs` (2 : connexion puis hachage refait, mauvais mot de passe sans effet), `crates/lingot-web/tests/money.rs` (1), `crates/lingot-cli/tests/decisions_15_decembre.rs` (4 : `--port`, note de `contains`, note d'import, réglage listé). Fonctions ajoutées à `crates/lingot-check/tests/errors.rs` et `banc_1.rs`, essais unitaires dans `lingot-store` (trigrammes), `lingot-check` (devises) et `lingot-web` (cache par défaut).
+
+### Dépendances
+
+Aucune nouvelle. `argon2` (déjà inscrite) est appelée par `hash_password_into_with_memory`, qui existe dans la version employée (0.6.0).
+
+### Ressources MCP
+
+`ref/expressions` et `ref/gabarits` (une ligne chacune), recettes `listes` (forme de `contains` servie par l'index ; plafond relevé de 2 000 à 2 300), `gabarits` (`{{money}}` ; 2 300), `exploitation` (`--port`, `import_password_cost` ; 3 800 à 4 100). `lingot://spec` n'a pas changé (11 993 octets).

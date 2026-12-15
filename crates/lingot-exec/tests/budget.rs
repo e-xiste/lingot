@@ -21,7 +21,7 @@ view by_name() as select i.id, i.name from items i order by lower(i.name) desc l
 policy by_name: public;
 view pairs() as
   select a.id, b.id as other from items a join items b on b.kind = a.kind
-  where contains(b.name, 'absent') order by a.id limit 5 scan (items);
+  where length(b.name) > 99 order by a.id limit 5 scan (items);
 policy pairs: public;
 view of_kind(kind int) returns one as select count(*) as n from items i where i.kind = :kind;
 policy of_kind: public;

@@ -527,10 +527,11 @@ fn a_paged_scan_follows_its_cursor_across_filtered_rows() {
     assert_eq!(found.concat(), [ids[8], ids[9], ids[7], ids[6], ids[4], ids[2], ids[0]]);
     assert_eq!(found.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3, 1]);
     // Trois résultats exactement : une page pleine, et pas de page vide
-    // après elle. Toute la table a été lue pour le savoir.
+    // après elle. Toute la table était lue pour le savoir ; depuis le
+    // 15 décembre 2026, l'index de trigrammes donne les lignes à lire.
     let (found, read) = pages(&app, "all_bookings", &[text("b")], user);
     assert_eq!(found, [vec![ids[9], ids[2], ids[1]]]);
-    assert_eq!(read, 1 + 2 * 10);
+    assert!(read < 1 + 2 * 10, "{read}");
 
     // Le curseur d'une recherche est une clé de l'index : falsifié, refusé.
     assert_eq!(

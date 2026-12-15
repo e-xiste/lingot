@@ -1496,3 +1496,35 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - En IPv6, un compte commun demeure au-delà de 32 768 /32 suivis ; faut-il un niveau de plus ?
 - Une action coûteuse plutôt que fréquente (`too_costly`) n'est pas bornée par un débit en appels : un débit en coût est-il utile ?
 - `matches` garde son pliage d'avant : l'aligner sur `unaccent` change l'index de recherche des données existantes.
+
+## Réservations : ce que la jumelle Symfony faisait mieux (15 décembre 2026)
+
+**Fait.** Les cinq points de la comparaison où Symfony devançait Lingot, rejoués puis traités dans le framework, sans toucher à `jumeaux/reservations-lingot/`. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- Recherche : un `contains` qui filtre une table parcourue reçoit un index de trigrammes déduit, tenu à l'écriture (textes récents, puis listes par tranche d'`id`). `lingot explain` écrit `Preselect by trigrams`, `lingot check` note le `contains` qu'aucun index ne sert, `lingot migrate` construit l'index d'un fichier existant.
+- Import : `[auth] import_password_cost = "reduced"`, hachage refait au coût entier à la première connexion, listé par `lingot access`, note de `lingot import` au-delà de 5 s de hachage.
+- Statistiques : index couvrant déduit pour un agrégat sur un intervalle, agrégats identiques calculés une fois, lecture « index seul » sans réencodage.
+- Mémoire : une seule mémoire de travail Argon2 gardée, cache du stockage borné par la mémoire de la machine.
+- `lingot serve|dev --port`, `{{money}}`.
+- Documentation : spécification (`contains`, réglages, commandes, gabarits), architecture (index de trigrammes, plans, authentification, import), ressources MCP (`ref/expressions`, `ref/gabarits`, recettes `listes`, `gabarits`, `exploitation`), site (données, commandes, langage, avancement), en français et en anglais.
+
+**Non fait, dit.** L'écriture à faible concurrence (point 4) n'a que son diagnostic et sa voie : un journal de reprise séquentiel devant redb. Le défaut calculé d'un paramètre n'est pas ouvert ; la voie est écrite.
+
+**Écarts à la spécification.** Aucune règle retirée. Ajouts : l'index de trigrammes et l'index couvrant changent l'empreinte des index (une application qui cherche par `contains` ou agrège un intervalle demande `lingot migrate` une fois) ; un réglage, une option de commande, une construction de gabarit.
+
+**Mesures** (4 cœurs, jeu grand, 15 s de chauffe, 30 s de tir, 1 / 16 / 64 connexions ; avant → après).
+
+- Recherche sans résultat : 4,4 / 11,4 / 10,3 → 3 973 / 14 492 / 15 692 req/s (Symfony : 3 355).
+- Recherche d'un terme fréquent : 326 / 942 / 1 346 → 497 / 1 285 / 1 270.
+- Statistiques d'une année : 15,7 / 39,5 / 42 → 93,4 / 221 / 222 (Symfony : 304).
+- Créations par l'API : 137 / 722 / 1 549 → 131 / 650 / 1 432 (Symfony : 347 / 1 290 / 1 269).
+- Import : 162 s → 6,5 s au coût réduit (145 s au coût entier ; Symfony : 9,3 s).
+- Mémoire : repos 127 → 51 Mo, maximum sous charge 218 → 144 Mo.
+- Suite entière : @@SUITE@@. `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; `lingot check` rend `ok` sur les applications d'exemple, de démonstration, `poc/a` et la jumelle ; suite d'acceptation de Réservations : @@ACC@@.
+
+**Questions ouvertes.**
+
+- Le journal de reprise (point 4) : un lot à lui, avec des essais de coupure. Faut-il aussi un mode moins durable déclaré ?
+- Les listes de trigrammes gardent les entrées des lignes supprimées jusqu'à `lingot migrate` : faut-il un nettoyage en ligne quand une tranche a trop de candidates fausses ?
+- Statistiques : rattraper Symfony demande un agrégat tenu à l'écriture, hors périmètre aujourd'hui.
+- Le cache du stockage ne rend pas ses pages quand la charge retombe.
