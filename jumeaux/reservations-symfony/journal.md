@@ -118,4 +118,4 @@ Généré par l'outil (`composer create-project symfony/skeleton`, recettes Flex
 
 Dépendances Composer : **7 directes** (`doctrine/dbal`, `symfony/console`, `symfony/flex`, `symfony/framework-bundle`, `symfony/runtime`, `symfony/twig-bundle`, `symfony/yaml`), **37 au total**. Taille de `vendor/` : **19 Mo**. Binaire FrankenPHP : 179 Mo.
 
-Fin : 15 décembre 2026, 03:01. Durée : 43 minutes.
+Fin : 15 décembre 2026, 02:59. Durée : 42 minutes.
