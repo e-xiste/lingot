@@ -1,0 +1,19 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ account.name }} (@{{ account.handle }}) · Fil{% endblock %}
+{% block body %}
+{% set back = app.request.requestUri %}
+<section class="card profile">
+<h1 data-testid="profile-name">{{ account.name }}</h1>
+<p class="handle">@<span data-testid="profile-handle">{{ account.handle }}</span></p>
+<p class="stats">
+<span><b data-testid="post-count" data-count="{{ account.post_count }}">{{ account.post_count }}</b> messages</span>
+<a href="/u/{{ account.handle }}/followers"><b data-testid="follower-count" data-count="{{ account.follower_count }}">{{ account.follower_count }}</b> abonnés</a>
+<a href="/u/{{ account.handle }}/following"><b data-testid="following-count" data-count="{{ account.following_count }}">{{ account.following_count }}</b> abonnements</a>
+</p>
+{% if app.user and app.user.id != account.id %}
+<form method="post" action="/u/{{ account.handle }}/{{ account.is_followed ? 'unfollow' : 'follow' }}">{{ include('_csrf.html.twig') }}<input type="hidden" name="back" value="{{ back }}"><button data-testid="{{ account.is_followed ? 'unfollow' : 'follow' }}">{{ account.is_followed ? 'Ne plus suivre' : 'Suivre' }}</button></form>
+{% endif %}
+</section>
+{{ include('_posts.html.twig') }}
+{{ include('_next.html.twig') }}
+{% endblock %}

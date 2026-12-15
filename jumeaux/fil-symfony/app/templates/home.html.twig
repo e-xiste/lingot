@@ -1,0 +1,15 @@
+{% extends 'base.html.twig' %}
+{% block head %}{% if live %}<script src="/live.js?v=1" defer></script>{% endif %}{% endblock %}
+{% block body %}
+<form method="post" action="/" class="card compose">
+{{ include('_csrf.html.twig') }}
+{{ include('_error.html.twig') }}
+<textarea data-testid="post-body" name="body" rows="3" maxlength="280" placeholder="Quoi de neuf ?" required>{{ draft }}</textarea>
+<button data-testid="post-submit">Publier</button>
+</form>
+<section id="feed" data-testid="feed"{% if live %} data-live="1"{% endif %}>
+{{ include('_posts.html.twig', {back: '/'}) }}
+</section>
+{% if posts is empty %}<p class="empty">Rien pour l’instant. Suivez des comptes pour remplir votre fil.</p>{% endif %}
+{{ include('_next.html.twig') }}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends 'base.html.twig' %}
+{% block title %}Inscription · Fil{% endblock %}
+{% block body %}
+<h1>Inscription</h1>
+{{ include('_error.html.twig') }}
+<form method="post" action="/signup" class="card">
+{{ include('_csrf.html.twig') }}
+<label>E-mail <input data-testid="signup-email" type="email" name="email" value="{{ form.email }}" required></label>
+<label>Mot de passe <input data-testid="signup-password" type="password" name="password" minlength="8" required></label>
+<label>Identifiant <input data-testid="signup-handle" name="handle" value="{{ form.handle }}" pattern="[a-z0-9_]{3,15}" required></label>
+<label>Nom affiché <input data-testid="signup-name" name="name" value="{{ form.name }}" maxlength="50" required></label>
+<button data-testid="signup-submit">Créer mon compte</button>
+</form>
+<p>Déjà inscrit ? <a href="/login">Connexion</a></p>
+{% endblock %}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Fil{% endblock %}</title>
+<link rel="stylesheet" href="/app.css?v=1">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+<a class="brand" href="/">Fil</a>
+{% if app.user %}
+{% set unread = unread_count(app.user.id) %}
+<nav>
+<a href="/search">Rechercher</a>
+<a data-testid="notifications-link" href="/notifications">Notifications <span data-testid="unread-count" data-count="{{ unread }}" class="badge{{ unread ? ' on' }}">{{ unread }}</span></a>
+<a href="/settings">Réglages</a>
+<a data-testid="current-user" data-handle="{{ app.user.handle }}" href="/u/{{ app.user.handle }}">@{{ app.user.handle }}</a>
+<form method="post" action="/logout" class="inline">{{ include('_csrf.html.twig') }}<button data-testid="logout">Déconnexion</button></form>
+</nav>
+{% else %}
+<nav><a href="/login">Connexion</a> <a href="/signup">Inscription</a></nav>
+{% endif %}
+</header>
+<main>
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>

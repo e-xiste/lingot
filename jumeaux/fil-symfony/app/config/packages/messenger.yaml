@@ -1,0 +1,16 @@
+# The welcome e-mail is queued in PostgreSQL, in the same transaction as the
+# account, so a pending send survives a restart. Retries run every 10 s and
+# go on for about 6 hours (spec: one attempt per minute for 10 minutes).
+messenger:
+    failure_transport: failed
+    transports:
+        async:
+            dsn: 'doctrine://default?queue_name=mail&auto_setup=0&check_delayed_interval=2000&get_notify_timeout=1000&redeliver_timeout=30'
+            retry_strategy:
+                max_retries: 2000
+                delay: 10000
+                multiplier: 1
+                jitter: 0
+        failed: 'doctrine://default?queue_name=failed&auto_setup=0'
+    routing:
+        App\Message\WelcomeMail: async

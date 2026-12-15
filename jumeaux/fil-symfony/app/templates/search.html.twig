@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block body %}
+<h1>Rechercher un compte</h1>
+<form method="get" action="/search" class="card row">
+<input data-testid="search-q" name="q" value="{{ q }}" placeholder="Début de l’identifiant">
+<button data-testid="search-submit">Rechercher</button>
+</form>
+{{ include('_error.html.twig') }}
+<ul class="accounts">
+{% for a in rows %}<li data-testid="account-row" data-handle="{{ a.handle }}"><a href="/u/{{ a.handle }}"><b>{{ a.name }}</b> @{{ a.handle }}</a></li>{% endfor %}
+</ul>
+{% endblock %}

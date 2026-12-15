@@ -1,0 +1,16 @@
+{% extends 'base.html.twig' %}
+{% block body %}
+<h1>Notifications</h1>
+<form method="post" action="/notifications/read">{{ include('_csrf.html.twig') }}<input type="hidden" name="back" value="{{ app.request.requestUri }}"><button data-testid="mark-all-read">Tout marquer comme lu</button></form>
+<ul class="notifications">
+{% for n in rows %}
+<li data-testid="notification" data-kind="{{ n.kind }}" data-actor="{{ n.handle }}" data-unread="{{ n.unread ? 'true' : 'false' }}"{% if n.post_id %} data-post-id="{{ n.post_id }}"{% endif %} class="{{ n.unread ? 'unread' }}">
+<a href="/u/{{ n.handle }}">{{ n.name }} @{{ n.handle }}</a>
+{% if n.kind == 'follow' %}vous suit.{% elseif n.kind == 'like' %}aime <a href="/p/{{ n.post_id }}">votre message</a>.{% else %}vous a <a href="/p/{{ n.post_id }}">répondu</a>.{% endif %}
+<time datetime="{{ n.ts|instant }}">{{ n.ts|instant }}</time>
+</li>
+{% else %}<li class="empty">Aucune notification.</li>
+{% endfor %}
+</ul>
+{{ include('_next.html.twig') }}
+{% endblock %}

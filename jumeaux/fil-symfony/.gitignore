@@ -1,0 +1,5 @@
+.data/
+app/vendor/
+app/var/
+app/.env.local
+app/.env.local.php

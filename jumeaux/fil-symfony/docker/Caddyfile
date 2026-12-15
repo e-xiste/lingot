@@ -1,0 +1,19 @@
+{
+	admin off
+	auto_https off
+	frankenphp {
+		num_threads {$WORKERS:16}
+		worker {
+			file /app/public/index.php
+			num {$WORKERS:16}
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root /app/public
+	encode zstd gzip
+	@static path /app.css /live.js
+	header @static Cache-Control "public, max-age=86400"
+	php_server
+}

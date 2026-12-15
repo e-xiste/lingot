@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+{% block body %}
+{% set back = app.request.requestUri %}
+<section data-testid="post-detail" class="detail">
+{{ include('_post.html.twig', {p: post}) }}
+</section>
+{% if app.user %}
+<form method="post" action="/p/{{ post.id }}/reply" class="card compose">
+{{ include('_csrf.html.twig') }}
+{{ include('_error.html.twig') }}
+<textarea data-testid="reply-body" name="body" rows="2" maxlength="280" placeholder="Votre réponse" required>{{ draft }}</textarea>
+<button data-testid="reply-submit">Répondre</button>
+</form>
+{% endif %}
+<h2>Réponses</h2>
+<section data-testid="replies">
+{{ include('_posts.html.twig', {posts: replies}) }}
+</section>
+{{ include('_next.html.twig') }}
+{% endblock %}

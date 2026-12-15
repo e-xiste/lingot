@@ -1,0 +1,12 @@
+{%- set me = app.user -%}
+<article class="post" data-testid="post" data-post-id="{{ p.id }}">
+<div class="meta"><span data-testid="post-author-name" class="name">{{ p.name }}</span> <a data-testid="post-author" data-handle="{{ p.handle }}" href="/u/{{ p.handle }}">@{{ p.handle }}</a> · <a data-testid="post-date" data-created-at="{{ p.ts|instant }}" href="/p/{{ p.id }}"><time datetime="{{ p.ts|instant }}">{{ p.ts|instant }}</time></a></div>
+{% if p.reply_to %}<p class="reply-to">En réponse à <a data-testid="reply-to" data-post-id="{{ p.reply_to }}" href="/p/{{ p.reply_to }}">ce message</a></p>{% elseif p.reply_to_deleted %}<p class="reply-to"><span data-testid="reply-to" data-deleted="true">En réponse à un message supprimé</span></p>{% endif %}
+<p data-testid="post-text" class="text">{{ p.body }}</p>
+<div class="actions">
+<a href="/p/{{ p.id }}" class="count">Réponses <span data-testid="reply-count" data-count="{{ p.reply_count }}">{{ p.reply_count }}</span></a>
+{% if me %}<form method="post" action="/p/{{ p.id }}/{{ p.liked ? 'unlike' : 'like' }}" class="inline">{{ include('_csrf.html.twig') }}<input type="hidden" name="back" value="{{ back }}"><button data-testid="{{ p.liked ? 'unlike' : 'like' }}" class="{{ p.liked ? 'liked' }}">{{ p.liked ? '♥ Je n’aime plus' : '♡ J’aime' }}</button></form>{% endif %}
+<span class="count">J’aime <span data-testid="like-count" data-count="{{ p.like_count }}">{{ p.like_count }}</span></span>
+{% if me and me.id == p.author_id %}<form method="post" action="/p/{{ p.id }}/delete" class="inline">{{ include('_csrf.html.twig') }}<button data-testid="delete" class="danger">Supprimer</button></form>{% endif %}
+</div>
+</article>

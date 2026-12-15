@@ -1,0 +1,9 @@
+doctrine:
+    dbal:
+        url: '%env(resolve:DATABASE_URL)%'
+        server_version: '18'
+        profiling_collect_backtrace: '%kernel.debug%'
+        options:
+            # Pdo\Pgsql::ATTR_DISABLE_PREPARES: one round trip per query
+            # (PQexecParams) instead of prepare + execute; still bound parameters.
+            1000: true
