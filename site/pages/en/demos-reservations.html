@@ -186,8 +186,34 @@ source: site/compare/reservations.en.html, written here by site/compare.py (edit
 <li><strong>Lingot's memory does not come back down after the creations.</strong> It stays between 131 and 137 MB on all reads, rises to 383.1 MB during the creations, and is still 383.2 MB at rest after the load.</li>
 <li><strong>The transferred weight of six pages out of nine.</strong> The ratio goes from ×1.06 on the public page (2,482 bytes against 2,639) to ×1.47 on the login page (1,476 bytes against 2,164), which Lingot sends uncompressed.</li>
 </ul>
-<h3>What Lingot does about it</h3>
-<p>The first five points are on Lingot's list of work to come, with no promised date: the cost of hashing at import, a text search that relies on an index, aggregates over a long period, writes at low concurrency, and the memory kept after a series of writes.</p>
+<h3>What Lingot did about it</h3>
+<p>The engine was corrected the same day, then the Lingot delivery was measured again with the same tool, without changing a line of it. Symfony was not measured again and its delivery was not touched: this table shows Lingot's progress, it does not replace the comparison on this page.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Measure</th><th>Lingot before</th><th>Lingot after</th><th>Symfony</th></tr></thead>
+<tbody>
+<tr><td>Search with no result, 64 connections</td><td>12 req/s</td><td>15,300 req/s</td><td>3,355 req/s</td></tr>
+<tr><td>Search with no result, 1 connection (median)</td><td>231 ms</td><td>0.17 ms</td><td>0.91 ms</td></tr>
+<tr><td>Statistics over one year, 64 connections</td><td>40 req/s</td><td>222 req/s</td><td>304 req/s</td></tr>
+<tr><td>Statistics over one year, 1 connection (median)</td><td>65.5 ms</td><td>10.5 ms</td><td>7.05 ms</td></tr>
+<tr><td>Creation through the API, 1 connection</td><td>141 req/s</td><td>125 req/s</td><td>347 req/s</td></tr>
+<tr><td>Creation through the API, 16 connections</td><td>718 req/s</td><td>650 req/s</td><td>1,290 req/s</td></tr>
+<tr><td>Creation through the API, 64 connections</td><td>1,545 req/s</td><td>1,417 req/s</td><td>1,269 req/s</td></tr>
+<tr><td>Memory at rest, after the import</td><td>127.7 MB</td><td>51.6 MB</td><td>217.4 MB</td></tr>
+<tr><td>Memory at peak load</td><td>383.1 MB</td><td>325.7 MB</td><td>470.2 MB</td></tr>
+<tr><td>Dataset import</td><td>146.2 s</td><td>155.4 s</td><td>9.3 s</td></tr>
+<tr><td>Data on disk</td><td>69 MB</td><td>81.1 MB</td><td>192.4 MB</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Solved: search.</strong> <code>contains</code> now relies on a trigram index, deduced from the source.</li>
+<li><strong>Reduced: statistics.</strong> They run 5.5 times faster, but Symfony still has 1.4 times their throughput.</li>
+<li><strong>Worse: creations.</strong> They lose 8 to 11% of throughput depending on the load. The gap at 1 and 16 connections has therefore widened; it remains to be dealt with.</li>
+<li><strong>Almost unchanged: memory after the creations.</strong> It starts lower, but still rises to 325.7 MB and does not come back down.</li>
+<li><strong>Unchanged here: the import.</strong> A declared setting now brings hashing down to a reduced cost until the first login, as Symfony does. This delivery does not declare it; with it, a separate trial gave 6.5 s. In exchange, a stolen hash is easier to guess until its account has logged in.</li>
+</ul>
+<p>The throughput of the other reads stays within 8% of the first campaign. The machine was running other processes at the start of the second one: three of the 33 points have a spread between repetitions above 20%, including creation at 16 connections. <a href="{{github}}/blob/main/mesures/2026-12-15-reservations-lingot-e460cd6.json">Raw measurements of the second campaign</a>.</p>
 </div>
 </section>
 

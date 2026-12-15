@@ -102,8 +102,34 @@ description: La même prise de rendez-vous écrite deux fois à l'aveugle, en Li
 <li><strong>La mémoire de Lingot ne redescend pas après les créations.</strong> Elle reste entre 131 et 137 Mo sur toutes les lectures, monte à 383,1 Mo pendant les créations, et vaut encore 383,2 Mo au repos après la charge.</li>
 <li><strong>Le poids transmis de six pages sur neuf.</strong> Le rapport va de ×1,06 sur la page publique (2 482 octets contre 2 639) à ×1,47 sur la page de connexion (1 476 octets contre 2 164), que Lingot envoie sans compression.</li>
 </ul>
-<h3>Ce que Lingot en fait</h3>
-<p>Les cinq premiers points sont inscrits au travail à venir de Lingot, sans date promise : le coût du hachage à l'import, une recherche de texte qui s'appuie sur un index, les agrégats sur une longue période, l'écriture à faible concurrence et la mémoire gardée après une série d'écritures.</p>
+<h3>Ce que Lingot en a fait</h3>
+<p>Le moteur a été corrigé le jour même, puis la livraison Lingot mesurée à nouveau par le même outil, sans y changer une ligne. Symfony n'a pas été remesuré et sa livraison n'a pas été retouchée : ce tableau montre le progrès de Lingot, il ne remplace pas la comparaison de cette page.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Mesure</th><th>Lingot avant</th><th>Lingot après</th><th>Symfony</th></tr></thead>
+<tbody>
+<tr><td>Recherche sans résultat, 64 connexions</td><td>12 req/s</td><td>15 300 req/s</td><td>3 355 req/s</td></tr>
+<tr><td>Recherche sans résultat, 1 connexion (médiane)</td><td>231 ms</td><td>0,17 ms</td><td>0,91 ms</td></tr>
+<tr><td>Statistiques sur un an, 64 connexions</td><td>40 req/s</td><td>222 req/s</td><td>304 req/s</td></tr>
+<tr><td>Statistiques sur un an, 1 connexion (médiane)</td><td>65,5 ms</td><td>10,5 ms</td><td>7,05 ms</td></tr>
+<tr><td>Création par l'API, 1 connexion</td><td>141 req/s</td><td>125 req/s</td><td>347 req/s</td></tr>
+<tr><td>Création par l'API, 16 connexions</td><td>718 req/s</td><td>650 req/s</td><td>1 290 req/s</td></tr>
+<tr><td>Création par l'API, 64 connexions</td><td>1 545 req/s</td><td>1 417 req/s</td><td>1 269 req/s</td></tr>
+<tr><td>Mémoire au repos, après l'import</td><td>127,7 Mo</td><td>51,6 Mo</td><td>217,4 Mo</td></tr>
+<tr><td>Mémoire au plus fort de la charge</td><td>383,1 Mo</td><td>325,7 Mo</td><td>470,2 Mo</td></tr>
+<tr><td>Import du jeu</td><td>146,2 s</td><td>155,4 s</td><td>9,3 s</td></tr>
+<tr><td>Données sur disque</td><td>69 Mo</td><td>81,1 Mo</td><td>192,4 Mo</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Réglé : la recherche.</strong> <code>contains</code> s'appuie maintenant sur un index de trigrammes, déduit de la source.</li>
+<li><strong>Réduit : les statistiques.</strong> Elles vont 5,5 fois plus vite, mais Symfony garde 1,4 fois leur débit.</li>
+<li><strong>Dégradé : les créations.</strong> Elles perdent 8 à 11 % de débit selon la charge. Le retard à 1 et 16 connexions s'est donc creusé ; il reste à traiter.</li>
+<li><strong>Presque inchangé : la mémoire après les créations.</strong> Elle part de plus bas, mais monte encore à 325,7 Mo et n'en redescend pas.</li>
+<li><strong>Inchangé ici : l'import.</strong> Un réglage déclaré ramène désormais le hachage à un coût réduit jusqu'à la première connexion, comme le fait Symfony. Cette livraison ne le déclare pas ; avec lui, un essai séparé a donné 6,5 s. En contrepartie, un hachage volé est plus facile à deviner tant que son compte ne s'est pas connecté.</li>
+</ul>
+<p>Les débits des autres lectures restent à 8 % près ceux de la première campagne. La machine portait d'autres processus au début de la seconde : trois des 33 points ont un écart entre répétitions supérieur à 20 %, dont la création à 16 connexions. <a href="{{github}}/blob/main/mesures/2026-12-15-reservations-lingot-e460cd6.json">Mesures brutes de la seconde campagne</a>.</p>
 </div>
 </section>
 

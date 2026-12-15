@@ -5909,7 +5909,7 @@ Le groupe ne peut pas dépasser le nombre de connexions : à 1 il vaut 1, et cha
 - Une seule mémoire de travail de 19 Mio est gardée d'un hachage au suivant. Un hachage simultané réserve la sienne au-dessus du seuil où l'allocateur rend la mémoire au système dès sa libération. Essayé d'abord : tout rendre à chaque fois ; la connexion passait de 19 à 34 ms (19 Mio de pages neuves à chaque hachage), d'où la mémoire gardée.
 - Le cache par défaut suit la machine : un huitième de sa mémoire, entre 64 et 512 Mio. `LINGOT_CACHE_MB` le fixe toujours. Sur une machine de 1 Gio, le défaut passe de 512 à 128 Mio.
 
-**Mesures.** Après 80 connexions par 8 : 114 Mo avant, 42 Mo après ; connexion : 19,4 ms avant, 18,7 ms après ; 60 et 59 connexions par seconde. Campagne : repos 127 → 51 Mo, maximum sous charge 218 → 144 Mo. **Limite** : le cache ne rend pas ses pages quand la charge retombe ; il est borné, pas rendu. Sur cette machine (16 Gio), le plafond par défaut reste de 512 Mio : la baisse relevée par la campagne vient du hachage, pas du cache.
+**Mesures.** Après 80 connexions par 8 : 114 Mo avant, 42 Mo après ; connexion : 19,4 ms avant, 18,7 ms après ; 60 et 59 connexions par seconde. Campagne : repos 127 → 51 Mo, maximum sous charge 218 → 144 Mo. Sur la campagne complète refaite ensuite, le maximum est de 326 Mo contre 383 avant (pendant les créations). **Limite** : le cache ne rend pas ses pages quand la charge retombe ; il est borné, pas rendu. Sur cette machine (16 Gio), le plafond par défaut reste de 512 Mio : la baisse relevée par la campagne vient du hachage, pas du cache.
 
 ### 6. Port, montant, défaut calculé
 

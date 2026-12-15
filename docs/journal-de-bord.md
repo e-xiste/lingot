@@ -1520,7 +1520,8 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Créations par l'API : 137 / 722 / 1 549 → 131 / 650 / 1 432 (Symfony : 347 / 1 290 / 1 269).
 - Import : 162 s → 6,5 s au coût réduit (145 s au coût entier ; Symfony : 9,3 s).
 - Mémoire : repos 127 → 51 Mo, maximum sous charge 218 → 144 Mo.
-- Suite entière : @@SUITE@@. `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; `lingot check` rend `ok` sur les applications d'exemple, de démonstration, `poc/a` et la jumelle ; suite d'acceptation de Réservations : @@ACC@@.
+- **Seconde campagne complète** (image 65, livraison inchangée, 33 points × 3, `mesures/2026-12-15-reservations-lingot-e460cd6.json`) : recherche sans résultat 12 → 15 300 req/s et statistiques 40 → 222 req/s à 64 connexions, confirmées. Deux chiffres moins bons que ceux du lot : les créations reculent de 8 à 11 % (141 / 718 / 1 545 → 125 / 650 / 1 417), et la mémoire maximale ne passe que de 383 à 326 Mo, pas à 144. Machine occupée à 48 % avant les tirs ; trois points ont plus de 20 % d'écart (P1 à 1, P7 à 16, A3 à 16).
+- Suite entière : 2 342 réussis, 0 échec, 15 ignorés. `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; `lingot check` rend `ok` sur les applications d'exemple, de démonstration, `poc/a` et la jumelle ; suite d'acceptation de Réservations : 312 sur 312.
 
 **Questions ouvertes.**
 
