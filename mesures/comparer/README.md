@@ -1,0 +1,71 @@
+# Mesure comparée des démos
+
+Mesure deux livraisons du même cahier des charges (une en Lingot, sa jumelle sur une pile classique) dans les mêmes conditions, puis écrit un compte rendu comparé. Le protocole reprend celui du POC d'origine (`docs/05-tests-et-mesures.md`, `acceptance/tools/load/`), par copie adaptée : rien n'est modifié sous `acceptance*/`.
+
+## Ce qui est mesuré
+
+Par livraison : import du grand jeu (durée, sortie de la livraison, taille sur disque), démarrage à froid jusqu'au premier 200 (par variante : base arrêtée, base lancée), mémoire résidente au repos et sous charge (tous les processus de la pile, base comprise), débit et latence (p50, p95, p99) par scénario et par niveau de concurrence, poids des pages dans Chromium (brut et transmis), taille du livrable (lignes écrites par type, dépendances, processus).
+
+Résultats : `mesures/<date>-<démo>-<livraison>.json` (bruts, même schéma pour toutes les livraisons) et `mesures/<date>-<démo>.md` (tableaux comparés).
+
+## Relancer une campagne (Réservations)
+
+```sh
+acceptance/tools/load/install-k6                                   # k6 épinglé, empreinte vérifiée
+(cd acceptance && npm ci && npx playwright install chromium)       # si Playwright n'est pas déjà là
+acceptance-reservations/tools/gen-data --out jeux/reservations-grand
+
+# Une livraison à la fois ; l'autre est arrêtée, base comprise.
+LINGOT=/chemin/vers/lingot mesures/comparer/comparer campagne --demo reservations --livraison lingot  --data jeux/reservations-grand
+mesures/comparer/comparer campagne --demo reservations --livraison symfony --data jeux/reservations-grand
+mesures/comparer/comparer rapport --demo reservations
+
+mesures/comparer/comparer arreter --demo reservations --livraison symfony --liberer   # supprime le conteneur de base
+```
+
+La campagne vérifie d'abord que rien ne répond sur le port, relève la charge de la machine, puis enchaîne : import, démarrages à froid, sessions par les formulaires réels, poids des pages, mémoire au repos, tirs, mémoire après charge. À la fin elle arrête l'application par le PID de son groupe de processus, puis la base (`arreter_base`). `--liberer` lance aussi les commandes `liberer` (suppression de la base). Options : `comparer --help` (`--warmup`, `--duration`, `--reps`, `--levels`, `--scenarios`, `--skip-import`, `--date`).
+
+Des observations écrites à la main pour une campagne (réductions, contrôles faits à côté) vont dans `demos/<démo>/notes-<date>.md` : `rapport` les reprend dans une section à part.
+
+Défauts : 20 s d'échauffement, 40 s de mesure, 3 répétitions, niveaux 1, 16 et 64 (Réservations, 11 scénarios : environ 105 minutes par livraison ; la campagne du 15 décembre 2026 a pris `--warmup 15 --duration 30` pour tenir en 90 minutes). Une mesure à plus de 0,1 % d'erreurs est marquée invalide. Le générateur de charge tourne sur la machine mesurée : le compte rendu le dit.
+
+## Ajouter une démo
+
+Créer `demos/<démo>/` avec trois sortes de fichiers.
+
+1. **`demo.js`**, commun aux livraisons de la démo. Il exporte :
+   - `nom`, `titre`, `contrat` ;
+   - `jeu` : `fichiers` attendus dans le dossier du jeu, `description` ;
+   - `env` : variables données à toutes les livraisons et à k6 (par exemple `TEST_TOKEN`) ;
+   - `scenarios` : `[{ id, titre, ecriture? }]` (les scénarios d'écriture passent en dernier) et `k6`, chemin du fichier de scénarios ;
+   - `connexion` et `jeton` : `data-testid` du formulaire de connexion et de la page qui crée un jeton d'API ;
+   - `echantillon(dossierDuJeu)` : rend `{ comptes, params, pages }`, tirés du jeu sans hasard. `comptes` : `[{ email, password, role, … }]` ; `params` : paramètres passés aux scénarios ; `pages` : `[{ id, titre, url, role }]`, les pages à peser ;
+   - `apresDemarrage({ baseUrl, env })`, facultatif (horloge de test, par exemple) ;
+   - `limites` : limites de mesure propres à la démo, reprises dans le compte rendu.
+2. **`scenarios.js`**, pour k6. Il importe `../../lib/k6-harnais.js` (phases, métriques, résumé) et exporte `options`, `setup`, `warmup`, `measure`, `handleSummary`, plus `pivot` si un scénario d'écriture a besoin d'un état neuf entre l'échauffement et la mesure. Il lit les sessions et `params` dans le fichier `SESSIONS`, et `WRITE_SEQ`, numéro de l'exécution d'écriture, unique depuis le dernier import (pour ne jamais écrire deux fois au même endroit).
+3. **`<livraison>.json`**, un par livraison :
+
+| Clé | Rôle |
+|---|---|
+| `nom`, `titre`, `pile` | Nom de fichier, nom affiché, description de la pile |
+| `dossier`, `port` | Dossier de la livraison (relatif au dépôt), port d'écoute (donné par `PORT`) |
+| `env` | Variables propres à la livraison ; `{env:NOM}` reprend une variable de l'appelant et l'exige |
+| `preparer` | Commandes hors mesure, lancées d'abord (téléchargements, installation des dépendances) |
+| `avant_import` | Commandes lancées avant l'import, pour partir du même état (base supprimée) |
+| `importer`, `demarrer` | Commandes, lancées dans le dossier ; `{data}` est le dossier du jeu |
+| `url_froid`, `froid` | URL attendue en 200 et variantes du démarrage à froid : `[{ id, titre, avant: [commandes] }]` |
+| `processus` | Groupes à peser : `{ nom: { arbre: true } }` (le processus lancé et ses descendants) ou `{ motifs: [regex de ligne de commande] }` (base de données) |
+| `disque` | `[{ nom, chemin }]` ou `[{ nom, commande }]` (rend des octets) ; `compte: false` pour un détail hors total |
+| `arreter_base`, `liberer` | Commandes d'arrêt de la base (données gardées) et de suppression |
+| `livrable` | `exclure` (documents), `genere` (fichiers d'un outil, comptés à part), `dependances` (`fichier`, `dossier` + `paquets`, ou `image` Docker), `prerequis` |
+
+## Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `comparer` | Moteur : `campagne`, `rapport`, `arreter` |
+| `lib/releves.js` | Machine, charge, mémoire par groupe (RSS, Pss, cgroup du conteneur), disque, import, démarrage à froid |
+| `lib/k6-harnais.js` | Harnais k6 commun |
+| `lib/sessions.mjs`, `lib/page-weight.mjs`, `lib/navigateur.mjs` | Sessions par formulaire et pesée des pages dans Chromium (Playwright de `acceptance/`) |
+| `lib/livrable.js`, `lib/rapport.js`, `lib/csv.js` | Taille du livrable, compte rendu comparé, lecture des CSV |
+| `.travail/` | État d'une campagne (journal de l'application, PID, compteur des exécutions d'écriture) ; hors git |

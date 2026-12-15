@@ -1,0 +1,30 @@
+{
+  "nom": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus)",
+  "dossier": "jumeaux/reservations-lingot",
+  "port": 8108,
+  "env": { "LINGOT": "{env:LINGOT}" },
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/",
+  "froid": [
+    { "id": "seul", "titre": "Démarrage à froid (un seul processus, pas de base à part)", "avant": [] }
+  ],
+  "processus": {
+    "application": { "arbre": true }
+  },
+  "disque": [
+    { "nom": "data/ (base redb, journaux ; sans la copie de l'application faite pour le port)", "commande": ["du", "-sb", "--exclude=app-*", "data"] }
+  ],
+  "arreter_base": [],
+  "liberer": [],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [".gitignore"],
+    "dependances": [
+      { "nom": "binaire lingot", "fichier": "{env:LINGOT}" }
+    ],
+    "prerequis": "sh, sed, python3 (bibliothèque standard, pour préparer les CSV à l'import)"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "nom": "symfony",
+  "titre": "Symfony",
+  "pile": "Symfony 8.2 + Doctrine DBAL, FrankenPHP 1.14 en mode worker (8 workers), PostgreSQL 18 en conteneur Docker",
+  "dossier": "jumeaux/reservations-symfony",
+  "port": 8109,
+  "env": { "DB_PORT": "5440", "PG_CONTAINER": "jumeau-resa-pg" },
+  "preparer": [["./run.sh", "install"]],
+  "avant_import": [["./run.sh", "stop"]],
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/",
+  "froid": [
+    { "id": "base_arretee", "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)", "avant": [["docker", "stop", "jumeau-resa-pg"]] },
+    { "id": "base_lancee", "titre": "Démarrage à froid, base déjà lancée", "avant": [] }
+  ],
+  "processus": {
+    "application": { "arbre": true },
+    "base": { "motifs": ["^postgres .*port=5440"] }
+  },
+  "disque": [
+    { "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)", "commande": ["sh", "-c", "docker exec jumeau-resa-pg du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"] },
+    { "nom": "dont base resa (pg_database_size)", "compte": false, "commande": ["sh", "-c", "docker exec -e PGPASSWORD=\"$(cat var/db_password)\" jumeau-resa-pg psql -h 127.0.0.1 -p 5440 -U resa -d resa -Atc 'select pg_database_size(current_database())'"] }
+  ],
+  "arreter_base": [["docker", "stop", "jumeau-resa-pg"]],
+  "liberer": [["./run.sh", "stop"]],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [
+      ".gitignore", "app/.gitignore", "app/composer.json", "app/composer.lock", "app/symfony.lock",
+      "app/src/Kernel.php", "app/public/index.php", "app/bin/console",
+      "app/config/bundles.php", "app/config/routes.yaml", "app/config/reference.php", "app/config/schema.json"
+    ],
+    "dependances": [
+      { "nom": "vendor/ (Composer)", "dossier": "app/vendor", "paquets": "app/vendor/composer/installed.json" },
+      { "nom": "binaire FrankenPHP (PHP 8.6 et Caddy embarqués)", "fichier": "bin/frankenphp" },
+      { "nom": "image Docker postgres:18-alpine", "image": "postgres:18-alpine" }
+    ],
+    "prerequis": "Docker, PHP ≥ 8.4 en ligne de commande et Composer 2 (installation de vendor/), bash, curl, bc, sed"
+  }
+}
