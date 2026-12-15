@@ -1489,7 +1489,7 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - A-M2 rejouée : une adresse jamais vue reçoit 200 après 1 200 000 appels de douze adresses à quota ; mémoire 16 Mio.
 - Débit : 308 ns par appel compté (265 avant) ; 29 241 requêtes par seconde sur une vue à limite, 29 731 sans.
 - `lingot://spec` : 11 993 octets (plafond 12 000).
-- Suite entière : SUITE_TOTALS. `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; suite navigateur : BROWSER_TOTALS ; `lingot check` rend `ok` sur les huit applications de `examples/` et `demo/` et sur les copies de `essais/banc-3/app` et `essais/banc-4/app`.
+- Suite entière : 2 318 réussis, 0 échec, 15 ignorés (avant : 2 300, 0, 14). `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; suite navigateur : 180 réussis sur 181 (H3 échoue déjà sur cette machine ; G10 nouveau) ; `lingot check` rend `ok` sur les huit applications de `examples/` et `demo/` et sur les copies de `essais/banc-3/app` et `essais/banc-4/app`.
 
 **Questions ouvertes.**
 
