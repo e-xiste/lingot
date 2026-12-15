@@ -1,0 +1,23 @@
+<section class="profile">
+  <h1 data-testid="profile-name">{{user.name}}</h1>
+  <p data-testid="profile-handle">@{{user.handle}}</p>
+  <p>
+    <span data-testid="post-count" data-count="{{user.post_count}}">{{user.post_count}}</span> messages ·
+    <a href="/u/{{user.handle}}/followers"><span data-testid="follower-count" data-count="{{user.follower_count}}">{{user.follower_count}}</span> abonnés</a> ·
+    <a href="/u/{{user.handle}}/following"><span data-testid="following-count" data-count="{{user.following_count}}">{{user.following_count}}</span> abonnements</a>
+  </p>
+  {{#if session.user_id}}
+  {{#if user.is_me}}
+  {{else if user.is_followed}}
+  <form lingot-action="unfollow"><input type="hidden" name="handle" value="{{user.handle}}"><button data-testid="unfollow">Ne plus suivre</button></form>
+  {{else}}
+  <form lingot-action="follow"><input type="hidden" name="handle" value="{{user.handle}}"><button data-testid="follow">Suivre</button></form>
+  {{/if}}
+  {{/if}}
+</section>
+{{#each posts.rows as p}}
+{{> post p=p}}
+{{else}}
+<p class="empty">Aucun message.</p>
+{{/each}}
+{{#if posts.next_cursor}}<a href="/u/{{user.handle}}?cursor={{posts.next_cursor}}" data-testid="next-page">Page suivante</a>{{/if}}

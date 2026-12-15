@@ -1,0 +1,19 @@
+<h1>Notifications</h1>
+<form lingot-action="mark_all_read" lingot-then="/notifications"><button data-testid="mark-all-read">Tout marquer comme lu</button></form>
+<ul class="notifications">
+  {{#each notes.rows as n}}
+  {{#if n.post_id}}
+  <li data-testid="notification" data-kind="{{n.kind}}" data-actor="{{n.actor.handle}}" data-unread="{{n.unread}}" data-post-id="{{n.post_id}}">
+    <a href="/u/{{n.actor.handle}}">@{{n.actor.handle}}</a>
+    {{#if n.kind == 'like'}}aime{{else}}a répondu à{{/if}} <a href="/p/{{n.post_id}}">un message</a> · {{n.created_at}}
+  </li>
+  {{else}}
+  <li data-testid="notification" data-kind="{{n.kind}}" data-actor="{{n.actor.handle}}" data-unread="{{n.unread}}">
+    <a href="/u/{{n.actor.handle}}">@{{n.actor.handle}}</a> vous suit · {{n.created_at}}
+  </li>
+  {{/if}}
+  {{else}}
+  <li class="empty">Aucune notification.</li>
+  {{/each}}
+</ul>
+{{#if notes.next_cursor}}<a href="/notifications?cursor={{notes.next_cursor}}" data-testid="next-page">Page suivante</a>{{/if}}

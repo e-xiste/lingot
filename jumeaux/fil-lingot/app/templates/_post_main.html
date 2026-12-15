@@ -1,0 +1,14 @@
+  <p class="meta">
+    <a href="/u/{{p.author.handle}}" data-testid="post-author" data-handle="{{p.author.handle}}"><span data-testid="post-author-name">{{p.author.name}}</span> @{{p.author.handle}}</a>
+    · <a href="/p/{{p.id}}" data-testid="post-date" data-created-at="{{p.created_at}}">{{p.created_at}}</a>
+  </p>
+  {{#if p.reply_to}}
+  <p class="reply"><a href="/p/{{p.reply_to}}" data-testid="reply-to" data-post-id="{{p.reply_to}}">En réponse à un message</a></p>
+  {{else if p.reply_to_deleted}}
+  <p class="reply" data-testid="reply-to" data-deleted="true">En réponse à un message supprimé</p>
+  {{/if}}
+  <p class="text" data-testid="post-text">{{p.body}}</p>
+  <div class="actions">
+    <span>♥ <span data-testid="like-count" data-count="{{p.like_count}}">{{p.like_count}}</span></span>
+    <a href="/p/{{p.id}}">↩ <span data-testid="reply-count" data-count="{{p.reply_count}}">{{p.reply_count}}</span></a>
+  </div>

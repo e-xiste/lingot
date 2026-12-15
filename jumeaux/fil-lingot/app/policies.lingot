@@ -1,0 +1,33 @@
+-- Lecture : profils et messages sont publics (pages /u et /p) ; l'API exige un jeton.
+policy who: public;
+policy me: authenticated;
+policy feed: authenticated;
+policy profile: public;
+policy api_profile: authenticated;
+policy user_posts: public;
+policy api_user_posts: authenticated;
+policy followers: authenticated;
+policy following: authenticated;
+policy api_followers: authenticated;
+policy api_following: authenticated;
+policy post: public;
+policy api_post: authenticated;
+policy replies: public;
+policy api_replies: authenticated;
+policy notifications: authenticated;
+policy search_state: authenticated;
+policy search: authenticated;
+policy api_search: authenticated;
+
+policy register: public;
+policy create_post: authenticated unscoped (posts);
+policy delete_post: authenticated unscoped (posts);
+policy like_post: authenticated unscoped (posts);
+policy unlike_post: authenticated unscoped (posts);
+policy follow: authenticated unscoped (profiles);
+policy unfollow: authenticated unscoped (profiles);
+policy mark_all_read: authenticated;
+
+policy mail_sent: operator;
+policy mail_failed: operator;
+policy mail_retry: operator;
