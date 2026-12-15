@@ -133,12 +133,15 @@ function rapport(demo, results, files, notesMd = null) {
       if (!a.valid) invalid.push(`${id} à ${cx(lv)}, ${names[0]} : ${a.error_rate_pct_max === null ? 'exécution en échec' : `${fr(a.error_rate_pct_max, 2)} % d'erreurs`}`);
       if (!b.valid) invalid.push(`${id} à ${cx(lv)}, ${names[1]} : ${b.error_rate_pct_max === null ? 'exécution en échec' : `${fr(b.error_rate_pct_max, 2)} % d'erreurs`}`);
       for (const [x, n] of [[a, names[0]], [b, names[1]]]) {
-        if (x.spread_pct?.throughput > 10) wide.push(`${id} à ${cx(lv)}, ${n} : débits des répétitions ${x.repetitions.map((r) => int(r.throughput_rps)).join(', ')} req/s (écart ${fr(x.spread_pct.throughput)} %).`);
+        if (!demo.scenarios.find((y) => y.id === id)?.iterations && x.spread_pct?.throughput > 10) wide.push(`${id} à ${cx(lv)}, ${n} : débits des répétitions ${x.repetitions.map((r) => int(r.throughput_rps)).join(', ')} req/s (écart ${fr(x.spread_pct.throughput)} %).`);
       }
       const title = `${id} ${A.scenarios[id].titre}`;
       const mark = (x) => (x.valid ? '' : ' (invalide)');
-      const c = cmp(a.throughput_rps, b.throughput_rps, false, `${title}, débit à ${cx(lv)}`, 'req/s', { fmt: int, valid });
-      thr.push([title, `${int(a.throughput_rps)}${mark(a)}`, `${int(b.throughput_rps)}${mark(b)}`, c.ratio, c.better, `${fr(a.spread_pct?.throughput)} %`, `${fr(b.spread_pct?.throughput)} %`]);
+      // Scénario à itérations fixes : le débit suit le rythme imposé, ce n'est pas un fait à comparer.
+      const paced = !!demo.scenarios.find((x) => x.id === id)?.iterations;
+      const rate = (x) => (paced ? fr(x, 2) : int(x));
+      const c = cmp(a.throughput_rps, b.throughput_rps, false, `${title}, débit à ${cx(lv)}`, 'req/s', { fmt: int, valid, fact: !paced });
+      thr.push([title, `${rate(a.throughput_rps)}${mark(a)}`, `${rate(b.throughput_rps)}${mark(b)}`, paced ? 'sans objet' : c.ratio, paced ? 'rythme imposé' : c.better, `${fr(a.spread_pct?.throughput)} %`, `${fr(b.spread_pct?.throughput)} %`]);
       if (lv === A.top_level) summary.push([`${title} : débit à ${cx(lv)} (req/s)`, `${int(a.throughput_rps)}${mark(a)}`, `${int(b.throughput_rps)}${mark(b)}`, c.ratio, c.better]);
       const c50 = cmp(a.latency_p50_ms, b.latency_p50_ms, true, `${title}, latence médiane à ${cx(lv)}`, 'ms', { fmt: ms, valid, fact: lv === levels[0] });
       const c95 = cmp(a.latency_p95_ms, b.latency_p95_ms, true, '', 'ms', { fmt: ms, valid, fact: false });
