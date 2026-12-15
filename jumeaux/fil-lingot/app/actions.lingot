@@ -63,7 +63,6 @@ begin
   insert into timeline (owner, post_id, author_id, created_at)
     select f.follower_id, :post_id, session.user_id, now()
     from follows f where f.followee_id = session.user_id
-    on conflict do nothing
     in batches;
   return :post_id as id;
 end;
@@ -114,8 +113,7 @@ begin
     select session.user_id, p.id, p.author_id, p.created_at
     from posts p where p.author_id = :uid and :n = 1
     order by p.created_at desc, p.id desc
-    limit 200
-    on conflict do nothing;
+    limit 200;
 end;
 
 action unfollow(handle text) as

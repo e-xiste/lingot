@@ -57,3 +57,24 @@ Début : 2026-12-15 14:55 (heure de la machine).
 | 12 | 15:02 | ok | | |
 | 13 | 15:04 | échec | E0212 (`limit => 50` littéral refusé dans un `load`) | non : vue dédiée `page 50` pour la page HTML, `page 20 max 100` pour l'API |
 | 14 | 15:04 | ok | | |
+| 15 | 15:10 | échec (2) | E0802 (argument d'effet peut être null) | oui (`check ... is not null` d'abord) |
+| 16 | 15:10 | ok | | |
+
+## Blocages
+
+- **E-mail repris trop tard** (15:03 → 15:10, ~7 min perdues) : les reprises intégrées d'un `effect` s'espacent (10 s, 20 s, 40 s… jusqu'à 2 h). Mesuré : service revenu à 15:04:20, e-mail reçu à 15:09:17 (> 60 s exigées). Contournement : `retry 1` + table `outbox` + `then`/`else` + `schedule mail_retry every interval '2 seconds'` (une ligne échue par passage). Revérifié : panne, deux inscriptions, redémarrage de l'application, service revenu à 15:10:51, deux e-mails à 15:10:53 et 15:10:55, une fois chacun. Coût : la planification qui n'a rien à faire écrit `schedule mail_retry failed: idle` toutes les 2 s dans la sortie d'erreur (seul moyen trouvé de ne pas appeler `perform` sans ligne).
+- Lecture de `/_lingot/jobs` : il faut `[operator]` (ajouté, jeton `OPS_TOKEN` facultatif).
+- `lingot://recettes/gabarits` (2 213 octets) et `lingot://recettes/operateur` (1 996 octets) lus en plus.
+| 17 | 15:17 | ok (timeline allégée) | | |
+
+## Mesures et performance (grand jeu fabriqué d'après l'annexe C : 100 000 / 1 000 000 / 2 000 000 dont 50 000 vers user1 / 1 000 000)
+
+- Premier import : conversion Python 33 s, `lingot import` 331 s (hachage réduit : 16 s), 6 min 06 au total, 8 Go de mémoire résidente au pic, base de 4,8 Go (20,8 millions de lignes de fil).
+- **Blocage (~15 min)** : après l'import, chaque écriture coûtait ~800 ms (publier, aimer). `lingot compact` (113 s) les ramène à ~10 ms. `run.sh import` compacte désormais après l'import.
+- Lecture à 64 connexions (client Python, lui-même goulet) : fil 6 200 req/s, p50 5,9 ms, p99 40 ms côté client ; côté serveur (journal de Lingot) p99 1,3 ms pour `/api/feed`, 0,24 ms pour `/u/…`. Démarrage à froid : 0,07 s ; mémoire du serveur : 17 Mo au démarrage, ~190 Mo après les essais de charge.
+- Écriture : « j'aime » 617/s à 64 connexions. Publier : 70/s à 64 connexions (p50 ~1 s), 28/s à 4 connexions (p50 143 ms) : chaque publication écrit ~20 lignes de fil dispersées, et chaque ligne touchait 6 index (copie sur écriture de redb : la base a grossi de 2 Go en 700 publications). Décision : `timeline.post_id` et `author_id` sans `references`, sans `unique (owner, post_id)` (doublon impossible : les transactions sont sérialisées), un message supprimé sort du fil par la jointure. Mesure après ce changement : voir plus bas.
+- Message du compte aux 50 000 abonnés : 201 en 114 ms ; 50 014 lignes de fil en 152 lots, en tête du fil d'un abonné quelques secondes après.
+
+## Pause
+
+- Arrêt demandé par le porteur du projet à 15:19 ; reprise à 16:01. La pause (42 min) n'est pas comptée dans la durée. Le second import du grand jeu, interrompu par l'arrêt, est relancé.

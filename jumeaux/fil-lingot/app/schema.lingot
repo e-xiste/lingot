@@ -43,14 +43,15 @@ table likes (
   unique (user_id, post_id)
 );
 
--- Fil écrit à la publication : une ligne par lecteur.
+-- Fil écrit à la publication : une ligne par lecteur. Le moins d'index possible (chaque
+-- publication en écrit une par abonné) : post_id et author_id sans `references` ni `unique` ;
+-- un message supprimé disparaît du fil par la jointure avec posts.
 table timeline (
   id         id primary key,
   owner      id not null references auth_user(id) on delete cascade,
-  post_id    id not null references posts(id) on delete cascade,
-  author_id  id not null references auth_user(id) on delete cascade,
-  created_at timestamp not null,
-  unique (owner, post_id)
+  post_id    id not null,
+  author_id  id not null,
+  created_at timestamp not null
 );
 
 table notifications (

@@ -17,6 +17,8 @@ case "${1:-}" in
     python3 import.py "$src" data/import
     "$LINGOT" import app --dir data/import
     rm -rf data/import
+    # Sans compactage, les premières écritures après un gros import coûtent ~800 ms chacune.
+    "$LINGOT" compact app
     ;;
   start)
     app=app
