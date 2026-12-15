@@ -30,6 +30,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 page "/staff/bookings" (status booking_status = null, q text = null, cursor text = null)
   load bookings = staff_rows_in(status => :status, q => :q, cursor => :cursor)
     or staff_rows(status => :status, q => :q, cursor => :cursor)
+  load search = search_check(q => :q)
   render "staff_bookings.html" layout "base.html";
 page "/staff/planning" (date date = null, staff_id id = null)
   load head = planning_head(date => :date, staff_id => :staff_id)

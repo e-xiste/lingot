@@ -127,3 +127,13 @@ Comptes client, staff, admin et anonyme : inscription (nom vide, 100 et 101 cara
 - `forgot_password` : `unscoped (password_resets)`, la demande est anonyme et supprime les liens précédents du compte trouvé par son adresse.
 - `reset_password` : `unscoped (password_resets, auth_user)`, la ligne et le compte sont trouvés par le jeton, pas par la session (forme de la recette `mot-de-passe`).
 - `create_booking` : `unscoped (codes)`, le compteur d'utilisations d'un code n'appartient à aucun compte.
+
+## Tour 1 de la suite cachée (311 sur 312)
+
+- 15 décembre 2026, 03:43 à 03:46 : environ 3 minutes.
+- Test en échec : « F10 recherche : 100 caractères admis, 101 refusés ».
+- Cause : la limite de 100 caractères de `q` n'était contrôlée que par l'API (`check` des vues `all_bookings*`, 400 `invalid`). La page `/staff/bookings` acceptait un terme de 101 caractères et rendait une liste vide sans `form-error` ; seul un `maxlength` du champ la bornait, côté navigateur.
+- Correction : vue `search_check` (drapeau `too_long`), chargée par la page, qui affiche `form-error` ; les vues `staff_rows` et `staff_rows_in` ne rendent aucune ligne pour un terme trop long ; `maxlength` retiré. Un `check` de vue aurait rendu la page d'erreur 400 sans `form-error`, d'où le drapeau.
+- `lingot check` : 1 passage, réussi (9 en tout, 4 en échec). Aucune ressource MCP relue.
+- Vérifié par HTTP : 100 caractères (ASCII et accentués) admis, 101 refusés avec `form-error` et aucune ligne, avec et sans filtre d'état ; API inchangée (200 et 400 `invalid`, personnel et client).
+- Lignes : +9 (`views.lingot`), +1 (`pages.lingot`), +1 (gabarit).

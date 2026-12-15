@@ -186,6 +186,7 @@ view staff_rows_in(status booking_status = null, q text = null) as
     join profiles st on st.user_id = b.staff_id
     join profiles cl on cl.user_id = b.client_id
   where b.status = :status
+    and (:q is null or length(:q) <= 100)
     and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
   order by b.start, b.id page 50;
 policy staff_rows_in: is_staff() and :status is not null;
@@ -198,9 +199,16 @@ view staff_rows(status booking_status = null, q text = null) as
     join profiles st on st.user_id = b.staff_id
     join profiles cl on cl.user_id = b.client_id
   where (:status is null or b.status = :status)
+    and (:q is null or length(:q) <= 100)
     and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
   order by b.start, b.id page 50 scan (bookings);
 policy staff_rows: is_staff();
+
+-- Terme de recherche trop long (plus de 100 caractères) : la page le dit, sans ligne.
+view search_check(q text = null) returns one as
+  select :q is not null and length(:q) > 100 as too_long
+  from profiles p where p.user_id = session.user_id;
+policy search_check: is_staff();
 
 view my_rows(status booking_status = null) as
   select b.id, b.status, b.start, b.total_cents, euros(b.total_cents) as total,
