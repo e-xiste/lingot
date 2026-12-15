@@ -103,9 +103,10 @@ final class ImportCommand
             SELECT setval(pg_get_serial_sequence('users', 'id'), coalesce((SELECT max(id) FROM users), 0) + 1, false);
             SELECT setval(pg_get_serial_sequence('posts', 'id'), coalesce((SELECT max(id) FROM posts), 0) + 1, false);
             SELECT setval(pg_get_serial_sequence('follows', 'id'), coalesce((SELECT max(id) FROM follows), 0) + 1, false);
-            ANALYZE;
             SQL);
-        $step('indexes built, sequences moved, statistics computed');
+        // VACUUM fills the visibility map, which index-only scans need (feed).
+        $this->parallel(array_map(fn ($t) => fn () => $this->exec($this->connect(), "VACUUM ANALYZE $t"), ['posts', 'follows', 'likes', 'users']));
+        $step('indexes built, sequences moved, tables vacuumed and analyzed');
 
         return 0;
     }
@@ -137,6 +138,8 @@ final class ImportCommand
     private function connect(): \PgSql\Connection
     {
         $u = parse_url($this->databaseUrl);
+        parse_str($u['query'] ?? '', $query);
+        $u['host'] = $query['host'] ?? $u['host'];
         $dsn = \sprintf("host=%s port=%d dbname=%s user=%s password='%s'",
             $u['host'], $u['port'] ?? 5432, ltrim($u['path'], '/'), urldecode($u['user']), addcslashes(urldecode($u['pass'] ?? ''), "'\\"));
         $db = pg_connect($dsn, \PGSQL_CONNECT_FORCE_NEW);

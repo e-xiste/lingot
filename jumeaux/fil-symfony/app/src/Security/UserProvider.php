@@ -2,7 +2,7 @@
 
 namespace App\Security;
 
-use Doctrine\DBAL\Connection;
+use App\Db\Sql;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\PasswordUpgraderInterface;
@@ -15,17 +15,17 @@ use Symfony\Component\Security\Core\User\UserProviderInterface;
  */
 final class UserProvider implements UserProviderInterface, PasswordUpgraderInterface
 {
-    public function __construct(private readonly Connection $db)
+    public function __construct(private readonly Sql $db)
     {
     }
 
     public function loadUserByIdentifier(string $identifier): UserInterface
     {
-        $row = $this->db->fetchAssociative(
+        $row = $this->db->row(
             'SELECT id, handle, name, password FROM users WHERE email_lc = ?',
             [mb_strtolower($identifier)],
         );
-        if (false === $row) {
+        if (null === $row) {
             throw new UserNotFoundException();
         }
 
@@ -46,6 +46,6 @@ final class UserProvider implements UserProviderInterface, PasswordUpgraderInter
     public function upgradePassword(PasswordAuthenticatedUserInterface $user, string $newHashedPassword): void
     {
         \assert($user instanceof User);
-        $this->db->executeStatement('UPDATE users SET password = ? WHERE id = ?', [$newHashedPassword, $user->id]);
+        $this->db->exec('UPDATE users SET password = ? WHERE id = ?', [$newHashedPassword, $user->id]);
     }
 }

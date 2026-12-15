@@ -2,7 +2,7 @@
 {% block body %}
 {% set back = app.request.requestUri %}
 <section data-testid="post-detail" class="detail">
-{{ include('_post.html.twig', {p: post}) }}
+{{ include('_posts.html.twig', {posts: [post]}) }}
 </section>
 {% if app.user %}
 <form method="post" action="/p/{{ post.id }}/reply" class="card compose">

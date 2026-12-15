@@ -51,7 +51,7 @@ CREATE TABLE notifications (
 );
 
 CREATE TABLE api_tokens (
-    token_hash bytea PRIMARY KEY,
+    token_hash text PRIMARY KEY, -- sha256 of the token, in hex
     user_id bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );

@@ -4,6 +4,6 @@ doctrine:
         server_version: '18'
         profiling_collect_backtrace: '%kernel.debug%'
         options:
-            # Pdo\Pgsql::ATTR_DISABLE_PREPARES: one round trip per query
-            # (PQexecParams) instead of prepare + execute; still bound parameters.
-            1000: true
+            # Pdo\Pgsql::ATTR_DISABLE_PREPARES, which DBAL turns on by default.
+            # App\Db\Sql keeps real prepared statements between requests.
+            1000: false

@@ -4,7 +4,7 @@ namespace App\Domain;
 
 use App\Message\WelcomeMail;
 use App\Security\User;
-use Doctrine\DBAL\Connection;
+use App\Db\Sql;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface;
 
@@ -17,7 +17,7 @@ use Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface;
 final class Social
 {
     public function __construct(
-        private readonly Connection $db,
+        private readonly Sql $db,
         private readonly MessageBusInterface $bus,
         private readonly PasswordHasherFactoryInterface $hashers,
     ) {
@@ -40,8 +40,8 @@ final class Social
 
         $hash = $this->hashers->getPasswordHasher(User::class)->hash($password);
 
-        return $this->db->transactional(function () use ($email, $emailLc, $hash, $handle, $name) {
-            $id = $this->db->fetchOne(
+        return $this->db->transaction(function () use ($email, $emailLc, $hash, $handle, $name) {
+            $id = $this->db->one(
                 'INSERT INTO users (email, email_lc, password, handle, name) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT DO NOTHING RETURNING id',
                 [$email, $emailLc, $hash, $handle, $name],
@@ -60,7 +60,7 @@ final class Social
 
     private function assertFree(string $emailLc, string $handle): void
     {
-        $taken = $this->db->fetchAssociative(
+        $taken = $this->db->row(
             'SELECT bool_or(email_lc = ?) AS email, bool_or(handle = ?) AS handle FROM users WHERE email_lc = ? OR handle = ?',
             [$emailLc, $handle, $emailLc, $handle],
         );
@@ -76,12 +76,12 @@ final class Social
     {
         $body = Text::clean($body, 1, 280, 'The text');
 
-        return $this->db->transactional(function () use ($me, $body, $replyTo) {
+        return $this->db->transaction(function () use ($me, $body, $replyTo) {
             $parentAuthor = null;
             if (null !== $replyTo) {
                 // Locks the parent: a concurrent delete either waits for this
                 // reply or makes this UPDATE find no row.
-                $parentAuthor = $this->db->fetchOne(
+                $parentAuthor = $this->db->one(
                     'UPDATE posts SET reply_count = reply_count + 1 WHERE id = ? RETURNING author_id',
                     [$replyTo],
                 );
@@ -89,11 +89,11 @@ final class Social
                     throw new NotFound('The original post does not exist.');
                 }
             }
-            $id = (int) $this->db->fetchOne(
+            $id = (int) $this->db->one(
                 'INSERT INTO posts (author_id, reply_to, body) VALUES (?, ?, ?) RETURNING id',
                 [$me, $replyTo, $body],
             );
-            $this->db->executeStatement('UPDATE users SET post_count = post_count + 1 WHERE id = ?', [$me]);
+            $this->db->exec('UPDATE users SET post_count = post_count + 1 WHERE id = ?', [$me]);
             if (null !== $parentAuthor && (int) $parentAuthor !== $me) {
                 $this->notify((int) $parentAuthor, 'reply', $me, $id);
             }
@@ -105,23 +105,23 @@ final class Social
     /** Deleting the post of another account answers NotFound. */
     public function delete(int $me, int $id): void
     {
-        $this->db->transactional(function () use ($me, $id) {
-            $row = $this->db->fetchAssociative(
+        $this->db->transaction(function () use ($me, $id) {
+            $row = $this->db->row(
                 'DELETE FROM posts WHERE id = ? AND author_id = ? RETURNING reply_to',
                 [$id, $me],
             );
-            if (false === $row) {
+            if (null === $row) {
                 throw new NotFound();
             }
-            $this->db->executeStatement('DELETE FROM likes WHERE post_id = ?', [$id]);
-            $this->db->executeStatement('DELETE FROM notifications WHERE post_id = ?', [$id]);
-            $this->db->executeStatement(
+            $this->db->exec('DELETE FROM likes WHERE post_id = ?', [$id]);
+            $this->db->exec('DELETE FROM notifications WHERE post_id = ?', [$id]);
+            $this->db->exec(
                 'UPDATE posts SET reply_to = NULL, reply_to_deleted = true WHERE reply_to = ?',
                 [$id],
             );
-            $this->db->executeStatement('UPDATE users SET post_count = post_count - 1 WHERE id = ?', [$me]);
+            $this->db->exec('UPDATE users SET post_count = post_count - 1 WHERE id = ?', [$me]);
             if (null !== $row['reply_to']) {
-                $this->db->executeStatement(
+                $this->db->exec(
                     'UPDATE posts SET reply_count = reply_count - 1 WHERE id = ?',
                     [$row['reply_to']],
                 );
@@ -131,19 +131,19 @@ final class Social
 
     public function like(int $me, int $postId): void
     {
-        $this->db->transactional(function () use ($me, $postId) {
-            $inserted = $this->db->executeStatement(
-                'INSERT INTO likes (user_id, post_id) SELECT ?, id FROM posts WHERE id = ? ON CONFLICT DO NOTHING',
+        $this->db->transaction(function () use ($me, $postId) {
+            $inserted = $this->db->exec(
+                'INSERT INTO likes (user_id, post_id) SELECT ?::bigint, id FROM posts WHERE id = ? ON CONFLICT DO NOTHING',
                 [$me, $postId],
             );
             if (1 !== $inserted) {
-                if (false === $this->db->fetchOne('SELECT 1 FROM posts WHERE id = ?', [$postId])) {
+                if (false === $this->db->one('SELECT 1 FROM posts WHERE id = ?', [$postId])) {
                     throw new NotFound();
                 }
 
                 return;
             }
-            $author = $this->db->fetchOne('UPDATE posts SET like_count = like_count + 1 WHERE id = ? RETURNING author_id', [$postId]);
+            $author = $this->db->one('UPDATE posts SET like_count = like_count + 1 WHERE id = ? RETURNING author_id', [$postId]);
             if (false === $author) {
                 throw new NotFound(); // deleted meanwhile: the like is rolled back
             }
@@ -155,13 +155,13 @@ final class Social
 
     public function unlike(int $me, int $postId): void
     {
-        $this->db->transactional(function () use ($me, $postId) {
-            if (false === $this->db->fetchOne('SELECT 1 FROM posts WHERE id = ?', [$postId])) {
+        $this->db->transaction(function () use ($me, $postId) {
+            if (false === $this->db->one('SELECT 1 FROM posts WHERE id = ?', [$postId])) {
                 throw new NotFound();
             }
-            if (1 === $this->db->executeStatement('DELETE FROM likes WHERE user_id = ? AND post_id = ?', [$me, $postId])) {
-                $this->db->executeStatement('UPDATE posts SET like_count = like_count - 1 WHERE id = ?', [$postId]);
-                $this->db->executeStatement(
+            if (1 === $this->db->exec('DELETE FROM likes WHERE user_id = ? AND post_id = ?', [$me, $postId])) {
+                $this->db->exec('UPDATE posts SET like_count = like_count - 1 WHERE id = ?', [$postId]);
+                $this->db->exec(
                     "DELETE FROM notifications WHERE kind = 'like' AND actor_id = ? AND post_id = ?",
                     [$me, $postId],
                 );
@@ -174,8 +174,8 @@ final class Social
         if ($me === $other) {
             throw new Invalid('You cannot follow yourself.');
         }
-        $this->db->transactional(function () use ($me, $other) {
-            $inserted = $this->db->executeStatement(
+        $this->db->transaction(function () use ($me, $other) {
+            $inserted = $this->db->exec(
                 'INSERT INTO follows (follower_id, followee_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
                 [$me, $other],
             );
@@ -191,10 +191,10 @@ final class Social
         if ($me === $other) {
             return;
         }
-        $this->db->transactional(function () use ($me, $other) {
-            if (1 === $this->db->executeStatement('DELETE FROM follows WHERE follower_id = ? AND followee_id = ?', [$me, $other])) {
+        $this->db->transaction(function () use ($me, $other) {
+            if (1 === $this->db->exec('DELETE FROM follows WHERE follower_id = ? AND followee_id = ?', [$me, $other])) {
                 $this->bumpFollowCounters($me, $other, -1);
-                $this->db->executeStatement(
+                $this->db->exec(
                     "DELETE FROM notifications WHERE kind = 'follow' AND actor_id = ? AND user_id = ?",
                     [$me, $other],
                 );
@@ -206,27 +206,26 @@ final class Social
     // two accounts following each other at the same time cannot deadlock.
     private function bumpFollowCounters(int $follower, int $followee, int $d): void
     {
-        $this->db->executeStatement(
+        $this->db->exec(
             'UPDATE users SET
-                following_count = following_count + CASE WHEN id = :a THEN :d ELSE 0 END,
-                follower_count = follower_count + CASE WHEN id = :b THEN :d ELSE 0 END
-             WHERE id IN (:a, :b)',
-            ['a' => $follower, 'b' => $followee, 'd' => $d],
+                following_count = following_count + CASE WHEN id = ? THEN ?::int ELSE 0 END,
+                follower_count = follower_count + CASE WHEN id = ? THEN ?::int ELSE 0 END
+             WHERE id IN (?, ?)',
+            [$follower, $d, $followee, $d, $follower, $followee],
         );
     }
 
     public function markAllRead(int $me): void
     {
-        $this->db->executeStatement('UPDATE notifications SET unread = false WHERE user_id = ? AND unread', [$me]);
+        $this->db->exec('UPDATE notifications SET unread = false WHERE user_id = ? AND unread', [$me]);
     }
 
     public function createToken(int $me): string
     {
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-        $this->db->executeStatement(
+        $this->db->exec(
             'INSERT INTO api_tokens (token_hash, user_id) VALUES (?, ?)',
-            [hash('sha256', $token, true), $me],
-            [\Doctrine\DBAL\ParameterType::BINARY, \Doctrine\DBAL\ParameterType::INTEGER],
+            [hash('sha256', $token), $me],
         );
 
         return $token;
@@ -234,7 +233,7 @@ final class Social
 
     private function notify(int $to, string $kind, int $actor, ?int $postId): void
     {
-        $this->db->executeStatement(
+        $this->db->exec(
             'INSERT INTO notifications (user_id, kind, actor_id, post_id) VALUES (?, ?, ?, ?)',
             [$to, $kind, $actor, $postId],
         );

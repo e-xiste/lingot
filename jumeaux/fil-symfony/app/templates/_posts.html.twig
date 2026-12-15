@@ -1,1 +1,16 @@
-{% for p in posts %}{{ include('_post.html.twig') }}{% endfor %}
+{#- A post in a list (annex A.1). Inline rather than included: this loop is the hot path of the pages. -#}
+{%- set me = app.user -%}
+{%- if me %}{% set token = csrf() %}{% endif -%}
+{%- for p in posts %}{% set at = p.ts|instant %}
+<article class="post" data-testid="post" data-post-id="{{ p.id }}">
+<div class="meta"><span data-testid="post-author-name" class="name">{{ p.name }}</span> <a data-testid="post-author" data-handle="{{ p.handle }}" href="/u/{{ p.handle }}">@{{ p.handle }}</a> · <a data-testid="post-date" data-created-at="{{ at }}" href="/p/{{ p.id }}"><time datetime="{{ at }}">{{ at }}</time></a></div>
+{% if p.reply_to %}<p class="reply-to">En réponse à <a data-testid="reply-to" data-post-id="{{ p.reply_to }}" href="/p/{{ p.reply_to }}">ce message</a></p>{% elseif p.reply_to_deleted %}<p class="reply-to"><span data-testid="reply-to" data-deleted="true">En réponse à un message supprimé</span></p>{% endif %}
+<p data-testid="post-text" class="text">{{ p.body }}</p>
+<div class="actions">
+<a href="/p/{{ p.id }}" class="count">Réponses <span data-testid="reply-count" data-count="{{ p.reply_count }}">{{ p.reply_count }}</span></a>
+{% if me %}{% if p.liked %}<form method="post" action="/p/{{ p.id }}/unlike" class="inline"><input type="hidden" name="_token" value="{{ token }}"><input type="hidden" name="back" value="{{ back }}"><button data-testid="unlike" class="liked">♥ Je n’aime plus</button></form>{% else %}<form method="post" action="/p/{{ p.id }}/like" class="inline"><input type="hidden" name="_token" value="{{ token }}"><input type="hidden" name="back" value="{{ back }}"><button data-testid="like">♡ J’aime</button></form>{% endif %}{% endif %}
+<span class="count">J’aime <span data-testid="like-count" data-count="{{ p.like_count }}">{{ p.like_count }}</span></span>
+{% if me and me.id == p.author_id %}<form method="post" action="/p/{{ p.id }}/delete" class="inline"><input type="hidden" name="_token" value="{{ token }}"><button data-testid="delete" class="danger">Supprimer</button></form>{% endif %}
+</div>
+</article>
+{%- endfor %}

@@ -2,7 +2,7 @@
 
 namespace App\Domain;
 
-use Doctrine\DBAL\Connection;
+use App\Db\Sql;
 
 /**
  * Read queries. Every list is keyset-paginated on (created_at, id) and
@@ -12,11 +12,15 @@ use Doctrine\DBAL\Connection;
  */
 final class Reader
 {
+    // :v is the viewer (0 for a visitor).
     private const POST = 'p.id, p.author_id, p.body, p.reply_to, p.reply_to_deleted, p.like_count, p.reply_count,
         extract(epoch from p.created_at)::bigint AS ts, u.handle, u.name,
         EXISTS (SELECT 1 FROM likes l WHERE l.user_id = :v AND l.post_id = p.id) AS liked';
 
-    public function __construct(private readonly Connection $db)
+    private const ACCOUNT = 'SELECT u.id, u.handle, u.name, u.post_count, u.follower_count, u.following_count,
+        EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = :v AND f.followee_id = u.id) AS is_followed FROM users u';
+
+    public function __construct(private readonly Sql $sql)
     {
     }
 
@@ -25,22 +29,25 @@ final class Reader
     {
         $c = Cursor::decode($cursor);
         $where = $c ? 'AND (p.created_at, p.id) < (to_timestamp(:cts), :cid)' : '';
-        // One index range per followed account (posts_author), then a merge:
-        // the cost follows the number of accounts followed, not the posts.
-        $sql = 'SELECT '.self::POST.' FROM (
-                SELECT followee_id AS a FROM follows WHERE follower_id = :v UNION ALL SELECT :v
-            ) f
-            CROSS JOIN LATERAL (
-                SELECT * FROM posts p WHERE p.author_id = f.a '.$where.'
-                ORDER BY p.created_at DESC, p.id DESC LIMIT :n
-            ) p
-            JOIN users u ON u.id = p.author_id
-            ORDER BY p.created_at DESC, p.id DESC LIMIT :n';
+        // One index range per followed account (posts_author, index only),
+        // merged to the first ids; then only those posts are read.
+        $sql = 'WITH top AS (
+                SELECT x.id, x.created_at FROM (
+                    SELECT followee_id AS a FROM follows WHERE follower_id = :me UNION ALL SELECT :me2
+                ) f
+                CROSS JOIN LATERAL (
+                    SELECT p.id, p.created_at FROM posts p WHERE p.author_id = f.a '.$where.'
+                    ORDER BY p.created_at DESC, p.id DESC LIMIT :n
+                ) x
+                ORDER BY x.created_at DESC, x.id DESC LIMIT :n2
+            )
+            SELECT '.self::POST.' FROM top JOIN posts p ON p.id = top.id JOIN users u ON u.id = p.author_id
+            ORDER BY top.created_at DESC, top.id DESC';
 
-        return $this->page($sql, ['v' => $me] + $this->cursorParams($c), $limit);
+        return $this->page($sql, ['v' => $me, 'me' => $me, 'me2' => $me] + $this->cursorParams($c), $limit, true);
     }
 
-    /** @return list<array> */
+    /** @return array{0: list<array>, 1: ?string} */
     public function userPosts(int $authorId, int $viewer, ?string $cursor, int $limit): array
     {
         $c = Cursor::decode($cursor);
@@ -51,6 +58,7 @@ final class Reader
         return $this->page($sql, ['v' => $viewer, 'a' => $authorId] + $this->cursorParams($c), $limit);
     }
 
+    /** @return array{0: list<array>, 1: ?string} */
     public function replies(int $postId, int $viewer, ?string $cursor, int $limit): array
     {
         $c = Cursor::decode($cursor);
@@ -63,34 +71,25 @@ final class Reader
 
     public function post(int $id, int $viewer): ?array
     {
-        $row = $this->db->fetchAssociative(
+        return $this->sql->row(
             'SELECT '.self::POST.' FROM posts p JOIN users u ON u.id = p.author_id WHERE p.id = :id',
             ['id' => $id, 'v' => $viewer],
         );
+    }
 
-        return false === $row ? null : $row;
+    public function postExists(int $id): bool
+    {
+        return false !== $this->sql->one('SELECT 1 FROM posts WHERE id = ?', [$id]);
     }
 
     public function account(string $handle, int $viewer): ?array
     {
-        $row = $this->db->fetchAssociative(
-            'SELECT u.id, u.handle, u.name, u.post_count, u.follower_count, u.following_count,
-                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = :v AND f.followee_id = u.id) AS is_followed
-             FROM users u WHERE u.handle = :h',
-            ['h' => $handle, 'v' => $viewer],
-        );
-
-        return false === $row ? null : $row;
+        return $this->sql->row(self::ACCOUNT.' WHERE u.handle = :h', ['h' => $handle, 'v' => $viewer]);
     }
 
     public function accountById(int $id, int $viewer): array
     {
-        return $this->db->fetchAssociative(
-            'SELECT u.id, u.handle, u.name, u.post_count, u.follower_count, u.following_count,
-                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = :v AND f.followee_id = u.id) AS is_followed
-             FROM users u WHERE u.id = :id',
-            ['id' => $id, 'v' => $viewer],
-        );
+        return $this->sql->row(self::ACCOUNT.' WHERE u.id = :id', ['id' => $id, 'v' => $viewer]);
     }
 
     /** $side: "followers" (who follows the user) or "following" (whom the user follows). */
@@ -119,10 +118,14 @@ final class Reader
 
     public function unreadCount(int $me): int
     {
-        return (int) $this->db->fetchOne('SELECT count(*) FROM notifications WHERE user_id = ? AND unread', [$me]);
+        return (int) $this->sql->one('SELECT count(*) FROM notifications WHERE user_id = ? AND unread', [$me]);
     }
 
-    /** Spec 3.9: prefix of the handle, "_" and "%" taken literally, 20 at most. */
+    /**
+     * Spec 3.9: prefix of the handle, "_" and "%" taken literally, 20 at most.
+     * A range on the "C" collation (code point order) is exactly the set of
+     * handles with this prefix, and uses the index even with a generic plan.
+     */
     public function search(mixed $q): array
     {
         $q = \is_string($q) ? mb_strtolower(trim($q)) : '';
@@ -130,11 +133,11 @@ final class Reader
         if ($len < 2 || $len > 15) {
             throw new Invalid('The search term must be 2 to 15 characters long.');
         }
-        $like = addcslashes($q, '\\%_').'%';
+        $upper = mb_substr($q, 0, -1).mb_chr(mb_ord(mb_substr($q, -1)) + 1);
 
-        return $this->db->fetchAllAssociative(
-            'SELECT handle, name FROM users WHERE handle LIKE ? ORDER BY handle LIMIT 20',
-            [$like],
+        return $this->sql->all(
+            'SELECT handle, name FROM users WHERE handle >= ? AND handle < ? ORDER BY handle LIMIT 20',
+            [$q, $upper],
         );
     }
 
@@ -144,9 +147,13 @@ final class Reader
     }
 
     /** @return array{0: list<array>, 1: ?string} */
-    private function page(string $sql, array $params, int $limit): array
+    private function page(string $sql, array $params, int $limit, bool $twoLimits = false): array
     {
-        $rows = $this->db->fetchAllAssociative($sql, $params + ['n' => $limit + 1]);
+        $params['n'] = $limit + 1;
+        if ($twoLimits) {
+            $params['n2'] = $limit + 1;
+        }
+        $rows = $this->sql->all($sql, $params);
         $next = null;
         if (\count($rows) > $limit) {
             array_pop($rows);

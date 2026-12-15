@@ -125,7 +125,7 @@ final class ApiController
     public function replies(#[CurrentUser] User $me, int $id, Request $r): JsonResponse
     {
         $limit = self::limit($r);
-        if (null === $this->reader->post($id, 0)) {
+        if (!$this->reader->postExists($id)) {
             throw new NotFound();
         }
 

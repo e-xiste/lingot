@@ -2,10 +2,10 @@
 	admin off
 	auto_https off
 	frankenphp {
-		num_threads {$WORKERS:16}
+		num_threads {$WORKERS:8}
 		worker {
 			file /app/public/index.php
-			num {$WORKERS:16}
+			num {$WORKERS:8}
 		}
 	}
 }
