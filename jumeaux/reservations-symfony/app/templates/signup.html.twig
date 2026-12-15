@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Inscription{% endblock %}
+{% block body %}
+<h1>Inscription</h1>
+<form method="post" action="/signup" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Nom <input name="name" data-testid="signup-name" value="{{ name }}" required maxlength="100"></label>
+<label>Adresse e-mail <input type="email" name="email" data-testid="signup-email" value="{{ email }}" required></label>
+<label>Mot de passe <input type="password" name="password" data-testid="signup-password" required></label>
+<button data-testid="signup-submit">Créer mon compte</button>
+</form>
+{% endblock %}

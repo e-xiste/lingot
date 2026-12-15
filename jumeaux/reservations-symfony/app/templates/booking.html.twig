@@ -1,0 +1,33 @@
+{% extends 'base.html.twig' %}
+{% block title %}Réservation n° {{ b.id }}{% endblock %}
+{% block body %}
+<h1>Réservation n° {{ b.id }}</h1>
+<dl>
+<dt>État</dt><dd data-testid="booking-status" data-status="{{ b.status }}"{% if b.status == 'cancelled' %} data-cancel-reason="{{ b.cancel_reason }}"{% endif %}>{{ b.status }}{% if b.status == 'cancelled' %} ({{ b.cancel_reason }}){% endif %}</dd>
+<dt>Prestation</dt><dd data-testid="booking-service">{{ b.service_name }}</dd>
+<dt>Avec</dt><dd data-testid="booking-staff">{{ b.staff_name }}</dd>
+<dt>Client</dt><dd data-testid="booking-client">{{ b.client_name }}</dd>
+<dt>Début</dt><dd data-testid="booking-start" data-start="{{ b.start_at|instant }}">{{ b.start_at|human }}</dd>
+<dt>Fin</dt><dd data-testid="booking-end" data-end="{{ b.end_at|instant }}">{{ b.end_at|human }}</dd>
+<dt>Prix</dt><dd data-testid="booking-price" data-cents="{{ b.price_cents }}">{{ b.price_cents|money }}</dd>
+<dt>Remise</dt><dd data-testid="booking-discount" data-cents="{{ b.discount_cents }}">{{ b.discount_cents|money }}</dd>
+<dt>Total</dt><dd data-testid="booking-total" data-cents="{{ b.total_cents }}">{{ b.total_cents|money }}</dd>
+<dt>Code</dt><dd data-testid="booking-code">{{ b.code }}</dd>
+</dl>
+<div class="row">
+{% if canConfirm %}<form method="post" action="/bookings/{{ b.id }}/confirm"><input type="hidden" name="_csrf" value="{{ csrf }}"><button data-testid="booking-confirm">Confirmer</button></form>{% endif %}
+{% if canCancel %}<form method="post" action="/bookings/{{ b.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="danger" data-testid="booking-cancel">Annuler</button></form>{% endif %}
+</div>
+<h2>Pièces jointes</h2>
+<ul class="files">
+{% for f in files %}<li data-testid="attachment-row" data-attachment-id="{{ f.id }}"><a data-testid="attachment-name" href="/attachments/{{ f.id }}">{{ f.filename }}</a> <span data-testid="attachment-size" data-bytes="{{ f.size }}">{{ f.size }} octets</span>{% if canDelete %} <form method="post" action="/attachments/{{ f.id }}/delete"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="danger" data-testid="attachment-delete">Supprimer</button></form>{% endif %}</li>
+{% endfor %}
+</ul>
+{% if canAdd %}
+<form method="post" action="/bookings/{{ b.id }}/attachments" enctype="multipart/form-data" class="row">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Fichier (PDF, PNG ou JPEG, 2 Mio au plus) <input type="file" name="file" data-testid="attachment-file" required></label>
+<button data-testid="attachment-submit">Joindre</button>
+</form>
+{% endif %}
+{% endblock %}

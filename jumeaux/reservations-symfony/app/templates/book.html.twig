@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+{% block title %}Réserver{% endblock %}
+{% block body %}
+<h1>Réserver</h1>
+<dl>
+<dt>Prestation</dt><dd data-testid="book-service">{{ svc.name }}</dd>
+{% if staff %}<dt>Avec</dt><dd data-testid="book-staff">{{ staff.name }}</dd>{% endif %}
+{% if start is not null %}<dt>Début</dt><dd data-testid="book-start" data-start="{{ start|instant }}">{{ start|human }}</dd>{% endif %}
+<dt>Prix</dt><dd data-testid="book-price" data-cents="{{ svc.price_cents }}">{{ svc.price_cents|money }}</dd>
+</dl>
+{% if staff and start is not null %}
+<form method="post" action="/services/{{ svc.id }}/book?staff_id={{ staff.id }}&amp;start={{ start|instant }}" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="staff_id" value="{{ staff.id }}">
+<input type="hidden" name="start" value="{{ start|instant }}">
+<label>Code de remise (facultatif) <input name="code" data-testid="book-code" value="{{ code }}"></label>
+<button data-testid="book-submit">Confirmer la réservation</button>
+</form>
+{% endif %}
+{% endblock %}

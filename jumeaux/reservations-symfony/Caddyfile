@@ -1,0 +1,33 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	frankenphp {
+		num_threads {$THREADS:2}
+		php_ini {
+			opcache.enable 1
+			opcache.validate_timestamps 0
+			opcache.memory_consumption 128
+			opcache.interned_strings_buffer 16
+			opcache.max_accelerated_files 20000
+			realpath_cache_size 4096K
+			realpath_cache_ttl 600
+			memory_limit 128M
+			expose_php 0
+			display_errors 0
+			upload_max_filesize 12M
+			post_max_size 16M
+			date.timezone UTC
+		}
+		worker {
+			file {$APP_DIR}/public/index.php
+			num {$WORKERS:8}
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root {$APP_DIR}/public
+	encode zstd gzip
+	php_server
+}

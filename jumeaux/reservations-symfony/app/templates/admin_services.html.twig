@@ -1,0 +1,20 @@
+{% extends 'base.html.twig' %}
+{% block title %}Prestations{% endblock %}
+{% block body %}
+<h1>Prestations</h1>
+<table>
+<thead><tr><th>Nom</th><th>Durée</th><th>Prix</th><th>État</th><th></th></tr></thead>
+<tbody>
+{% for s in services %}<tr data-testid="service-row" data-service-id="{{ s.id }}" data-active="{{ s.active ? 'true' : 'false' }}"><td data-testid="service-name">{{ s.name }}</td><td data-testid="service-duration" data-minutes="{{ s.duration_min }}">{{ s.duration_min }} min</td><td data-testid="service-price" data-cents="{{ s.price_cents }}">{{ s.price_cents|money }}</td><td><form method="post" action="/admin/services/{{ s.id }}/toggle"><input type="hidden" name="_csrf" value="{{ csrf }}"><button data-testid="service-toggle">{{ s.active ? 'Désactiver' : 'Réactiver' }}</button></form></td><td><a data-testid="service-edit-link" href="/admin/services/{{ s.id }}">Modifier</a></td></tr>
+{% endfor %}
+</tbody>
+</table>
+<h2>Nouvelle prestation</h2>
+<form method="post" action="/admin/services" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Nom <input name="name" data-testid="new-service-name" value="{{ in.name|default('') }}"></label>
+<label>Durée (minutes) <input name="duration" data-testid="new-service-duration" value="{{ in.duration|default('') }}" inputmode="numeric"></label>
+<label>Prix (centimes) <input name="price_cents" data-testid="new-service-price-cents" value="{{ in.price|default('') }}" inputmode="numeric"></label>
+<button data-testid="new-service-submit">Créer</button>
+</form>
+{% endblock %}

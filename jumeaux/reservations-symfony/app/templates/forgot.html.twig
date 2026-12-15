@@ -1,0 +1,11 @@
+{% extends 'base.html.twig' %}
+{% block title %}Mot de passe oublié{% endblock %}
+{% block body %}
+<h1>Mot de passe oublié</h1>
+{% if done %}<p class="notice" data-testid="forgot-done">Si cette adresse a un compte, un lien de réinitialisation vient de lui être envoyé.</p>{% endif %}
+<form method="post" action="/forgot" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Adresse e-mail <input type="email" name="email" data-testid="forgot-email" required></label>
+<button data-testid="forgot-submit">Recevoir le lien</button>
+</form>
+{% endblock %}

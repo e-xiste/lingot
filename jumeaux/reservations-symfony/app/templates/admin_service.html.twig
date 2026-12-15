@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Modifier la prestation{% endblock %}
+{% block body %}
+<h1>Modifier la prestation</h1>
+<form method="post" action="/admin/services/{{ svc.id }}" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Nom <input name="name" data-testid="edit-service-name" value="{{ svc.name }}"></label>
+<label>Durée (minutes) <input name="duration" data-testid="edit-service-duration" value="{{ svc.duration }}" inputmode="numeric"></label>
+<label>Prix (centimes) <input name="price_cents" data-testid="edit-service-price-cents" value="{{ svc.price }}" inputmode="numeric"></label>
+<button data-testid="edit-service-submit">Enregistrer</button>
+</form>
+{% endblock %}

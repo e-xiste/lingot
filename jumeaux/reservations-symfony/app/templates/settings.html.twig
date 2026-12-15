@@ -1,0 +1,11 @@
+{% extends 'base.html.twig' %}
+{% block title %}Paramètres{% endblock %}
+{% block body %}
+<h1>Paramètres</h1>
+<h2>Jetons d'API</h2>
+{% if token %}<p class="notice">Votre nouveau jeton, affiché une seule fois : <code data-testid="token-value">{{ token }}</code></p>{% endif %}
+<form method="post" action="/settings">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button data-testid="create-token">Créer un jeton</button>
+</form>
+{% endblock %}

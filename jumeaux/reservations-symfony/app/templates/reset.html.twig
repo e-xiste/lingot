@@ -1,0 +1,14 @@
+{% extends 'base.html.twig' %}
+{% block title %}Nouveau mot de passe{% endblock %}
+{% block body %}
+<h1>Nouveau mot de passe</h1>
+{% if valid %}
+<form method="post" action="/reset/{{ token }}" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Nouveau mot de passe <input type="password" name="password" data-testid="reset-password" required></label>
+<button data-testid="reset-submit">Changer le mot de passe</button>
+</form>
+{% else %}
+<p><a href="/forgot">Demander un nouveau lien</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Connexion{% endblock %}
+{% block body %}
+<h1>Connexion</h1>
+<form method="post" action="/login" class="stack">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label>Adresse e-mail <input type="email" name="email" data-testid="login-email" value="{{ email }}" required></label>
+<label>Mot de passe <input type="password" name="password" data-testid="login-password" required></label>
+<button data-testid="login-submit">Se connecter</button>
+</form>
+<p><a href="/forgot" data-testid="forgot-link">Mot de passe oublié ?</a></p>
+{% endblock %}

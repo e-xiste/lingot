@@ -1,0 +1,17 @@
+{% extends 'base.html.twig' %}
+{% block title %}Créneaux{% endblock %}
+{% block body %}
+<h1 data-testid="service-name">{{ svc.name }}</h1>
+<form method="get" action="/services/{{ svc.id }}/slots" class="row">
+<label>Jour <input type="date" name="date" data-testid="slots-date" value="{{ date }}"></label>
+<label>Avec <select name="staff_id" data-testid="slots-staff">
+{% for s in staff %}<option value="{{ s.id }}"{% if s.id == staffId %} selected{% endif %}>{{ s.name }}</option>
+{% endfor %}</select></label>
+<button data-testid="slots-submit">Voir les créneaux</button>
+</form>
+<div class="slots">
+{% for t in slots %}<a data-testid="slot-link" data-start="{{ t|instant }}" href="/services/{{ svc.id }}/book?staff_id={{ staffId }}&amp;start={{ t|instant }}">{{ t|date('H:i', 'UTC') }}</a>
+{% else %}{% if not error %}<p>Aucun créneau libre ce jour-là.</p>{% endif %}
+{% endfor %}
+</div>
+{% endblock %}

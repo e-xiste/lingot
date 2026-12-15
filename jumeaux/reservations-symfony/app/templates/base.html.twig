@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Atelier{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css?v=1">
+</head>
+<body>
+<header>
+<a class="brand" href="/">Atelier</a>
+<nav>
+{%- if user %}
+{%- if user.role == 'client' %}<a href="/bookings">Mes réservations</a>{% else %}<a href="/staff/bookings">Réservations</a><a href="/staff/planning">Planning</a>{% endif %}
+{%- if user.role == 'admin' %}<a href="/admin/services">Prestations</a><a href="/admin/codes">Codes</a><a href="/admin/stats">Chiffres</a>{% endif %}
+<a href="/settings">Paramètres</a>
+<span data-testid="current-user" data-role="{{ user.role }}">{{ user.name }}</span>
+<form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button data-testid="logout">Déconnexion</button></form>
+{%- else %}
+<a href="/login" data-testid="login-link">Connexion</a><a href="/signup" data-testid="signup-link">Inscription</a>
+{%- endif %}
+</nav>
+</header>
+<main>
+{% if error %}<p class="error" data-testid="form-error">{{ error }}</p>{% endif %}
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>
