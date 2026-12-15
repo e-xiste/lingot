@@ -57,15 +57,19 @@ final class ApiController
     public function slots(Request $r, int $id): JsonResponse
     {
         $this->auth->apiUser($r);
-        $svc = $this->bookings->activeService($id) ?? throw new DomainError('not_found');
-        $now = $this->clock->now();
         $day = Fmt::parseDate($r->query->get('date'));
         $staffId = Fmt::parseInt($r->query->get('staff_id'));
-        if (null === $day || null === $staffId || !$this->bookings->dayInWindow($day, $now) || !$this->bookings->staff($staffId)) {
+        // Prestation et membre du personnel vérifiés en un seul aller-retour.
+        $row = $this->db->fetchNumeric(
+            "SELECT duration_min, EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'staff') FROM services WHERE id = ? AND active",
+            [$staffId ?? 0, $id],
+        ) ?: throw new DomainError('not_found');
+        $now = $this->clock->now();
+        if (null === $day || null === $staffId || !$row[1] || !$this->bookings->dayInWindow($day, $now)) {
             throw new DomainError('invalid');
         }
 
-        return self::ok(['slots' => array_map(Fmt::instant(...), $this->bookings->slots($svc['duration_min'], $staffId, $day, $now))]);
+        return self::ok(['slots' => array_map(Fmt::instant(...), $this->bookings->slots($row[0], $staffId, $day, $now))]);
     }
 
     #[Route('/bookings', methods: ['GET'])]
@@ -74,6 +78,7 @@ final class ApiController
         $u = $this->auth->apiUser($r);
         $limit = $this->limit($r);
         $status = $r->query->get('status');
+        $status = '' === $status ? null : $status; // « status= » vide vaut absent, comme sur les pages
         $q = (string) $r->query->get('q', '');
         if ((null !== $status && !\in_array($status, Web::STATUSES, true)) || mb_strlen($q) > 100 || !mb_check_encoding($q, 'UTF-8')) {
             throw new DomainError('invalid');

@@ -12,7 +12,6 @@ final class AppExtension extends AbstractExtension
         return [
             new TwigFilter('money', Fmt::money(...)),
             new TwigFilter('instant', Fmt::instant(...)),
-            new TwigFilter('day', Fmt::date(...)),
             new TwigFilter('human', static fn (int $t): string => gmdate('d/m/Y H:i', $t)),
         ];
     }

@@ -71,7 +71,8 @@ db_up() {
 # Envoie un fichier CSV dans un COPY lu sur l'entrée de psql.
 copy_csv() {
     echo "COPY $1 FROM STDIN WITH (FORMAT csv, HEADER);"
-    sed -e '$a\' "$2"
+    # Tolère un BOM, des fins de ligne CRLF et l'absence de saut de ligne final.
+    sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' -e '$a\' "$2"
     echo '\.'
 }
 
@@ -118,10 +119,13 @@ cmd_import() {
 
 cmd_start() {
     install
-    db_up
-    docker exec "$PG" mkdir -p /tmp/sql
-    docker cp -q "$HERE/sql/." "$PG:/tmp/sql/"
-    printf '%s\n' 'SET client_min_messages = warning;' '\ir /tmp/sql/schema.sql' '\ir /tmp/sql/indexes.sql' | psql_do
+    # Chemin court : la base tourne déjà et porte le schéma jusqu'à sa dernière contrainte (démarrage après import).
+    if ! psql_do -c "SELECT 1 / count(*) FROM pg_constraint WHERE conname = 'bookings_code_fk'" >/dev/null 2>&1; then
+        db_up
+        docker exec "$PG" mkdir -p /tmp/sql
+        docker cp -q "$HERE/sql/." "$PG:/tmp/sql/"
+        printf '%s\n' 'SET client_min_messages = warning;' '\ir /tmp/sql/schema.sql' '\ir /tmp/sql/indexes.sql' | psql_do
+    fi
     rm -f "$VAR/clock"   # au démarrage, l'horloge est réelle
     cd "$APP"
     # Tâche planifiée : une exécution toutes les 60 secondes, suspendue quand l'horloge est fixée.
