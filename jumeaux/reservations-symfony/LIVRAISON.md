@@ -81,7 +81,7 @@ Dépendances Composer directes : 7 (dont `symfony/flex`, greffon d'installation)
 7. **Cookie de session sans attribut `Secure`** : l'application est servie en HTTP sur la machine de test.
 8. **`./run.sh import` pendant que l'application tourne** fonctionne (vérifié), mais les sessions et jetons sont vidés, comme demandé.
 9. **Recherche et accents** : `é` et `e` sont distincts ; la casse est ignorée (y compris, par `ILIKE`, pour les lettres accentuées quand la collation de la base le permet).
-10. **Nom de fichier téléversé** : PHP ne garde que le dernier segment d'un nom qui contient `/` ou `\` ; c'est ce segment qui est affiché. Le nom ne sert jamais de chemin (le contenu est en base).
+10. **Nom de fichier téléversé** : gardé tel qu'il est envoyé, séparateurs `/` et `\` compris (`../../x.pdf` s'affiche `../../x.pdf`). Ce n'est qu'un libellé : le contenu est en base, rien n'est écrit sur disque sous ce nom. Dans l'en-tête `Content-Disposition`, `/`, `\` et `%` deviennent `_`.
 
 ## Ce qui a été vérifié, et comment
 

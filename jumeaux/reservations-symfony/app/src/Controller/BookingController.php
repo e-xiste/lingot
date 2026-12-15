@@ -121,7 +121,11 @@ final class BookingController extends Web
         }
         $this->csrf($r);
         $f = $r->files->get('file');
-        $name = $f instanceof UploadedFile ? $f->getClientOriginalName() : '';
+        // Le nom complet tel qu'envoyé (« ../x.pdf », « ..\\x.pdf » compris) : il n'est qu'un libellé, gardé en base et
+        // échappé à l'affichage. Symfony n'en rend que le dernier segment (getClientOriginalName) ou change les « \\ »
+        // en « / » (getClientOriginalPath) : on lit donc le nom brut reçu par PHP.
+        $raw = $_FILES['file']['full_path'] ?? null;
+        $name = $f instanceof UploadedFile ? (\is_string($raw) && '' !== $raw ? $raw : $f->getClientOriginalName()) : '';
         $error = match (true) {
             !$f instanceof UploadedFile => 'Choisissez un fichier.',
             \in_array($f->getError(), [\UPLOAD_ERR_INI_SIZE, \UPLOAD_ERR_FORM_SIZE], true) => 'Le fichier dépasse 2 Mio.',

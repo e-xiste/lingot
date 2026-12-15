@@ -119,3 +119,14 @@ Généré par l'outil (`composer create-project symfony/skeleton`, recettes Flex
 Dépendances Composer : **7 directes** (`doctrine/dbal`, `symfony/console`, `symfony/flex`, `symfony/framework-bundle`, `symfony/runtime`, `symfony/twig-bundle`, `symfony/yaml`), **37 au total**. Taille de `vendor/` : **19 Mo**. Binaire FrankenPHP : 179 Mo.
 
 Fin : 15 décembre 2026, 02:59. Durée : 41 minutes (début 02:18).
+
+## Tour 1 de la suite cachée (311 sur 312)
+
+Début 03:04, fin 03:05.
+
+- Test en échec : « S5 le nom du fichier ne sert jamais de chemin ».
+- Cause : je lisais le nom par `UploadedFile::getClientOriginalName()`, qui ne rend que le dernier segment. Un fichier envoyé sous le nom `../../x.pdf` s'affichait `x.pdf` : le nom n'était pas « conservé pour l'affichage » (section 3.8). Le fichier, lui, n'a jamais été écrit sous ce nom (contenu en `bytea`).
+- Première correction, insuffisante : `getClientOriginalPath()` garde les `/` mais change les `\\` en `/` (constaté par essai : `..\\..\\evil.php` devenait `../../evil.php`). Temps perdu : 2 min.
+- Correction retenue : lecture du nom brut reçu par PHP (`$_FILES['file']['full_path']`), avec repli sur le nom de Symfony.
+- Vérifié par `curl` scripté sur sept noms (`../../etc/passwd.pdf`, `..\\..\\evil.php`, `/abs/olu/index.php`, `a/b c é.pdf`, `<b>x</b>&.pdf`, `.htaccess`, `..`) : envoi accepté, nom affiché identique et échappé, téléchargement aux octets près avec les bons en-têtes, aucun fichier créé sous `public/`, aucune URL formée du nom ne rend le contenu. Banc des pages rejoué : 179 sur 179.
+- Je ne connais pas le contenu du test : la cause est déduite de son nom et du cahier des charges.
