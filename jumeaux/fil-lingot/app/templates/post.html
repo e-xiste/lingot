@@ -1,0 +1,20 @@
+<h1 class="sr-only">Message de @{{post.author.handle}}</h1>
+<section data-testid="post-detail">
+  {{> post_detail p=post}}
+</section>
+{{#if session.user_id}}
+<form lingot-action="create_post" lingot-then="/p/{{post.id}}" class="compose">
+  <input type="hidden" name="reply_to" value="{{post.id}}">
+  <textarea name="body" data-testid="reply-body" maxlength="280" placeholder="Votre réponse"></textarea>
+  <button data-testid="reply-submit">Répondre</button>
+</form>
+{{/if}}
+<h2>Réponses</h2>
+<section data-testid="replies">
+  {{#each replies.rows as p}}
+  {{> post p=p}}
+  {{else}}
+  <p class="empty">Aucune réponse.</p>
+  {{/each}}
+</section>
+{{#if replies.next_cursor}}<a href="/p/{{post.id}}?cursor={{replies.next_cursor}}" data-testid="next-page">Page suivante</a>{{/if}}

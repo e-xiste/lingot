@@ -1,0 +1,19 @@
+name = "fil"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+
+[data]
+path = "data/fil.redb"
+
+[api.errors]
+unauthenticated = "unauthorized"
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"

@@ -1,0 +1,9 @@
+<h1>Abonnés de <a href="/u/{{user.handle}}">@{{user.handle}}</a></h1>
+<ul class="accounts">
+  {{#each accounts.rows as a}}
+  <li data-testid="account-row" data-handle="{{a.handle}}"><a href="/u/{{a.handle}}">{{a.name}} @{{a.handle}}</a></li>
+  {{else}}
+  <li class="empty">Aucun abonné.</li>
+  {{/each}}
+</ul>
+{{#if accounts.next_cursor}}<a href="/u/{{user.handle}}/followers?cursor={{accounts.next_cursor}}" data-testid="next-page">Page suivante</a>{{/if}}

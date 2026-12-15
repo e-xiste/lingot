@@ -1,0 +1,58 @@
+layout "base.html" load me = who();
+
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+
+page "/" (cursor text = null)
+  load feed = feed(cursor => :cursor)
+  render "home.html" layout "base.html";
+
+page "/u/{handle}" (handle text, cursor text = null)
+  load user = profile(handle => :handle)
+  load posts = user_posts(handle => :handle, cursor => :cursor)
+  render "profile.html" layout "base.html";
+
+page "/u/{handle}/followers" (handle text, cursor text = null)
+  load user = profile(handle => :handle)
+  load accounts = followers(handle => :handle, cursor => :cursor)
+  render "followers.html" layout "base.html";
+
+page "/u/{handle}/following" (handle text, cursor text = null)
+  load user = profile(handle => :handle)
+  load accounts = following(handle => :handle, cursor => :cursor)
+  render "following.html" layout "base.html";
+
+page "/p/{post_id}" (post_id id, cursor text = null)
+  load post = post(post_id => :post_id)
+  load replies = replies(post_id => :post_id, cursor => :cursor)
+  render "post.html" layout "base.html";
+
+page "/notifications" (cursor text = null)
+  load notes = notifications(cursor => :cursor)
+  render "notifications.html" layout "base.html";
+
+page "/search" (q text = null)
+  load state = search_state(q => :q)
+  load results = search(q => :q)
+  render "search.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+-- API JSON (annexe B), par jeton.
+expose view me as get "/api/me";
+expose view feed as get "/api/feed";
+expose action create_post as post "/api/posts" status 201 returns api_post(post_id => id);
+expose view api_post as get "/api/posts/{post_id}";
+expose action delete_post as delete "/api/posts/{post_id}" status 204;
+expose view api_replies as get "/api/posts/{post_id}/replies";
+expose action like_post as put "/api/posts/{post_id}/like" returns api_post(post_id => post_id);
+expose action unlike_post as delete "/api/posts/{post_id}/like" returns api_post(post_id => post_id);
+expose view api_profile as get "/api/users/{handle}";
+expose view api_user_posts as get "/api/users/{handle}/posts";
+expose view followers as get "/api/users/{handle}/followers";
+expose view following as get "/api/users/{handle}/following";
+expose action follow as put "/api/users/{handle}/follow" returns api_profile(handle => handle);
+expose action unfollow as delete "/api/users/{handle}/follow" returns api_profile(handle => handle);
+expose view notifications as get "/api/notifications";
+expose action mark_all_read as post "/api/notifications/read" status 204;
+expose view api_search as get "/api/search" rows only;

@@ -1,0 +1,136 @@
+-- Projections communes : un message (annexe B) et un compte.
+columns card(p, a) as
+  p.id, a.handle as author.handle, a.name as author.name, p.body, p.created_at,
+  p.reply_to, p.is_reply and p.reply_to is null as reply_to_deleted,
+  p.like_count, p.reply_count,
+  exists (select 1 from likes l where l.post_id = p.id and l.user_id = session.user_id) as is_liked;
+
+columns account(a) as
+  a.handle, a.name, a.post_count, a.follower_count, a.following_count,
+  exists (select 1 from follows f where f.follower_id = session.user_id and f.followee_id = a.user_id) as is_followed,
+  a.user_id = session.user_id as is_me;
+
+-- Gabarit commun : le compte connecté et ses non lues.
+view who() returns one as
+  select a.handle, a.name,
+         (select count(*) from notifications n where n.user_id = a.user_id and n.unread = true) as unread
+  from profiles a where a.user_id = session.user_id;
+
+view me() returns one as
+  select account(a),
+         (select count(*) from notifications n where n.user_id = a.user_id and n.unread = true) as unread_count
+  from profiles a where a.user_id = session.user_id;
+
+view feed() as
+  select card(p, a)
+  from timeline t
+  join posts p on p.id = t.post_id
+  join profiles a on a.user_id = p.author_id
+  where t.owner = session.user_id
+  order by t.created_at desc, t.post_id desc, t.id desc
+  page 20 max 100;
+
+-- Profil (public pour les pages, authentifié pour l'API).
+view profile(handle text) returns one as
+  select account(a) from profiles a where a.handle = :handle;
+
+view api_profile(handle text) returns one as
+  select account(a) from profiles a where a.handle = :handle;
+
+view user_posts(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select card(p, a)
+  from posts p
+  join profiles a on a.user_id = p.author_id
+  where a.handle = :handle
+  order by p.created_at desc, p.id desc
+  page 20 max 100;
+
+view api_user_posts(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select card(p, a)
+  from posts p
+  join profiles a on a.user_id = p.author_id
+  where a.handle = :handle
+  order by p.created_at desc, p.id desc
+  page 20 max 100;
+
+view followers(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select b.handle, b.name
+  from follows f
+  join profiles a on a.user_id = f.followee_id
+  join profiles b on b.user_id = f.follower_id
+  where a.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 50 max 100;
+
+view following(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select b.handle, b.name
+  from follows f
+  join profiles a on a.user_id = f.follower_id
+  join profiles b on b.user_id = f.followee_id
+  where a.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 50 max 100;
+
+-- Un message.
+view post(post_id id) returns one as
+  select card(p, a)
+  from posts p join profiles a on a.user_id = p.author_id
+  where p.id = :post_id;
+
+view api_post(post_id id) returns one as
+  select card(p, a)
+  from posts p join profiles a on a.user_id = p.author_id
+  where p.id = :post_id;
+
+view replies(post_id id) as
+  check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404
+  select card(p, a)
+  from posts p join profiles a on a.user_id = p.author_id
+  where p.reply_to = :post_id
+  order by p.created_at, p.id
+  page 20 max 100;
+
+view api_replies(post_id id) as
+  check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404
+  select card(p, a)
+  from posts p join profiles a on a.user_id = p.author_id
+  where p.reply_to = :post_id
+  order by p.created_at, p.id
+  page 20 max 100;
+
+view notifications() as
+  select n.id, n.kind, a.handle as actor.handle, a.name as actor.name,
+         n.post_id, n.unread, n.created_at
+  from notifications n
+  join profiles a on a.user_id = n.actor_id
+  where n.user_id = session.user_id
+  order by n.created_at desc, n.id desc
+  page 20 max 100;
+
+-- Recherche : la page ne refuse pas (form-error affiché), l'API répond 400.
+view search_state(q text = null) as
+  select :q is not null as asked,
+         :q is not null and (length(trim(:q)) < 2 or length(trim(:q)) > 15) as bad
+  from generate_series(0, 0) g
+  limit 1;
+
+view search(q text = null) as
+  select a.handle, a.name
+  from profiles a
+  where length(trim(:q)) between 2 and 15 and starts_with(a.handle, lower(trim(:q)))
+  order by a.handle, a.id
+  limit 20
+  scan (profiles);
+
+view api_search(q text) as
+  check length(trim(:q)) between 2 and 15 else 'invalid'
+  select a.handle, a.name
+  from profiles a
+  where starts_with(a.handle, lower(trim(:q)))
+  order by a.handle, a.id
+  limit 20
+  scan (profiles);

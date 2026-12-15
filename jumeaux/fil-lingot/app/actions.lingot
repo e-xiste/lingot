@@ -1,0 +1,109 @@
+-- E-mail de bienvenue : file persistante, reprises de 10 s à 2 h (Lingot).
+effect welcome(to text, handle text) as
+  post "http://127.0.0.1:8099/mail"
+  header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
+  json (to => :to, template => 'welcome', handle => :handle)
+  retry 20;
+
+action register(email text, password text, handle text, name text) as
+begin
+  check length(:handle) between 3 and 15
+    and only(:handle, 'abcdefghijklmnopqrstuvwxyz0123456789_') else 'handle_invalid';
+  check length(trim(:name)) between 1 and 50 else 'name_length';
+  check not exists (select 1 from profiles x where x.handle = :handle) else 'handle_taken';
+  let uid = auth_signup(:email, :password);
+  let mail = lower(trim(:email));
+  insert into profiles (user_id, handle, name) values (:uid, :handle, trim(:name));
+  perform welcome(to => :mail, handle => :handle);
+  return '/' as redirect;
+end;
+
+action create_post(body text, reply_to id = null) as
+begin
+  let text = trim(:body);
+  check length(:text) between 1 and 280 else 'invalid';
+  check :reply_to is null or exists (select 1 from posts o where o.id = :reply_to) else 'invalid';
+  let post_id = insert into posts (author_id, reply_to, is_reply, body)
+    values (session.user_id, :reply_to, :reply_to is not null, :text) returning id;
+  update profiles set post_count = post_count + 1 where user_id = session.user_id;
+  update posts set reply_count = reply_count + 1 where id = :reply_to;
+  insert into notifications (user_id, actor_id, kind, post_id)
+    select o.author_id, session.user_id, 'reply', :post_id
+    from posts o where o.id = :reply_to and o.author_id <> session.user_id;
+  insert into timeline (owner, post_id, author_id, created_at)
+    values (session.user_id, :post_id, session.user_id, now());
+  insert into timeline (owner, post_id, author_id, created_at)
+    select f.follower_id, :post_id, session.user_id, now()
+    from follows f where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+
+action delete_post(post_id id) as
+begin
+  check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404;
+  check exists (select 1 from posts x where x.id = :post_id and x.author_id = session.user_id)
+    else 'forbidden' status 403;
+  let parent = select x.reply_to from posts x where x.id = :post_id;
+  update posts set reply_count = reply_count - 1 where id = :parent;
+  update profiles set post_count = post_count - 1 where user_id = session.user_id;
+  delete from posts where id = :post_id and author_id = session.user_id;
+end;
+
+action like_post(post_id id) as
+begin
+  check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404;
+  let n = insert into likes (user_id, post_id) values (session.user_id, :post_id)
+    on conflict do nothing;
+  update posts set like_count = like_count + :n where id = :post_id;
+  insert into notifications (user_id, actor_id, kind, post_id)
+    select x.author_id, session.user_id, 'like', :post_id
+    from posts x where x.id = :post_id and x.author_id <> session.user_id and :n = 1;
+end;
+
+action unlike_post(post_id id) as
+begin
+  check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404;
+  let n = delete from likes where user_id = session.user_id and post_id = :post_id;
+  update posts set like_count = like_count - :n where id = :post_id;
+  delete from notifications
+    where actor_id = session.user_id and kind = 'like' and post_id = :post_id;
+end;
+
+action follow(handle text) as
+begin
+  let uid = select x.user_id from profiles x where x.handle = :handle;
+  check :uid is not null else 'not_found' status 404;
+  check :uid <> session.user_id else 'invalid';
+  let n = insert into follows (follower_id, followee_id) values (session.user_id, :uid)
+    on conflict do nothing;
+  update profiles set follower_count = follower_count + :n where user_id = :uid;
+  update profiles set following_count = following_count + :n where user_id = session.user_id;
+  insert into notifications (user_id, actor_id, kind)
+    select x.user_id, session.user_id, 'follow' from profiles x where x.user_id = :uid and :n = 1;
+  insert into timeline (owner, post_id, author_id, created_at)
+    select session.user_id, p.id, p.author_id, p.created_at
+    from posts p where p.author_id = :uid and :n = 1
+    order by p.created_at desc, p.id desc
+    limit 200
+    on conflict do nothing;
+end;
+
+action unfollow(handle text) as
+begin
+  let uid = select x.user_id from profiles x where x.handle = :handle;
+  check :uid is not null else 'not_found' status 404;
+  check :uid <> session.user_id else 'invalid';
+  let n = delete from follows where follower_id = session.user_id and followee_id = :uid;
+  update profiles set follower_count = follower_count - :n where user_id = :uid;
+  update profiles set following_count = following_count - :n where user_id = session.user_id;
+  delete from notifications
+    where actor_id = session.user_id and kind = 'follow' and user_id = :uid;
+  delete from timeline where owner = session.user_id and author_id = :uid;
+end;
+
+action mark_all_read() as
+begin
+  update notifications set unread = false where user_id = session.user_id and unread = true;
+end;

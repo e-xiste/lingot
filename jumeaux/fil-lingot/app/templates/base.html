@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Fil</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <a href="/" class="brand">Fil</a>
+    {{#if session.user_id}}
+    <nav>
+      <a href="/u/{{me.handle}}" data-testid="current-user" data-handle="{{me.handle}}">@{{me.handle}}</a>
+      <a href="/notifications" data-testid="notifications-link">Notifications <span data-testid="unread-count" data-count="{{me.unread}}">{{me.unread}}</span></a>
+      <a href="/search">Recherche</a>
+      <a href="/settings">Réglages</a>
+      <form lingot-action="auth_logout" lingot-then="/login"><button data-testid="logout">Déconnexion</button></form>
+    </nav>
+    {{else}}
+    <nav><a href="/login">Connexion</a> <a href="/signup">Inscription</a></nav>
+    {{/if}}
+  </header>
+  {{#if request.error}}<p class="error" data-testid="form-error">{{request.error}}</p>{{/if}}
+  <main>{{> content}}</main>
+</body>
+</html>

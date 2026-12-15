@@ -1,0 +1,9 @@
+<h1>Inscription</h1>
+<form lingot-action="register" lingot-then="/">
+  <label>E-mail <input type="email" name="email" data-testid="signup-email" value="{{request.input.email}}"></label>
+  <label>Mot de passe <input type="password" name="password" data-testid="signup-password"></label>
+  <label>Identifiant <input name="handle" data-testid="signup-handle" value="{{request.input.handle}}"></label>
+  <label>Nom affiché <input name="name" data-testid="signup-name" value="{{request.input.name}}"></label>
+  <button data-testid="signup-submit">Créer le compte</button>
+</form>
+<p><a href="/login">Déjà inscrit ? Connexion</a></p>

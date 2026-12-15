@@ -1,0 +1,64 @@
+-- Fil : comptes, messages, abonnements, « j'aime », notifications.
+-- Les compteurs sont tenus à l'écriture (lecture en O(1), exacts : une action est une transaction).
+
+enum kind ('follow', 'like', 'reply');
+
+table profiles (
+  id              id primary key,
+  user_id         id not null references auth_user(id) on delete cascade,
+  handle          text not null,
+  name            text not null,
+  post_count      int not null default 0,
+  follower_count  int not null default 0,
+  following_count int not null default 0,
+  unique (user_id),
+  unique (handle)
+);
+
+-- reply_to passe à null quand l'origine est supprimée ; is_reply garde « c'était une réponse ».
+table posts (
+  id          id primary key,
+  author_id   id not null references auth_user(id) on delete cascade,
+  reply_to    id references posts(id) on delete set null,
+  is_reply    bool not null default false,
+  body        text not null,
+  created_at  timestamp not null default now(),
+  like_count  int not null default 0,
+  reply_count int not null default 0
+);
+
+table follows (
+  id          id primary key,
+  follower_id id not null references auth_user(id) on delete cascade,
+  followee_id id not null references auth_user(id) on delete cascade,
+  created_at  timestamp not null default now(),
+  unique (follower_id, followee_id)
+);
+
+table likes (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  post_id    id not null references posts(id) on delete cascade,
+  created_at timestamp not null default now(),
+  unique (user_id, post_id)
+);
+
+-- Fil écrit à la publication : une ligne par lecteur.
+table timeline (
+  id         id primary key,
+  owner      id not null references auth_user(id) on delete cascade,
+  post_id    id not null references posts(id) on delete cascade,
+  author_id  id not null references auth_user(id) on delete cascade,
+  created_at timestamp not null,
+  unique (owner, post_id)
+);
+
+table notifications (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  actor_id   id not null references auth_user(id) on delete cascade,
+  kind       kind not null,
+  post_id    id references posts(id) on delete cascade,
+  unread     bool not null default true,
+  created_at timestamp not null default now()
+);

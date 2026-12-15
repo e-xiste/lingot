@@ -1,0 +1,13 @@
+<h1>Recherche</h1>
+<form method="get" action="/search">
+  <input name="q" data-testid="search-q" value="{{params.q}}" placeholder="Début d'un identifiant">
+  <button data-testid="search-submit">Chercher</button>
+</form>
+{{#each state.rows as s}}
+{{#if s.bad}}<p class="error" data-testid="form-error">Le terme doit compter de 2 à 15 caractères.</p>{{/if}}
+{{/each}}
+<ul class="accounts">
+  {{#each results.rows as a}}
+  <li data-testid="account-row" data-handle="{{a.handle}}"><a href="/u/{{a.handle}}">{{a.name}} @{{a.handle}}</a></li>
+  {{/each}}
+</ul>

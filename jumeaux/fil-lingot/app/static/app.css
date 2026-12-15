@@ -1,0 +1,19 @@
+body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 0 auto; padding: 0 1rem 3rem; color: #1d2330; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 0; border-bottom: 1px solid #e3e6ec; margin-bottom: 1rem; }
+header nav { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; }
+header form { margin: 0; }
+a { color: #2457c5; text-decoration: none; }
+.brand { font-weight: 700; font-size: 1.3rem; color: #1d2330; }
+.error { color: #a72145; font-weight: 600; }
+.post { border-bottom: 1px solid #e3e6ec; padding: .8rem 0; }
+.post .meta, .post .reply { margin: 0; color: #5c6475; font-size: .9rem; }
+.post .text { white-space: pre-line; margin: .4rem 0; overflow-wrap: anywhere; }
+.actions { display: flex; gap: 1rem; align-items: center; font-size: .9rem; color: #5c6475; }
+.actions form { margin: 0; }
+.compose textarea { width: 100%; min-height: 4rem; box-sizing: border-box; font: inherit; }
+.accounts { list-style: none; padding: 0; }
+.accounts li, .notifications li { padding: .4rem 0; border-bottom: 1px solid #eef0f4; }
+.empty { color: #5c6475; }
+button { font: inherit; cursor: pointer; }
+label { display: block; margin: .5rem 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

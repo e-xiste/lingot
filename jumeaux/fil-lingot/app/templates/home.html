@@ -1,0 +1,13 @@
+<h1 class="sr-only">Mon fil</h1>
+<form lingot-action="create_post" lingot-then="/" class="compose">
+  <textarea name="body" data-testid="post-body" maxlength="280" placeholder="Quoi de neuf ?"></textarea>
+  <button data-testid="post-submit">Publier</button>
+</form>
+<section lingot-live>
+  {{#each feed.rows as p}}
+  {{> post p=p}}
+  {{else}}
+  <p class="empty">Votre fil est vide : suivez des comptes.</p>
+  {{/each}}
+  {{#if feed.next_cursor}}<a href="/?cursor={{feed.next_cursor}}" data-testid="next-page">Page suivante</a>{{/if}}
+</section>
