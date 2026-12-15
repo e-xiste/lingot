@@ -1,0 +1,295 @@
+-- ---------- Gabarit commun ----------
+view who() returns one as
+  select p.name, p.role, p.role = 'client' as client, p.role <> 'client' as staff, p.role = 'admin' as admin
+  from profiles p where p.user_id = session.user_id;
+policy who: public;
+
+-- ---------- Catalogue ----------
+view catalogue() as
+  select s.id, s.name, s.duration_min, s.price_cents, euros(s.price_cents) as price
+  from services s
+  where s.active = true
+  order by s.name, s.id limit 1000 scan (services);
+policy catalogue: public;
+
+view api_services() as
+  select s.id, s.name, s.duration_min, s.price_cents
+  from services s
+  where s.active = true
+  order by s.name, s.id page 50 max 100 scan (services);
+policy api_services: authenticated;
+
+view staff_list() as
+  select p.user_id as id, p.name
+  from profiles p
+  where p.role = 'staff'
+  order by p.user_id limit 1000 scan (profiles);
+policy staff_list: authenticated;
+
+-- ---------- Créneaux ----------
+view api_slots(service_id id, date date, staff_id id) returns one as
+  check :date between today() and today() + 60 else 'invalid'
+  check exists (select 1 from profiles p where p.user_id = :staff_id and p.role = 'staff') else 'invalid'
+  select array(select slot_at(:date, g.value)
+    from generate_series(0, 35) g
+    where ends(slot_at(:date, g.value), s.duration_min) <= :date + interval '18 hours'
+      and slot_at(:date, g.value) > now()
+      and not exists (select 1 from bookings b
+        where b.staff_id = :staff_id
+          and b.start < ends(slot_at(:date, g.value), s.duration_min)
+          and b.start > slot_at(:date, g.value) - interval '4 hours'
+          and ends(b.start, b.duration_min) > slot_at(:date, g.value)
+          and b.status in ('pending', 'confirmed'))
+    order by g.value limit 36) as slots
+  from services s where s.id = :service_id and s.active = true;
+policy api_slots: authenticated;
+
+view slots_page(service_id id, date date = null, staff_id id = null) returns one as
+  select s.id, s.name,
+    coalesce(:date, today()) as day,
+    coalesce(:staff_id, d.first_staff_id) as staff_id,
+    coalesce(:date, today()) >= today() and coalesce(:date, today()) <= today() + 60 as day_ok,
+    exists (select 1 from profiles p where p.user_id = coalesce(:staff_id, d.first_staff_id) and p.role = 'staff') as staff_ok,
+    array(select slot_at(coalesce(:date, today()), g.value)
+      from generate_series(0, 35) g
+      where ends(slot_at(coalesce(:date, today()), g.value), s.duration_min) <= coalesce(:date, today()) + interval '18 hours'
+        and slot_at(coalesce(:date, today()), g.value) > now()
+        and coalesce(:date, today()) >= today() and coalesce(:date, today()) <= today() + 60
+        and exists (select 1 from profiles p where p.user_id = coalesce(:staff_id, d.first_staff_id) and p.role = 'staff')
+        and not exists (select 1 from bookings b
+          where b.staff_id = coalesce(:staff_id, d.first_staff_id)
+            and b.start < ends(slot_at(coalesce(:date, today()), g.value), s.duration_min)
+            and b.start > slot_at(coalesce(:date, today()), g.value) - interval '4 hours'
+            and ends(b.start, b.duration_min) > slot_at(coalesce(:date, today()), g.value)
+            and b.status in ('pending', 'confirmed'))
+      order by g.value limit 36) as slots
+  from services s left join defaults d on d.id = 1
+  where s.id = :service_id and s.active = true;
+policy slots_page: is_client();
+
+view book_page(service_id id, staff_id id, start timestamp) returns one as
+  select s.id, s.name, s.price_cents, euros(s.price_cents) as price, p.user_id as staff_id, p.name as staff_name
+  from services s join profiles p on p.user_id = :staff_id
+  where s.id = :service_id and s.active = true and p.role = 'staff';
+policy book_page: is_client();
+
+-- ---------- Réservations : API ----------
+view booking(id id) returns one as
+  select b.id, b.status, b.cancel_reason,
+    s.id as service.id, s.name as service.name,
+    st.user_id as staff.id, st.name as staff.name,
+    cl.user_id as client.id, cl.name as client.name,
+    b.start, ends(b.start, b.duration_min) as end, b.duration_min, b.price_cents,
+    c.code, b.discount_percent, b.discount_cents, b.total_cents, b.attachment_count
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+    left join codes c on c.id = b.code_id
+  where b.id = :id;
+policy booking: can_see_booking(:id);
+
+-- Avec un état : index (status, start, id). Sans : index (start, id).
+view all_bookings_in(status booking_status = null, q text = null) as
+  check :q is null or length(:q) <= 100 else 'invalid'
+  select b.id, b.status, b.cancel_reason,
+    s.id as service.id, s.name as service.name,
+    st.user_id as staff.id, st.name as staff.name,
+    cl.user_id as client.id, cl.name as client.name,
+    b.start, ends(b.start, b.duration_min) as end, b.duration_min, b.price_cents,
+    c.code, b.discount_percent, b.discount_cents, b.total_cents, b.attachment_count
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+    left join codes c on c.id = b.code_id
+  where b.status = :status
+    and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50 max 100;
+policy all_bookings_in: is_staff() and :status is not null;
+
+view all_bookings(status booking_status = null, q text = null) as
+  check :q is null or length(:q) <= 100 else 'invalid'
+  select b.id, b.status, b.cancel_reason,
+    s.id as service.id, s.name as service.name,
+    st.user_id as staff.id, st.name as staff.name,
+    cl.user_id as client.id, cl.name as client.name,
+    b.start, ends(b.start, b.duration_min) as end, b.duration_min, b.price_cents,
+    c.code, b.discount_percent, b.discount_cents, b.total_cents, b.attachment_count
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+    left join codes c on c.id = b.code_id
+  where (:status is null or b.status = :status)
+    and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50 max 100 scan (bookings);
+policy all_bookings: is_staff();
+
+view my_bookings(status booking_status = null, q text = null) as
+  check :q is null or length(:q) <= 100 else 'invalid'
+  select b.id, b.status, b.cancel_reason,
+    s.id as service.id, s.name as service.name,
+    st.user_id as staff.id, st.name as staff.name,
+    cl.user_id as client.id, cl.name as client.name,
+    b.start, ends(b.start, b.duration_min) as end, b.duration_min, b.price_cents,
+    c.code, b.discount_percent, b.discount_cents, b.total_cents, b.attachment_count
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+    left join codes c on c.id = b.code_id
+  where b.client_id = session.user_id
+    and (:status is null or b.status = :status)
+    and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50 max 100;
+policy my_bookings: authenticated;
+
+-- ---------- Réservations : pages ----------
+view booking_page(id id) returns one as
+  select b.id, b.status, b.cancel_reason, b.start, ends(b.start, b.duration_min) as end_at,
+    s.name as service_name, st.name as staff_name, cl.name as client_name,
+    b.price_cents, euros(b.price_cents) as price,
+    b.discount_cents, euros(b.discount_cents) as discount,
+    b.total_cents, euros(b.total_cents) as total,
+    c.code, b.attachment_count,
+    b.status = 'pending' as can_confirm,
+    b.status in ('pending', 'confirmed')
+      and ((me.role = 'client' and now() <= b.start - interval '24 hours')
+        or (me.role <> 'client' and now() < b.start)) as can_cancel,
+    b.client_id = session.user_id and b.status in ('pending', 'confirmed') as can_edit_files,
+    b.client_id = session.user_id and b.status in ('pending', 'confirmed') and b.attachment_count < 3 as can_attach
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+    join profiles me on me.user_id = session.user_id
+    left join codes c on c.id = b.code_id
+  where b.id = :id;
+policy booking_page: can_see_booking(:id);
+
+view booking_files(id id) as
+  select a.id, file_name(a.doc) as name, file_size(a.doc) as bytes
+  from attachments a where a.booking_id = :id
+  order by a.id limit 10;
+policy booking_files: can_see_booking(:id);
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+policy attachment_file: exists (select 1 from attachments a where a.id = :id and can_see_booking(a.booking_id));
+
+view staff_rows_in(status booking_status = null, q text = null) as
+  select b.id, b.status, b.start, b.total_cents, euros(b.total_cents) as total,
+    s.name as service_name, st.name as staff_name, cl.name as client_name
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+  where b.status = :status
+    and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50;
+policy staff_rows_in: is_staff() and :status is not null;
+
+view staff_rows(status booking_status = null, q text = null) as
+  select b.id, b.status, b.start, b.total_cents, euros(b.total_cents) as total,
+    s.name as service_name, st.name as staff_name, cl.name as client_name
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+  where (:status is null or b.status = :status)
+    and (:q is null or contains(b.client_key, lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50 scan (bookings);
+policy staff_rows: is_staff();
+
+view my_rows(status booking_status = null) as
+  select b.id, b.status, b.start, b.total_cents, euros(b.total_cents) as total,
+    s.name as service_name, st.name as staff_name, cl.name as client_name
+  from bookings b
+    join services s on s.id = b.service_id
+    join profiles st on st.user_id = b.staff_id
+    join profiles cl on cl.user_id = b.client_id
+  where b.client_id = session.user_id
+    and (:status is null or b.status = :status)
+  order by b.start, b.id page 50;
+policy my_rows: is_client();
+
+-- ---------- Planning ----------
+view planning_head(date date = null, staff_id id = null) returns one as
+  select coalesce(:date, today()) as day,
+    coalesce(:staff_id, case when me.role = 'staff' then me.user_id else d.first_staff_id end) as staff_id
+  from profiles me left join defaults d on d.id = 1
+  where me.user_id = session.user_id;
+policy planning_head: is_staff();
+
+view planning_rows(date date = null, staff_id id = null) as
+  select b.id, b.status, b.start, ends(b.start, b.duration_min) as end_at, b.duration_min,
+    s.name as service_name, cl.name as client_name
+  from profiles me
+    left join defaults d on d.id = 1
+    join bookings b on b.staff_id = coalesce(:staff_id, case when me.role = 'staff' then me.user_id else d.first_staff_id end)
+    join services s on s.id = b.service_id
+    join profiles cl on cl.user_id = b.client_id
+  where me.user_id = session.user_id
+    and b.start >= coalesce(:date, today()) and b.start < coalesce(:date, today()) + 1
+    and b.status in ('pending', 'confirmed')
+  order by b.start, b.id limit 200;
+policy planning_rows: is_staff();
+
+-- ---------- Administration ----------
+view admin_services() as
+  select s.id, s.name, s.duration_min, s.price_cents, euros(s.price_cents) as price, s.active
+  from services s
+  order by s.name, s.id limit 1000 scan (services);
+policy admin_services: is_admin();
+
+view admin_service(id id) returns one as
+  select s.id, s.name, s.duration_min, s.price_cents from services s where s.id = :id;
+policy admin_service: is_admin();
+
+view admin_codes() as
+  select c.id, c.code, c.percent, c.valid_until, c.max_uses, c.uses, c.active
+  from codes c
+  order by c.code, c.id limit 1000 scan (codes);
+policy admin_codes: is_admin();
+
+view stats(from date = null, to date = null) returns one as
+  select count(*) as bookings,
+    coalesce(sum(b.total_cents), 0) as revenue_cents, euros(coalesce(sum(b.total_cents), 0)) as revenue,
+    coalesce(sum(b.discount_cents), 0) as discounts_cents, euros(coalesce(sum(b.discount_cents), 0)) as discounts,
+    case when count(*) = 0 then 0 else (2 * sum(b.total_cents) + count(*)) / (2 * count(*)) end as average_cents,
+    euros(case when count(*) = 0 then 0 else (2 * sum(b.total_cents) + count(*)) / (2 * count(*)) end) as average,
+    coalesce(:from, today()) as from_day, coalesce(:to, today()) as to_day,
+    coalesce(:from, today()) <= coalesce(:to, today())
+      and coalesce(:to, today()) - coalesce(:from, today()) <= 365 as ok
+  from bookings b
+  where b.status = 'confirmed'
+    and b.start >= coalesce(:from, today()) and b.start < coalesce(:to, today()) + 1
+    and coalesce(:from, today()) <= coalesce(:to, today())
+    and coalesce(:to, today()) - coalesce(:from, today()) <= 365
+  scan (bookings);
+policy stats: is_admin();
+
+-- ---------- Mot de passe oublié ----------
+view reset_link(token text) as
+  select r.id from password_resets r
+  where r.token = :token and r.expires_at > now()
+  order by r.id limit 1;
+policy reset_link: public;
+
+-- ---------- Opérateur (tests) ----------
+view outbox_all() as
+  select o.id, o.kind, o.recipient as to, o.booking_id, o.subject, o.body, o.sent_at
+  from outbox o order by o.id limit 1000;
+policy outbox_all: operator;
+
+view planning_occupancy(date date = null, staff_id id = null) returns one as
+  select coalesce(sum(b.duration_min), 0) as minutes,
+    (100 * coalesce(sum(b.duration_min), 0) + 270) / 540 as percent
+  from profiles me
+    left join defaults d on d.id = 1
+    join bookings b on b.staff_id = coalesce(:staff_id, case when me.role = 'staff' then me.user_id else d.first_staff_id end)
+  where me.user_id = session.user_id
+    and b.start >= coalesce(:date, today()) and b.start < coalesce(:date, today()) + 1
+    and b.status in ('pending', 'confirmed');
+policy planning_occupancy: is_staff();

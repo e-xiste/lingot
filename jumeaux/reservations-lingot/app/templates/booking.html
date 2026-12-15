@@ -1,0 +1,36 @@
+<h1>Réservation n° {{booking.id}}</h1>
+<dl>
+<dt>État</dt>
+{{#if booking.cancel_reason}}<dd data-testid="booking-status" data-status="{{booking.status}}" data-cancel-reason="{{booking.cancel_reason}}">{{booking.status}} ({{booking.cancel_reason}})</dd>
+{{else}}<dd data-testid="booking-status" data-status="{{booking.status}}">{{booking.status}}</dd>{{/if}}
+<dt>Prestation</dt><dd data-testid="booking-service">{{booking.service_name}}</dd>
+<dt>Avec</dt><dd data-testid="booking-staff">{{booking.staff_name}}</dd>
+<dt>Client</dt><dd data-testid="booking-client">{{booking.client_name}}</dd>
+<dt>Début</dt><dd data-testid="booking-start" data-start="{{booking.start}}">{{booking.start}}</dd>
+<dt>Fin</dt><dd data-testid="booking-end" data-end="{{booking.end_at}}">{{booking.end_at}}</dd>
+<dt>Prix</dt><dd data-testid="booking-price" data-cents="{{booking.price_cents}}">{{booking.price}}</dd>
+<dt>Remise</dt><dd data-testid="booking-discount" data-cents="{{booking.discount_cents}}">{{booking.discount}}</dd>
+<dt>Total</dt><dd data-testid="booking-total" data-cents="{{booking.total_cents}}">{{booking.total}}</dd>
+<dt>Code</dt><dd data-testid="booking-code">{{booking.code}}</dd>
+</dl>
+{{#if booking.can_confirm}}<form lingot-action="confirm_booking"><input type="hidden" name="id" value="{{booking.id}}"><button data-testid="booking-confirm">Confirmer</button></form>{{/if}}
+{{#if booking.can_cancel}}<form lingot-action="cancel_booking"><input type="hidden" name="id" value="{{booking.id}}"><button data-testid="booking-cancel">Annuler</button></form>{{/if}}
+<h2>Pièces jointes</h2>
+<ul>
+{{#each files.rows as f}}
+<li data-testid="attachment-row" data-attachment-id="{{f.id}}">
+<a data-testid="attachment-name" href="/attachments/{{f.id}}">{{f.name}}</a>
+<span data-testid="attachment-size" data-bytes="{{f.bytes}}">{{f.bytes}} octets</span>
+{{#if booking.can_edit_files}}<form lingot-action="delete_attachment"><input type="hidden" name="id" value="{{f.id}}"><button data-testid="attachment-delete">Supprimer</button></form>{{/if}}
+</li>
+{{else}}
+<li>Aucune pièce jointe.</li>
+{{/each}}
+</ul>
+{{#if booking.can_attach}}
+<form lingot-action="attach">
+<input type="hidden" name="booking_id" value="{{booking.id}}">
+<label>Fichier (PDF, PNG ou JPEG, 2 Mio au plus) <input type="file" name="doc" data-testid="attachment-file"></label>
+<button data-testid="attachment-submit">Joindre</button>
+</form>
+{{/if}}

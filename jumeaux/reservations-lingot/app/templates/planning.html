@@ -1,0 +1,22 @@
+<h1>Planning</h1>
+<form method="get" action="/staff/planning">
+<label>Jour <input type="date" name="date" value="{{head.day}}"></label>
+<label>Personnel <select name="staff_id">
+{{#each staff.rows as st}}<option value="{{st.id}}" {{#if st.id == head.staff_id}}selected{{/if}}>{{st.name}}</option>{{/each}}
+</select></label>
+<button>Voir</button>
+</form>
+<p data-testid="occupancy" data-minutes="{{occ.minutes}}" data-percent="{{occ.percent}}">Occupation : {{occ.percent}} % ({{occ.minutes}} min sur 540)</p>
+<table>
+<thead><tr><th>Début</th><th>Fin</th><th>Prestation</th><th>Client</th><th>État</th></tr></thead>
+<tbody>
+{{#each rows.rows as r}}
+<tr data-testid="planning-row" data-booking-id="{{r.id}}" data-start="{{r.start}}" data-end="{{r.end_at}}" data-status="{{r.status}}">
+<td>{{r.start}}</td><td>{{r.end_at}}</td><td>{{r.service_name}}</td><td>{{r.client_name}}</td>
+<td><a href="/bookings/{{r.id}}">{{r.status}}</a></td>
+</tr>
+{{else}}
+<tr><td colspan="5">Rien ce jour-là.</td></tr>
+{{/each}}
+</tbody>
+</table>
