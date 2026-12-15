@@ -761,7 +761,10 @@ mod tests {
         assert_eq!(unaccent("שָׁלוֹם"), "שלום");
         assert_eq!(unaccent("مُحَمَّد"), "محمد");
         // Ce qui était plié le reste, à l'identique.
-        assert_eq!(unaccent("Éléonore Œuvre Straße Ǿ İı Łódź Þór"), "eleonore oeuvre strasse o ii lodz thor");
+        assert_eq!(
+            unaccent("Éléonore Œuvre Straße Ǿ İı Łódź Þór"),
+            "eleonore oeuvre strasse o ii lodz thor"
+        );
         assert_eq!(unaccent("日本語 🙂"), "日本語 🙂");
         // Coupe sur une limite de caractère, sans erreur.
         assert_eq!(unaccent_within("ééé", 2), "ee");

@@ -219,7 +219,9 @@ async fn open(port: u16, from: &str, code: &str) -> Resp {
 #[tokio::test(flavor = "multi_thread")]
 async fn r70_a_series_reads_only_the_rows_of_its_outer_row() {
     let dir = folder("leak", LEAK);
-    let refused = lingot_web::load_program(&dir).err().expect("the attack is refused");
+    let Err(refused) = lingot_web::load_program(&dir) else {
+        panic!("the attack is accepted")
+    };
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         refused.contains("E0404") && refused.contains("x.workshop_id = w.id and x.day = :d - g.value"),
@@ -256,7 +258,9 @@ async fn r70_a_series_reads_only_the_rows_of_its_outer_row() {
     }
     let south = send(s.port, "GET", "/api/days/2?d=2026-12-15", &[], "").await;
     assert!(
-        south.body.contains("{\"back\":0,\"n\":2,\"last_client\":\"Zoe\"},{\"back\":1,\"n\":1,\"last_client\":\"Xavier\"}"),
+        south
+            .body
+            .contains("{\"back\":0,\"n\":2,\"last_client\":\"Zoe\"},{\"back\":1,\"n\":1,\"last_client\":\"Xavier\"}"),
         "{}",
         south.body
     );
@@ -298,7 +302,11 @@ async fn r70_simultaneous_honest_calls_pass_and_failures_are_never_judged_past_t
     for c in calls {
         match c.await.unwrap() {
             (404, _) => judged += 1,
-            (429, wait) => assert_eq!(wait.as_deref(), Some("600"), "the window, once the failures are written"),
+            (429, wait) => assert_eq!(
+                wait.as_deref(),
+                Some("600"),
+                "the window, once the failures are written"
+            ),
             other => panic!("{other:?}"),
         }
     }
@@ -309,7 +317,10 @@ async fn r70_simultaneous_honest_calls_pass_and_failures_are_never_judged_past_t
     assert_eq!(open(port, "198.51.100.10", "12345678").await.status, 200);
     // Le délai suit l'horloge.
     s.app.clock.set(Some(t0 + 480_000_000));
-    assert_eq!(open(port, "198.51.100.9", "12345678").await.header("retry-after"), Some("120"));
+    assert_eq!(
+        open(port, "198.51.100.9", "12345678").await.header("retry-after"),
+        Some("120")
+    );
     s.app.clock.set(Some(t0 + 600_000_000));
     assert_eq!(open(port, "198.51.100.9", "12345678").await.status, 200);
 }
@@ -324,7 +335,11 @@ async fn r70_a_closed_64_leaves_its_48_open() {
         assert_eq!(open(s.port, "2001:db8:1:2::1", "00000000").await.status, 404);
     }
     assert_eq!(open(s.port, "2001:db8:1:2::1", "12345678").await.status, 429);
-    assert_eq!(open(s.port, "2001:db8:1:2:aaaa::7", "12345678").await.status, 429, "same /64");
+    assert_eq!(
+        open(s.port, "2001:db8:1:2:aaaa::7", "12345678").await.status,
+        429,
+        "same /64"
+    );
     for n in 3..40 {
         let from = format!("2001:db8:1:{n:x}::1");
         assert_eq!(open(s.port, &from, "12345678").await.status, 200, "{from}");
@@ -350,14 +365,28 @@ async fn r70_a_403_counts_as_a_failure_and_a_401_does_not() {
         "_csrf={}&_back=%2Fsignup&_then=%2Fn&email=a%40example.test&password=motdepasse70",
         shown.hidden("_csrf")
     );
-    let done = send(s.port, "POST", "/_action/auth_signup", &[form, ("cookie", &anon), from], &body).await;
+    let done = send(
+        s.port,
+        "POST",
+        "/_action/auth_signup",
+        &[form, ("cookie", &anon), from],
+        &body,
+    )
+    .await;
     assert_eq!(done.status, 303, "{} {}", done.head, done.body);
     let session = format!("lingot_session={}", done.cookie("lingot_session").expect("session"));
     let page = send(s.port, "GET", "/n", &[("cookie", &session), from], "").await;
     let body = format!("_csrf={}&_back=%2Fn&note_id=1", page.hidden("_csrf"));
     let mut seen = Vec::new();
     for _ in 0..4 {
-        let r = send(s.port, "POST", "/_action/del", &[form, ("cookie", &session), from], &body).await;
+        let r = send(
+            s.port,
+            "POST",
+            "/_action/del",
+            &[form, ("cookie", &session), from],
+            &body,
+        )
+        .await;
         seen.push(r.header("x-lingot-error").unwrap_or("").to_string());
     }
     assert_eq!(seen, ["policy", "policy", "policy", "rate_limited"]);
@@ -369,14 +398,24 @@ async fn r70_a_403_counts_as_a_failure_and_a_401_does_not() {
 async fn r70_unaccent_cuts_a_long_text_and_folds_both_spellings_alike() {
     let s = start("fold").await;
     let long = "é".repeat(70_000);
-    op(&s, "/_test/parcels", &format!("{{\"code\":\"long\",\"place\":\"{long}\"}}")).await;
+    op(
+        &s,
+        "/_test/parcels",
+        &format!("{{\"code\":\"long\",\"place\":\"{long}\"}}"),
+    )
+    .await;
     for (code, place) in [
         ("pre", "Vi\u{1ec7}t"),
         ("dec", "Vie\u{323}\u{302}t"),
         ("cyr", "\u{439}\u{457}"),
         ("lig", "\u{fb01}n \u{ff21}\u{ff42}"),
     ] {
-        op(&s, "/_test/parcels", &format!("{{\"code\":\"{code}\",\"place\":\"{place}\"}}")).await;
+        op(
+            &s,
+            "/_test/parcels",
+            &format!("{{\"code\":\"{code}\",\"place\":\"{place}\"}}"),
+        )
+        .await;
     }
     let list = send(s.port, "GET", "/api/places", &[], "").await;
     assert_eq!(list.status, 200, "{}", &list.body[..list.body.len().min(300)]);

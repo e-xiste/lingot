@@ -472,9 +472,10 @@ pub fn compile_pages(
                 continue;
             }
             let none: &[ParamDef] = &[];
-            let taken = loads
-                .iter()
-                .any(|x: &Load| x.cursor.is_some_and(|i| params.get(i).is_some_and(|d| d.name == "cursor")));
+            let taken = loads.iter().any(|x: &Load| {
+                x.cursor
+                    .is_some_and(|i| params.get(i).is_some_and(|d| d.name == "cursor"))
+            });
             let cn = if taken {
                 format!("{}_cursor", l.name.name)
             } else {
@@ -1848,7 +1849,8 @@ fn through_download(
         );
         return None;
     }
-    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
+    let (args, (cursor, limit, sort), args_ok) =
+        view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
     if cursor.is_some() || limit.is_some() || sort.is_some() {
         c.err(
             "E0605",
@@ -1958,7 +1960,8 @@ fn csv_download(
             return None;
         }
     };
-    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
+    let (args, (cursor, limit, sort), args_ok) =
+        view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
     if cursor.is_some() || limit.is_some() || sort.is_some() {
         c.err(
             "E0605",
@@ -2486,7 +2489,10 @@ fn view_args(
                 c.err(
                     "E0212",
                     ae.span,
-                    format!("`:{}` is passed to `{}` as well as to `{what}`", params[pi].name, an.name),
+                    format!(
+                        "`:{}` is passed to `{}` as well as to `{what}`",
+                        params[pi].name, an.name
+                    ),
                     format!(
                         "give `{}` its own {owner} parameter: `:{}` carries only the {}",
                         an.name,

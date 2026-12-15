@@ -800,7 +800,11 @@ fn view_scope(p: &Program, v: &View) -> Scope {
     for q in &queries {
         let tops = top_eqs(q);
         for s in q.steps.iter().filter(|s| !s.unbounded) {
-            let mut eqs: Vec<(usize, &CExpr)> = tops.iter().filter(|e| e.slot == s.slot).map(|e| (e.col, e.rhs)).collect();
+            let mut eqs: Vec<(usize, &CExpr)> = tops
+                .iter()
+                .filter(|e| e.slot == s.slot)
+                .map(|e| (e.col, e.rhs))
+                .collect();
             match &s.access {
                 Access::Point { id } => eqs.push((0, id)),
                 Access::Range { eq, eq_cols, .. } | Access::Search { eq, eq_cols, .. } => {
@@ -844,7 +848,10 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                 slots.retain(|x| *x != s.slot && table_of.contains_key(x));
                 let with = match r {
                     CExpr::Col { slot, col } => name(*table_of.get(slot)?, *col),
-                    _ => format!("a value computed from {}", p.schema.tables[*table_of.get(slots.first()?)?].name),
+                    _ => format!(
+                        "a value computed from {}",
+                        p.schema.tables[*table_of.get(slots.first()?)?].name
+                    ),
                 };
                 Some(format!("{} = {with}", name(s.table, *c)))
             });
@@ -4254,7 +4261,11 @@ pub fn declared_notes(p: &Program) -> Vec<String> {
         let mut queries = Vec::new();
         data_queries(&v.query, &mut queries);
         let mut free: Vec<&str> = Vec::new();
-        for g in queries.iter().filter_map(|q| q.series.as_deref()).filter(|g| g.each.is_none()) {
+        for g in queries
+            .iter()
+            .filter_map(|q| q.series.as_deref())
+            .filter(|g| g.each.is_none())
+        {
             for e in [&g.first, &g.last].into_iter().chain(&g.step) {
                 crate::compile::visit_expr_ref(e, &mut |x| {
                     if let CExpr::Param(i) = x

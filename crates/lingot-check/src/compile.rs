@@ -3847,9 +3847,8 @@ impl<'a> Compiler<'a> {
                 let filtered = steps.is_empty() && i == 0 && series.is_none();
                 // Une table jointe à une suite par la seule valeur de la
                 // suite : lue pour tous les comptes, si la vue le déclare.
-                let by_series = series.is_some()
-                    && mode == SelMode::View
-                    && !eq_cols(&conjs, &sources[i], i, &bound).0.is_empty();
+                let by_series =
+                    series.is_some() && mode == SelMode::View && !eq_cols(&conjs, &sources[i], i, &bound).0.is_empty();
                 let declared_series = by_series && series_scan.contains(&sources[i].table);
                 if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) && !declared_series {
                     if let Some(fix) = &array_link {
@@ -4765,7 +4764,12 @@ impl<'a> Compiler<'a> {
     /// avec l'égalité, quand une clé étrangère relie les deux tables.
     fn array_link_fix(&self, scopes: &[Scope], sub: &Select) -> String {
         let tail = "a total that does not depend on the row is a view of its own, led by the series";
-        let outer: Vec<&Alias> = scopes.iter().rev().flat_map(|s| &s.aliases).filter(|a| !a.series).collect();
+        let outer: Vec<&Alias> = scopes
+            .iter()
+            .rev()
+            .flat_map(|s| &s.aliases)
+            .filter(|a| !a.series)
+            .collect();
         for j in &sub.joins {
             let Some(jt) = self.schema.tables.iter().position(|t| t.name == j.table.table.name) else {
                 continue;

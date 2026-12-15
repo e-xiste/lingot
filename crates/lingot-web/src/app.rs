@@ -4308,7 +4308,10 @@ impl App {
             );
         };
         // Débit déclaré de la vue (banc n° 4). Un export compte chaque appel.
-        let passes = match self.limit_views(std::iter::once(view), client.user, false, Some(peer)).await {
+        let passes = match self
+            .limit_views(std::iter::once(view), client.user, false, Some(peer))
+            .await
+        {
             Ok(p) => p,
             Err(wait) => {
                 trace.retry_after = Some(wait);
@@ -5674,7 +5677,9 @@ impl App {
         for (name, limit) in limited {
             passes.push(
                 self.declared
-                    .admit(false, name, limit, crate::declared::Who { user, peer }, || self.clock.now())
+                    .admit(false, name, limit, crate::declared::Who { user, peer }, || {
+                        self.clock.now()
+                    })
                     .await?,
             );
         }
@@ -7640,7 +7645,10 @@ impl App {
                     self.run(live, api.target, args, user, None, peer, false, Placed::new())
                         .await
                 }
-                _ => match self.limit_action(&program.actions[api.target], user, api.operator, peer).await {
+                _ => match self
+                    .limit_action(&program.actions[api.target], user, api.operator, peer)
+                    .await
+                {
                     Err(wait) => {
                         trace.retry_after = Some(wait);
                         Err(ExecError::Failed("rate_limited".into()))

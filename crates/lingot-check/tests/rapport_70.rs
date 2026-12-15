@@ -192,10 +192,15 @@ policy per_day: {rule};"
     let p = ok(&[SCHEMA, &view("is_admin()", " scan (interventions)")]);
     let entry = report::access(&p).into_iter().find(|e| e.name == "per_day").unwrap();
     assert_eq!(entry.declared_scans.len(), 1, "{:?}", entry.declared_scans);
-    assert!(entry.declared_scans[0].starts_with("interventions using "), "{:?}", entry.declared_scans);
+    assert!(
+        entry.declared_scans[0].starts_with("interventions using "),
+        "{:?}",
+        entry.declared_scans
+    );
     assert!(report::access_text(&p).contains("views with a declared `scan`: per_day"));
     // La voie bornée : une égalité de plus, et `scan` devient sans objet.
-    let bounded = view("in_workshop(:workshop_id)", "").replace("on x.day", "on x.workshop_id = :workshop_id and x.day");
+    let bounded =
+        view("in_workshop(:workshop_id)", "").replace("on x.day", "on x.workshop_id = :workshop_id and x.day");
     ok(&[SCHEMA, &bounded]);
     let both = bounded.replace("limit 7;", "limit 7 scan (interventions);");
     let (msg, _) = one(&[SCHEMA, &both], "E0406");
@@ -228,10 +233,14 @@ fn a_table_reached_by_a_value_shows_in_the_access_report() {
         assert_eq!(found, ["interventions.client_name = workshops.name"], "{body}");
         assert!(
             text.contains("views that reach a table by a value, not by a reference, a parameter or the account: v")
-                && text.contains("  by value: interventions.client_name = workshops.name (no reference links these rows"),
+                && text
+                    .contains("  by value: interventions.client_name = workshops.name (no reference links these rows"),
             "{text}"
         );
-        assert!(report::access_json(&p_json(body)).contains("\"by_value\":[\"interventions.client_name = workshops.name\"]"));
+        assert!(
+            report::access_json(&p_json(body))
+                .contains("\"by_value\":[\"interventions.client_name = workshops.name\"]")
+        );
     }
     // Par une clé : rien à dire.
     for body in [
@@ -282,8 +291,9 @@ policy pn: public;",
     // A-M2 : au-delà de seize appels, le compte se tient par périodes ; la
     // note paraît quand la période dépasse la minute.
     assert!(
-        notes[0].starts_with("the limit of view `big` (`limit 100000 per interval '1 day'`) is counted by periods of 47 minutes")
-            && notes[0].contains("never more than 100000 calls in the window"),
+        notes[0].starts_with(
+            "the limit of view `big` (`limit 100000 per interval '1 day'`) is counted by periods of 47 minutes"
+        ) && notes[0].contains("never more than 100000 calls in the window"),
         "{}",
         notes[0]
     );
@@ -292,7 +302,11 @@ policy pn: public;",
     let line = quoted(&notes[1], "policy listed: ");
     assert_eq!(line, "policy listed: public limit 10 per interval '10 minutes';");
     // A-m5 : la borne d'une suite est un paramètre, sur une vue `public`.
-    assert!(notes[2].contains("view `pn` is `public`") && notes[2].contains("`:n`"), "{}", notes[2]);
+    assert!(
+        notes[2].contains("view `pn` is `public`") && notes[2].contains("`:n`"),
+        "{}",
+        notes[2]
+    );
     let guard = quoted(&notes[2], "check :n ");
     assert_eq!(guard, "check :n between 0 and 31 else 'bad_n'");
     // La garde proposée compile et fait taire la note ; des bornes
@@ -346,7 +360,10 @@ policy bump: in_workshop(:w) or exists (select 1 from workshops x where x.id = :
         "E0101",
     );
     let line = quoted(&fix, "policy bump: ");
-    assert!(line.ends_with("x.name = 'it''s') limit 10 per interval '1 minute' by account unscoped (hits);"), "{line}");
+    assert!(
+        line.ends_with("x.name = 'it''s') limit 10 per interval '1 minute' by account unscoped (hits);"),
+        "{line}"
+    );
     ok(&[
         SCHEMA,
         HITS,
@@ -370,10 +387,17 @@ policy bump: in_workshop(:w) or exists (select 1 from workshops x where x.id = :
         ),
     ] {
         let errs = check(&set(&[HITS, view, decl])).errors;
-        let e = errs.iter().find(|e| e.code == "E0101").unwrap_or_else(|| panic!("{errs:#?}"));
-        assert_eq!(e.message, format!("unexpected `limit`: a {what} declares no limit of its own"));
+        let e = errs
+            .iter()
+            .find(|e| e.code == "E0101")
+            .unwrap_or_else(|| panic!("{errs:#?}"));
+        assert_eq!(
+            e.message,
+            format!("unexpected `limit`: a {what} declares no limit of its own")
+        );
         assert!(
-            e.fix.contains("`policy by_code: <rule of by_code> limit 10 per interval '1 minute';`")
+            e.fix
+                .contains("`policy by_code: <rule of by_code> limit 10 per interval '1 minute';`")
                 && e.fix.contains("before `unscoped`"),
             "{}",
             e.fix
@@ -406,7 +430,11 @@ fn a_fix_that_rewrites_a_policy_keeps_its_limit() {
     // sa place, et compile.
     let writes = "action bump(code text) as begin update hits set n = n + 1 where code = :code; end;\n";
     let (_, fix) = one(
-        &[HITS, writes, "policy bump: public limit 10 failures per interval '1 minute';"],
+        &[
+            HITS,
+            writes,
+            "policy bump: public limit 10 failures per interval '1 minute';",
+        ],
         "E0305",
     );
     let line = quoted(&fix, "policy bump: public");
@@ -444,9 +472,10 @@ fn page(decl: &str) -> Vec<lingot_syntax::Diagnostic> {
         templates: vec![
             login(),
             (
-            "two.html".into(),
-            "<p>{{#each list.rows as c}}{{c.code}}{{/each}}{{#each found.rows as c}}{{c.place}}{{/each}}</p>".into(),
-        ),
+                "two.html".into(),
+                "<p>{{#each list.rows as c}}{{c.code}}{{/each}}{{#each found.rows as c}}{{c.place}}{{/each}}</p>"
+                    .into(),
+            ),
         ],
         ..Default::default()
     })
@@ -466,9 +495,13 @@ fn the_fix_for_the_cursor_of_a_second_list_compiles() {
         let errs = page(&format!(
             "page \"/two\" ({params}) load list = codes(cursor => :cursor) load found = places(cursor => {arg}) render \"two.html\";"
         ));
-        let e = errs.iter().find(|e| e.code == "E0212").unwrap_or_else(|| panic!("{errs:#?}"));
+        let e = errs
+            .iter()
+            .find(|e| e.code == "E0212")
+            .unwrap_or_else(|| panic!("{errs:#?}"));
         assert!(
-            e.fix.starts_with("declare `found_cursor text = null` on the page and pass `cursor => :found_cursor`"),
+            e.fix
+                .starts_with("declare `found_cursor text = null` on the page and pass `cursor => :found_cursor`"),
             "{arg}: {}",
             e.fix
         );
@@ -489,9 +522,10 @@ fn the_fix_for_the_cursor_of_a_second_list_compiles() {
         "page \"/two\" (cursor text = null, found_cursor text = null) load found = places(cursor => :cursor) load list = codes(q => :found_cursor, cursor => :found_cursor) render \"two.html\";",
     );
     assert!(
-        errs.iter()
-            .any(|e| e.message == "`:found_cursor` is passed to `q` as well as to `cursor`"
-                && e.fix.contains("`:found_cursor` carries only the position")),
+        errs.iter().any(
+            |e| e.message == "`:found_cursor` is passed to `q` as well as to `cursor`"
+                && e.fix.contains("`:found_cursor` carries only the position")
+        ),
         "{errs:#?}"
     );
 }
@@ -599,7 +633,11 @@ fn a_chart_is_refused_in_a_phrase_element_and_in_an_inert_container() {
             (errs[0].code, errs[0].message.as_str()),
             ("E0549", format!("a `<figure ui=\"chart\">` inside `<{e}>`").as_str())
         );
-        assert!(errs[0].fix.contains(&format!("after the closing `</{e}>`")), "{}", errs[0].fix);
+        assert!(
+            errs[0].fix.contains(&format!("after the closing `</{e}>`")),
+            "{}",
+            errs[0].fix
+        );
         // Un sparkline y reste admis, comme du texte.
         let errs = home(&wrap(open, spark, close));
         assert!(errs.is_empty(), "{e}: {errs:#?}");

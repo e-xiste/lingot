@@ -1467,7 +1467,6 @@ pub fn check(src: &SourceSet) -> Checked {
     // Rapport n° 70, A-m4 : une correction qui récrit la règle d'une unité
     // à débit garde ce débit. Chaque ligne `policy <nom>: ...;` proposée
     // sans `limit` le reçoit, après la règle, avant les dérogations.
-    let mut errors = errors;
     for d in &decls {
         let Decl::Policy(p) = d else { continue };
         let Some(l) = &p.limit else { continue };
@@ -2995,8 +2994,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     for id in v.scan.iter().filter(|_| scan_ok == Some(compile::ViewScan::Declared)) {
         // Vue menée par une suite : chaque table nommée doit en avoir besoin.
         let ti = c.schema.tables.iter().position(|t| t.name == id.name);
-        if p
-            .query
+        if p.query
             .steps
             .iter()
             .any(|s| s.unbounded && (v.select.series.is_none() || Some(s.table) == ti))

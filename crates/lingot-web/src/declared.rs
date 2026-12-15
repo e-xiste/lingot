@@ -509,14 +509,7 @@ impl Declared {
         Err(1)
     }
 
-    pub(crate) fn try_enter(
-        self: &Arc<Self>,
-        action: bool,
-        name: &str,
-        limit: &Limit,
-        who: Who,
-        now: i64,
-    ) -> Entry {
+    pub(crate) fn try_enter(self: &Arc<Self>, action: bool, name: &str, limit: &Limit, who: Who, now: i64) -> Entry {
         let window = limit.micros;
         let count = u64::from(limit.count.max(1));
         let mut rules = match self.rules.lock() {
@@ -546,8 +539,8 @@ impl Declared {
                 rule.keys.len()
             );
         }
-        if !rule.keys.contains_key(&key) {
-            rule.keys.insert(key, Count::new(limit));
+        if let std::collections::hash_map::Entry::Vacant(e) = rule.keys.entry(key) {
+            e.insert(Count::new(limit));
             rule.added(&key);
         }
         let Some(c) = rule.keys.get_mut(&key) else {
@@ -745,7 +738,9 @@ mod tests {
         let l = limit(3, true, 600, false);
         // L'attaquant : un échec depuis chacune de 40 000 adresses de 11/8.
         for i in 0..40_000u32 {
-            let _ = d.enter(true, "a", &l, v4(0x0b00_0000 + i), i64::from(i)).map(|p| p.settle(false));
+            let _ = d
+                .enter(true, "a", &l, v4(0x0b00_0000 + i), i64::from(i))
+                .map(|p| p.settle(false));
         }
         let (keys, counted) = d.sizes(true, "a");
         // 32 768 adresses à part, puis les 29 /24 des 7 232 suivantes,
@@ -755,7 +750,9 @@ mod tests {
         // Puis trois échecs de plus : avant, toute adresse nouvelle était
         // fermée. Une victime d'un autre réseau garde ses trois essais.
         for k in 0..3 {
-            let _ = d.enter(true, "a", &l, v4(0x0b00_9c40 + k), 50_000).map(|p| p.settle(false));
+            let _ = d
+                .enter(true, "a", &l, v4(0x0b00_9c40 + k), 50_000)
+                .map(|p| p.settle(false));
         }
         let victim = v4(0xc633_6407);
         for k in 0..3 {
@@ -772,7 +769,9 @@ mod tests {
         assert!(d.enter(true, "a", &l, v4(0x0b00_9c40 + 9), 100_000).is_err());
         // La fenêtre passée, la table se vide au premier besoin de place.
         for i in 0..40_000u32 {
-            let _ = d.enter(true, "a", &l, v4(0x0c00_0000 + i), 700 * S).map(|p| p.settle(false));
+            let _ = d
+                .enter(true, "a", &l, v4(0x0c00_0000 + i), 700 * S)
+                .map(|p| p.settle(false));
         }
         assert!(d.sizes(true, "a").0 <= LEVEL_KEYS + 40);
     }
@@ -889,13 +888,19 @@ mod tests {
         assert_eq!(burst(&d, "nine", &l, 50, true).await, (50, 0));
         // La limite atteinte : le délai est celui de la fenêtre, exact.
         d.enter(true, "nine", &l, who("203.0.113.9"), 9).unwrap().settle(false);
-        assert_eq!(d.admit(true, "nine", &l, who("203.0.113.9"), || 100 * S).await.err(), Some(500));
+        assert_eq!(
+            d.admit(true, "nine", &l, who("203.0.113.9"), || 100 * S).await.err(),
+            Some(500)
+        );
         // Une place tenue par un appel qui ne finit pas : une seconde
         // d'attente, puis un refus d'une seconde, pas de la fenêtre.
         let l1 = limit(1, true, 600, false);
         let held = d.enter(true, "slow", &l1, who("203.0.113.9"), 0).unwrap();
         let started = std::time::Instant::now();
-        assert_eq!(d.admit(true, "slow", &l1, who("203.0.113.9"), || 1).await.err(), Some(1));
+        assert_eq!(
+            d.admit(true, "slow", &l1, who("203.0.113.9"), || 1).await.err(),
+            Some(1)
+        );
         assert!(started.elapsed() >= Duration::from_millis(900));
         // Abandonné : c'est un échec, inscrit à l'instant de son entrée.
         drop(held);
@@ -934,7 +939,13 @@ mod tests {
             for i in 0..(3 * LEVEL_KEYS as u32) {
                 for k in 0..16 {
                     let _ = d.enter(true, "a", &l, v4(0x0b00_0000 + (i << 6)), k);
-                    let _ = d.enter(true, "a", &l, who(&format!("2001:{:x}:{:x}::1", i >> 16, i & 0xffff)), k);
+                    let _ = d.enter(
+                        true,
+                        "a",
+                        &l,
+                        who(&format!("2001:{:x}:{:x}::1", i >> 16, i & 0xffff)),
+                        k,
+                    );
                     calls += 2;
                 }
             }
