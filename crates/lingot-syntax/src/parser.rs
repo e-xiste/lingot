@@ -374,6 +374,77 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Le texte source de jetons, tel qu'il se recopie dans une correction.
+    fn text_of(&self, from: usize, to: usize) -> String {
+        let mut out = String::new();
+        let mut prev: Option<&Tok> = None;
+        for t in &self.toks[from..to.min(self.toks.len())] {
+            let piece = match &t.tok {
+                Tok::Word { text, .. } => text.clone(),
+                Tok::Str(s) => format!("'{}'", s.replace('\'', "''")),
+                Tok::DStr(s) => format!("\"{s}\""),
+                Tok::Int(s) | Tok::Dec(s) => s.clone(),
+                Tok::Param(s) => format!(":{s}"),
+                Tok::LParen => "(".into(),
+                Tok::RParen => ")".into(),
+                Tok::Comma => ",".into(),
+                Tok::Semi => ";".into(),
+                Tok::Dot => ".".into(),
+                Tok::Colon => ":".into(),
+                Tok::Eq => "=".into(),
+                Tok::Ne => "<>".into(),
+                Tok::Lt => "<".into(),
+                Tok::Le => "<=".into(),
+                Tok::Gt => ">".into(),
+                Tok::Ge => ">=".into(),
+                Tok::Arrow => "=>".into(),
+                Tok::Star => "*".into(),
+                Tok::Minus => "-".into(),
+                Tok::Other(s) => s.clone(),
+                Tok::Eof => break,
+            };
+            let glued = matches!(t.tok, Tok::RParen | Tok::Comma | Tok::Semi | Tok::Dot)
+                || matches!(prev, Some(Tok::LParen | Tok::Dot))
+                || (matches!(t.tok, Tok::LParen)
+                    && matches!(prev, Some(Tok::Word { text, .. }) if !matches!(text.as_str(), "and" | "or" | "not" | "in" | "exists" | "unscoped" | "unguarded")));
+            if prev.is_some() && !glued {
+                out.push(' ');
+            }
+            out.push_str(&piece);
+            prev = Some(&t.tok);
+        }
+        out
+    }
+
+    /// Rapport n° 70, A-m4 : `limit ...` écrit sur une page ou un
+    /// téléchargement. Le débit est celui de la règle de la vue lue.
+    fn limit_out_of_place<T>(&mut self, what: &str, view: Option<&str>) -> PResult<T> {
+        let from = self.pos;
+        let mut to = from + 1;
+        while to < self.toks.len()
+            && !matches!(self.toks[to].tok, Tok::Semi | Tok::Eof)
+            && !matches!(&self.toks[to].tok, Tok::Word { text, .. } if matches!(text.as_str(), "render" | "layout" | "load" | "cache"))
+        {
+            to += 1;
+        }
+        let written = self.text_of(from, to);
+        let limit = if to - from >= 5 {
+            written
+        } else {
+            "limit 60 per interval '1 minute'".to_string()
+        };
+        let v = view.unwrap_or("<view>");
+        let span = self.span();
+        self.fail(
+            "E0101",
+            span,
+            format!("unexpected `limit`: a {what} declares no limit of its own"),
+            format!(
+                "remove it here and write it in the policy of the view the {what} reads, after the rule and before `unscoped`: `policy {v}: <rule of {v}> {limit};`; the {what} then answers 429 `rate_limited` with `Retry-After`"
+            ),
+        )
+    }
+
     fn end_decl(&mut self, what: &str) -> PResult<()> {
         self.expect(Tok::Semi, &format!("end the {what} declaration with `;`"))
             .map(|_| ())
@@ -1327,6 +1398,7 @@ impl<'a> Parser<'a> {
             Tok::Colon,
             "write `policy name: public | authenticated | operator | <boolean expression>;`",
         )?;
+        let rule_from = self.pos;
         if (self.is_kw("public") || self.is_kw("authenticated") || self.is_kw("operator"))
             && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
             && !self.is_kw_at(1, "unscoped")
@@ -1358,11 +1430,13 @@ impl<'a> Parser<'a> {
         };
         // `limit n [failures] per interval '...' [by account]` (banc n° 4) :
         // après la règle, avant les dérogations.
+        let rule_to = self.pos;
         let limit = if self.is_kw("limit") {
             Some(self.policy_limit()?)
         } else {
             None
         };
+        let tail_from = self.pos;
         // `unscoped (t1, t2)` : après la règle, jamais dans l'expression (une
         // expression complète n'est jamais suivie d'un mot).
         let mut unscoped = Vec::new();
@@ -1392,6 +1466,33 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(Tok::RParen, FIX)?;
+        }
+        // Rapport n° 70, A-m4 : la limite écrite après les dérogations. Elle
+        // est lue, pour que la correction porte la ligne entière.
+        if self.is_kw("limit") {
+            let (at, limit_from, tail_to) = (self.span(), self.pos, self.pos);
+            if limit.is_some() {
+                return self.fail(
+                    "E0101",
+                    at,
+                    "unexpected `limit`: this policy already declares one".into(),
+                    "keep one `limit`, after the rule: `policy name: <rule> limit 10 per interval '10 minutes' unscoped (t);`".into(),
+                );
+            }
+            self.policy_limit()?;
+            let line = format!(
+                "policy {}: {} {} {};",
+                target.name,
+                self.text_of(rule_from, rule_to),
+                self.text_of(limit_from, self.pos),
+                self.text_of(tail_from, tail_to)
+            );
+            return self.fail(
+                "E0101",
+                at,
+                "unexpected `limit` after `unscoped (...)` or `unguarded (...)`: the limit follows the rule".into(),
+                format!("write the limit after the rule, before the exemptions: `{line}`"),
+            );
         }
         self.end_decl("policy")?;
         Ok(PolicyDecl {
@@ -1639,6 +1740,10 @@ impl<'a> Parser<'a> {
                 image = true;
             }
         }
+        if self.is_kw("limit") {
+            let v = view.name.clone();
+            return self.limit_out_of_place("download", Some(&v));
+        }
         self.end_decl("download")?;
         Ok(DownloadDecl {
             path,
@@ -1754,6 +1859,10 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if self.is_kw("limit") {
+            let v = loads.first().map(|l| l.view.name.clone());
+            return self.limit_out_of_place("page", v.as_deref());
+        }
         self.expect_kw(
             "render",
             "write `page \"/path\" (params) [authenticated] [load ...] [cache interval '<n> <unit>'] render \"file.html\" [layout \"base.html\"];`",
@@ -1764,6 +1873,10 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if self.is_kw("limit") {
+            let v = loads.first().map(|l| l.view.name.clone());
+            return self.limit_out_of_place("page", v.as_deref());
+        }
         self.end_decl("page")?;
         Ok(PageDecl {
             path,

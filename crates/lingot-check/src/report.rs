@@ -3442,8 +3442,17 @@ impl Ex<'_> {
                         Some(e) => format!(", {}", self.expr(e, params)),
                         None => String::new(),
                     };
+                    // Bornes littérales : le nombre de valeurs est connu.
+                    let int = |e: &CExpr| match e {
+                        CExpr::Const(Value::Int(n)) => Some(i128::from(*n)),
+                        _ => None,
+                    };
+                    let values = match (int(&g.first), int(&g.last), g.step.as_ref().map_or(Some(1), int)) {
+                        (Some(a), Some(b), Some(st)) if st > 0 => format!("{} values", ((b - a) / st + 1).max(0)),
+                        _ => format!("at most {SERIES_MAX_VALUES} values"),
+                    };
                     format!(
-                        "Series generate_series({}, {}{step}), at most {SERIES_MAX_VALUES} values",
+                        "Series generate_series({}, {}{step}), {values}",
                         self.expr(&g.first, params),
                         self.expr(&g.last, params)
                     )
@@ -4184,6 +4193,91 @@ pub fn unlimited_public_notes(p: &Program) -> Vec<String> {
             format!(", and the same for {}", more.join(", "))
         }
     )]
+}
+
+/// Rapport n° 70 : ce qu'un débit déclaré ou une suite laisse à dire.
+///
+/// - A-M2 : au-delà de `LIMIT_EXACT` appels, le compte se tient par
+///   périodes d'un trente-et-unième de fenêtre ; quand la période dépasse la
+///   minute, un refus peut durer nettement plus qu'un compte exact.
+/// - A-m4 : `failures` sur une vue qui rend une liste ne compte rien (une
+///   liste vide est une réponse).
+/// - A-m5 : la borne d'une suite lue dans un paramètre, sur une vue
+///   `public` : l'appelant choisit jusqu'à 1 000 valeurs par lecture.
+pub fn declared_notes(p: &Program) -> Vec<String> {
+    let mut out = Vec::new();
+    let span = |micros: i64| {
+        let s = (micros + 30) / 31 / 1_000_000;
+        if s >= 60 {
+            format!("{} minutes", (s + 59) / 60)
+        } else {
+            format!("{s} seconds")
+        }
+    };
+    let limits = p
+        .views
+        .iter()
+        .map(|v| ("view", v.name.as_str(), &v.limit))
+        .chain(p.actions.iter().map(|a| ("action", a.name.as_str(), &a.limit)));
+    for (kind, name, limit) in limits {
+        let Some(l) = limit else { continue };
+        if l.count > crate::ir::LIMIT_EXACT && l.micros / 31 >= 60_000_000 {
+            out.push(format!(
+                "the limit of {kind} `{name}` (`limit {}`) is counted by periods of {} (a 31st of the window; up to {} calls per window the count is exact): never more than {} calls in the window, but a refused caller may wait up to {} more than an exact count would ask, and `Retry-After` says so; for an exact wait, lower the number or shorten the window",
+                l.text(),
+                span(l.micros),
+                crate::ir::LIMIT_EXACT,
+                l.count,
+                span(l.micros),
+            ));
+        }
+    }
+    for v in &p.views {
+        if let Some(l) = v.limit.as_ref().filter(|l| l.failures)
+            && !v.returns_one
+            && v.checks.is_empty()
+        {
+            let every = Limit {
+                failures: false,
+                ..l.clone()
+            };
+            out.push(format!(
+                "the limit of view `{}` counts `failures`, but this view lists rows and has no `check`: an empty list is an answer, so nothing is ever counted; count every read, `policy {}: {};`",
+                v.name,
+                v.name,
+                Limit::in_policy(Some(&every), &v.policy_text)
+            ));
+        }
+        if v.policy != Policy::Public {
+            continue;
+        }
+        let mut queries = Vec::new();
+        data_queries(&v.query, &mut queries);
+        let mut free: Vec<&str> = Vec::new();
+        for g in queries.iter().filter_map(|q| q.series.as_deref()).filter(|g| g.each.is_none()) {
+            for e in [&g.first, &g.last].into_iter().chain(&g.step) {
+                crate::compile::visit_expr_ref(e, &mut |x| {
+                    if let CExpr::Param(i) = x
+                        && let Some(def) = v.params.get(*i)
+                        && !v
+                            .checks
+                            .iter()
+                            .any(|k| crate::compile::any_expr(&k.cond, &|y| *y == CExpr::Param(*i)))
+                        && !free.contains(&def.name.as_str())
+                    {
+                        free.push(&def.name);
+                    }
+                });
+            }
+        }
+        for name in free {
+            out.push(format!(
+                "view `{}` is `public` and a bound of its `generate_series` is the parameter `:{name}`: any caller asks for up to {SERIES_MAX_VALUES} values, and each one costs a read of the joined tables (per row, inside an `array(...)`); bound it before the `select`, `check :{name} between 0 and 31 else 'bad_{name}'`, or write the bounds as literals",
+                v.name
+            ));
+        }
+    }
+    out
 }
 
 pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {

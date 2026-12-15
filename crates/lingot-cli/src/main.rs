@@ -335,6 +335,9 @@ fn main() -> ExitCode {
                 ext_notes.extend(report::view_call_lines(&p));
                 // Banc n° 4 : action `public` sans débit déclaré.
                 ext_notes.extend(report::unlimited_public_notes(&p));
+                // Rapport n° 70 : débit compté par périodes, `failures` sans
+                // objet, borne de suite laissée à l'appelant.
+                ext_notes.extend(report::declared_notes(&p));
                 if !ext_notes.is_empty() {
                     let each: Vec<String> = ext_notes.iter().map(|n| lingot_syntax::diag::json_str(n)).collect();
                     sheet_json.push_str(&format!(",\"check_notes\":[{}]", each.join(",")));

@@ -157,6 +157,7 @@ impl Server {
             notes.extend(report::unneeded_unguarded_notes(p));
             notes.extend(report::view_call_lines(p));
             notes.extend(report::unlimited_public_notes(p));
+            notes.extend(report::declared_notes(p));
             notes
         });
         if let Some(p) = &res.program

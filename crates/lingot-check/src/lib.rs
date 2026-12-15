@@ -1456,6 +1456,50 @@ pub fn check(src: &SourceSet) -> Checked {
         }),
         _ => None,
     };
+    // Rapport n° 70, A-m4 : une correction qui récrit la règle d'une unité
+    // à débit garde ce débit. Chaque ligne `policy <nom>: ...;` proposée
+    // sans `limit` le reçoit, après la règle, avant les dérogations.
+    let mut errors = errors;
+    for d in &decls {
+        let Decl::Policy(p) = d else { continue };
+        let Some(l) = &p.limit else { continue };
+        let limit = format!(
+            " limit {}{} per interval '{}'{}",
+            l.count,
+            if l.failures { " failures" } else { "" },
+            l.text,
+            if l.by_account { " by account" } else { "" }
+        );
+        let head = format!("`policy {}: ", p.target.name);
+        for e in errors.iter_mut().filter(|e| e.code != "E0307" && e.code != "E0101") {
+            let mut out = String::with_capacity(e.fix.len() + limit.len());
+            let mut rest = e.fix.as_str();
+            while let Some(i) = rest.find(&head) {
+                let (before, line) = rest.split_at(i + head.len());
+                out.push_str(before);
+                let Some(end) = line.find(";`") else {
+                    rest = line;
+                    break;
+                };
+                let rule = &line[..end];
+                if rule.contains(" limit ") || rule.starts_with("operator") {
+                    out.push_str(rule);
+                } else {
+                    let cut = [" unscoped (", " unguarded ("]
+                        .iter()
+                        .filter_map(|m| rule.rfind(m))
+                        .min()
+                        .unwrap_or(rule.len());
+                    out.push_str(&rule[..cut]);
+                    out.push_str(&limit);
+                    out.push_str(&rule[cut..]);
+                }
+                rest = &line[end..];
+            }
+            out.push_str(rest);
+            e.fix = out;
+        }
+    }
     Checked { program, errors }
 }
 
