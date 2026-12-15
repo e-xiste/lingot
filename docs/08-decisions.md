@@ -5728,3 +5728,84 @@ Aucune.
 - `unaccent` n'est pas une collation par langue ; l'ordre d'un `text` nu reste celui des octets.
 
 **Face à l'objectif.** *Rapidité* : l'agent borne une action anonyme en une ligne au lieu d'une table, d'un compteur et d'une fenêtre ; il pose un sparkline par ligne sans table tenue à la main, deux listes dans une page sans la scinder, et lit une erreur au lieu de sept quand il recopie une invitation, avec la forme à écrire. *Coût* : moins de source à écrire et à relire (deux tables, une page et deux dérogations de moins sur le banc), et les corrections proposées compilent telles quelles ; la note de `lingot check` dit la ligne de débit avant qu'un testeur la réclame. *Performance* : une unité sans limite ne paie rien ; une unité bornée paie une table en mémoire, sans écriture en base ; le refus d'un appel au-delà de la limite ne lit rien. La série par ligne coûte un sous-plan par ligne, annoncé, là où la table tenue à la main coûtait une écriture par création. *Capacité* : rien n'est retiré. L'invitation recopiée reste refusée, mais sa forme équivalente est donnée et `unscoped` reste ouvert ; le tri par collation de langue n'existe pas, la voie est une colonne de clé écrite par l'application ou une fonction d'extension.
+
+## Rapport n° 70 : lecture d'un `array` liée à la ligne, débit qui ne ferme ni n'ouvre, `unaccent` décomposé (15 décembre 2026)
+
+Rapport `essais/rapport-testeur-70.md` : contre-essai des livraisons du 14 décembre (banc n° 4, graphiques). Quatre constats moyens, dont une fuite, et dix-huit mineurs.
+
+### 1. A-M4 : une série dans un `array` lisait la table pour tous (fuite)
+
+**Constat.** `array(select g.value, count(x.id), max(x.client_name) from generate_series(0, 2) g left join interventions x on x.day = today() - g.value group by ...)` passait sous `policy leak: in_workshop(:workshop_id);` : la table jointe n'était liée ni à la ligne extérieure ni à la règle. Un technicien d'un atelier lisait les totaux du réseau et le nom d'un client d'un autre atelier ; `lingot access` n'en disait rien. Cause : la valeur d'une suite « variait », donc l'égalité `x.day = ... g.value` passait pour une borne et pour une corrélation.
+
+**Décision.**
+
+- Dans un `array(...)`, chaque table porte une égalité avec une colonne de la ligne extérieure, suite ou non. Sinon **E0404**, dont la correction est la jointure récrite, à coller (`left join interventions x on x.workshop_id = w.id and x.day = today() - g.value`). Une suite sans table n'a rien à lier.
+- Une égalité avec la valeur d'une suite ne borne plus rien, comme un littéral. Le même trou existait hors d'un `array` : une vue menée par une suite et jointe par la seule valeur passait sans déclaration. Elle est une **E0401** ; la voie voulue se déclare par `scan (<table jointe>)`, que `lingot access` liste. Ce `scan` d'une table jointe n'existe que pour une vue menée par une suite.
+- Admis mais dit : une table atteinte par une égalité sur une colonne qui n'est ni clé, ni référence (`x.client_name = w.name`) rend les lignes de tous les conteneurs qui portent la valeur. `lingot access` écrit `by value:` (JSON `"by_value"`) et ouvre « review first » par ces vues. Refuser aurait retiré une capacité (jointure par code, par adresse e-mail).
+- `(select ...)` par ligne exigeait déjà la corrélation ; un `array` sans suite aussi (E0401). Vérifié par essai.
+
+**Attaque rejouée.** Les deux vues du testeur (`leak`, `leak2`) : E0404. Corrigée par la ligne proposée, la vue rend 1 intervention pour l'atelier demandé là où elle en rendait 3, et aucun nom de l'autre atelier (`crates/lingot-web/tests/rapport_70.rs`).
+
+### 2. A-M1, A-M2 : épuiser les compteurs fermait l'action à tous
+
+**Constat.** 65 536 clés par règle, puis un compte commun : dix échecs de plus et tout visiteur nouveau recevait 429, bon code compris (65 546 requêtes par fenêtre de dix minutes, 110 par seconde, depuis des adresses quelconques). Même effet par les instants sous une limite large (`limit 100000 per interval '1 day'` : douze adresses à quota fermaient la vue pour 24 h).
+
+**Décision.**
+
+- Le compte ne garde plus un instant par appel au-delà de 16 : la fenêtre est découpée en 31 périodes, 32 compteurs par clé quelle que soit la limite. Garanti : jamais plus de `n` appels comptés dans une fenêtre. Coût : un refus peut durer une période de plus qu'un compte exact. `lingot check` le note quand la période dépasse une minute. Il n'y a plus de borne d'instants à épuiser.
+- Table pleine (32 768 clés par règle, par famille d'adresses et par niveau) : une adresse nouvelle compte avec son préfixe, /24 puis /16 en IPv4 (les 65 536 /16 tiennent tous : pas de compte commun), /48 puis /32 en IPv6. Une adresse suivie garde son compte. Rien ne ferme (il faut `n` échecs dans le préfixe de la victime) et rien n'ouvre (un préfixe compte plus large, jamais moins).
+- Écarté : évincer la clé la plus ancienne (ouvre : l'attaquant fait oublier ses propres échecs) ; un plafond plus haut pour le compte commun (ouvre d'autant).
+- La recette `debit` écrit ces garanties et leurs bornes au lieu de « ne ferme rien aux autres ».
+
+### 3. A-M3 : `failures` refusait des appels justes simultanés
+
+**Décision.** Un appel en cours réserve une place sans l'inscrire. Quand échecs inscrits et appels en cours atteignent la limite, l'appel de plus attend la fin d'un autre (réveil par notification, une seconde au plus, 1 024 attentes au plus, puis 429 `Retry-After: 1`). L'échec s'inscrit à la fin de l'appel ; une requête abandonnée compte comme un échec. La course inverse reste fermée : des appels faux simultanés ne sont jamais jugés plus de `n` fois. `Retry-After` est celui de la fenêtre, connu une fois les échecs inscrits.
+
+### 4. Mineurs, lot A
+
+- **IPv6 (A-m1).** Le /64 est la clé ; un /48 suit 64 de ses /64 à part, les suivants comptent dans le /48. Dix échecs d'un /64 ne ferment plus ses voisins.
+- **401 (A-m2).** Non compté : personne n'est connecté, rien n'est jugé, et compter fermerait l'action à l'adresse d'un visiteur qui n'a fait que cliquer sans session. Un 403 compte. La recette le dit.
+- **`lingot dev` (A-m3).** Les compteurs sont vidés à chaque rechargement ; `serve` les garde.
+- **Place de la limite (A-m4).** Après `unscoped` : E0101 avec la ligne entière dans l'ordre. Sur une page ou un `download` : E0101 qui dit de l'écrire dans la règle de la vue. Une correction qui récrit une règle garde sa limite. Note pour `failures` sur une vue de liste sans `check`.
+- **Suite (A-m5).** `lingot explain` écrit le nombre de valeurs d'une suite littérale ; note pour une borne en paramètre sur une vue `public`, avec la garde.
+- **`unaccent` (A-m6, A-m7).** Clé du texte décomposé (table des lettres de base latines, grecques et cyrilliques, engendrée depuis la base Unicode et figée dans `crates/lingot-store/src/unibase.rs`), ligatures, pleine chasse, marques arabes et hébraïques ; coupée à 65 536 octets au lieu d'échouer.
+- **E0212 (A-m8).** La correction nomme `<chargement>_cursor` quand `cursor` est pris ; le message nomme le paramètre écrit.
+- **E0305, invitation recopiée (A-m9).** La voie `unscoped`, qui ne compilait pas telle quelle, n'est plus proposée : une correction qui ne compile pas coûte plus qu'elle n'aide. `unscoped` reste écrivable par qui le veut, l'erreur suivante le guide.
+
+### 5. Mineurs, lot B (graphiques)
+
+- **Rangée sans retour à la ligne (B-m1).** Le disque d'un camembert rétrécit avec sa figure (`max-width: 100%`, rapport 1) et la légende ne dépasse plus : quatre graphiques tiennent à 320 px sans défilement. Contrôle navigateur G10.
+- **Sparkline (B-m2).** `flex: none` : 80 px dans une rangée `flex`, au lieu de 428.
+- **Place (B-m3).** `<figure ui="chart">` refusé dans un élément de phrase (`<em>`, `<small>`, `<a>`, `<pre>`, `<dt>`…) ; tout graphique dans `<template>` et `<noscript>`.
+- **Coupe annoncée.** Code mort **retiré** : `Data (500 / 1 203)` ne pouvait pas s'afficher, la vérification refusant une vue qui rend plus de points que le graphique n'en dessine. La coupe de garde (`take`) reste.
+
+### Mesures
+
+Binaire release, machine de développement (4 cœurs).
+
+- Attaque A-M1 du testeur rejouée (`t4.py`, 70 000 adresses, un échec chacune), et sa variante sur 70 000 /24 distincts : victimes connue, neuve, neuve après un échec, toutes 200 (avant : 429 pour dix minutes). Seul un visiteur du /16 de l'attaquant est refusé. Mémoire du serveur : de 15 à 22 Mio, 27 Mio pour la variante.
+- Coût pour l'attaquant : avant, 65 546 requêtes par fenêtre depuis des adresses quelconques (110 par seconde) fermaient l'action à tous. Après, fermer un /16 demande `n` échecs depuis ce /16 ; fermer tous les /16 demande 655 360 échecs par fenêtre (1 092 par seconde) depuis des adresses de chacun.
+- A-M2 rejouée (`limit 100000 per interval '1 day'`) : 12 adresses épuisent leur quota (1 200 000 réponses 200), 28 autres passent ensuite 75 000 fois chacune, une adresse jamais vue reçoit 200 (avant : 429 pour 24 h). Mémoire : 16 Mio.
+- Borne de mémoire par règle (essai `memory`, ignoré) : 114 689 clés, 37 Mio en compte exact, 24 Mio par périodes.
+- Coût par appel : 308 ns par appel compté (265 avant) ; 29 241 requêtes par seconde sur une vue à limite, 29 731 sans.
+- A-M3 : 3 × 60 bons codes simultanés d'une adresse : 180 réponses 200 (avant : 34 refus sur 60) ; 30 codes faux simultanés : 3 jugés, 27 refusés.
+
+### Essais
+
+- Nouveaux : `crates/lingot-check/tests/rapport_70.rs` (9), `crates/lingot-web/tests/rapport_70.rs` (5), essais unitaires de `declared.rs`, de `search.rs` ; contrôle navigateur G10.
+- **Modifiés à dessein** (changement de règle) : dans `crates/lingot-web/src/declared.rs`, `ipv6_counts_by_64_and_by_48` devient `ipv6_counts_by_64_and_a_48_keeps_64_of_them_apart` (un /48 ne partage plus un compte dès le premier /64) et `the_table_is_bounded_and_new_addresses_then_share_one_count` devient `a_full_table_counts_new_addresses_by_prefix_and_closes_nothing` (plus de compte commun) ; dans `crates/lingot-web/src/render/chart.rs`, `the_cut_is_said_and_dense_bars_lose_their_rule` ne vérifie plus l'annonce de coupe, retirée.
+
+### Dépendances
+
+Aucune.
+
+### Limites
+
+- Un visiteur qui partage le /24 ou le /16 d'un attaquant (ou son /48, son /32) peut être refusé quand la table est pleine : la limite reste par préfixe, jamais commune à tous. En IPv6, au-delà de 32 768 /32 suivis, un compte commun demeure.
+- `by account` au-delà de 65 536 comptes suivis dans la fenêtre : les suivants partagent un compte.
+- Un compte par périodes refuse jusqu'à une période de plus (un trente-et-unième de la fenêtre).
+- Une action dont le coût, non le nombre, épuise le serveur (`too_costly`) n'est pas bornée par un débit en appels.
+- `matches` garde son pliage d'avant ; une clé `unaccent` déjà rangée dans une colonne se recalcule pour les caractères nouvellement pliés.
+- La ligne `by value` signale, elle ne refuse pas : la relecture reste à l'auteur.
+
+**Face à l'objectif.** *Rapidité* : l'agent qui écrit une série par ligne reçoit la jointure à coller au lieu d'une vue qui compile et fuit ; une limite mal placée, un second curseur, un graphique dans un `<em>` donnent la ligne corrigée au premier essai. *Coût* : aucune table ni compteur à écrire pour tenir un débit sous attaque ; la recette dit ce qui est garanti, l'agent n'a pas à le mesurer. *Performance* : 43 ns de plus par appel compté, mémoire bornée par règle et indépendante de la limite ; le débit des vues ne bouge pas. *Capacité* : rien n'est retiré. La lecture pour tous reste possible et se déclare (`scan`), la jointure par valeur reste admise et se voit ; la seule voie fermée est une correction qui ne compilait pas. Défavorable : un refus par périodes peut durer un trente-et-unième de fenêtre de plus, et un voisin de préfixe d'un attaquant peut être refusé à tort.
