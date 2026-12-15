@@ -88,8 +88,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ui/composants/chart",
-        2_400,
-        "rapport n° 69 : où un graphique se place, ce que devient une ligne à valeur `null`, le code des options (E0517) et la largeur propre, quatre choses que l'agent testeur a trouvées par l'erreur ou par un dessin vide ; six types, trois attributs du point, les textes, la borne et ce que la vue doit faire (grouper, ordonner) : sans eux un agent ne peut pas écrire le graphique",
+        2_500,
+        "rapport n° 70 : les éléments de phrase et `<template>` où un graphique est refusé ; rapport n° 69 : où un graphique se place, ce que devient une ligne à valeur `null`, le code des options (E0517) et la largeur propre, quatre choses que l'agent testeur a trouvées par l'erreur ou par un dessin vide ; six types, trois attributs du point, les textes, la borne et ce que la vue doit faire (grouper, ordonner) : sans eux un agent ne peut pas écrire le graphique",
     ),
     (
         "lingot://ui/composants/scheduler",
@@ -115,8 +115,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/debit",
-        2_200,
-        "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture",
+        3_200,
+        "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture. Rapport n° 70 : ce qui est garanti exactement (compte par périodes, préfixes quand la table est pleine, simultanéité de `failures`, 401 non compté) ; la recette promettait plus que le compteur ne tenait",
     ),
     (
         "lingot://recettes/recherche",
@@ -175,8 +175,28 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://erreurs/E0404",
-        1_250,
-        "le total par valeur d'un `generate_series` : la jointure groupée, que l'agent du banc n° 3 a dû trouver seul",
+        1_450,
+        "rapport n° 70 : chaque table d'un `array` liée à la ligne extérieure, suite comprise (sans elle, la vue lisait la table pour tous). Le total par valeur d'un `generate_series` : la jointure groupée, que l'agent du banc n° 3 a dû trouver seul",
+    ),
+    (
+        "lingot://erreurs/E0307",
+        1_100,
+        "rapport n° 70 : où s'écrit la limite (avant `unscoped`, jamais sur une page ni un `download`)",
+    ),
+    (
+        "lingot://erreurs/E0401",
+        1_100,
+        "rapport n° 70 : l'égalité avec la valeur d'une suite ne borne rien",
+    ),
+    (
+        "lingot://erreurs/E0406",
+        1_100,
+        "rapport n° 70 : `scan` d'une table jointe par une vue menée par une suite",
+    ),
+    (
+        "lingot://erreurs/E0549",
+        1_200,
+        "rapport n° 70 : les éléments de phrase et les conteneurs inertes où un graphique est refusé",
     ),
     (
         "lingot://erreurs/E0217",
@@ -270,8 +290,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ref/acces",
-        6_700,
-        "rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
+        7_100,
+        "rapport n° 70 : la lecture par une valeur (`by value`), que `lingot access` écrit ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (
         "lingot://erreurs/E0553",

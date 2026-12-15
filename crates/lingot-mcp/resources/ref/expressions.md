@@ -2,7 +2,7 @@
 
 Fonctions, calculs, dates, texte : dans une vue, un `check`, une valeur d'`insert` ou de `set`. Type rendu par chaque fonction, noms pris : recette `fonctions`.
 
-- Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `unaccent(t)` (minuscules sans accents : clé de tri ou de comparaison), `length(t)`, `coalesce(a, b)`, `only(t, 'ABC123')` (`bool` : rien d'autre dans `t`), `starts_with(t, p)` (préfixe ; borné par l'index avec une égalité ou `scan` ; `:q` vide = `null`).
+- Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `unaccent(t)` (minuscules sans accents : clé de tri ou de comparaison ; précomposé ou décomposé, même clé ; latin, grec, cyrillique, ligatures et pleine chasse pliés ; coupée à 65 536 octets), `length(t)`, `coalesce(a, b)`, `only(t, 'ABC123')` (`bool` : rien d'autre dans `t`), `starts_with(t, p)` (préfixe ; borné par l'index avec une égalité ou `scan` ; `:q` vide = `null`).
 - Sous-chaîne : `contains(t, motif)`, octet pour octet (`%`, `_` littéraux), sans casse par `lower`, filtre sans index. Indexés : mots `matches(n.title, :q)`, lieu `within`, `inside` (recettes `recherche`, `geo`).
 - `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux.
 - Calcul entre `int` : `+ - * / %` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `/` tronque : arrondi `(p * :pct + 50) / 100`. `date ± int` (jours), `date - date`. `null` donne `null` ; erreurs `overflow`, `division_by_zero`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
