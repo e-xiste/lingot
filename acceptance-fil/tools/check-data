@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Contrôle d'un jeu de données, indépendant du générateur : tools/check-data <dossier>
+ * Relit les CSV par flux avec son propre analyseur ; vérifie volumes, unicité, références, bornes,
+ * ordre, instants passés, et les cas nommés de <dossier>.cas.json. Code de sortie 1 au moindre écart.
+ */
+const fs = require('fs');
+const path = require('path');
+const dir = (process.argv[2] || '').replace(/\/+$/, '');
+if (!dir) {
+  process.stderr.write('Usage : check-data <dossier>\n');
+  process.exit(2);
+}
+const errors = [];
+const check = (ok, message) => { if (!ok && errors.length < 50) errors.push(message); return ok; };
+
+/** Lit un CSV par flux et appelle `onRow(champs, numéro)` pour chaque ligne après l'en-tête. */
+async function readCsv(name, header, onRow) {
+  let row = [], field = '', quoted = false, wasQuoted = false, pendingQuote = false, n = -1;
+  const endField = () => { row.push(field); field = ''; wasQuoted = false; };
+  const endRow = () => {
+    endField();
+    if (n === -1) check(row.join() === header.join(), `${name} : en-tête ${row.join()}`);
+    else if (check(row.length === header.length, `${name} ligne ${n + 1} : ${row.length} champs`)) onRow(row, n);
+    n++;
+    row = [];
+  };
+  for await (const chunk of fs.createReadStream(path.join(dir, name), { encoding: 'utf8', highWaterMark: 1 << 20 })) {
+    for (let i = 0; i < chunk.length; i++) {
+      const c = chunk[i];
+      if (pendingQuote) {
+        pendingQuote = false;
+        if (c === '"') { field += '"'; continue; }
+        quoted = false;
+      }
+      if (quoted) { if (c === '"') pendingQuote = true; else field += c; }
+      else if (c === '"') { check(field === '' && !wasQuoted, `${name} : guillemet inattendu`); quoted = true; wasQuoted = true; }
+      else if (c === ',') endField();
+      else if (c === '\n') endRow();
+      else { check(c !== '\r', `${name} : retour chariot hors guillemets`); field += c; }
+    }
+  }
+  check(row.length === 0 && field === '', `${name} : dernière ligne sans saut de ligne`);
+  return n;
+}
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const now = Date.now();
+const instant = (s, where) => {
+  const t = Date.parse(s);
+  check(INSTANT.test(s) && t < now, `${where} : instant ${s} mal formé ou futur`);
+  return t / 1000;
+};
+const len = (s) => [...s].length;
+const clean = (s) => !/^[ \t\r\n]|[ \t\r\n]$/.test(s);
+const int = (s) => (/^[1-9]\d*$/.test(s) ? Number(s) : NaN);
+function noDuplicate(keys, n, name) {
+  const a = keys.subarray(0, n).sort();
+  for (let i = 1; i < n; i++) if (a[i] === a[i - 1]) return check(false, `${name} : doublon ${a[i]}`);
+}
+
+(async () => {
+  const cas = JSON.parse(fs.readFileSync(`${dir}.cas.json`, 'utf8'));
+  const big = cas.taille === 'grand';
+  const want = big ? [100000, 1000000, 2000000, 1000000].map((n) => n / (cas.reduction ?? 1)) : [60, 600, 400, 1000];
+  const handles = new Map(), emails = new Set();
+  const users = await readCsv('users.csv', ['id', 'email', 'password', 'handle', 'name'], ([id, email, password, handle, name], n) => {
+    check(int(id) === n + 1, `users ${n + 1} : identifiant ${id}`);
+    check(/^[^\s@]+@[^\s@]+$/.test(email) && !emails.has(email.toLowerCase()), `users ${id} : adresse ${email}`);
+    emails.add(email.toLowerCase());
+    check(len(password) >= 8, `users ${id} : mot de passe court`);
+    check(/^[a-z0-9_]{3,15}$/.test(handle) && !handles.has(handle), `users ${id} : identifiant public ${handle}`);
+    handles.set(handle, int(id));
+    check(len(name) >= 1 && len(name) <= 50 && clean(name), `users ${id} : nom`);
+  });
+  const P = want[1];
+  const author = new Int32Array(P + 2), at = new Float64Array(P + 2), replyTo = new Int32Array(P + 2);
+  const kinds = { accent: 0, emoji: 0, quote: 0, comma: 0, newline: 0, markup: 0 };
+  const posts = await readCsv('posts.csv', ['id', 'author_id', 'reply_to', 'body', 'created_at'], ([id, a, r, body, t], n) => {
+    const i = int(id);
+    if (!check(i === n + 1 && i <= P, `posts ${n + 1} : identifiant ${id} (tri)`)) return;
+    author[i] = int(a); at[i] = instant(t, `posts ${id}`); replyTo[i] = r === '' ? 0 : int(r);
+    check(author[i] >= 1 && author[i] <= users, `posts ${id} : auteur ${a}`);
+    check(r === '' || (replyTo[i] >= 1 && replyTo[i] < i && at[i] >= at[replyTo[i]]), `posts ${id} : réponse à ${r}`);
+    check(len(body) >= 1 && len(body) <= 280 && clean(body), `posts ${id} : texte`);
+    if (/[éèêàçïôû]/.test(body)) kinds.accent++;
+    if (/\p{Extended_Pictographic}/u.test(body)) kinds.emoji++;
+    if (body.includes('"')) kinds.quote++;
+    if (body.includes(',')) kinds.comma++;
+    if (body.includes('\n')) kinds.newline++;
+    if (/<\w/.test(body)) kinds.markup++;
+  });
+  for (const [k, v] of Object.entries(kinds)) check(v > 0, `posts : aucun texte de genre ${k}`);
+
+  const fKeys = new Float64Array(want[2] + 1), followers = new Int32Array(users + 1), following = new Int32Array(users + 1);
+  const byId = new Map([...handles].map(([h, i]) => [i, h]));
+  const starFollowers = [], followedBy = new Map((cas.comptes ?? []).map((c) => [c.id, new Set([c.id])]));
+  const instants = new Set();
+  const star = big ? cas.vedette.id : cas.users.vedette;
+  const follows = await readCsv('follows.csv', ['follower_id', 'followee_id', 'created_at'], ([a, b, t], n) => {
+    const x = int(a), y = int(b);
+    check(x >= 1 && x <= users && y >= 1 && y <= users && x !== y, `follows ${n + 1} : ${a} suit ${b}`);
+    fKeys[n] = x * 1e7 + y; followers[y]++; following[x]++;
+    const when = instant(t, `follows ${n + 1}`);
+    if (y === star) starFollowers.push([when, x]);
+    if (!big) { check(!instants.has(t), `follows : instant répété ${t}`); instants.add(t); }
+    followedBy.get(x)?.add(y);
+  });
+  noDuplicate(fKeys, follows, 'follows');
+  const lKeys = new Float64Array(want[3] + 1), likeCount = new Int32Array(P + 2);
+  const likes = await readCsv('likes.csv', ['user_id', 'post_id', 'created_at'], ([a, p, t], n) => {
+    const x = int(a), y = int(p);
+    check(x >= 1 && x <= users && y >= 1 && y <= posts, `likes ${n + 1} : ${a} aime ${p}`);
+    lKeys[n] = x * 1e7 + y; likeCount[y]++;
+    check(instant(t, `likes ${n + 1}`) >= at[y], `likes ${n + 1} : antérieur au message`);
+  });
+  noDuplicate(lKeys, likes, 'likes');
+  check([users, posts, follows, likes].join() === want.join(), `volumes ${[users, posts, follows, likes]} au lieu de ${want}`);
+
+  const postCount = new Int32Array(users + 1), replyCount = new Int32Array(P + 2);
+  let inversions = 0, ties = 0;
+  for (let i = 1; i <= posts; i++) {
+    postCount[author[i]]++;
+    if (replyTo[i]) replyCount[replyTo[i]]++;
+    if (i > 1 && at[i] < at[i - 1]) inversions++;
+    if (i > 1 && at[i] === at[i - 1]) ties++;
+  }
+  check((inversions > 0 && ties > 0) || (cas.reduction ?? 1) > 1, 'posts : il faut des dates égales et des dates en désordre');
+  if (big) {
+    check(followers[star] === want[0] / 2, `vedette : ${followers[star]} abonnés`);
+    starFollowers.sort((a, b) => b[0] - a[0]);
+    check(starFollowers.slice(0, 100).map(([, x]) => byId.get(x)).join() === cas.vedette.followers.join(), 'cas : abonnés de la vedette');
+    for (const c of [cas.vedette, ...cas.comptes]) {
+      check(byId.get(c.id) === c.handle && postCount[c.id] === c.post_count && followers[c.id] === c.follower_count
+        && following[c.id] === c.following_count, `cas : compteurs du compte ${c.id}`);
+    }
+    for (const c of cas.comptes.slice(0, 20)) {
+      const set = followedBy.get(c.id), feed = [];
+      for (let i = 1; i <= posts; i++) if (set.has(author[i])) feed.push(i);
+      feed.sort((a, b) => at[b] - at[a] || b - a);
+      check(feed.slice(0, 40).join() === c.feed.join(), `cas : fil du compte ${c.id}`);
+    }
+    for (const p of cas.posts) {
+      check(byId.get(author[p.id]) === p.author && likeCount[p.id] === p.like_count && replyCount[p.id] === p.reply_count, `cas : message ${p.id}`);
+    }
+  } else {
+    const u = cas.users;
+    const eq = (label, got, expected) => check(got === expected, `cas ${label} : ${got} au lieu de ${expected}`);
+    for (const [h, i] of Object.entries(u)) eq(h, handles.get(h), i);
+    eq('ana, messages', postCount[u.ana], 45);
+    eq('vingt, messages', postCount[u.vingt], 20);
+    eq('muet', postCount[u.muet] + followers[u.muet] + following[u.muet], 0);
+    eq('vedette, abonnés', followers[u.vedette], 57);
+    eq('cinquante, abonnés', followers[u.cinquante], 50);
+    eq('curieux, abonnements', following[u.curieux], 55);
+    eq('suiveur50, abonnements', following[u.suiveur50], 50);
+    eq('replies45', replyCount[cas.posts.replies45], 45);
+    eq('replies20', replyCount[cas.posts.replies20], 20);
+    eq('likes40', likeCount[cas.posts.likes40], 40);
+    eq('mul*', [...handles.keys()].filter((h) => h.startsWith('mul')).length, 25);
+  }
+  if (errors.length) {
+    process.stderr.write(errors.join('\n') + `\n${errors.length} écart(s) dans ${dir}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${dir} : ${users} comptes, ${posts} messages, ${follows} abonnements, ${likes} « j'aime » ; cohérent\n`);
+})();

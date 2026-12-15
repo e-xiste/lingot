@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Bouchon du service e-mail (section 3.3 du cahier). Aucune dépendance.
+ *
+ *   tools/bouchon-mail [--port 8099] [--control <socket unix>]
+ *
+ * Le service écoute sur 127.0.0.1:<port>, POST /mail. Son mode se change par la socket de contrôle :
+ *   PUT /mode {"mode": "ok" | "fail" | "hang" | "stopped"}   GET /log   GET /mode
+ * ok : 2xx (200, 201, 202 et 204 à tour de rôle) ; fail : 5xx (500, 502, 503 à tour de rôle) ; hang :
+ * accepte la connexion et ne répond jamais ; stopped : n'écoute plus (connexion refusée).
+ * Le changement de mode coupe les connexions restées sans réponse.
+ * Sans --control, il accepte tout et écrit les envois sur la sortie standard.
+ */
+const http = require('http');
+const fs = require('fs');
+const opt = (name, fallback) => {
+  const i = process.argv.indexOf(name);
+  return i > 0 ? process.argv[i + 1] : fallback;
+};
+const PORT = Number(opt('--port', process.env.MAIL_PORT || 8099));
+const CONTROL = opt('--control', null);
+const OK = [200, 201, 202, 204];
+const KO = [500, 502, 503];
+
+let mode = 'ok';
+let turn = 0;
+const log = [];
+const sockets = new Set();
+
+const service = http.createServer((req, res) => {
+  const chunks = [];
+  const entry = {
+    at: Date.now(), method: req.method, path: req.url, authorization: req.headers.authorization ?? null,
+    contentType: req.headers['content-type'] ?? null, raw: '', body: null, outcome: 'cut',
+  };
+  log.push(entry);
+  req.on('error', () => {});
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    entry.raw = Buffer.concat(chunks).toString('utf8');
+    try { entry.body = JSON.parse(entry.raw); } catch { /* corps illisible : body reste null */ }
+    if (!CONTROL) process.stdout.write(JSON.stringify(entry) + '\n');
+    if (mode === 'hang') { entry.outcome = 'hung'; return; }
+    if (mode === 'ok') {
+      entry.outcome = 'accepted';
+      const status = OK[turn++ % OK.length];
+      res.writeHead(status, status === 204 ? {} : { 'Content-Type': 'application/json' });
+      res.end(status === 204 ? undefined : '{}');
+      return;
+    }
+    entry.outcome = 'refused';
+    res.writeHead(KO[turn++ % KO.length], { 'Content-Type': 'application/json' });
+    res.end('{"error":"indisponible"}');
+  });
+});
+service.on('connection', (s) => {
+  sockets.add(s);
+  s.on('error', () => {});
+  s.on('close', () => sockets.delete(s));
+});
+const listen = () => new Promise((resolve, reject) => {
+  service.once('error', reject);
+  service.listen(PORT, '127.0.0.1', () => { service.off('error', reject); resolve(); });
+});
+async function setMode(next) {
+  if (!['ok', 'fail', 'hang', 'stopped'].includes(next)) throw new Error(`mode inconnu : ${next}`);
+  const was = mode;
+  mode = next;
+  if (next === 'stopped' || was === 'hang') for (const s of sockets) s.destroy();
+  if (next === 'stopped' && service.listening) await new Promise((r) => service.close(r));
+  if (next !== 'stopped' && !service.listening) await listen();
+}
+
+listen().then(() => {
+  if (!CONTROL) return process.stderr.write(`bouchon e-mail : http://127.0.0.1:${PORT}/mail\n`);
+  fs.rmSync(CONTROL, { force: true });
+  http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', async () => {
+      try {
+        if (req.method === 'PUT') await setMode(JSON.parse(raw).mode);
+        const out = req.url === '/log' ? log : { mode };
+        res.end(JSON.stringify(out));
+      } catch (e) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+  }).listen(CONTROL, () => process.stdout.write('prêt\n'));
+}, (e) => {
+  process.stderr.write(`bouchon e-mail : port ${PORT} indisponible (${e.code})\n`);
+  process.exit(3);
+});
