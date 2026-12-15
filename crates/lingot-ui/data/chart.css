@@ -94,6 +94,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -260,20 +262,22 @@
     gap: 1rem 1.5rem;
 }
 
+/* Le disque rétrécit avec sa figure (rapport n° 70, B-m1) : dans une rangée
+   sans retour à la ligne, il ne sort plus de la page. */
 .ui-chart-round > svg {
     flex: none;
     width: 11rem;
-    height: 11rem;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 1;
 }
 
 .ui-chart-sm .ui-chart-round > svg {
     width: 7rem;
-    height: 7rem;
 }
 
 .ui-chart-lg .ui-chart-round > svg {
     width: 15rem;
-    height: 15rem;
 }
 
 .ui-chart-round > .ui-chart-legend {
@@ -300,8 +304,11 @@
     text-anchor: middle;
 }
 
+/* Dans une rangée `flex`, un sparkline garde ses proportions (rapport
+   n° 70, B-m2) : il ne prend pas la place qui reste. */
 .ui-chart-sparkline {
     display: inline-block;
+    flex: none;
     width: 5rem;
     height: 1.25em;
     vertical-align: -0.2em;

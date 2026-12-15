@@ -3468,6 +3468,55 @@ await test("G8 a chart keeps a width of its own in a flex row, in a table cell a
     });
   }
 });
+// Rapport n° 70 (B-m1, B-m2) : quatre graphiques dans une rangée sans
+// retour à la ligne, sur un écran de 320 px. Avant, le disque d'un camembert
+// gardait ses 176 px et sortait de la page, et un sparkline posé dans une
+// rangée `flex` s'étirait sur toute la place libre.
+await test("G10 four charts in a row that does not wrap fit a 320 px screen, pie included, and a sparkline keeps its shape in a flex row", async () => {
+  ok(shown, "showcase served");
+  const row = `(() => {
+    const pick = (c) => document.querySelector("figure.ui-chart." + c);
+    const kinds = ["ui-chart-bar", "ui-chart-line", "ui-chart-area", "ui-chart-pie"].map(pick);
+    const spark = document.querySelector("span.ui-chart-sparkline");
+    if (kinds.some((k) => !k) || !spark) return { missing: true };
+    const d = document.createElement("div");
+    d.style.cssText = "display:flex;flex-wrap:nowrap;gap:0.5rem";
+    for (const k of kinds) d.append(k.cloneNode(true));
+    const mix = document.createElement("div");
+    mix.style.cssText = "display:flex;gap:1rem;align-items:center";
+    const p = document.createElement("p"); p.textContent = "Label"; p.style.flex = "none";
+    mix.append(p, spark.cloneNode(true));
+    document.body.append(d, mix);
+    const box = (e) => e.getBoundingClientRect();
+    const figs = [...d.children].map(box);
+    const inside = (f, e) => { const r = box(e); return r.width === 0 || (r.left >= f.left - 1 && r.right <= f.right + 1); };
+    const r = {
+      wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      widths: figs.map((f) => Math.round(f.width)),
+      apart: figs.every((f, i) => i === 0 || f.left >= figs[i - 1].right - 1),
+      held: [...d.children].every((fig, i) => [...fig.querySelectorAll("svg, .ui-chart-legend, .ui-chart-legend > li, .ui-chart-data > summary")].every((e) => inside(figs[i], e))),
+      disc: (() => { const s = box(d.lastElementChild.querySelector(".ui-chart-round > svg")); return [Math.round(s.width), Math.round(s.height)]; })(),
+      spark: (() => { const s = box(mix.lastElementChild); return [Math.round(s.width), Math.round(s.height)]; })(),
+    };
+    d.remove(); mix.remove();
+    return r;
+  })()`;
+  await edge(320, 900, async () => {
+    await page.goto(sc("/charts"));
+    const r = await page.eval(row);
+    ok(!r.missing, "the showcase has a bar, a line, an area, a pie and a sparkline");
+    ok(!r.wide, "at 320 px the page does not scroll sideways");
+    ok(r.apart && r.held, "no chart, legend or disc leaves its figure: " + r.widths);
+    ok(Math.max(...r.widths) - Math.min(...r.widths) <= 1, "the four figures share the row in equal parts: " + r.widths);
+    ok(r.disc[0] === r.disc[1] && r.disc[0] <= r.widths[3], "the disc shrinks with its figure and stays round: " + r.disc);
+  });
+  await edge(1280, 900, async () => {
+    await page.goto(sc("/charts"));
+    const r = await page.eval(row);
+    eq(r.spark[0], 80, "a sparkline keeps its 5rem in a flex row");
+    eq(r.disc, [176, 176], "with room, the disc has its 11rem");
+  });
+});
 // Rapport n° 69 (A-m12) : la zone tenue à jour est réécrite entière ; la
 // table qu'un lecteur a ouverte reste ouverte, et le focus reste sur son
 // titre.
