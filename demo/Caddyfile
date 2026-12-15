@@ -59,6 +59,25 @@ reservations.lingot.run {
 	}
 }
 
+reservations-symfony.lingot.run {
+	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy 127.0.0.1:8807 {
+		header_up X-Forwarded-Proto https
+	}
+	log {
+		output file /var/log/caddy/lingot-poc-access.log {
+			roll_size 20mb
+			roll_keep 7
+		}
+		format json
+	}
+}
+
 fil.lingot.run {
 	encode zstd gzip
 	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).

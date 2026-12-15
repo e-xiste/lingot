@@ -1,0 +1,30 @@
+# Jumelle Symfony de Réservations (jumeaux/reservations-symfony), servie telle quelle.
+# Contexte de construction : la racine du dépôt ; jeu préparé par demo/prepare-seeds.py.
+FROM composer:2 AS vendor
+WORKDIR /app
+COPY jumeaux/reservations-symfony/app/composer.json jumeaux/reservations-symfony/app/composer.lock jumeaux/reservations-symfony/app/symfony.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --ignore-platform-reqs
+COPY jumeaux/reservations-symfony/app .
+RUN composer dump-autoload --no-dev --no-scripts --classmap-authoritative --ignore-platform-reqs \
+    && composer run-script --no-dev post-autoload-dump --no-interaction 2>/dev/null || true
+RUN test -f vendor/autoload_runtime.php
+
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# FrankenPHP 1.14.1, binaire du POC. L'éditeur a reconstruit ses fichiers sous le même numéro le
+# 15 décembre 2026 : l'empreinte publiée a changé. On garde celui que sert déjà l'image du POC.
+COPY --from=lingot-poc/symfony:1 /usr/local/bin/frankenphp /usr/local/bin/frankenphp
+RUN echo "c2b64f72df5b5a06af67feb420efac707c15c2542e02be076cbe489725096bb3  /usr/local/bin/frankenphp" | sha256sum -c -
+WORKDIR /app
+COPY --from=vendor /app .
+COPY jumeaux/reservations-symfony/Caddyfile /srv/Caddyfile
+COPY jumeaux/reservations-symfony/sql /srv/sql
+COPY demo/seed/reservations-symfony /seed
+COPY jumeaux/demo/start-reservations-symfony.sh /start.sh
+RUN mkdir -p var /run/resa && chown -R 33:33 var /run/resa
+USER 33:33
+ENV APP_ENV=prod APP_DEBUG=0 APP_DIR=/app PORT=8080 DB_PORT=5432 FRANKENPHP_LOOP_MAX=0 \
+    CLOCK_FILE=/run/resa/clock XDG_CONFIG_HOME=/run/resa/caddy XDG_DATA_HOME=/run/resa/caddy
+EXPOSE 8080
+CMD ["/start.sh"]

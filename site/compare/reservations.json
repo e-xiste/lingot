@@ -3,7 +3,7 @@
   "page": "demos-reservations",
   "en_ligne": {
     "lingot": "https://reservations.lingot.run/",
-    "symfony": ""
+    "symfony": "https://reservations-symfony.lingot.run/"
   },
   "ecriture": ["A3"],
   "scenarios": {

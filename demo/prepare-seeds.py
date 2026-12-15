@@ -65,6 +65,23 @@ def reservations(src):
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 
+def reservations_symfony():
+    """Le même jeu pour la jumelle Symfony : users.csv recomposé depuis auth_user et profiles."""
+    src, out = os.path.join(SEED, 'reservations'), fresh('reservations-symfony')
+    with open(os.path.join(src, 'auth_user.csv'), newline='') as f:
+        auth = {r['id']: r for r in csv.DictReader(f)}
+    with open(os.path.join(src, 'profiles.csv'), newline='') as f, \
+            open(os.path.join(out, 'users.csv'), 'w', newline='') as g:
+        w = csv.writer(g, lineterminator='\n')
+        w.writerow(['id', 'name', 'email', 'password', 'role'])
+        for r in csv.DictReader(f):
+            a = auth[r['user_id']]
+            w.writerow([a['id'], r['name'], a['email'], a['password'], r['role']])
+    for n in ('services.csv', 'codes.csv', 'bookings.csv'):
+        shutil.copy(os.path.join(src, n), out)
+    return len(auth)
+
+
 def png(width, height, pixel):
     """Une image PNG en couleurs vraies, sans bibliothèque : pixel(x, y) -> (r, g, b)."""
     def chunk(kind, data):
@@ -171,5 +188,6 @@ if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     print('reservations :', reservations(sys.argv[1]), 'comptes')
+    print('reservations-symfony :', reservations_symfony(), 'comptes')
     print('fil :', fil(), 'comptes')
     print('notes :', notes(), 'comptes')
