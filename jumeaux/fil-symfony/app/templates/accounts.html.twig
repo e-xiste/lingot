@@ -1,0 +1,9 @@
+{% extends 'base.html.twig' %}
+{% block body %}
+<h1>{{ side == 'followers' ? 'Abonnés de' : 'Abonnements de' }} <a href="/u/{{ account.handle }}">@{{ account.handle }}</a></h1>
+<ul class="accounts">
+{% for a in rows %}<li data-testid="account-row" data-handle="{{ a.handle }}"><a href="/u/{{ a.handle }}"><b>{{ a.name }}</b> @{{ a.handle }}</a></li>
+{% else %}<li class="empty">Personne.</li>{% endfor %}
+</ul>
+{{ include('_next.html.twig') }}
+{% endblock %}

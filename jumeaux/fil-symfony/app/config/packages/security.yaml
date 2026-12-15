@@ -1,0 +1,41 @@
+security:
+    password_hashers:
+        App\Security\User: 'auto'
+
+    providers:
+        app:
+            id: App\Security\UserProvider
+
+    firewalls:
+        api:
+            pattern: ^/api(/|$)
+            stateless: true
+            provider: app
+            access_token:
+                token_handler: App\Security\ApiTokenHandler
+                failure_handler: App\Security\ApiAuthEntryPoint
+            entry_point: App\Security\ApiAuthEntryPoint
+        main:
+            lazy: true
+            provider: app
+            form_login:
+                login_path: login
+                check_path: login
+                username_parameter: email
+                password_parameter: password
+                enable_csrf: false
+                default_target_path: /
+                always_use_default_target_path: true
+            logout:
+                path: logout
+                target: login
+
+    access_control:
+        - { path: ^/api(/|$), roles: ROLE_USER }
+
+when@test:
+    security:
+        password_hashers:
+            App\Security\User:
+                algorithm: auto
+                cost: 4

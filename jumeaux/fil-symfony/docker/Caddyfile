@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https off
+	frankenphp {
+		num_threads {$WORKERS:8}
+		worker {
+			file /app/public/index.php
+			num {$WORKERS:8}
+			# Symfony restarts a worker every 500 requests by default.
+			env FRANKENPHP_LOOP_MAX 20000
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root /app/public
+	encode zstd gzip
+	@static path /app.css /live.js
+	header @static Cache-Control "public, max-age=86400"
+	php_server
+}

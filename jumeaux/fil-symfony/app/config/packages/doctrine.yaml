@@ -1,0 +1,9 @@
+doctrine:
+    dbal:
+        url: '%env(resolve:DATABASE_URL)%'
+        server_version: '18'
+        profiling_collect_backtrace: '%kernel.debug%'
+        options:
+            # Pdo\Pgsql::ATTR_DISABLE_PREPARES, which DBAL turns on by default.
+            # App\Db\Sql keeps real prepared statements between requests.
+            1000: false
