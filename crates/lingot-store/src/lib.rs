@@ -8,6 +8,7 @@ pub mod export;
 pub mod filedir;
 pub mod format;
 pub mod geo;
+pub mod grams;
 pub mod import;
 pub mod lock;
 pub mod migrate;

@@ -75,11 +75,24 @@ pub fn cache_bytes() -> usize {
 }
 
 /// Vérifie la source d'une application. En cas d'erreur, rend leur texte.
+/// Le port donné à la ligne de commande (`lingot serve <app> --port N`, 15
+/// décembre 2026) : il remplace `[server] port` pour ce processus, à chaque
+/// chargement de la source, et pour celui qui prend sa suite.
+static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+/// Fait écouter ce processus sur `port` au lieu de `[server] port`.
+pub fn listen_on(port: u16) {
+    let _ = PORT.set(port);
+}
+
 pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     let src = SourceSet::load(app_dir).map_err(|e| format!("cannot read `{}`: {e}", app_dir.display()))?;
     let res = check(&src);
     match res.program {
-        Some(p) => {
+        Some(mut p) => {
+            if let Some(port) = PORT.get() {
+                p.config.port = *port;
+            }
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
@@ -1908,12 +1921,12 @@ fn upgrade_on_signal(
             // (rapport n° 55, M3). Le mutex est tenu le temps du lancement.
             let token = upgrade::new_token();
             let mut slot = expected.hold();
-            let started = tokio::process::Command::new(&binary)
-                .arg("serve")
-                .arg(&app_dir)
-                .arg("--takeover")
-                .env(upgrade::TOKEN_ENV, &token)
-                .spawn();
+            let mut command = tokio::process::Command::new(&binary);
+            command.arg("serve").arg(&app_dir).arg("--takeover");
+            if let Some(port) = PORT.get() {
+                command.arg(format!("--port={port}"));
+            }
+            let started = command.env(upgrade::TOKEN_ENV, &token).spawn();
             let pid = started.as_ref().ok().and_then(tokio::process::Child::id);
             *slot = pid.map(|p| (token, p));
             drop(slot);

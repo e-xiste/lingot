@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -174,6 +174,12 @@ fn main() -> ExitCode {
         && cmd == "try"
     {
         return try_action(rest);
+    }
+    let mut args = args;
+    match take_port(&mut args) {
+        Ok(Some(port)) => lingot_web::listen_on(port),
+        Ok(None) => {}
+        Err(code) => return code,
     }
     let json = args.iter().any(|a| a == "--json");
     let pos: Vec<&str> = args
@@ -478,6 +484,40 @@ fn main() -> ExitCode {
         ["monitor", app] => monitor::monitor(app, json),
         ["logs", app] => monitor::logs(app, &args),
         _ => usage(),
+    }
+}
+
+/// `--port N` ou `--port=N` de `lingot serve` et `lingot dev` (15 décembre
+/// 2026) : le port d'écoute de ce lancement, à la place de `[server] port`.
+/// Retire l'option de `args`. Deux serveurs de la même source (essais,
+/// mesures) n'ont plus à copier l'application pour changer une ligne.
+fn take_port(args: &mut Vec<String>) -> Result<Option<u16>, ExitCode> {
+    let Some(at) = args.iter().position(|a| a == "--port" || a.starts_with("--port=")) else {
+        return Ok(None);
+    };
+    let (value, taken) = match args[at].strip_prefix("--port=") {
+        Some(v) => (Some(v.to_string()), 1),
+        None => (args.get(at + 1).cloned(), 2),
+    };
+    let serves = matches!(args.first().map(String::as_str), Some("serve" | "dev"));
+    match value.as_deref().map(str::parse::<u16>) {
+        Some(Ok(port)) if port > 0 && serves => {
+            args.drain(at..at + taken);
+            Ok(Some(port))
+        }
+        _ if !serves => {
+            eprintln!(
+                "lingot: error[bad_argument]: `--port` is an option of `lingot serve` and `lingot dev` only\n  fix: write `lingot serve <app> --port 8081`; every other command reads `[server] port` and `[data] path` from lingot.toml"
+            );
+            Err(ExitCode::from(2))
+        }
+        _ => {
+            eprintln!(
+                "lingot: error[bad_argument]: `--port` takes a port number between 1 and 65535, found `{}`\n  fix: write `lingot serve <app> --port 8081` (or `--port=8081`); without the option the server listens on `[server] port` of lingot.toml",
+                value.unwrap_or_default()
+            );
+            Err(ExitCode::from(2))
+        }
     }
 }
 
@@ -871,26 +911,34 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
 
 /// Hache les mots de passe d'un import, répartis sur tous les cœurs.
 fn hash_all(passwords: &[String]) -> Vec<String> {
+    hash_all_with(passwords, lingot_exec::auth::hash_password)
+}
+
+/// Comme `hash_all`, au coût réduit d'un import déclaré (`[auth]
+/// import_password_cost = "reduced"`).
+fn hash_all_reduced(passwords: &[String]) -> Vec<String> {
+    hash_all_with(passwords, lingot_exec::auth::hash_password_for_import)
+}
+
+fn hash_all_with(passwords: &[String], hash: fn(&str) -> String) -> Vec<String> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = passwords.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         let handles: Vec<_> = passwords
             .chunks(chunk)
-            .map(|part| {
-                s.spawn(move || {
-                    part.iter()
-                        .map(|p| lingot_exec::auth::hash_password(p))
-                        .collect::<Vec<_>>()
-                })
-            })
+            .map(|part| s.spawn(move || part.iter().map(|p| hash(p)).collect::<Vec<_>>()))
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     })
 }
 
+/// Un import fini : lignes par table, mots de passe hachés et secondes
+/// passées à les hacher, et vrai si ce fut au coût réduit.
+type Imported = (Vec<(String, u64)>, (usize, f64), bool);
+
 fn import(app: &str, dir: &str) -> ExitCode {
     let started = std::time::Instant::now();
-    let run = || -> Result<Vec<(String, u64)>, String> {
+    let run = || -> Result<Imported, String> {
         let program = lingot_web::load_program(Path::new(app))?;
         // Le verrou de service (rapport n° 55, G1) : jamais d'import dans
         // une base servie, même pendant une passation. Un serveur qui
@@ -898,19 +946,48 @@ fn import(app: &str, dir: &str) -> ExitCode {
         let _lock = lingot_web::data_lock_within(&program, lingot_web::LOCK_PATIENCE)?;
         let store = lingot_web::open_store(&program)?;
         lingot_web::sync_schema(&store, &program, false)?;
-        lingot_store::import::import_dir_limited(
+        // Les mots de passe : au coût nominal, sauf import déclaré à coût
+        // réduit (15 décembre 2026). Le temps passé se dit, avec la ligne à
+        // écrire quand il pèse.
+        let reduced = program.config.import_reduced_cost;
+        let hashed = std::cell::Cell::new((0usize, 0f64));
+        let hash = |passwords: &[String]| {
+            let at = std::time::Instant::now();
+            let out = if reduced {
+                hash_all_reduced(passwords)
+            } else {
+                hash_all(passwords)
+            };
+            let (n, secs) = hashed.get();
+            hashed.set((n + passwords.len(), secs + at.elapsed().as_secs_f64()));
+            out
+        };
+        let stats = lingot_store::import::import_dir_limited(
             &store,
             &program.schema,
             Path::new(dir),
-            &hash_all,
+            &hash,
             program.config.max_file_bytes,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        Ok((stats, hashed.get(), reduced))
     };
     match run() {
-        Ok(stats) => {
+        Ok((stats, (passwords, secs), reduced)) => {
             for (table, rows) in &stats {
                 println!("{table}: {rows} rows");
+            }
+            if passwords > 0 && reduced {
+                println!(
+                    "{passwords} passwords hashed at the reduced import cost in {secs:.1} s (`[auth] import_password_cost = \"reduced\"`): each is hashed again at full cost at the first successful login of its account"
+                );
+            } else if passwords > 0 {
+                println!("{passwords} passwords hashed at full cost in {secs:.1} s");
+                if secs >= 5.0 {
+                    println!(
+                        "note: hashing took {secs:.0} s of this import; add `import_password_cost = \"reduced\"` under `[auth]` in lingot.toml to hash imported passwords about 40 times faster: an imported hash is then cheaper to guess for whoever steals the data file, until the first successful login of its account replaces it by a full-cost hash (`lingot access` lists the setting)"
+                    );
+                }
             }
             println!("imported in {:.1} s", started.elapsed().as_secs_f64());
             ExitCode::SUCCESS

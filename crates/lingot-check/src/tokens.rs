@@ -683,7 +683,7 @@ fn prove(
         }
     }
     // 6. Le jeton ne se lit pas.
-    if frozen && tb.searches.iter().any(|sd| sd.cols.contains(&col)) {
+    if frozen && tb.searches.iter().any(|sd| !sd.tri && sd.cols.contains(&col)) {
         return Some((
             format!("{k} is searched by `matches(...)`: a search reveals the token word by word"),
             format!("remove `{kn}` from `matches(...)`"),

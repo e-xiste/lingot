@@ -44,6 +44,108 @@ pub struct Locale {
     pub datetime: &'static str,
 }
 
+/// Une devise de `{{money}}` : code ISO 4217, symbole écrit, décimales de sa
+/// plus petite unité.
+pub struct Currency {
+    pub code: &'static str,
+    pub symbol: &'static str,
+    pub decimals: u8,
+}
+
+/// Les devises de `{{money}}`.
+pub const CURRENCIES: &[Currency] = &[
+    Currency {
+        code: "EUR",
+        symbol: "€",
+        decimals: 2,
+    },
+    Currency {
+        code: "USD",
+        symbol: "$",
+        decimals: 2,
+    },
+    Currency {
+        code: "GBP",
+        symbol: "£",
+        decimals: 2,
+    },
+    Currency {
+        code: "CHF",
+        symbol: "CHF",
+        decimals: 2,
+    },
+    Currency {
+        code: "CAD",
+        symbol: "CA$",
+        decimals: 2,
+    },
+    Currency {
+        code: "AUD",
+        symbol: "A$",
+        decimals: 2,
+    },
+    Currency {
+        code: "JPY",
+        symbol: "¥",
+        decimals: 0,
+    },
+    Currency {
+        code: "CNY",
+        symbol: "CN¥",
+        decimals: 2,
+    },
+    Currency {
+        code: "KRW",
+        symbol: "₩",
+        decimals: 0,
+    },
+    Currency {
+        code: "SEK",
+        symbol: "SEK",
+        decimals: 2,
+    },
+    Currency {
+        code: "NOK",
+        symbol: "NOK",
+        decimals: 2,
+    },
+    Currency {
+        code: "DKK",
+        symbol: "DKK",
+        decimals: 2,
+    },
+    Currency {
+        code: "PLN",
+        symbol: "PLN",
+        decimals: 2,
+    },
+    Currency {
+        code: "BRL",
+        symbol: "R$",
+        decimals: 2,
+    },
+    Currency {
+        code: "MXN",
+        symbol: "MX$",
+        decimals: 2,
+    },
+    Currency {
+        code: "INR",
+        symbol: "₹",
+        decimals: 2,
+    },
+    Currency {
+        code: "MAD",
+        symbol: "MAD",
+        decimals: 2,
+    },
+    Currency {
+        code: "XOF",
+        symbol: "F\u{202f}CFA",
+        decimals: 0,
+    },
+];
+
 const NO_MONTHS: [&str; 12] = ["", "", "", "", "", "", "", "", "", "", "", ""];
 
 /// Les langues de v0, données tirées de CLDR (formes longues).
@@ -333,6 +435,44 @@ impl Locale {
                 out.push('0');
             }
             out.push_str(frac);
+        }
+    }
+
+    /// Un montant (`{{money}}`, 15 décembre 2026) : `n` compté dans la plus
+    /// petite unité de la devise, écrit avec ses décimales et son symbole,
+    /// à la place que la langue lui donne (`€19.90`, `19,90 €`, `€ 19,90`).
+    pub fn money(&self, n: i64, cur: &Currency, out: &mut String) {
+        let amount = |out: &mut String| self.decimal(n.unsigned_abs() as i64, cur.decimals, out);
+        if n < 0 {
+            out.push('-');
+        }
+        // Une valeur absolue hors de `i64` (`i64::MIN`) : écrite large.
+        let amount = |out: &mut String| {
+            if n == i64::MIN {
+                self.wide(i128::from(n).abs(), cur.decimals, out)
+            } else {
+                amount(out)
+            }
+        };
+        match self.code {
+            // Symbole devant, collé ; un code de trois lettres garde une espace.
+            "en" | "ja" | "zh" | "ko" => {
+                out.push_str(cur.symbol);
+                if cur.symbol.len() == 3 && cur.symbol.is_ascii() {
+                    out.push('\u{a0}');
+                }
+                amount(out);
+            }
+            "nl" => {
+                out.push_str(cur.symbol);
+                out.push('\u{a0}');
+                amount(out);
+            }
+            _ => {
+                amount(out);
+                out.push('\u{a0}');
+                out.push_str(cur.symbol);
+            }
         }
     }
 
@@ -1300,6 +1440,32 @@ pub fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_amount_takes_the_place_its_language_gives_the_symbol() {
+        let cur = |code: &str| CURRENCIES.iter().find(|c| c.code == code).unwrap();
+        let money = |lang: &str, n: i64, code: &str| {
+            let mut out = String::new();
+            LOCALES[locale(lang).unwrap()].money(n, cur(code), &mut out);
+            out
+        };
+        assert_eq!(money("en", 1990, "EUR"), "€19.90");
+        assert_eq!(money("fr", 1990, "EUR"), "19,90\u{a0}€");
+        assert_eq!(money("de", 123456789, "EUR"), "1.234.567,89\u{a0}€");
+        assert_eq!(money("nl", 5, "EUR"), "€\u{a0}0,05");
+        assert_eq!(money("en", -1990, "USD"), "-$19.90");
+        assert_eq!(money("fr", -5, "USD"), "-0,05\u{a0}$");
+        assert_eq!(money("en", 1990, "CHF"), "CHF\u{a0}19.90");
+        assert_eq!(money("ja", 1990, "JPY"), "¥1,990");
+        assert_eq!(money("fr", 0, "EUR"), "0,00\u{a0}€");
+        assert_eq!(money("en", i64::MAX, "EUR"), "€92,233,720,368,547,758.07");
+        assert_eq!(money("en", i64::MIN, "EUR"), "-€92,233,720,368,547,758.08");
+        // Un code par devise, sans doublon.
+        let mut codes: Vec<&str> = CURRENCIES.iter().map(|c| c.code).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), CURRENCIES.len());
+    }
 
     fn loc(code: &str) -> &'static Locale {
         &LOCALES[locale(code).unwrap()]

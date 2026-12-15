@@ -4344,6 +4344,69 @@ fn compile_nodes(
                     continue;
                 };
                 match kind {
+                    Fmt::Money { currency, lang } => {
+                        if ty != ColType::Int {
+                            c.err(
+                                "E0505",
+                                *span,
+                                format!("`{{{{money {shown}}}}}` reads a value that is not an `int`"),
+                                format!("`{{{{money ...}}}}` writes an `int` counted in the smallest unit of the currency (1990 is `19.90`); print this value with `{{{{{shown}}}}}`"),
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        let Some(cur) = crate::i18n::CURRENCIES.iter().position(|x| x.code == currency) else {
+                            let known: Vec<String> = crate::i18n::CURRENCIES
+                                .iter()
+                                .map(|x| format!("'{}'", x.code))
+                                .collect();
+                            c.err(
+                                "E0505",
+                                *span,
+                                format!("`{{{{money}}}}` names the unknown currency '{currency}'"),
+                                format!("name one of {}: `{{{{money {shown} 'EUR'}}}}`", known.join(", ")),
+                            );
+                            ok = false;
+                            continue;
+                        };
+                        let codes = || {
+                            crate::i18n::LOCALES
+                                .iter()
+                                .map(|l| format!("'{}'", l.code))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let locale = match lang {
+                            Some(code) => match crate::i18n::LOCALES.iter().position(|l| l.code == code) {
+                                Some(i) => Some(i),
+                                None => {
+                                    c.err(
+                                        "E0505",
+                                        *span,
+                                        format!("`{{{{money}}}}` names the unknown language '{code}'"),
+                                        format!("name one of {}: `{{{{money {shown} '{currency}' 'en'}}}}`", codes()),
+                                    );
+                                    ok = false;
+                                    continue;
+                                }
+                            },
+                            None if matches!(c.messages, crate::i18n::Keys::Absent) => {
+                                c.err(
+                                    "E0505",
+                                    *span,
+                                    format!("`{{{{money {shown} '{currency}'}}}}` has no language: the application declares no `[i18n]`"),
+                                    format!("name the language of the page: `{{{{money {shown} '{currency}' 'en'}}}}` (one of {}); with `[i18n]` in `lingot.toml`, `{{{{money {shown} '{currency}'}}}}` follows the language of the request", codes()),
+                                );
+                                ok = false;
+                                continue;
+                            }
+                            None => None,
+                        };
+                        out.push(Op::Fmt {
+                            src,
+                            kind: FmtOp::Money { currency: cur, locale },
+                        });
+                    }
                     Fmt::Date(lang) => {
                         if !matches!(ty, ColType::Date | ColType::Timestamp) {
                             c.err(

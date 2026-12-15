@@ -1,0 +1,314 @@
+//! Présélection par trigrammes d'un parcours filtré par `contains` (15
+//! décembre 2026).
+//!
+//! Une vue qui parcourt une table sans égalité qui la borne (`scan (t)`, ou
+//! une égalité sur une énumération ou un booléen seulement) et la filtre par
+//! `contains(...)` lisait, pour un motif rare ou absent, toute la table avant
+//! de rendre sa page. Le vérificateur reconnaît ici la forme du filtre,
+//! demande un index de trigrammes par colonne cherchée (`i/<table>/tri(col)`,
+//! tenu à l'écriture comme un index de recherche) et pose sur la table
+//! menante un `Prefilter` que l'exécution suit.
+//!
+//! Forme reconnue : une condition de premier niveau du `where` (sous `and`
+//! seulement), qui est un `contains` ou un `or` de termes, chacun étant
+//!
+//! - une expression qui ne lit aucune ligne (`:q is null`) ;
+//! - `contains(h, m)` où `m` ne lit aucune ligne et `h` est une colonne
+//!   `text`, nue ou sous `lower` et `unaccent`, de la table menante ou d'une
+//!   table jointe à elle par sa clé (`s.id = b.service_id`) ou par une
+//!   colonne (`p.user_id = b.client_id`).
+//!
+//! Tout autre `contains` sur un tel parcours donne une note de `lingot
+//! check`, avec la forme à écrire.
+
+use crate::compile::{IndexReq, SearchReq, any_expr_all, find_search, slots_of};
+use crate::ir::{Access, CExpr, PreTerm, Prefilter, Query, UnOp};
+use lingot_store::schema::{Schema, TABLE_AUTH_USER, history_base};
+use lingot_store::value::ColType;
+
+/// Un terme reconnu, avant que les index n'existent.
+enum Term {
+    Free(CExpr),
+    Own {
+        col: usize,
+        needle: CExpr,
+    },
+    Joined {
+        step: usize,
+        col: usize,
+        needle: CExpr,
+        cond: CExpr,
+        key: usize,
+        /// Colonne de la table menante que la jointure compare.
+        from: usize,
+    },
+}
+
+/// Ce que l'analyse d'une requête rend.
+pub enum Verdict {
+    /// Aucun `contains` ne filtre un parcours non borné.
+    Nothing,
+    /// Présélection possible.
+    Plan(Found),
+    /// Un `contains` filtre un parcours non borné, sous une forme que les
+    /// index de trigrammes ne servent pas : la table lue, et pourquoi.
+    Miss { table: usize, why: String },
+}
+
+pub struct Found {
+    step: usize,
+    terms: Vec<Term>,
+}
+
+/// L'expression ne lit aucune ligne ni sous-requête : sa valeur est la même
+/// pour toute l'exécution.
+fn free(e: &CExpr) -> bool {
+    let mut slots = Vec::new();
+    slots_of(e, &mut slots);
+    slots.is_empty()
+        && !any_expr_all(e, &|x| {
+            matches!(
+                x,
+                CExpr::Exists { .. }
+                    | CExpr::Array(_)
+                    | CExpr::Scalar(_)
+                    | CExpr::Agg(_)
+                    | CExpr::GroupKey(_)
+                    | CExpr::Ext(..)
+            )
+        })
+}
+
+/// La colonne que lit `h` : nue, ou sous `lower` et `unaccent`.
+fn searched(h: &CExpr) -> Option<(usize, usize)> {
+    match h {
+        CExpr::Col { slot, col } => Some((*slot, *col)),
+        CExpr::Lower(a) | CExpr::Unary(UnOp::Unaccent, a) => searched(a),
+        _ => None,
+    }
+}
+
+fn has_contains(e: &CExpr) -> bool {
+    any_expr_all(e, &|x| matches!(x, CExpr::Contains(..)))
+}
+
+/// La table menante se lit-elle sans égalité qui la borne ? Une égalité sur
+/// une énumération ou un booléen ne borne pas : `status = :status` garde une
+/// part entière de la table.
+fn wide(schema: &Schema, q: &Query, ti: usize) -> bool {
+    let st = &q.steps[ti];
+    match &st.access {
+        Access::Scan => true,
+        Access::Range {
+            eq_cols, at_most_one, ..
+        } => {
+            !at_most_one
+                && eq_cols
+                    .iter()
+                    .all(|&c| matches!(schema.tables[st.table].cols[c].ty, ColType::Bool | ColType::Enum(_)))
+        }
+        _ => false,
+    }
+}
+
+fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String> {
+    if free(d) {
+        return Ok(Term::Free(d.clone()));
+    }
+    let CExpr::Contains(h, n) = d else {
+        return Err("a term beside it reads a row without being a `contains(...)`".into());
+    };
+    if !free(n) {
+        return Err("the searched text reads a column".into());
+    }
+    let Some((slot, col)) = searched(h) else {
+        return Err(
+            "its first argument is computed (the index serves a column, bare or under `lower` or `unaccent`)".into(),
+        );
+    };
+    let lead = &q.steps[ti];
+    let Some((si, st)) = q.steps.iter().enumerate().find(|(_, s)| s.slot == slot) else {
+        return Err("its first argument is not a column of a table of this view".into());
+    };
+    let t = &schema.tables[st.table];
+    if st.table == TABLE_AUTH_USER || history_base(&t.name).is_some() {
+        return Err(format!("`{}` has no search index", t.name));
+    }
+    if t.cols[col].ty != ColType::Text {
+        return Err(format!("`{}.{}` is not `text`", t.name, t.cols[col].name));
+    }
+    if si == ti {
+        return Ok(Term::Own {
+            col,
+            needle: (**n).clone(),
+        });
+    }
+    let from_lead = |e: &CExpr| match e {
+        CExpr::Col { slot, col } if *slot == lead.slot => Some(*col),
+        _ => None,
+    };
+    let link = if si < ti {
+        None
+    } else {
+        match &st.access {
+            Access::Point { id } => from_lead(id).map(|f| (0, f)),
+            Access::Range {
+                eq,
+                eq_cols,
+                lo: None,
+                hi: None,
+                prefix: None,
+                ..
+            } if eq.len() == 1 => from_lead(&eq[0]).map(|f| (eq_cols[0], f)),
+            _ => None,
+        }
+    };
+    let Some((key, from)) = link else {
+        return Err(format!(
+            "`{}` is not joined to `{}` by one equality between a column of each",
+            t.name, schema.tables[lead.table].name
+        ));
+    };
+    Ok(Term::Joined {
+        step: si,
+        col,
+        needle: (**n).clone(),
+        cond: d.clone(),
+        key,
+        from,
+    })
+}
+
+/// Cherche, dans la requête de tête d'une vue, la condition qui présélectionne.
+pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
+    if q.series.is_some() || q.steps.is_empty() {
+        return Verdict::Nothing;
+    }
+    let ti = q.lead();
+    if !wide(schema, q, ti) {
+        return Verdict::Nothing;
+    }
+    let mut miss = None;
+    for st in q.steps.iter().skip(ti) {
+        // Le `on` d'un `left join` ne retire aucune ligne de la table menante.
+        let on: &[CExpr] = if st.left { &[] } else { &st.on };
+        for c in on.iter().chain(&st.post) {
+            if !has_contains(c) {
+                continue;
+            }
+            let parts: &[CExpr] = match c {
+                CExpr::Or(v) => v,
+                _ => std::slice::from_ref(c),
+            };
+            let terms: Result<Vec<Term>, String> = parts.iter().map(|d| term(schema, q, ti, d)).collect();
+            match terms {
+                Ok(terms) if terms.iter().any(|t| !matches!(t, Term::Free(_))) => {
+                    return Verdict::Plan(Found { step: ti, terms });
+                }
+                Ok(_) => {}
+                Err(why) => {
+                    miss.get_or_insert(why);
+                }
+            }
+        }
+    }
+    match miss {
+        Some(why) => Verdict::Miss {
+            table: q.steps[ti].table,
+            why,
+        },
+        None => Verdict::Nothing,
+    }
+}
+
+fn tri_req(table: usize, col: usize) -> SearchReq {
+    SearchReq {
+        table,
+        part: Vec::new(),
+        cols: vec![col],
+        geo: false,
+        tri: true,
+    }
+}
+
+/// L'index de la table dont la première colonne est `col`.
+fn via(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+    schema.tables[table]
+        .indexes
+        .iter()
+        .position(|ix| ix.cols.first().is_some_and(|k| k.col == col))
+}
+
+impl Found {
+    /// Première passe : les index que la présélection demande.
+    pub fn request(
+        &self,
+        schema: &Schema,
+        q: &Query,
+        searches: &mut std::collections::BTreeSet<SearchReq>,
+        indexes: &mut std::collections::BTreeSet<IndexReq>,
+    ) {
+        let lead = q.steps[self.step].table;
+        for t in &self.terms {
+            match t {
+                Term::Free(_) => {}
+                Term::Own { col, .. } => {
+                    searches.insert(tri_req(lead, *col));
+                }
+                Term::Joined { step, col, from, .. } => {
+                    searches.insert(tri_req(q.steps[*step].table, *col));
+                    if via(schema, lead, *from).is_none() {
+                        indexes.insert(IndexReq {
+                            table: lead,
+                            eq: vec![*from],
+                            tail: Vec::new(),
+                            avoid: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Seconde passe : pose la présélection sur la table menante. Sans
+    /// effet si un index manque (source fautive).
+    pub fn plan(self, schema: &Schema, q: &mut Query) {
+        let lead = q.steps[self.step].table;
+        let mut terms = Vec::new();
+        for t in self.terms {
+            terms.push(match t {
+                Term::Free(e) => PreTerm::Free(e),
+                Term::Own { col, needle } => {
+                    let Some(search) = find_search(schema, &tri_req(lead, col)) else {
+                        return;
+                    };
+                    PreTerm::Own { search, needle }
+                }
+                Term::Joined {
+                    step,
+                    col,
+                    needle,
+                    cond,
+                    key,
+                    from,
+                } => {
+                    let (Some(search), Some(via)) = (
+                        find_search(schema, &tri_req(q.steps[step].table, col)),
+                        via(schema, lead, from),
+                    ) else {
+                        return;
+                    };
+                    PreTerm::Joined {
+                        step,
+                        search,
+                        needle,
+                        cond,
+                        key,
+                        via,
+                    }
+                }
+            });
+        }
+        q.steps[self.step].prefilter = Some(Prefilter { terms });
+    }
+}

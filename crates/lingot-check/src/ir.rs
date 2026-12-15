@@ -12,6 +12,10 @@ pub struct Config {
     pub port: u16,
     pub login_page: String,
     pub password_min_length: usize,
+    /// `[auth] import_password_cost = "reduced"` (15 décembre 2026) :
+    /// `lingot import` hache les mots de passe à coût réduit, et la première
+    /// connexion réussie de chaque compte refait son hachage au coût nominal.
+    pub import_reduced_cost: bool,
     pub data_path: String,
     /// `[data] backup_dir` : dossier où le serveur écrit les sauvegardes que
     /// l'opérateur demande (`POST /_lingot/backup`). Relatif au répertoire
@@ -1186,6 +1190,67 @@ pub struct Step {
     /// Conditions du `where` évaluées une fois la table liée (ligne nulle
     /// comprise pour un `left join`).
     pub post: Vec<CExpr>,
+    /// Présélection par trigrammes (15 décembre 2026) : la table menante
+    /// d'une vue, filtrée par `contains`, sans égalité qui la borne.
+    pub prefilter: Option<Prefilter>,
+}
+
+/// Présélection des lignes d'un parcours filtré par `contains` (15 décembre
+/// 2026). Une condition de la vue, vraie pour toute ligne rendue, est un
+/// `or` dont chaque terme est connu : l'exécution en tire, par les index de
+/// trigrammes, les lignes qui peuvent la satisfaire. Peu nombreuses, elles
+/// sont lues par leur `id` et rangées dans l'ordre de l'index du plan ;
+/// sinon (terme fréquent, motif vide, terme libre vrai) le parcours se fait
+/// comme sans présélection. Les filtres du plan restent tous évalués : la
+/// présélection ne change jamais les lignes rendues, seulement celles lues.
+/// Lignes qu'une présélection retient au plus. Elle les lit toutes pour les
+/// ranger, quand le parcours s'arrête à sa page : pour `n` lignes dans la
+/// table et une page de `p`, le parcours lit moins dès que plus de
+/// `sqrt(p × n)` lignes passent le filtre. La borne est la moitié de ce
+/// seuil (lire une ligne par son `id` coûte plus que la suivre dans
+/// l'index), entre `PREFILTER_MIN_ROWS` et `PREFILTER_MAX_ROWS` ; sans page
+/// (agrégat, tri en mémoire), le parcours lirait tout : `PREFILTER_MAX_ROWS`.
+pub const PREFILTER_MAX_ROWS: usize = 4096;
+pub const PREFILTER_MIN_ROWS: usize = 32;
+
+/// La borne d'une présélection : `rows` lignes dans la table (`None` :
+/// inconnu), `page` lignes rendues au plus (`None` : toutes).
+pub fn prefilter_cap(rows: Option<u64>, page: Option<u64>) -> usize {
+    let (Some(n), Some(p)) = (rows, page) else {
+        return PREFILTER_MAX_ROWS;
+    };
+    let half = ((n as f64) * (p.max(1) as f64)).sqrt() / 2.0;
+    (half as usize).clamp(PREFILTER_MIN_ROWS, PREFILTER_MAX_ROWS)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prefilter {
+    pub terms: Vec<PreTerm>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreTerm {
+    /// Terme qui ne lit aucune ligne (`:q is null`) : vrai, il ne borne
+    /// rien et le parcours se fait en entier.
+    Free(CExpr),
+    /// `contains(x.col, motif)` sur la table menante : index de trigrammes
+    /// `search` de cette table.
+    Own { search: usize, needle: CExpr },
+    /// `contains(j.col, motif)` sur une table jointe par `j.key = x.col` :
+    /// les lignes de `j` trouvées par son index de trigrammes `search` et
+    /// vérifiées par `cond`, puis celles de la table menante par son index
+    /// `via`, qui commence par la colonne de jointure.
+    Joined {
+        /// Rang de la table jointe dans `Query::steps`.
+        step: usize,
+        search: usize,
+        needle: CExpr,
+        /// Le `contains(...)` entier, évalué sur la ligne jointe seule.
+        cond: CExpr,
+        /// Colonne de la table jointe que la jointure compare (0 : `id`).
+        key: usize,
+        via: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2246,6 +2311,10 @@ pub enum FmtOp {
     /// Forme longue d'une `date` ou d'un `timestamp`. Rang dans
     /// `i18n::LOCALES` ; `None` : la langue de la requête.
     Date(Option<usize>),
+    /// Un `int` en plus petite unité d'une devise, écrit comme un montant.
+    /// Rang de la devise dans `i18n::CURRENCIES`, puis de la langue dans
+    /// `i18n::LOCALES` (`None` : la langue de la requête).
+    Money { currency: usize, locale: Option<usize> },
     /// Texte échappé ; `#mot` et `@nom` liés aux préfixes donnés.
     Links {
         tag: Option<String>,

@@ -1396,6 +1396,15 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         c.max_image_input_bytes as u64,
         IMAGE_INPUT_DEFAULT_BYTES as u64,
     );
+    // Import à coût de hachage réduit (15 décembre 2026) : un compte importé
+    // garde un hachage faible jusqu'à sa première connexion.
+    if c.import_reduced_cost {
+        out.push(Setting {
+            name: "[auth] import_password_cost",
+            value: json_str("reduced: an imported password keeps a hash about 40 times cheaper to guess until the first successful login of its account"),
+            default: json_str("full"),
+        });
+    }
     if let Some(op) = &c.operator {
         out.push(Setting {
             name: "[operator]",
@@ -3599,6 +3608,34 @@ impl Ex<'_> {
                 }
             };
             self.line(depth, line);
+            if let Some(pf) = &s.prefilter {
+                let mut by: Vec<String> = Vec::new();
+                for term in &pf.terms {
+                    let (table, search, then) = match term {
+                        PreTerm::Free(_) => continue,
+                        PreTerm::Own { search, .. } => (s.table, *search, None),
+                        PreTerm::Joined { step, search, via, .. } => (q.steps[*step].table, *search, Some(*via)),
+                    };
+                    let tree = self.p.schema.trees[self.p.schema.tables[table].searches[search].tree].clone();
+                    self.indexes.insert(tree.clone());
+                    match then {
+                        Some(via) => {
+                            let v = self.p.schema.trees[t.indexes[via].tree].clone();
+                            self.indexes.insert(v.clone());
+                            by.push(format!("{tree} then {v}"));
+                        }
+                        None => by.push(tree),
+                    }
+                }
+                self.line(
+                    depth + 1,
+                    format!(
+                        "Preselect by trigrams using {}: the rows that can match are read by id, in the order of the index, when they are few (at most {}, fewer in a small table); else, or for an empty searched text, the range is read as written",
+                        by.join(", "),
+                        crate::ir::PREFILTER_MAX_ROWS
+                    ),
+                );
+            }
             for f in s.on.iter().chain(&s.post) {
                 let txt = self.expr(f, params);
                 self.line(depth + 1, format!("Filter {txt}"));

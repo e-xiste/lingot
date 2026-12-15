@@ -5122,7 +5122,7 @@ impl App {
         email: &str,
         password: String,
         peer: IpAddr,
-    ) -> Result<(u64, String), ExecError> {
+    ) -> Result<(u64, String, Option<String>), ExecError> {
         let email = email.trim().to_lowercase();
         // Aucun compte ne porte une adresse plus longue : ni hachage ni
         // entrée dans le limiteur. La réponse est plus rapide, mais elle ne
@@ -5144,19 +5144,27 @@ impl App {
             }
         };
         let checked = stored.clone();
-        let ok = self
+        // Un hachage d'un coût moindre que le nominal (import à coût réduit,
+        // 15 décembre 2026) : le mot de passe est aussi haché au coût
+        // nominal, que la vérification réussisse ou non. La réponse prend
+        // ainsi le temps de toute autre, et une réussite range ce hachage.
+        let (ok, fresh) = self
             .hash(ticket, move || match stored {
-                Some(h) => auth::verify_password(&password, &h),
+                Some(h) => {
+                    let ok = auth::verify_password(&password, &h);
+                    let fresh = auth::needs_rehash(&h).then(|| auth::hash_password(&password));
+                    (ok, fresh)
+                }
                 None => {
                     auth::hash_password(&password);
-                    false
+                    (false, None)
                 }
             })
             .await?;
         match (found, checked, ok) {
             (Some(user), Some(hash), true) => {
                 self.login_release(&key, at);
-                Ok((user, hash))
+                Ok((user, hash, fresh))
             }
             _ => Err(ExecError::Failed("invalid_credentials".into())),
         }
@@ -5239,7 +5247,9 @@ impl App {
                 _ => String::new(),
             };
             if let Some((email, password)) = action.auth.login {
-                input.login = Some(self.verify_login(program, &text(email), text(password), peer).await?);
+                let (user, checked, fresh) = self.verify_login(program, &text(email), text(password), peer).await?;
+                input.login = Some((user, checked));
+                input.rehash = fresh;
             }
             if let Some((email, password)) = action.auth.signup {
                 input.signup = Some(self.prepare_signup(program, &text(email), text(password), peer).await?);
@@ -5782,8 +5792,12 @@ impl App {
                 self.writer.send(program.clone(), Write::Signup { email, hash }).await
             }
             Some(Builtin::Login) => {
-                let (user, _) = self.verify_login(program, &text(0), text(1), peer).await?;
-                self.writer.send(program.clone(), Write::OpenSession { user }).await
+                let (user, checked, fresh) = self.verify_login(program, &text(0), text(1), peer).await?;
+                let write = match fresh {
+                    Some(new) => Write::OpenSessionRehashed { user, checked, new },
+                    None => Write::OpenSession { user },
+                };
+                self.writer.send(program.clone(), write).await
             }
             Some(Builtin::Logout) => match session {
                 Some(token) => {

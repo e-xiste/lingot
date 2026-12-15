@@ -132,9 +132,51 @@ fn argon(m: u32, t: u32, p: u32, pw: &[u8], salt: &[u8]) -> Option<[u8; 32]> {
 /// Hache un mot de passe. Coûteux (dizaines de millisecondes) : à appeler
 /// hors du fil d'écriture et hors des tâches asynchrones.
 pub fn hash_password(pw: &str) -> String {
+    hash_at(pw, M_COST, T_COST)
+}
+
+fn hash_at(pw: &str, m: u32, t: u32) -> String {
     let salt: [u8; 16] = random_bytes();
-    let h = argon(M_COST, T_COST, P_COST, pw.as_bytes(), &salt).expect("argon2 parameters are valid");
-    format!("argon2id${M_COST}${T_COST}${P_COST}${}${}", hex(&salt), hex(&h))
+    let h = argon(m, t, P_COST, pw.as_bytes(), &salt).expect("argon2 parameters are valid");
+    format!("argon2id${m}${t}${P_COST}${}${}", hex(&salt), hex(&h))
+}
+
+// Coût réduit d'un import déclaré `[auth] import_password_cost = "reduced"`
+// (15 décembre 2026) : 1 Mio, une passe, soit environ 1/40 du coût nominal.
+// Le hachage porte ses paramètres : il se vérifie comme un autre, et la
+// première connexion réussie le remplace par un hachage au coût nominal
+// (`needs_rehash`).
+const IMPORT_M_COST: u32 = 1024;
+const IMPORT_T_COST: u32 = 1;
+
+/// Hache un mot de passe au coût réduit d'un import déclaré. Jamais pour une
+/// inscription ni pour un changement de mot de passe.
+pub fn hash_password_for_import(pw: &str) -> String {
+    hash_at(pw, IMPORT_M_COST, IMPORT_T_COST)
+}
+
+/// Vrai si ce hachage a été calculé sous le coût nominal (import à coût
+/// réduit, ou coût relevé depuis) : la connexion qui le vérifie le refait.
+pub fn needs_rehash(stored: &str) -> bool {
+    let mut parts = stored.split('$');
+    match (
+        parts.next(),
+        parts.next().map(str::parse::<u32>),
+        parts.next().map(str::parse::<u32>),
+    ) {
+        (Some("argon2id"), Some(Ok(m)), Some(Ok(t))) => m < M_COST || t < T_COST,
+        _ => false,
+    }
+}
+
+/// Remplace le hachage `checked` du compte par `new`, calculé du même mot de
+/// passe au coût nominal. Rien si le hachage a changé entre-temps. Les
+/// sessions restent ouvertes : le mot de passe est le même.
+pub fn rehash(w: &WriteTx, user: u64, checked: &str, new: &str) -> Result<(), ExecError> {
+    if password_hash(w, user)?.as_deref() == Some(checked) {
+        w.put(TREE_AUTH_PW, &id_key(user), new.as_bytes())?;
+    }
+    Ok(())
 }
 
 pub fn verify_password(pw: &str, stored: &str) -> bool {

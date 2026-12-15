@@ -2,7 +2,7 @@
 //! agrégats, tri, limite, pagination par curseur.
 
 use lingot_check::ir::*;
-use lingot_store::schema::IndexDef;
+use lingot_store::schema::{IndexDef, TableDef};
 use lingot_store::tz::{self, Tz};
 use lingot_store::value::{
     DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, days_from_civil, pow10, round_div, write_text,
@@ -1202,6 +1202,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                     Some(_) => return Err(ExecError::BadCursor),
                     None => (Bound::Unbounded, Bound::Unbounded),
                 };
+                let picked = self.preselect(q, i, s)?;
                 let mut failure = None;
                 let mut each = |k: &[u8], v: &[u8]| {
                     let Ok(idb) = <[u8; 8]>::try_from(k) else {
@@ -1236,7 +1237,30 @@ impl<'a, R: Reader> Exec<'a, R> {
                         }
                     }
                 };
-                if back {
+                if let Some(ids) = picked {
+                    // Présélection : les seules lignes qui peuvent passer le
+                    // filtre, dans l'ordre de la clé primaire.
+                    let mut row = Vec::new();
+                    let mut ordered: Box<dyn Iterator<Item = &u64>> = if back {
+                        Box::new(ids.iter().rev())
+                    } else {
+                        Box::new(ids.iter())
+                    };
+                    for id in &mut ordered {
+                        let k = id.to_be_bytes();
+                        let inside = match cursor {
+                            Some(c) if back => k.as_slice() < c,
+                            Some(c) => k.as_slice() > c,
+                            None => true,
+                        };
+                        if !inside || !self.r.get(t.tree, &k, &mut row)? {
+                            continue;
+                        }
+                        if !each(&k, &row)? {
+                            break;
+                        }
+                    }
+                } else if back {
                     self.r.scan_rev(t.tree, lower, upper, &mut each)?;
                 } else {
                     self.r.scan(t.tree, lower, upper, &mut each)?;
@@ -1311,6 +1335,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                         }
                         None => (Bound::Included(start.as_slice()), upper),
                     };
+                    let picked = match self.preselect(q, i, s)? {
+                        Some(ids) => Some(self.keyed(t, idx, &ids, lower, upper)?),
+                        None => None,
+                    };
                     let mut failure = None;
                     let mut each = |k: &[u8], v: &[u8]| {
                         let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
@@ -1356,7 +1384,22 @@ impl<'a, R: Reader> Exec<'a, R> {
                             }
                         }
                     };
-                    if back {
+                    if let Some(keys) = picked {
+                        // Présélection : les clés d'index des seules lignes
+                        // qui peuvent passer le filtre, dans l'ordre de
+                        // l'index.
+                        let mut ordered: Box<dyn Iterator<Item = &(Vec<u8>, [u8; 8])>> = if back {
+                            Box::new(keys.iter().rev())
+                        } else {
+                            Box::new(keys.iter())
+                        };
+                        for (k, idb) in &mut ordered {
+                            let v: &[u8] = if idx.unique { idb } else { &[] };
+                            if !each(k, v)? {
+                                break;
+                            }
+                        }
+                    } else if back {
                         self.r.scan_rev(idx.tree, lower, upper, &mut each)?;
                     } else {
                         self.r.scan(idx.tree, lower, upper, &mut each)?;
@@ -1376,6 +1419,171 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
         }
         Ok(go)
+    }
+
+    /// Présélection par trigrammes de la table `i` (`Step::prefilter`) : les
+    /// `id` des lignes qui peuvent satisfaire la condition de la vue, rangés
+    /// en ordre croissant. `None` : pas de présélection, ou elle ne borne
+    /// rien (terme libre vrai, motif vide, trop de lignes) ; le parcours se
+    /// fait alors en entier.
+    fn preselect(&self, q: &Query, i: usize, s: &mut Slots) -> Result<Option<Vec<u64>>, ExecError> {
+        let st = &q.steps[i];
+        let Some(pf) = &st.prefilter else {
+            return Ok(None);
+        };
+        let t = &self.schema.tables[st.table];
+        // Une vue paginée ou groupée sans tri en mémoire s'arrête à sa page.
+        let page = if q.grouped || !q.sort.is_empty() {
+            None
+        } else {
+            q.page_max.or(q.page).or(q.limit)
+        };
+        let cap = prefilter_cap(self.r.entries(t.tree)?, page);
+        let mut out: Vec<u64> = Vec::new();
+        for term in &pf.terms {
+            match term {
+                PreTerm::Free(e) => {
+                    if truthy(&self.eval(e, s)?) {
+                        return Ok(None);
+                    }
+                }
+                PreTerm::Own { search, needle } => {
+                    let Value::Text(n) = self.eval(needle, s)? else {
+                        continue;
+                    };
+                    match crate::grams::candidates(self, t, &t.searches[*search], &n, cap)? {
+                        Some(ids) => out.extend(ids),
+                        None => return Ok(None),
+                    }
+                }
+                PreTerm::Joined {
+                    step,
+                    search,
+                    needle,
+                    cond,
+                    key,
+                    via,
+                } => {
+                    let Value::Text(n) = self.eval(needle, s)? else {
+                        continue;
+                    };
+                    let js = &q.steps[*step];
+                    let jt = &self.schema.tables[js.table];
+                    let Some(found) = crate::grams::candidates(self, jt, &jt.searches[*search], &n, cap)? else {
+                        return Ok(None);
+                    };
+                    let idx = &t.indexes[*via];
+                    let mut row = Vec::new();
+                    let mut prefix = Vec::new();
+                    let mut full = false;
+                    for id in found {
+                        self.read_one()?;
+                        if !self.r.get(jt.tree, &id.to_be_bytes(), &mut row)? {
+                            continue;
+                        }
+                        // Le `contains` exact, sur la ligne jointe seule.
+                        s.bind(js.slot, js.table, id, &row);
+                        let holds = truthy(&self.eval(cond, s)?);
+                        let v = if *key == 0 {
+                            Value::Id(id)
+                        } else {
+                            jt.layout.decode(&row, id).swap_remove(*key)
+                        };
+                        s.rows[js.slot].present = false;
+                        let v = coerce(v, idx.cols[0].ty);
+                        if !holds || v.is_null() {
+                            continue;
+                        }
+                        prefix.clear();
+                        encode_key_part(&mut prefix, &idx.cols[0], &v);
+                        let end = prefix_end(&prefix);
+                        let upper = match &end {
+                            Some(e) => Bound::Excluded(e.as_slice()),
+                            None => Bound::Unbounded,
+                        };
+                        let mut failure = None;
+                        self.r.scan(idx.tree, Bound::Included(&prefix), upper, &mut |k, v| {
+                            if let Err(e) = self.read_one() {
+                                failure = Some(e);
+                                return Ok(false);
+                            }
+                            let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
+                            if let Ok(idb) = <[u8; 8]>::try_from(src) {
+                                out.push(u64::from_be_bytes(idb));
+                            }
+                            full = out.len() > cap;
+                            Ok(!full)
+                        })?;
+                        if let Some(e) = failure {
+                            return Err(e);
+                        }
+                        if full {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+            if out.len() > cap {
+                return Ok(None);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(Some(out))
+    }
+
+    /// Les clés de l'index `idx` des lignes `ids` qui tombent dans
+    /// l'intervalle du parcours, rangées, chacune avec son `id`.
+    #[allow(clippy::type_complexity)]
+    fn keyed(
+        &self,
+        t: &TableDef,
+        idx: &IndexDef,
+        ids: &[u64],
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+    ) -> Result<Vec<(Vec<u8>, [u8; 8])>, ExecError> {
+        let mut out = Vec::with_capacity(ids.len());
+        let mut row = Vec::new();
+        let mut key = Vec::new();
+        for id in ids {
+            self.read_one()?;
+            let idb = id.to_be_bytes();
+            if !self.r.get(t.tree, &idb, &mut row)? {
+                continue;
+            }
+            // Les seules colonnes de l'index, sans décoder la ligne.
+            key.clear();
+            let mut absent = false;
+            for kc in &idx.cols {
+                let v = t.layout.get(&row, *id, kc.col);
+                absent |= idx.unique && v.is_null();
+                encode_key_part(&mut key, kc, &v);
+            }
+            if absent {
+                // Une ligne à colonne nulle n'est pas dans un index `unique`.
+                continue;
+            }
+            if !idx.unique {
+                key.extend_from_slice(&idb);
+            }
+            let k = key.as_slice();
+            let above = match lower {
+                Bound::Included(l) => k >= l,
+                Bound::Excluded(l) => k > l,
+                Bound::Unbounded => true,
+            };
+            let below = match upper {
+                Bound::Included(u) => k <= u,
+                Bound::Excluded(u) => k < u,
+                Bound::Unbounded => true,
+            };
+            if above && below {
+                out.push((key.clone(), idb));
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
     }
 
     /// Recherche plein texte (`Access::Search`) sur la table `i` de la

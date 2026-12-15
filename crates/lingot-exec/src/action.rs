@@ -61,6 +61,10 @@ pub struct AuthInput {
     /// `auth_login` : le compte, et le hachage contre lequel le mot de passe
     /// a été vérifié.
     pub login: Option<(u64, String)>,
+    /// `auth_login` : le hachage au coût nominal du mot de passe vérifié,
+    /// quand celui du compte est d'un coût moindre (import à coût réduit).
+    /// La transaction qui ouvre la session le range.
+    pub rehash: Option<String>,
     /// `auth_set_password` : hachage du nouveau mot de passe.
     pub new_hash: Option<String>,
     /// Appels d'extension faits avant la transaction (`ext::prepare`) : un
@@ -697,6 +701,9 @@ fn run_body(
                 // Le mot de passe a pu changer depuis la vérification.
                 if crate::auth::password_hash(w, *id)?.as_deref() != Some(checked.as_str()) {
                     return Err(ExecError::Failed("invalid_credentials".into()));
+                }
+                if let Some(new) = &auth.rehash {
+                    crate::auth::rehash(w, *id, checked, new)?;
                 }
                 params[*param] = Value::Id(*id);
                 session_for = Some(*id);

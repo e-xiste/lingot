@@ -69,6 +69,12 @@ pub trait Reader {
     /// Parcourt le même intervalle à rebours, de la plus grande clé à la
     /// plus petite (page précédente d'une vue paginée, tranche 4).
     fn scan_rev(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError>;
+
+    /// Nombre d'entrées de l'arbre, lu dans son en-tête sans le parcourir.
+    /// `None` : ce lecteur ne le sait pas.
+    fn entries(&self, _tree: usize) -> Result<Option<u64>, StoreError> {
+        Ok(None)
+    }
 }
 
 /// Ce que le verrou de `Store` protège. Une lecture ne prend que ce verrou,
@@ -422,6 +428,10 @@ fn scan_table<T: ReadableTable<Bytes, Bytes>>(
 }
 
 impl Reader for ReadTx {
+    fn entries(&self, tree: usize) -> Result<Option<u64>, StoreError> {
+        self.len(tree).map(Some)
+    }
+
     fn get(&self, tree: usize, key: &[u8], buf: &mut Vec<u8>) -> Result<bool, StoreError> {
         match self.table(tree)?.get(key)? {
             Some(g) => {
@@ -780,6 +790,10 @@ impl<'t> WriteTx<'t> {
 }
 
 impl Reader for WriteTx<'_> {
+    fn entries(&self, tree: usize) -> Result<Option<u64>, StoreError> {
+        self.len(tree).map(Some)
+    }
+
     fn get(&self, tree: usize, key: &[u8], buf: &mut Vec<u8>) -> Result<bool, StoreError> {
         if let Some(v) = self.pending(tree, key) {
             return Ok(match v {

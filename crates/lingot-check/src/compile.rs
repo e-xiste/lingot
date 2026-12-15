@@ -285,6 +285,8 @@ pub struct SearchReq {
     pub cols: Vec<usize>,
     /// Index géographique : `cols` est `[latitude, longitude]`.
     pub geo: bool,
+    /// Index de trigrammes d'une colonne `text` (`contains`).
+    pub tri: bool,
 }
 
 /// `matches(x.a, x.b, <texte>)`, `within(...)` ou `inside(...)` lu au premier
@@ -2762,6 +2764,7 @@ impl<'a> Compiler<'a> {
             part: part.to_vec(),
             cols: cols.to_vec(),
             geo,
+            tri: false,
         };
         let found = find_search(&self.schema, &req);
         if !self.frozen {
@@ -4007,6 +4010,7 @@ impl<'a> Compiler<'a> {
                         left: src.left,
                         on: Vec::new(),
                         post: Vec::new(),
+                        prefilter: None,
                     });
                     continue;
                 }
@@ -4071,6 +4075,7 @@ impl<'a> Compiler<'a> {
                 left: src.left,
                 on: Vec::new(),
                 post: Vec::new(),
+                prefilter: None,
             });
         }
 
@@ -7433,7 +7438,10 @@ fn is_search(e: &Expr) -> bool {
 /// L'index de recherche qui sert exactement une demande.
 pub fn find_search(schema: &Schema, req: &SearchReq) -> Option<usize> {
     schema.tables[req.table].searches.iter().position(|x| {
-        x.geo == req.geo && x.cols == req.cols && x.part.iter().map(|k| k.col).eq(req.part.iter().copied())
+        x.geo == req.geo
+            && x.tri == req.tri
+            && x.cols == req.cols
+            && x.part.iter().map(|k| k.col).eq(req.part.iter().copied())
     })
 }
 
@@ -7458,17 +7466,27 @@ pub fn build_searches(schema: &mut Schema, reqs: &BTreeSet<SearchReq>) {
             .collect();
         let mut name: Vec<String> = req.part.iter().map(|&c| t.cols[c].name.clone()).collect();
         let cols: Vec<&str> = req.cols.iter().map(|&c| t.cols[c].name.as_str()).collect();
-        let kind = if req.geo { "geo" } else { "match" };
+        let kind = match (req.geo, req.tri) {
+            (true, _) => "geo",
+            (_, true) => "tri",
+            _ => "match",
+        };
         name.push(format!("{kind}({})", cols.join(",")));
         let name = name.join("+");
         let tree = schema.trees.len();
         schema.trees.push(format!("i/{}/{}", t.name, name));
+        if req.tri {
+            // Les textes récents d'un index de trigrammes : l'arbre suivant
+            // (`lingot_store::grams::recent_tree`).
+            schema.trees.push(format!("i/{}/{}~new", t.name, name));
+        }
         schema.tables[req.table].searches.push(lingot_store::search::SearchDef {
             name,
             tree,
             part,
             cols: req.cols.clone(),
             geo: req.geo,
+            tri: req.tri,
         });
     }
 }
