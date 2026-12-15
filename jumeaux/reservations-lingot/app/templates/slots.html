@@ -1,0 +1,18 @@
+<h1 data-testid="service-name">{{slots.name}}</h1>
+<form method="get" action="/services/{{slots.id}}/slots">
+<label>Jour <input type="date" name="date" data-testid="slots-date" value="{{slots.day}}"></label>
+<label>Avec <select name="staff_id" data-testid="slots-staff">
+{{#each staff.rows as st}}<option value="{{st.id}}" {{#if st.id == slots.staff_id}}selected{{/if}}>{{st.name}}</option>{{/each}}
+</select></label>
+<button data-testid="slots-submit">Voir les créneaux</button>
+</form>
+{{#if request.error}}
+{{else if not slots.day_ok}}<p class="error" data-testid="form-error">Ce jour est hors de la fenêtre de réservation.</p>
+{{else if not slots.staff_ok}}<p class="error" data-testid="form-error">Ce membre du personnel n'existe pas.</p>
+{{else}}
+<ul class="slots">
+{{#each slots.slots as s}}<li><a data-testid="slot-link" data-start="{{s}}" href="/services/{{slots.id}}/book?staff_id={{slots.staff_id}}&amp;start={{s}}">{{s}}</a></li>
+{{else}}<li>Aucun créneau libre ce jour-là.</li>
+{{/each}}
+</ul>
+{{/if}}

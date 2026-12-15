@@ -1,0 +1,63 @@
+layout "base.html" load me = who();
+
+page "/" () load services = catalogue() render "home.html" layout "base.html";
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+page "/forgot" () render "forgot.html" layout "base.html";
+page "/reset/{token}" (token text)
+  load link = reset_link(token => :token)
+  render "reset.html" layout "base.html";
+
+page "/services/{service_id}/slots" (service_id id, date date = null else 'bad_date', staff_id id = null else 'bad_staff')
+  load slots = slots_page(service_id => :service_id, date => :date, staff_id => :staff_id)
+  load staff = staff_list()
+  render "slots.html" layout "base.html";
+page "/services/{service_id}/book" (service_id id, staff_id id, start timestamp)
+  load b = book_page(service_id => :service_id, staff_id => :staff_id, start => :start)
+  render "book.html" layout "base.html";
+
+page "/bookings" (status booking_status = null, cursor text = null)
+  load bookings = my_rows(status => :status, cursor => :cursor)
+  render "bookings.html" layout "base.html";
+page "/bookings/{id}" (id id)
+  load booking = booking_page(id => :id)
+  load files = booking_files(id => :id)
+  render "booking.html" layout "base.html";
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+page "/staff/bookings" (status booking_status = null, q text = null, cursor text = null)
+  load bookings = staff_rows_in(status => :status, q => :q, cursor => :cursor)
+    or staff_rows(status => :status, q => :q, cursor => :cursor)
+  load search = search_check(q => :q)
+  render "staff_bookings.html" layout "base.html";
+page "/staff/planning" (date date = null, staff_id id = null)
+  load head = planning_head(date => :date, staff_id => :staff_id)
+  load rows = planning_rows(date => :date, staff_id => :staff_id)
+  load occ = planning_occupancy(date => :date, staff_id => :staff_id)
+  load staff = staff_list()
+  render "planning.html" layout "base.html";
+
+page "/admin/services" () load services = admin_services() render "admin_services.html" layout "base.html";
+page "/admin/services/{id}" (id id) load service = admin_service(id => :id) render "admin_service.html" layout "base.html";
+page "/admin/codes" () load codes = admin_codes() render "admin_codes.html" layout "base.html";
+page "/admin/stats" (from date = null else 'bad_date', to date = null else 'bad_date')
+  load stats = stats(from => :from, to => :to)
+  render "admin_stats.html" layout "base.html";
+
+-- API JSON (annexe B)
+expose view api_services as get "/api/services";
+expose view api_slots as get "/api/services/{service_id}/slots";
+expose view all_bookings_in or all_bookings or my_bookings as get "/api/bookings";
+expose view booking as get "/api/bookings/{id}";
+expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
+expose action confirm_booking as post "/api/bookings/{id}/confirm" returns booking(id => id);
+expose action cancel_booking as post "/api/bookings/{id}/cancel" returns booking(id => id);
+
+-- Points d'accès de test (annexe C), fermés sans TEST_TOKEN
+expose view outbox_all as get "/_test/outbox" rows only;
+expose action clear_outbox as delete "/_test/outbox";
+expose action run_jobs as post "/_test/jobs/run";
+expose action clock_set as put "/_test/clock";
+expose action clock_read as get "/_test/clock";

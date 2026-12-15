@@ -1,0 +1,99 @@
+enum role ('client', 'staff', 'admin');
+enum booking_status ('pending', 'confirmed', 'cancelled');
+enum reason ('client', 'staff', 'expired');
+enum mail_kind ('booking_created', 'booking_confirmed', 'booking_cancelled', 'booking_reminder', 'password_reset');
+
+-- Une ligne par compte. Les rôles staff et admin ne viennent que de l'import.
+table profiles (
+  id      id primary key,
+  user_id id not null references auth_user(id) on delete cascade,
+  name    text not null,
+  role    role not null default 'client',
+  unique (user_id)
+);
+
+-- Une seule ligne (id 1), écrite par l'import : le staff de plus petit identifiant.
+table defaults (
+  id             id primary key,
+  first_staff_id id references auth_user(id) on delete set null
+);
+
+table services (
+  id           id primary key,
+  name         text not null,
+  duration_min int not null,
+  price_cents  int not null,
+  active       bool not null default true
+);
+
+table codes (
+  id          id primary key,
+  code        text not null,
+  percent     int not null,
+  valid_until date,
+  max_uses    int,
+  active      bool not null default true,
+  uses        int not null default 0,
+  unique (code)
+);
+
+-- Colonnes et ordre de bookings.csv (annexe D), plus le compteur de pièces jointes.
+table bookings (
+  id               id primary key,
+  client_id        id not null references auth_user(id) on delete restrict,
+  staff_id         id not null references auth_user(id) on delete restrict,
+  service_id       id not null references services(id) on delete restrict,
+  start            timestamp not null,
+  duration_min     int not null,
+  price_cents      int not null,
+  code_id          id references codes(id) on delete restrict,
+  discount_percent int not null default 0,
+  discount_cents   int not null default 0,
+  total_cents      int not null,
+  status           booking_status not null default 'pending',
+  cancel_reason    reason,
+  created_at       timestamp not null default now(),
+  reminded_at      timestamp,
+  attachment_count int not null default 0,
+  client_key       text not null default ''  -- nom du client en minuscules : la recherche ne lit pas son profil
+);
+
+table attachments (
+  id         id primary key,
+  booking_id id not null references bookings(id) on delete cascade,
+  doc        file not null
+);
+
+table outbox (
+  id         id primary key,
+  kind       mail_kind not null,
+  recipient  text not null,
+  booking_id id references bookings(id) on delete set null,
+  subject    text not null,
+  body       text not null,
+  sent_at    timestamp not null default now()
+);
+
+table password_resets (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  token      text not null,
+  expires_at timestamp not null,
+  unique (token)
+);
+
+function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';
+function ends(start timestamp, m int) as :start + :m * interval '1 minute';
+function slot_at(d date, n int) as :d + interval '9 hours' + :n * interval '15 minutes';
+
+predicate is_client() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'client');
+predicate is_staff() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role in ('staff', 'admin'));
+predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+predicate owns_booking(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id);
+predicate can_see_booking(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id)
+  or is_staff();
