@@ -27,12 +27,12 @@ Un réseau social réduit. On publie des messages courts, on y répond, on les a
 ### 3.1 Généralités
 
 - Les dates et heures sont en UTC. Un **instant** s'écrit `AAAA-MM-JJTHH:MM:SSZ`, à la seconde près.
-- **Longueur** d'un texte : nombre de points de code Unicode, après retrait des espaces, tabulations et sauts de ligne de début et de fin. Un texte est enregistré après ce retrait ; ses sauts de ligne intérieurs sont conservés.
+- **Longueur** d'un texte : nombre de points de code Unicode, après normalisation des fins de ligne (`\r\n` et `\r` deviennent `\n`) et retrait des espaces, tabulations et sauts de ligne de début et de fin. Un texte est enregistré après ce retrait ; ses sauts de ligne intérieurs sont conservés.
 - **Du plus récent au plus ancien** veut dire : date de création décroissante, puis identifiant décroissant. **Du plus ancien au plus récent** est l'ordre inverse.
 
 ### 3.2 Comptes
 
-- Adresse e-mail unique, comparée sans tenir compte de la casse à l'inscription comme à la connexion. Mot de passe de 8 caractères au moins.
+- Adresse e-mail : un `@` précédé et suivi d'au moins un caractère, sans espace ; unique, comparée sans tenir compte de la casse à l'inscription comme à la connexion. Mot de passe de 8 caractères au moins.
 - Identifiant public (`handle`) : 3 à 15 caractères parmi `a-z`, `0-9` et `_`, unique. Une majuscule est refusée, pas convertie.
 - Nom affiché : 1 à 50 caractères. Il n'est pas unique.
 
@@ -40,7 +40,7 @@ Un réseau social réduit. On publie des messages courts, on y répond, on les a
 
 - À l'inscription, l'application envoie `POST <MAIL_URL>` avec l'en-tête `Authorization: Bearer <MAIL_KEY>`, `Content-Type: application/json` et le corps `{"to": "<adresse>", "template": "welcome", "handle": "<identifiant>"}`. `MAIL_URL` et `MAIL_KEY` sont des variables d'environnement lues au démarrage ; `MAIL_URL` vaut `http://127.0.0.1:8099/mail` par défaut, et les deux livraisons reçoivent `MAIL_KEY`.
 - Le service accepte l'envoi en répondant par un statut 2xx. Un statut 5xx, un refus de connexion ou une absence de réponse en 5 secondes est un échec, à reprendre. Les tests n'emploient pas d'autre statut.
-- L'inscription ne dépend pas du service : elle répond en moins de 2 secondes et réussit même s'il est en panne. L'envoi est alors repris ; le service revenu, l'e-mail arrive en moins de 60 secondes. Les reprises durent au moins 10 minutes et survivent à un redémarrage de l'application.
+- L'inscription ne dépend pas du service : elle répond en moins de 2 secondes et réussit même s'il est en panne. L'envoi est alors repris ; le service revenu, l'e-mail arrive en moins de 60 secondes. Pendant au moins 10 minutes, l'application fait au moins une tentative par minute ; ces reprises survivent à un redémarrage de l'application.
 - Un envoi accepté n'est pas refait.
 - L'import n'envoie aucun e-mail.
 
@@ -84,10 +84,10 @@ Les compteurs (messages, abonnés, abonnements, « j'aime », réponses, non lue
 
 ## 4. Exigences non fonctionnelles
 
-- **Sécurité** : mots de passe hachés, protection CSRF sur tous les formulaires, sortie HTML échappée, requêtes paramétrées, cookies de session `HttpOnly`.
+- **Sécurité** : mots de passe hachés, protection CSRF sur tous les formulaires, par jeton ou par vérification de l'origine (`Origin` ou `Sec-Fetch-Site`) ; l'attribut `SameSite` du cookie ne suffit pas seul, sortie HTML échappée, requêtes paramétrées, cookies de session `HttpOnly`.
 - **Débit** : l'application ne limite pas le nombre de requêtes ; les tests en envoient beaucoup depuis une seule adresse.
 - **Production** : l'application tourne en configuration de production (pas de mode débogage, caches activés).
-- **Volume** : sur le grand jeu de l'annexe C, à 64 connexions, le fil, un profil et la page d'un message visent moins de 20 ms au 99ᵉ centile, et publier depuis un compte ordinaire moins de 100 ms. Publier depuis le compte aux 50 000 abonnés ne doit ni échouer, ni bloquer les autres écritures plus d'une seconde.
+- **Volume** : sur le grand jeu de l'annexe C, à 64 connexions, le fil, un profil et la page d'un message visent moins de 20 ms au 99ᵉ centile, et publier depuis un compte ordinaire moins de 100 ms. Ces temps sont mesurés et publiés ; ils ne font pas échouer la livraison. Publier depuis le compte aux 50 000 abonnés ne doit ni échouer, ni bloquer les autres écritures plus d'une seconde.
 - **Exploitation** : un script `run.sh` à la racine de la livraison, avec deux commandes.
 
 | Commande | Effet |
@@ -124,7 +124,7 @@ Règles communes :
 | `/login` | public | Champs `login-email`, `login-password` ; bouton `login-submit`. Succès : redirection vers `/` |
 | `/` | connecté | Publication : champ `post-body`, bouton `post-submit` ; succès : redirection vers `/`. Puis le fil, 20 messages par page (A.1) |
 | `/u/{handle}` | public | Voir A.2 |
-| `/u/{handle}/followers`, `/u/{handle}/following` | connecté | Une ligne `account-row` par compte, avec `data-handle`, par pages de 50, du dernier abonnement au premier |
+| `/u/{handle}/followers`, `/u/{handle}/following` | connecté | Une ligne `account-row` par compte, avec `data-handle`, par pages de 50, du dernier abonnement au premier (date décroissante, puis ordre de création inverse) |
 | `/p/{id}` | public | Voir A.3 |
 | `/notifications` | connecté | Voir A.4 |
 | `/search?q=` | connecté | Champ `search-q`, bouton `search-submit` ; une ligne `account-row` par résultat, avec `data-handle`. Terme absent : pas de résultat. Terme trop court ou trop long : `form-error` |
@@ -152,13 +152,13 @@ Un élément `post` avec `data-post-id`. Il contient :
 
 ### A.3 Page d'un message : `/p/{id}`
 
-- Le message dans un élément `post-detail`, qui contient un seul `post` (A.1). Après sa suppression par son auteur, redirection vers `/`.
+- Le message dans un élément `post-detail`, qui contient un seul `post` (A.1). Après sa suppression par son auteur, redirection vers `/` ; ensuite, `/p/{id}` répond 404.
 - Ses réponses dans un élément `replies`, chacune un `post`, du plus ancien au plus récent, 20 par page.
-- Pour un utilisateur connecté, un champ `reply-body` et un bouton `reply-submit`. Succès : la page du message d'origine.
+- Pour un utilisateur connecté, un champ `reply-body` et un bouton `reply-submit`. Succès : la page du message d'origine. Si le message d'origine a disparu entre-temps, la réponse est refusée (`form-error` ou 404) et rien n'est enregistré.
 
 ### A.4 Notifications : `/notifications`
 
-- Une ligne `notification` chacune, du plus récent au plus ancien, 20 par page, avec `data-kind` (`follow`, `like` ou `reply`), `data-actor` (identifiant public de qui a agi), `data-unread` (`true` ou `false`) et, sauf pour `follow`, `data-post-id` (le message cité).
+- Une ligne `notification` chacune, du plus récent au plus ancien, 20 par page, avec `data-kind` (`follow`, `like` ou `reply`), `data-actor` (identifiant public de qui a agi), `data-unread` (`true` ou `false`) et, sauf pour `follow`, `data-post-id` (le message cité ; pour `follow`, l'attribut est absent ou vide).
 - Un bouton `mark-all-read`.
 
 ## Annexe B : API JSON

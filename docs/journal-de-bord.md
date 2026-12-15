@@ -1529,3 +1529,8 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Les listes de trigrammes gardent les entrées des lignes supprimées jusqu'à `lingot migrate` : faut-il un nettoyage en ligne quand une tranche a trop de candidates fausses ?
 - Statistiques : rattraper Symfony demande un agrégat tenu à l'écriture, hors périmètre aujourd'hui.
 - Le cache du stockage ne rend pas ses pages quand la charge retombe.
+
+## Fil : suite cachée et cahier précisé (15 décembre 2026)
+
+- Suite `acceptance-fil/` (agent dédié, commit `17dd72d`) : 114 tests fonctionnels, 35 de sécurité, 14 de concurrence, 11 lents (reprise de l'e-mail, redémarrage), 9 de volume. Validée sur une application témoin jetable : 163 sur 163 deux fois par l'agent, une troisième fois par moi depuis le dépôt ; 47 des 48 fautes introduites sont attrapées (la 48ᵉ, un double envoi en direct dédoublonné par la page, ne se voit pas de l'extérieur).
+- Cahier `docs/11-fil-cahier-des-charges.md` précisé avant de le remettre aux agents, sur les neuf points ambigus relevés : fins de ligne normalisées, format minimal de l'adresse, une tentative d'envoi par minute pendant 10 minutes, CSRF par jeton ou origine (`SameSite` seul ne suffit pas), temps de volume mesurés mais non éliminatoires, ordre des abonnements de la même seconde, 404 après suppression, réponse à un message disparu, `data-post-id` absent pour `follow`. La suite gardait déjà la lecture la plus tolérante sur chacun.
