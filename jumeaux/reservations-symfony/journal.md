@@ -130,3 +130,14 @@ Début 03:04, fin 03:05.
 - Correction retenue : lecture du nom brut reçu par PHP (`$_FILES['file']['full_path']`), avec repli sur le nom de Symfony.
 - Vérifié par `curl` scripté sur sept noms (`../../etc/passwd.pdf`, `..\\..\\evil.php`, `/abs/olu/index.php`, `a/b c é.pdf`, `<b>x</b>&.pdf`, `.htaccess`, `..`) : envoi accepté, nom affiché identique et échappé, téléchargement aux octets près avec les bons en-têtes, aucun fichier créé sous `public/`, aucune URL formée du nom ne rend le contenu. Banc des pages rejoué : 179 sur 179.
 - Je ne connais pas le contenu du test : la cause est déduite de son nom et du cahier des charges.
+
+## Tour 2 de la suite cachée (toujours 311 sur 312, même test)
+
+Début 03:09, fin 03:11.
+
+- La correction du tour 1 (nom affiché tel qu'envoyé) ne suffisait pas, ou ne visait pas la bonne cause.
+- Relecture de tout ce qui touche aux pièces jointes (sections 3.8, 4, annexes A et A.3). Seul endroit où le nom envoyé sortait encore sous une forme proche d'un chemin : l'en-tête `Content-Disposition` du téléchargement. Pour `../../etc/passwd.pdf` je répondais `filename=.._.._etc_passwd.pdf` : les `/` étaient remplacés, mais les `..` restaient, et un client qui enregistre sous ce nom reçoit un nom dérivé du chemin.
+- Correction : l'en-tête ne propose plus que le dernier segment (après `/` ou `\\`, formes `%2f` et `%2e` décodées d'abord), sans suite de points ni point initial ; `fichier` si rien ne reste. L'affichage dans la page garde le nom envoyé.
+- Autres pistes sondées, sans défaut trouvé : 19 URL à chemin (`/attachments/..%2f..%2fetc%2fpasswd`, `/static/../index.php`, `/attachments/1.pdf`…) répondent 404, connecté ou non ; deux fichiers envoyés sous le même nom restent deux pièces distinctes ; 15 noms hostiles (octet nul, guillemets, `....//`, 99 et 100 caractères de `../`) sont acceptés ou refusés proprement, sans erreur 500 ; aucun fichier créé sous `public/`.
+- Bancs rejoués : pages 179 sur 179, noms de fichiers 0 échec.
+- Réserve : je ne connais toujours pas le contenu du test. C'est une seconde hypothèse, pas une cause établie.

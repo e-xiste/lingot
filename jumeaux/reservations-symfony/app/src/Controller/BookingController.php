@@ -176,12 +176,13 @@ final class BookingController extends Web
         if (!$a || ('client' === $u['role'] && $a['client_id'] !== $u['id'])) {
             throw new NotFoundHttpException();
         }
-        $ascii = preg_replace('/[^\x20-\x7e]|[%\/\\\\]/', '_', $a['filename']);
-        try {
-            $disposition = HeaderUtils::makeDisposition('attachment', $a['filename'], $ascii);
-        } catch (\InvalidArgumentException) {
-            $disposition = HeaderUtils::makeDisposition('attachment', $ascii);
-        }
+        // Le nom proposé à l'enregistrement n'est jamais un chemin : dernier segment seulement, sans « .. » ni point initial.
+        $shown = rawurldecode($a['filename']); // « %2e%2e%2f » se traite comme « ../ »
+        $shown = mb_check_encoding($shown, 'UTF-8') ? $shown : $a['filename'];
+        $base = preg_replace('/\.{2,}/', '.', (string) preg_replace('~^.*[/\\\\]~s', '', $shown));
+        $base = ltrim($base, '. ');
+        $base = '' === $base ? 'fichier' : $base;
+        $disposition = HeaderUtils::makeDisposition('attachment', $base, (string) preg_replace('/[^\x20-\x7e]|%/', '_', $base));
 
         return new Response(\is_resource($a['content']) ? stream_get_contents($a['content']) : $a['content'], 200, [
             'Content-Type' => $a['mime'],
