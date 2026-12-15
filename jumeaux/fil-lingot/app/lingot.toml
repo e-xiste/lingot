@@ -17,3 +17,7 @@ invalid_param = "invalid"
 invalid_cursor = "invalid"
 invalid_json = "invalid"
 bad_query = "invalid"
+
+[operator]
+token_env = "OPS_TOKEN"
+header = "X-Ops-Token"

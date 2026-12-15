@@ -44,3 +44,16 @@ Début : 2026-12-15 14:55 (heure de la machine).
 | # | Heure | Résultat | Code | Correction proposée compilée telle quelle ? |
 |---|---|---|---|---|
 | 1 | 14:58 | ok (schéma seul) | | |
+| 2 | 14:59 | échec (17) | E0301 ×17 (vue sans règle) | oui (règles ajoutées) |
+| 3 | 14:59 | échec | E0405 (`returns one` sur generate_series) | oui (`limit 1`) |
+| 4 | 14:59 | ok | | |
+| 5 | 15:00 | échec (6) | E0305 ×5 (écriture d'une ligne d'autrui : compteurs), E0205 (`:uid` peut être null) | E0305 : oui (`unscoped (posts)` / `(profiles)`) ; E0205 : non, `coalesce` proposé, j'ai préféré `check :uid is not null else 'not_found' status 404` |
+| 6 | 15:00 | échec | E0305 (follow) | oui |
+| 7 | 15:00 | ok | | |
+| 8 | 15:01 | échec (3) | E0520 ×2 (page sans `<h1>`), E0517 (`ui="form"` exige `[ui]`) | E0520 : oui (`sr-only`, classe déclarée dans app.css) ; E0517 : non, j'ai retiré `ui="form"` plutôt que d'ajouter `[ui]` (poids) |
+| 9 | 15:01 | ok | | |
+| 10 | 15:02 | échec (2) | E0505 (`params.post_id` lu par un partiel inclus ailleurs) | non : contourné par deux partiels |
+| 11 | 15:02 | échec | E0120 (bloc `{{#if}}` ouvert dans un partiel, fermé dans un autre) | oui (restructuré) |
+| 12 | 15:02 | ok | | |
+| 13 | 15:04 | échec | E0212 (`limit => 50` littéral refusé dans un `load`) | non : vue dédiée `page 50` pour la page HTML, `page 20 max 100` pour l'API |
+| 14 | 15:04 | ok | | |

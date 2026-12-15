@@ -62,3 +62,13 @@ table notifications (
   unread     bool not null default true,
   created_at timestamp not null default now()
 );
+
+-- E-mails de bienvenue à envoyer : reprise toutes les quelques secondes tant que non accepté.
+table outbox (
+  id       id primary key,
+  email    text not null,
+  handle   text not null,
+  sent     bool not null default false,
+  next_at  timestamp not null,
+  attempts int not null default 0
+);

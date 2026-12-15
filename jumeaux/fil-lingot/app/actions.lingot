@@ -1,9 +1,35 @@
--- E-mail de bienvenue : file persistante, reprises de 10 s à 2 h (Lingot).
-effect welcome(to text, handle text) as
+-- E-mail de bienvenue : une tentative par envoi ; la reprise est tenue par `outbox`
+-- (les reprises de Lingot s'espacent jusqu'à 2 h, le cahier veut l'e-mail moins de 60 s après le retour du service).
+effect welcome(outbox_id id, to text, handle text) as
   post "http://127.0.0.1:8099/mail"
   header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
   json (to => :to, template => 'welcome', handle => :handle)
-  retry 20;
+  retry 1
+  then mail_sent(outbox_id => :outbox_id)
+  else mail_failed(outbox_id => :outbox_id);
+
+action mail_sent(outbox_id id) as
+begin
+  update outbox set sent = true where id = :outbox_id;
+end;
+
+action mail_failed(outbox_id id) as
+begin
+  update outbox set next_at = now() + interval '3 seconds' where id = :outbox_id and sent = false;
+end;
+
+-- Toutes les 2 s : le plus ancien envoi en attente échu repart.
+action mail_retry() as
+begin
+  let oid = select min(o.id) from outbox o where o.sent = false and o.next_at <= now();
+  check :oid is not null else 'idle';
+  let email = select o.email from outbox o where o.id = :oid;
+  let handle = select o.handle from outbox o where o.id = :oid;
+  check :email is not null and :handle is not null else 'idle';
+  update outbox set next_at = now() + interval '30 seconds', attempts = attempts + 1 where id = :oid;
+  perform welcome(outbox_id => :oid, to => :email, handle => :handle);
+end;
+schedule mail_retry every interval '2 seconds';
 
 action register(email text, password text, handle text, name text) as
 begin
@@ -14,7 +40,9 @@ begin
   let uid = auth_signup(:email, :password);
   let mail = lower(trim(:email));
   insert into profiles (user_id, handle, name) values (:uid, :handle, trim(:name));
-  perform welcome(to => :mail, handle => :handle);
+  let oid = insert into outbox (email, handle, next_at)
+    values (:mail, :handle, now() + interval '30 seconds') returning id;
+  perform welcome(outbox_id => :oid, to => :mail, handle => :handle);
   return '/' as redirect;
 end;
 

@@ -49,8 +49,8 @@ expose action like_post as put "/api/posts/{post_id}/like" returns api_post(post
 expose action unlike_post as delete "/api/posts/{post_id}/like" returns api_post(post_id => post_id);
 expose view api_profile as get "/api/users/{handle}";
 expose view api_user_posts as get "/api/users/{handle}/posts";
-expose view followers as get "/api/users/{handle}/followers";
-expose view following as get "/api/users/{handle}/following";
+expose view api_followers as get "/api/users/{handle}/followers";
+expose view api_following as get "/api/users/{handle}/following";
 expose action follow as put "/api/users/{handle}/follow" returns api_profile(handle => handle);
 expose action unfollow as delete "/api/users/{handle}/follow" returns api_profile(handle => handle);
 expose view notifications as get "/api/notifications";

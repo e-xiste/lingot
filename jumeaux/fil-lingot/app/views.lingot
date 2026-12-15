@@ -63,7 +63,17 @@ view followers(handle text) as
   join profiles b on b.user_id = f.follower_id
   where a.handle = :handle
   order by f.created_at desc, f.id desc
-  page 50 max 100;
+  page 50;
+
+view api_followers(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select b.handle, b.name
+  from follows f
+  join profiles a on a.user_id = f.followee_id
+  join profiles b on b.user_id = f.follower_id
+  where a.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 20 max 100;
 
 view following(handle text) as
   check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
@@ -73,7 +83,17 @@ view following(handle text) as
   join profiles b on b.user_id = f.followee_id
   where a.handle = :handle
   order by f.created_at desc, f.id desc
-  page 50 max 100;
+  page 50;
+
+view api_following(handle text) as
+  check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
+  select b.handle, b.name
+  from follows f
+  join profiles a on a.user_id = f.follower_id
+  join profiles b on b.user_id = f.followee_id
+  where a.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 20 max 100;
 
 -- Un message.
 view post(post_id id) returns one as
