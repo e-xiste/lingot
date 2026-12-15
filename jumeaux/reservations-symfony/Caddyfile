@@ -21,7 +21,7 @@
 		}
 		worker {
 			file {$APP_DIR}/public/index.php
-			num {$WORKERS:8}
+			num {$WORKERS}
 		}
 	}
 }
@@ -29,5 +29,19 @@
 :{$PORT:8080} {
 	root {$APP_DIR}/public
 	encode zstd gzip
-	php_server
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+	# La feuille de style est le seul fichier statique ; tout le reste va au worker Symfony, sans recherche de fichier.
+	@static path /static/*
+	handle @static {
+		file_server
+	}
+	handle {
+		rewrite * /index.php
+		php
+	}
 }

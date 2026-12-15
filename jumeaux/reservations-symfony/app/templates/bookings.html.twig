@@ -13,7 +13,7 @@
 <table>
 <thead><tr><th>Début</th><th>Client</th><th>Prestation</th><th>Avec</th><th>Total</th><th>État</th><th></th></tr></thead>
 <tbody>
-{% for b in rows %}<tr data-testid="booking-row" data-booking-id="{{ b.id }}" data-status="{{ b.status }}" data-start="{{ b.start_at|instant }}"><td>{{ b.start_at|human }}</td><td data-testid="booking-client">{{ b.client_name }}</td><td data-testid="booking-service">{{ b.service_name }}</td><td data-testid="booking-staff">{{ b.staff_name }}</td><td data-testid="booking-total" data-cents="{{ b.total_cents }}">{{ b.total_cents|money }}</td><td>{{ b.status }}</td><td><a data-testid="booking-link" href="/bookings/{{ b.id }}">Voir</a></td></tr>
+{% for b in rows %}<tr data-testid="booking-row" data-booking-id="{{ b['id'] }}" data-status="{{ b['status'] }}" data-start="{{ b['start_at']|instant }}"><td>{{ b['start_at']|human }}</td><td data-testid="booking-client">{{ b['client_name'] }}</td><td data-testid="booking-service">{{ b['service_name'] }}</td><td data-testid="booking-staff">{{ b['staff_name'] }}</td><td data-testid="booking-total" data-cents="{{ b['total_cents'] }}">{{ b['total_cents']|money }}</td><td>{{ b['status'] }}</td><td><a data-testid="booking-link" href="/bookings/{{ b['id'] }}">Voir</a></td></tr>
 {% endfor %}
 </tbody>
 </table>

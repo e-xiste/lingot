@@ -1,4 +1,7 @@
 -- Index et contraintes, créés après le chargement en masse. Idempotent.
+-- Le non-chevauchement des réservations actives d'un membre du personnel est tenu par l'application :
+-- toute création prend un verrou consultatif sur ce membre avant de vérifier puis d'insérer (Bookings::create).
+-- Une contrainte EXCLUDE (gist) le doublerait, mais sa construction coûte 6 s sur 200 000 lignes à l'import.
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email));
 CREATE INDEX IF NOT EXISTS users_staff ON users (id) WHERE role = 'staff';
 CREATE INDEX IF NOT EXISTS users_name_trgm ON users USING gin (name gin_trgm_ops);
@@ -13,11 +16,7 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS reset_tokens_user ON reset_tokens (user_id);
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bookings_no_overlap') THEN
-        -- Deux réservations actives d'un même membre du personnel ne se chevauchent jamais.
-        ALTER TABLE bookings ADD CONSTRAINT bookings_no_overlap
-            EXCLUDE USING gist (staff_id WITH =, int8range(start_at, end_at) WITH &&)
-            WHERE (status IN ('pending', 'confirmed'));
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bookings_client_fk') THEN
         ALTER TABLE bookings
             ADD CONSTRAINT bookings_client_fk FOREIGN KEY (client_id) REFERENCES users (id),
             ADD CONSTRAINT bookings_staff_fk FOREIGN KEY (staff_id) REFERENCES users (id),

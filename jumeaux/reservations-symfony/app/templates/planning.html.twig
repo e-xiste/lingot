@@ -13,7 +13,7 @@
 <table>
 <thead><tr><th>Début</th><th>Fin</th><th>Client</th><th>Prestation</th><th>État</th><th></th></tr></thead>
 <tbody>
-{% for b in rows %}<tr data-testid="planning-row" data-booking-id="{{ b.id }}" data-start="{{ b.start_at|instant }}" data-end="{{ b.end_at|instant }}" data-status="{{ b.status }}"><td>{{ b.start_at|date('H:i', 'UTC') }}</td><td>{{ b.end_at|date('H:i', 'UTC') }}</td><td>{{ b.client_name }}</td><td>{{ b.service_name }}</td><td>{{ b.status }}</td><td><a href="/bookings/{{ b.id }}">Voir</a></td></tr>
+{% for b in rows %}<tr data-testid="planning-row" data-booking-id="{{ b['id'] }}" data-start="{{ b['start_at']|instant }}" data-end="{{ b['end_at']|instant }}" data-status="{{ b['status'] }}"><td>{{ b['start_at']|date('H:i', 'UTC') }}</td><td>{{ b['end_at']|date('H:i', 'UTC') }}</td><td>{{ b['client_name'] }}</td><td>{{ b['service_name'] }}</td><td>{{ b['status'] }}</td><td><a href="/bookings/{{ b['id'] }}">Voir</a></td></tr>
 {% endfor %}
 </tbody>
 </table>

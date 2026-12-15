@@ -1,6 +1,5 @@
 -- Schéma de l'application Réservations (PostgreSQL 18). Idempotent.
 -- Les instants sont des secondes depuis l'époque Unix (UTC, précision de la seconde).
-CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 

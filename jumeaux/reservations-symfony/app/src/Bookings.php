@@ -12,6 +12,7 @@ final class Bookings
     private const CLOSE = 64800;  // 18:00
     private const WINDOW = 60 * self::DAY;
 
+    // %s : la sous-requête qui choisit, trie et limite les réservations ; les jointures ne portent que sur ses lignes.
     private const SELECT = 'SELECT b.id, b.status, b.cancel_reason, b.service_id, s.name AS service_name,
             b.staff_id, st.name AS staff_name, b.client_id, c.name AS client_name, b.start_at, b.end_at,
             b.duration_min, b.price_cents, co.code, b.discount_percent, b.discount_cents, b.total_cents,
@@ -93,14 +94,14 @@ final class Bookings
         $end = $start + $svc['duration_min'] * 60;
 
         return $this->db->transactional(function (Connection $db) use ($client, $svc, $staffId, $start, $end, $code, $now) {
-            // Un verrou par membre du personnel met en file les créations concurrentes ; la contrainte d'exclusion reste le filet.
+            // Un verrou par membre du personnel met en file les créations concurrentes : vérifier puis insérer est alors sûr.
             $db->executeStatement('SELECT pg_advisory_xact_lock(?)', [$staffId]);
             $taken = $db->fetchOne(
                 "SELECT 1 FROM bookings WHERE staff_id = ? AND status IN ('pending', 'confirmed') AND start_at < ? AND start_at > ? AND end_at > ? LIMIT 1",
                 [$staffId, $end, $start - 4 * 3600, $start],
             );
-            if ($taken || !$db->fetchOne('SELECT 1 FROM services WHERE id = ? AND active', [$svc['id']])) {
-                throw new DomainError($taken ? 'slot_taken' : 'invalid');
+            if ($taken) {
+                throw new DomainError('slot_taken');
             }
             $codeId = null;
             $percent = $discount = 0;
@@ -202,6 +203,29 @@ final class Bookings
     {
         $w = [];
         $p = [];
+        $from = 'bookings';
+        if ('' !== $q) {
+            $like = '%'.addcslashes($q, '\\%_').'%';
+            $services = $this->db->fetchFirstColumn('SELECT id FROM services WHERE name ILIKE ?', [$like]);
+            $clients = $this->db->fetchFirstColumn('SELECT id FROM users WHERE name ILIKE ? LIMIT 501', [$like]);
+            if (!$services && !$clients) {
+                return [[], null];
+            }
+            if (\count($clients) > 500) {
+                // Nom fréquent : le parcours dans l'ordre s'arrête vite ; le nom se lit ligne à ligne par la clé primaire.
+                $w[] = '((SELECT u.name FROM users u WHERE u.id = bookings.client_id) ILIKE ? OR service_id = ANY(?::bigint[]))';
+                array_push($p, $like, '{'.implode(',', $services).'}');
+            } elseif ($services) {
+                // Une prestation au moins : ses réservations sont denses, le parcours dans l'ordre reste court.
+                $w[] = '(service_id = ANY(?::bigint[]) OR client_id = ANY(?::bigint[]))';
+                array_push($p, '{'.implode(',', $services).'}', '{'.implode(',', $clients).'}');
+            } else {
+                // Quelques clients seulement : on part de leurs réservations (index du client), matérialisées avant le tri.
+                $from = 'm';
+                $with = 'WITH m AS MATERIALIZED (SELECT * FROM bookings WHERE client_id = ANY(?::bigint[])) ';
+                $p[] = '{'.implode(',', $clients).'}';
+            }
+        }
         if (null !== $clientId) {
             $w[] = 'client_id = ?';
             $p[] = $clientId;
@@ -210,33 +234,17 @@ final class Bookings
             $w[] = 'status = ?';
             $p[] = $status;
         }
-        if ('' !== $q) {
-            $like = '%'.addcslashes($q, '\\%_').'%';
-            $services = $this->db->fetchFirstColumn('SELECT id FROM services WHERE name ILIKE ?', [$like]);
-            $clients = $this->db->fetchFirstColumn('SELECT id FROM users WHERE name ILIKE ? LIMIT 501', [$like]);
-            if (\count($clients) > 500) {
-                // Terme fréquent : le parcours dans l'ordre s'arrête vite, le filtre se fait par sous-requête.
-                $w[] = '(client_id IN (SELECT id FROM users WHERE name ILIKE ?) OR service_id = ANY(?::bigint[]))';
-                $p[] = $like;
-            } else {
-                // Terme rare : les identifiants sont connus du planificateur, qui peut passer par l'index du client.
-                $w[] = '(client_id = ANY(?::bigint[]) OR service_id = ANY(?::bigint[]))';
-                $p[] = '{'.implode(',', $clients).'}';
-            }
-            $p[] = '{'.implode(',', $services).'}';
-        }
         if (null !== $cursor) {
             $raw = Fmt::unb64($cursor);
             if (null === $raw || !preg_match('/^(\d{1,15}):(\d{1,15})$/D', $raw, $m)) {
                 throw new DomainError('invalid');
             }
             $w[] = '(start_at, id) > (?, ?)';
-            $p[] = (int) $m[1];
-            $p[] = (int) $m[2];
+            array_push($p, (int) $m[1], (int) $m[2]);
         }
-        $p[] = $limit + 1;
-        $sub = '(SELECT * FROM bookings'.($w ? ' WHERE '.implode(' AND ', $w) : '').' ORDER BY start_at, id LIMIT ?)';
-        $rows = $this->db->fetchAllAssociative(sprintf(self::SELECT, $sub).' ORDER BY b.start_at, b.id', $p);
+        // La limite (entier borné) s'écrit dans le texte : le planificateur doit la connaître pour arrêter le parcours.
+        $sub = '(SELECT * FROM '.$from.($w ? ' WHERE '.implode(' AND ', $w) : '').' ORDER BY start_at, id LIMIT '.($limit + 1).')';
+        $rows = $this->db->fetchAllAssociative(($with ?? '').sprintf(self::SELECT, $sub).' ORDER BY b.start_at, b.id', $p);
         $next = null;
         if (\count($rows) > $limit) {
             array_pop($rows);

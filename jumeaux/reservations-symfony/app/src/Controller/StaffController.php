@@ -33,8 +33,9 @@ final class StaffController extends Web
             return $this->page($r, 'planning.html.twig', $v + ['error' => 'Date ou membre du personnel invalide.']);
         }
         $v['rows'] = $this->db->fetchAllAssociative(
-            "SELECT b.id, b.start_at, b.end_at, b.status, b.duration_min, c.name AS client_name, s.name AS service_name
-             FROM bookings b JOIN users c ON c.id = b.client_id JOIN services s ON s.id = b.service_id
+            "SELECT b.id, b.start_at, b.end_at, b.status, b.duration_min,
+                (SELECT name FROM users WHERE id = b.client_id) AS client_name, (SELECT name FROM services WHERE id = b.service_id) AS service_name
+             FROM bookings b
              WHERE b.staff_id = ? AND b.status IN ('pending', 'confirmed') AND b.start_at >= ? AND b.start_at < ?
              ORDER BY b.start_at, b.id",
             [$staffId, $day, $day + 86400],

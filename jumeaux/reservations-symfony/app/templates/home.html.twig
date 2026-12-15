@@ -3,10 +3,10 @@
 <h1>Nos prestations</h1>
 <div class="cards">
 {% for s in services %}
-<article class="card" data-testid="service-card" data-service-id="{{ s.id }}">
-<h2 data-testid="service-name">{{ s.name }}</h2>
-<p><span data-testid="service-duration" data-minutes="{{ s.duration_min }}">{{ s.duration_min }} min</span> · <span data-testid="service-price" data-cents="{{ s.price_cents }}">{{ s.price_cents|money }}</span></p>
-<a class="button" data-testid="service-book-link" href="/services/{{ s.id }}/slots">Réserver</a>
+<article class="card" data-testid="service-card" data-service-id="{{ s['id'] }}">
+<h2 data-testid="service-name">{{ s['name'] }}</h2>
+<p><span data-testid="service-duration" data-minutes="{{ s['duration_min'] }}">{{ s['duration_min'] }} min</span> · <span data-testid="service-price" data-cents="{{ s['price_cents'] }}">{{ s['price_cents']|money }}</span></p>
+<a class="button" data-testid="service-book-link" href="/services/{{ s['id'] }}/slots">Réserver</a>
 </article>
 {% endfor %}
 </div>

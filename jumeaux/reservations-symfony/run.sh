@@ -35,7 +35,8 @@ install() {
         (umask 077 && head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$VAR/db_password")
     fi
     export APP_ENV=prod APP_DEBUG=0 APP_DIR="$APP" CLOCK_FILE="$VAR/clock" XDG_CONFIG_HOME="$VAR/caddy" XDG_DATA_HOME="$VAR/caddy"
-    export FRANKENPHP_LOOP_MAX=0
+    export FRANKENPHP_LOOP_MAX=0                       # les workers ne se recyclent pas
+    export WORKERS="${WORKERS:-$(( $(nproc) * 2 ))}"   # les requêtes attendent surtout la base : deux workers par cœur
     APP_SECRET="$(cat "$VAR/secret")"; export APP_SECRET
     DB_PASSWORD="$(cat "$VAR/db_password")"; export DB_PASSWORD
     if [ ! -d "$APP/var/cache/prod" ]; then
@@ -79,10 +80,13 @@ cmd_import() {
     for f in users services codes bookings; do
         [ -f "$dir/$f.csv" ] || { echo "Fichier manquant : $dir/$f.csv" >&2; exit 1; }
     done
+    local t0; t0=$(date +%s.%N)
+    step() { printf '  %-28s %6.2f s\n' "$1" "$(echo "$(date +%s.%N) - $t0" | bc)" >&2; }
     install
     db_up
     docker exec "$PG" mkdir -p /tmp/sql
     docker cp -q "$HERE/sql/." "$PG:/tmp/sql/"
+    step "base prête"
     {
         echo '\ir /tmp/sql/import_pre.sql'
         copy_csv imp_users "$dir/users.csv"
@@ -90,6 +94,7 @@ cmd_import() {
         copy_csv "codes (id, code, percent, valid_until, max_uses, active)" "$dir/codes.csv"
         copy_csv imp_bookings "$dir/bookings.csv"
     } | psql_do
+    step "CSV chargés"
     # Hachage des mots de passe (bcrypt par pgcrypto) réparti sur plusieurs sessions, pendant la reprise des réservations.
     local pids=()
     for k in $(seq 0 $((HASH_JOBS - 1))); do
@@ -105,7 +110,9 @@ cmd_import() {
         FROM imp_bookings" &
     pids+=($!)
     for p in "${pids[@]}"; do wait "$p"; done
+    step "mots de passe hachés"
     echo '\ir /tmp/sql/import_post.sql' | psql_do >/dev/null
+    step "index et statistiques"
     echo "Import terminé."
 }
 
