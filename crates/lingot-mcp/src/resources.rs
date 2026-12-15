@@ -184,16 +184,6 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "rapport n° 70 : où s'écrit la limite (avant `unscoped`, jamais sur une page ni un `download`)",
     ),
     (
-        "lingot://erreurs/E0401",
-        1_100,
-        "rapport n° 70 : l'égalité avec la valeur d'une suite ne borne rien",
-    ),
-    (
-        "lingot://erreurs/E0406",
-        1_100,
-        "rapport n° 70 : `scan` d'une table jointe par une vue menée par une suite",
-    ),
-    (
         "lingot://erreurs/E0549",
         1_200,
         "rapport n° 70 : les éléments de phrase et les conteneurs inertes où un graphique est refusé",
@@ -290,7 +280,7 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ref/acces",
-        7_100,
+        7_200,
         "rapport n° 70 : la lecture par une valeur (`by value`), que `lingot access` écrit ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (

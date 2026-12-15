@@ -825,6 +825,7 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                     }
                 }
             }
+            let series = |e: &CExpr| crate::compile::any_expr(e, &|x| matches!(x, CExpr::SeriesValue(_)));
             let is_key = |t: usize, c: usize| c == 0 || p.schema.tables[t].cols[c].references.is_some();
             let keyed = |col: usize, rhs: &CExpr| match rhs {
                 CExpr::Col { slot, col: c2 } => {
@@ -832,17 +833,25 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                 }
                 // Un paramètre, le compte, un élément de `json_each` : dits
                 // ailleurs (`chosen`, `by`, E0223). Un littéral ne lie rien.
-                e => crate::compile::any_expr(e, &|x| {
-                    matches!(
-                        x,
-                        CExpr::Param(_) | CExpr::SessionUser | CExpr::EachValue(_) | CExpr::EachIndex(_)
-                    )
-                }),
+                // La valeur d'une suite ne lie rien non plus : `x.day =
+                // :d - g.value` lit ce jour pour tous les conteneurs.
+                e => {
+                    !series(e)
+                        && crate::compile::any_expr(e, &|x| {
+                            matches!(
+                                x,
+                                CExpr::Param(_) | CExpr::SessionUser | CExpr::EachValue(_) | CExpr::EachIndex(_)
+                            )
+                        })
+                }
             };
             if eqs.iter().any(|(c, r)| keyed(*c, r)) {
                 continue;
             }
             let other = eqs.iter().find_map(|(c, r)| {
+                if series(r) {
+                    return Some(format!("{} = a value of generate_series", name(s.table, *c)));
+                }
                 let mut slots = Vec::new();
                 crate::compile::slots_of(r, &mut slots);
                 slots.retain(|x| *x != s.slot && table_of.contains_key(x));
@@ -1941,7 +1950,7 @@ pub fn access_json(p: &Program) -> String {
             // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
             let reach = match &e.scope {
                 Some(s) => format!(
-                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{},\"by_value\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
+                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"owned_references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{}{},\"where\":{}}},\"routes\":{},\"api\":{}",
                     json_str(s.kind),
                     json_list(&s.by),
                     json_list(&s.children),
@@ -1951,7 +1960,12 @@ pub fn access_json(p: &Program) -> String {
                     json_list(&s.filters),
                     json_list(&s.chosen),
                     json_list(&s.unruled),
-                    json_list(&s.by_value),
+                    // Seulement quand il y a quelque chose à dire.
+                    if s.by_value.is_empty() {
+                        String::new()
+                    } else {
+                        format!(",\"by_value\":{}", json_list(&s.by_value))
+                    },
                     json_list(&s.conds),
                     json_list(&e.routes),
                     e.api
@@ -3455,7 +3469,10 @@ impl Ex<'_> {
                         _ => None,
                     };
                     let values = match (int(&g.first), int(&g.last), g.step.as_ref().map_or(Some(1), int)) {
-                        (Some(a), Some(b), Some(st)) if st > 0 => format!("{} values", ((b - a) / st + 1).max(0)),
+                        (Some(a), Some(b), Some(st)) if st > 0 => format!(
+                            "at most {SERIES_MAX_VALUES} values ({} here)",
+                            ((b - a) / st + 1).max(0)
+                        ),
                         _ => format!("at most {SERIES_MAX_VALUES} values"),
                     };
                     format!(

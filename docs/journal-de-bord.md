@@ -1469,3 +1469,30 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Les compteurs de débit vivent en mémoire, par serveur. Un déploiement à plusieurs serveurs compte par serveur : faut-il un compte partagé, et à quel coût par appel ?
 - Admettre l'invitation recopiée d'une autre table demande une analyse d'autorité transitive ; la forme prouvée (la place dans la table d'arrivée) suffit au banc.
 - Une collation par langue pour `order by` : aujourd'hui une colonne de clé écrite par l'application.
+
+## Rapport n° 70 : lecture d'un `array` liée à la ligne, débit qui ne ferme ni n'ouvre, `unaccent` décomposé (15 décembre 2026)
+
+**Fait.** Les constats du rapport de test n° 70. Détail : `docs/08-decisions.md`, entrée de même titre.
+
+- A-M4 (fuite) : dans un `array(...)`, chaque table est liée à la ligne extérieure par une égalité, suite comprise (E0404, la correction est la jointure à coller). Sous `public`, où rien n'est cloisonné, l'`array` mené par une suite reste admis. `lingot access` écrit `by value:` pour une table atteinte par une valeur ou par la valeur d'une suite.
+- A-M1, A-M2 : le débit compte par périodes au-delà de 16 appels (mémoire indépendante de la limite) ; table pleine, une adresse nouvelle compte avec son préfixe, sans compte commun en IPv4. Notes de `lingot check` : limite comptée par périodes, `failures` sans objet, borne de suite en paramètre sur une vue `public`.
+- A-M3 : sous `failures`, un appel en cours réserve une place et l'appel de plus attend au lieu d'être refusé ; l'échec s'inscrit à la fin.
+- Mineurs A : /64 par défaut et 64 /64 suivis par /48 ; 401 non compté ; `lingot dev` vide les compteurs au rechargement ; limite mal placée (E0101 avec la ligne) ; corrections qui gardent la limite ; `unaccent` sur le texte décomposé, coupée à 65 536 octets ; E0212 nomme `<chargement>_cursor` ; l'invitation recopiée ne propose plus la voie qui ne compilait pas.
+- Mineurs B : camembert et légende qui rétrécissent dans une rangée sans retour à la ligne, sparkline à largeur fixe dans une rangée `flex`, graphique refusé dans un élément de phrase, `<template>`, `<noscript>` ; l'annonce de coupe, code mort, est retirée.
+- Documentation : recette `debit`, `ref/vues`, `ref/acces`, `ref/expressions`, fiches E0212, E0307, E0404, E0549, fiche `chart` ; spécification, section « Rapport n° 70 » ; site (accès, langage, interface, avancement), en français et en anglais.
+
+**Écarts à la spécification.** Changements de règle : E0404 pour une table d'un `array` non liée à la ligne extérieure derrière une suite, hors règle `public` ; le /48 n'est plus une clé de débit dès le premier /64 ; le compte au-delà de 16 appels n'est plus exact à l'instant près. Trois essais unitaires modifiés à dessein, listés dans la décision.
+
+**Mesures.**
+
+- Attaque A-M1 rejouée sur le binaire release (70 000 adresses, puis 70 000 /24 distincts) : chaque victime reçoit 200 ; mémoire du serveur 22 et 27 Mio.
+- A-M2 rejouée : une adresse jamais vue reçoit 200 après 1 200 000 appels de douze adresses à quota ; mémoire 16 Mio.
+- Débit : 308 ns par appel compté (265 avant) ; 29 241 requêtes par seconde sur une vue à limite, 29 731 sans.
+- `lingot://spec` : 11 993 octets (plafond 12 000).
+- Suite entière : SUITE_TOTALS. `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres ; suite navigateur : BROWSER_TOTALS ; `lingot check` rend `ok` sur les huit applications de `examples/` et `demo/` et sur les copies de `essais/banc-3/app` et `essais/banc-4/app`.
+
+**Questions ouvertes.**
+
+- En IPv6, un compte commun demeure au-delà de 32 768 /32 suivis ; faut-il un niveau de plus ?
+- Une action coûteuse plutôt que fréquente (`too_costly`) n'est pas bornée par un débit en appels : un débit en coût est-il utile ?
+- `matches` garde son pliage d'avant : l'aligner sur `unaccent` change l'index de recherche des données existantes.

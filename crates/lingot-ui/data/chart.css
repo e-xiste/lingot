@@ -94,7 +94,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
-    min-width: 0;
     max-width: 100%;
     margin: 0;
     padding: 0;
@@ -269,7 +268,6 @@
     width: 11rem;
     max-width: 100%;
     height: auto;
-    aspect-ratio: 1;
 }
 
 .ui-chart-sm .ui-chart-round > svg {

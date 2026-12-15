@@ -201,15 +201,15 @@ pub struct Compiler<'a> {
     pub in_where: u32,
     /// Parcours déclaré de la vue en cours de compilation.
     pub view_scan: ViewScan,
-    /// Tables jointes qu'une vue menée par une suite déclare par `scan
-    /// (...)` : une égalité avec la valeur de la suite ne borne rien
-    /// (rapport n° 70), la table est lue pour tous les comptes, à dessein.
-    /// Consommé par la requête de la vue, comme `view_scan`.
-    pub series_scan: Vec<usize>,
     /// Correction d'un `array(...)` mené par une suite dont une table n'est
     /// liée à la ligne extérieure par aucune égalité (rapport n° 70).
     /// Consommé par la requête de l'`array`.
     pub array_link: Option<String>,
+    /// La vue en cours est `public` (ou sa règle est en erreur) : sa règle
+    /// ne cloisonne rien, un `array(...)` mené par une suite y lit une table
+    /// par la seule valeur de la suite, comme avant le rapport n° 70. Posé
+    /// pour toute la requête de la vue.
+    pub open_view: bool,
     /// La vue en cours de compilation est paginée (`page n`) : son tri vient
     /// de l'index de sa première table. Consommé par la requête de la vue.
     pub paged_view: bool,
@@ -3411,8 +3411,11 @@ impl<'a> Compiler<'a> {
             v if mode == SelMode::View => v,
             _ => ViewScan::No,
         };
-        let series_scan = std::mem::take(&mut self.series_scan);
         let array_link = std::mem::take(&mut self.array_link).filter(|_| mode == SelMode::Array);
+        // Dans l'`array` d'une vue dont la règle cloisonne, la valeur d'une
+        // suite ne lie pas la table lue (rapport n° 70, A-M4).
+        let tied = mode == SelMode::Array && !self.open_view && !unit.operator;
+        let array_link = array_link.filter(|_| tied);
         let paged_view = std::mem::take(&mut self.paged_view) && mode == SelMode::View;
         let ext_view = std::mem::take(&mut self.ext_view) && mode == SelMode::View;
         // Vue de téléchargement : `returns one`, une colonne `file` seule.
@@ -3767,7 +3770,7 @@ impl<'a> Compiler<'a> {
             let pick = {
                 let cand_score = |this: &Self, si: usize, bound: &[usize]| -> u8 {
                     let s = &sources[si];
-                    let (cols, selective) = eq_cols(&conjs, s, si, bound);
+                    let (cols, selective) = eq_cols(&conjs, s, si, bound, tied);
                     if cols.is_empty() {
                         0
                     } else if cols.contains(&0) {
@@ -3845,12 +3848,7 @@ impl<'a> Compiler<'a> {
                 };
                 // Seule la table filtrée d'une vue se déclare par `scan (...)`.
                 let filtered = steps.is_empty() && i == 0 && series.is_none();
-                // Une table jointe à une suite par la seule valeur de la
-                // suite : lue pour tous les comptes, si la vue le déclare.
-                let by_series =
-                    series.is_some() && mode == SelMode::View && !eq_cols(&conjs, &sources[i], i, &bound).0.is_empty();
-                let declared_series = by_series && series_scan.contains(&sources[i].table);
-                if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) && !declared_series {
+                if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) {
                     if let Some(fix) = &array_link {
                         self.err(
                             "E0404",
@@ -3866,11 +3864,7 @@ impl<'a> Compiler<'a> {
                     // La première table d'une vue peut se déclarer, même si
                     // une table jointe par un paramètre a été lue avant elle.
                     let first_table = i == 0 && series.is_none();
-                    self.full_scan(
-                        &sources[i],
-                        &conjs,
-                        (first_table && view_scan == ViewScan::Hint) || (by_series && series_scan.is_empty()),
-                    );
+                    self.full_scan(&sources[i], &conjs, first_table && view_scan == ViewScan::Hint);
                     return None;
                 }
                 (i, score == 0)
@@ -4704,6 +4698,7 @@ impl<'a> Compiler<'a> {
         // Chaque `array` qui lit une table la lie par une égalité, suite ou
         // non : sans elle, la sous-requête lit hors de ce que la vue
         // extérieure cloisonne.
+        let open = self.open_view || unit.operator;
         let link = sub.series.is_some().then(|| self.array_link_fix(scopes, sub));
         self.array_link = link.clone();
         let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[]);
@@ -4746,8 +4741,9 @@ impl<'a> Compiler<'a> {
             d.iter().any(|x| outer.contains(x))
         });
         // Une suite seule (aucune table lue) se borne d'elle-même : 1 000
-        // valeurs au plus, rien à lier.
-        if !correlated && !(sub.series.is_some() && p.query.steps.is_empty()) {
+        // valeurs au plus, rien à lier. Sous une règle `public`, rien n'est
+        // cloisonné : la suite suffit, comme avant le rapport n° 70.
+        if !correlated && !(sub.series.is_some() && (open || p.query.steps.is_empty())) {
             self.err(
                 "E0404",
                 sub.span,
@@ -4808,9 +4804,6 @@ impl<'a> Compiler<'a> {
         let tn = t.name.clone();
         let a = &src.alias;
         let has_range = conjs.iter().any(|c| c.deps.contains(&src.slot));
-        let by_series = conjs
-            .iter()
-            .any(|c| c.deps.contains(&src.slot) && any_expr(&c.expr, &|x| matches!(x, CExpr::SeriesValue(_))));
         let fk = t.cols.iter().find(|c| c.references.is_some()).map(|c| c.name.clone());
         let example = match fk {
             Some(col) => format!("`{a}.{col} = :{col}`"),
@@ -4832,9 +4825,7 @@ impl<'a> Compiler<'a> {
             format!("full scan of table `{tn}`: no equality bounds the rows read"),
             format!(
                 "add an equality on a parameter, on `session.user_id` or on a joined column, for example {example}{}{scan}",
-                if by_series {
-                    "; an equality with a value of `generate_series` alone picks a period, not the rows of an account or of a parent: it bounds no more than a literal"
-                } else if has_range {
+                if has_range {
                     "; an inequality, an `or` or an equality with a literal alone does not bound the scan"
                 } else {
                     ""
@@ -7016,7 +7007,7 @@ fn usable(c: &Conj, src: &Source, si: usize, bound: &[usize]) -> bool {
 }
 
 /// Colonnes de la source contraintes par une égalité utilisable.
-fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usize>, bool) {
+fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize], array: bool) -> (Vec<usize>, bool) {
     let mut cols = Vec::new();
     let mut selective = false;
     for c in conjs {
@@ -7031,7 +7022,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
                     let mut d = Vec::new();
                     slots_of(y, &mut d);
                     if !d.contains(&src.slot) {
-                        selective |= selects(y);
+                        selective |= if array { selects(y) } else { varies(y) };
                         if !cols.contains(&col) {
                             cols.push(col);
                         }
@@ -7048,11 +7039,11 @@ pub(crate) fn varies(e: &CExpr) -> bool {
     depends(e, true)
 }
 
-/// Une égalité avec `e` borne-t-elle les lignes lues ? Comme `varies`, sauf
-/// la valeur d'une suite (rapport n° 70, A-M4) : `x.day = today() - g.value`
-/// compare la colonne à quelques constantes, une par valeur de la suite, et
-/// lit pour chacune les lignes de tous les comptes. Elle ne borne pas plus
-/// qu'un littéral.
+/// Dans un `array(...)`, une égalité avec `e` lie-t-elle la table à la ligne
+/// extérieure ou à l'appelant ? Comme `varies`, sauf la valeur d'une suite
+/// (rapport n° 70, A-M4) : `x.day = today() - g.value` compare la colonne à
+/// quelques constantes, une par valeur de la suite, et lit pour chacune les
+/// lignes de tous les comptes. Elle ne lie pas plus qu'un littéral.
 fn selects(e: &CExpr) -> bool {
     depends(e, false)
 }

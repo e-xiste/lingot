@@ -168,46 +168,51 @@ policy ticks: in_workshop(:workshop_id);",
     ]);
 }
 
-/// Hors d'un `array`, la même lecture : une vue menée par une suite, qui
-/// joint la table par la seule valeur de la suite. Sans suite elle était
-/// refusée (E0401) ; avec, elle passait sans déclaration.
+/// Hors d'un `array`, une vue menée par une suite joint une table par la
+/// valeur de la suite : admis comme avant (la lecture est bornée par
+/// l'index), mais `lingot access` dit que la table est lue pour tous les
+/// conteneurs. Sous une règle `public`, un `array` fait de même : rien
+/// n'est cloisonné.
 #[test]
-fn an_equality_with_a_series_value_bounds_no_more_than_a_literal() {
-    let view = |rule: &str, tail: &str| {
+fn a_table_reached_by_a_series_value_is_admitted_at_the_top_and_said() {
+    let view = |rule: &str, on: &str| {
         format!(
             "view per_day(workshop_id id) as
   select g.value as back, count(x.id) as n
-  from generate_series(0, 6) g left join interventions x on x.day = today() - g.value
-  group by g.value order by g.value limit 7{tail};
+  from generate_series(0, 6) g left join interventions x on {on}x.day = today() - g.value
+  group by g.value order by g.value limit 7;
 policy per_day: {rule};"
         )
     };
-    let (msg, fix) = one(&[SCHEMA, &view("in_workshop(:workshop_id)", "")], "E0401");
-    assert!(msg.contains("full scan of table `interventions`"), "{msg}");
-    assert!(
-        fix.contains("an equality with a value of `generate_series` alone") && fix.contains("`scan (interventions)`"),
-        "{fix}"
-    );
-    // La voie déclarée : lue pour tous, dite par `lingot access`.
-    let p = ok(&[SCHEMA, &view("is_admin()", " scan (interventions)")]);
+    let p = ok(&[SCHEMA, &view("in_workshop(:workshop_id)", "")]);
     let entry = report::access(&p).into_iter().find(|e| e.name == "per_day").unwrap();
-    assert_eq!(entry.declared_scans.len(), 1, "{:?}", entry.declared_scans);
-    assert!(
-        entry.declared_scans[0].starts_with("interventions using "),
-        "{:?}",
-        entry.declared_scans
+    assert_eq!(
+        entry.scope.unwrap().by_value,
+        ["interventions.day = a value of generate_series"]
     );
-    assert!(report::access_text(&p).contains("views with a declared `scan`: per_day"));
-    // La voie bornée : une égalité de plus, et `scan` devient sans objet.
-    let bounded =
-        view("in_workshop(:workshop_id)", "").replace("on x.day", "on x.workshop_id = :workshop_id and x.day");
-    ok(&[SCHEMA, &bounded]);
-    let both = bounded.replace("limit 7;", "limit 7 scan (interventions);");
-    let (msg, _) = one(&[SCHEMA, &both], "E0406");
-    assert!(msg.contains("`scan (interventions)` is useless"), "{msg}");
-    // `scan` ne nomme toujours pas une table que la vue ne joint pas.
-    let wrong = view("is_admin()", " scan (workshops)");
-    assert!(check(&set(&[SCHEMA, &wrong])).errors.iter().any(|e| e.code == "E0406"));
+    let text = report::access_text(&p);
+    assert!(
+        text.contains("views that reach a table by a value, not by a reference, a parameter or the account: per_day"),
+        "{text}"
+    );
+    // Liée au paramètre que la règle contrôle : plus rien à dire.
+    let p = ok(&[
+        SCHEMA,
+        &view("in_workshop(:workshop_id)", "x.workshop_id = :workshop_id and "),
+    ]);
+    let entry = report::access(&p).into_iter().find(|e| e.name == "per_day").unwrap();
+    assert!(entry.scope.unwrap().by_value.is_empty());
+    // Sous `public`, l'`array` de l'attaque ne cloisonne rien : admis, et dit.
+    let open = LEAK.replace("policy leak: in_workshop(:workshop_id);", "policy leak: public;");
+    let p = ok(&[SCHEMA, &open]);
+    let entry = report::access(&p).into_iter().find(|e| e.name == "leak").unwrap();
+    assert_eq!(
+        entry.scope.unwrap().by_value,
+        ["interventions.day = a value of generate_series"]
+    );
+    // Sous `authenticated`, il est refusé comme sous une règle écrite.
+    let signed = LEAK.replace("policy leak: in_workshop(:workshop_id);", "policy leak: authenticated;");
+    one(&[SCHEMA, &signed], "E0404");
 }
 
 /// Liée par une égalité, mais sur une valeur et non sur une clé : la
@@ -239,7 +244,7 @@ fn a_table_reached_by_a_value_shows_in_the_access_report() {
         );
         assert!(
             report::access_json(&p_json(body))
-                .contains("\"by_value\":[\"interventions.client_name = workshops.name\"]")
+                .contains(",\"by_value\":[\"interventions.client_name = workshops.name\"]")
         );
     }
     // Par une clé : rien à dire.
@@ -325,7 +330,10 @@ policy pn: public;"
     let p = ok(&[SCHEMA, &pn("", "11")]);
     assert!(report::declared_notes(&p).is_empty());
     let plan = report::explain_text(&report::explain(&p, "pn").unwrap());
-    assert!(plan.contains("Series generate_series(0, 11), 12 values"), "{plan}");
+    assert!(
+        plan.contains("Series generate_series(0, 11), at most 1000 values (12 here)"),
+        "{plan}"
+    );
     let plan = report::explain_text(&report::explain(&ok(&[SCHEMA, &pn("", ":n")]), "pn").unwrap());
     assert!(plan.contains("at most 1000 values"), "{plan}");
 }

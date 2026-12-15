@@ -344,7 +344,7 @@ policy a: authenticated limit 0 per interval '1 minute';
 action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
 policy a: authenticated limit 30 per interval '1 minute' by account;
 # E0401 Parcours complet
-Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité, une égalité avec un littéral ou avec la valeur d'un `generate_series`, un `or` ou une jointure sans égalité ne bornent rien. Ajoute l'égalité. Si la vue doit vraiment lire toute sa première table (catalogue, liste d'administration), elle le déclare en dernier : `... limit 200 scan (notes);` (`lingot://recettes/listes`). Table jointe, sous-requête et action restent bornées ; seule une unité `operator` en est dispensée.
+Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité, une égalité avec un littéral, un `or` ou une jointure sans égalité ne bornent rien. Ajoute l'égalité. Si la vue doit vraiment lire toute sa première table (catalogue, liste d'administration), elle le déclare en dernier : `... limit 200 scan (notes);` (`lingot://recettes/listes`). Table jointe, sous-requête et action restent bornées ; seule une unité `operator` en est dispensée.
 --- bad lingot
 view v() as select n.id from notes n where n.due > today() limit 10;
 policy v: authenticated;
@@ -368,7 +368,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-`array(select ...)` : chaque table y est liée à la ligne extérieure par une égalité (`x.parent_id = p.id`), suite `generate_series` ou non : une égalité avec `g.value` ou un paramètre seul lirait la table pour tous (le message donne la jointure à écrire). Avec `order by` et `limit` ≤ 100. Une suite sans table n'a rien à lier. Agrégat : avec `group by` seulement (série par ligne, `ref/vues`). Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Total par valeur d'un `generate_series` : jointure groupée (`left join ... group by g.value`, `ref/vues`). Projection d'une vue seulement.
+`array(select ...)` : chaque table y est liée à la ligne extérieure par une égalité (`x.parent_id = p.id`), suite `generate_series` ou non : sous une règle autre que `public`, une égalité avec `g.value` seule lirait la table pour tous (le message donne la jointure à écrire). Avec `order by` et `limit` ≤ 100. Une suite sans table n'a rien à lier. Agrégat : avec `group by` seulement (série par ligne, `ref/vues`). Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Total par valeur d'un `generate_series` : jointure groupée (`left join ... group by g.value`, `ref/vues`). Projection d'une vue seulement.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;
@@ -384,7 +384,7 @@ policy v: authenticated;
 view v(note_id id) returns one as select n.id from notes n where n.id = :note_id and n.owner = session.user_id;
 policy v: authenticated;
 # E0406 `scan (...)` mal placé ou inutile
-`scan (<table>)` clôt une vue et nomme sa première table quand aucune égalité ne la borne : la vue déclare qu'elle la lit entière. Une vue menée par `generate_series` nomme ainsi la table qu'elle joint par la seule valeur de la suite. Refusé si une égalité borne déjà la table, si la table est jointe (hors suite) ou absente de la vue, sur une vue `returns one` sans agrégat, sur une unité `operator` (déjà dispensée), et hors d'une vue : action, `let`, règle, prédicat, sous-requête.
+`scan (<table>)` clôt une vue et nomme sa première table quand aucune égalité ne la borne : la vue déclare qu'elle la lit entière. Refusé si une égalité borne déjà la table, si la table est jointe ou absente de la vue, sur une vue `returns one` sans agrégat, sur une unité `operator` (déjà dispensée), et hors d'une vue : action, `let`, règle, prédicat, sous-requête.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id order by n.id limit 10 scan (notes);
 policy v: authenticated;

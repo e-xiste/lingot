@@ -92,8 +92,8 @@ predicate own(note_id id) as
   exists (select 1 from notes n where n.id = :note_id and n.owner_id = session.user_id);
 ";
 
-/// La vue du testeur, à la règle près (`public` : l'essai n'a pas de
-/// session) : la table jointe par la seule valeur de la suite.
+/// La vue du testeur : la table jointe par la seule valeur de la suite. La
+/// version servie, liée à la ligne, est `public` (l'essai n'a pas de session).
 const LEAK: &str = "
 view days(workshop_id id, d date) as
   select w.id, w.name,
@@ -218,7 +218,11 @@ async fn open(port: u16, from: &str, code: &str) -> Resp {
 /// nom du client de l'autre atelier n'en sort plus.
 #[tokio::test(flavor = "multi_thread")]
 async fn r70_a_series_reads_only_the_rows_of_its_outer_row() {
-    let dir = folder("leak", LEAK);
+    // Sous une règle qui cloisonne (ici : tout compte connecté).
+    let dir = folder(
+        "leak",
+        &LEAK.replace("policy days: public;", "policy days: authenticated;"),
+    );
     let Err(refused) = lingot_web::load_program(&dir) else {
         panic!("the attack is accepted")
     };

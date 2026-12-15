@@ -45,6 +45,6 @@ Un rôle global ne cloisonne pas ses porteurs entre eux : sous `policy a: is_sta
 
 `lingot access` : `token proven: cases.invite`. Une condition manque : E0305 la nomme. Reste à déclarer : `auth_set_password` par un jeton. Recette `roles`.
 
-Lecture par une valeur : une table jointe (ou lue par `array`, `(select ...)`) sur une colonne qui n'est ni clé ni référence (`x.client_name = w.name`) rend les lignes de tous les conteneurs qui portent cette valeur ; `lingot access` l'écrit (`by value: ...`, `--json` : `"by_value"`) et la liste en tête. Relie par la clé étrangère, ou vérifie que c'est voulu.
+Lecture par une valeur : une table jointe (ou lue par `array`, `(select ...)`) sur une colonne qui n'est ni clé ni référence (`x.client_name = w.name`), ou par la valeur d'une suite (`x.day = today() - g.value`), rend les lignes de tous les conteneurs qui portent cette valeur ; `lingot access` l'écrit (`by value: ...`, `--json` : `"by_value"`) et la liste en tête. Relie par la clé étrangère, ou vérifie que c'est voulu.
 
 Membres et rôles par conteneur : recette `partage`. Règle `operator` : recette `operateur`. Écrire pour d'autres comptes (notifier) : recette `mentions`.
