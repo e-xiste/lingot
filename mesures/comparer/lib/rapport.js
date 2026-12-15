@@ -149,6 +149,23 @@ function rapport(demo, results, files, notesMd = null) {
     loadTables.push({ lv, thr, lat });
   }
 
+  // ---------- Mesures propres à la démo (métriques x_* d'un scénario) ----------
+  const sExtra = [];
+  for (const sc of demo.scenarios.filter((x) => x.extras)) {
+    for (const [k, label] of Object.entries(sc.extras)) {
+      for (const lv of Object.keys(A.scenarios[sc.id]?.levels || {})) {
+        const a = A.scenarios[sc.id].levels[lv]?.extras?.[k];
+        const b = B.scenarios[sc.id]?.levels[lv]?.extras?.[k];
+        if (!a && !b) continue;
+        const title = `${sc.id} ${label}, ${cx(Number(lv))}`;
+        const c50 = cmp(a?.med, b?.med, true, `${title}, médiane`, 'ms', { fmt: ms });
+        const cmax = cmp(a?.max, b?.max, true, '', 'ms', { fmt: ms, fact: false });
+        sExtra.push([title, ms(a?.med), ms(b?.med), `${c50.ratio} ${c50.better}`, ms(a?.max), ms(b?.max), `${cmax.ratio} ${cmax.better}`, `${int(a?.count)} / ${int(b?.count)}`]);
+        summary.push([`${title}, médiane (ms)`, ms(a?.med), ms(b?.med), c50.ratio, c50.better]);
+      }
+    }
+  }
+
   // ---------- Poids des pages ----------
   const sWeight = [];
   if (A.page_weight && B.page_weight) {
@@ -242,6 +259,13 @@ function rapport(demo, results, files, notesMd = null) {
     push(`### ${lv} connexion${lv > 1 ? 's' : ''}`, '');
     push(table(['Scénario', `Débit ${names[0]} (req/s)`, `Débit ${names[1]} (req/s)`, 'Rapport', 'Mieux', `Écart ${names[0]}`, `Écart ${names[1]}`], thr), '');
     push(table(['Scénario', `p50 ${names[0]} (ms)`, `p50 ${names[1]} (ms)`, 'p50 : rapport, mieux', `p95 ${names[0]}`, `p95 ${names[1]}`, 'p95 : rapport, mieux', `p99 ${names[0]}`, `p99 ${names[1]}`, 'p99 : rapport, mieux'], lat), '');
+  }
+
+  if (sExtra.length) {
+    push('### Mesures propres à la démo', '');
+    const its = demo.scenarios.filter((x) => x.iterations).map((x) => `${x.id} : ${x.iterations} itérations par répétition, sans échauffement de durée (une itération d'essai avant la mesure) ; son débit reflète le rythme imposé, pas une capacité`);
+    if (its.length) push(`${its.join(' ; ')}.`, '');
+    push(table(['Mesure', `p50 ${names[0]} (ms)`, `p50 ${names[1]} (ms)`, 'p50 : rapport, mieux', `max ${names[0]}`, `max ${names[1]}`, 'max : rapport, mieux', 'Points'], sExtra), '');
   }
 
   push('## 5. Poids des pages', '', 'Chromium, cache vide, grand jeu. Corps seuls (en-têtes à part), en octets : HTML + CSS + JS. « Transmis » : tels que reçus, compressés quand le serveur compresse.', '');

@@ -302,6 +302,11 @@ async function campagne(o) {
     const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')).sessions;
     const byRole = {};
     for (const x of sessions) byRole[x.role] = (byRole[x.role] || 0) + 1;
+    // Écritures préalables identiques pour toutes les livraisons (notifications à lire, par exemple).
+    if (demo.apresSessions) {
+      log('préparation après les sessions');
+      notes.push(...((await demo.apresSessions({ baseUrl: d.baseUrl, env, sessions, params: sample.params })) || []));
+    }
 
     // 4. Poids des pages (avant la charge : la base est encore celle de l'import).
     let pageWeight = null;
@@ -331,7 +336,11 @@ async function campagne(o) {
     let memoryLoad = null;
     for (const sc of scenarios) {
       results[sc.id] = { titre: sc.titre, levels: {} };
-      for (const vus of o.levels) {
+      if (sc.iterations) results[sc.id].iterations = sc.iterations;
+      // Un scénario peut fixer ses niveaux (publication au rythme imposé, par exemple).
+      const scLevels = sc.niveaux ? o.levels.filter((l) => sc.niveaux.includes(l)) : o.levels;
+      if (sc.niveaux && !scLevels.length) scLevels.push(...sc.niveaux);
+      for (const vus of scLevels) {
         const runs = [];
         let mem = null;
         for (let rep = 1; rep <= o.reps; rep++) {
@@ -343,7 +352,7 @@ async function campagne(o) {
           const r = await runK6(
             k6,
             demo.k6,
-            { ...(demo.env || {}), BASE_URL: d.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc.id, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, WRITE_SEQ: state.write_seq },
+            { ...(demo.env || {}), BASE_URL: d.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc.id, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, WRITE_SEQ: state.write_seq, ITERATIONS: sc.iterations || 0 },
             tmp,
             () => {
               const samples = [];
@@ -355,7 +364,7 @@ async function campagne(o) {
             },
           );
           if (r.error) log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${r.error}`);
-          else log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${round(r.throughput_rps, 1)} req/s, p50 ${round(r.latency_ms.med, 2)} ms, p99 ${round(r.latency_ms.p99, 2)} ms, erreurs ${round(r.error_rate_pct, 3)} %`);
+          else log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${round(r.throughput_rps, 1)} req/s, p50 ${round(r.latency_ms.med, 2)} ms, p99 ${round(r.latency_ms.p99, 2)} ms, erreurs ${round(r.error_rate_pct, 3)} %${r.extras ? Object.entries(r.extras).map(([k, x]) => `, ${k} p50 ${round(x.med, 1)} ms max ${round(x.max, 1)} ms`).join('') : ''}`);
           for (const x of r.extra || []) {
             if (!mem || x.rss_mb > mem.rss_mb) mem = x;
           }
@@ -375,10 +384,20 @@ async function campagne(o) {
           error_rate_pct_max: ok.length ? round(Math.max(...ok.map((r) => r.error_rate_pct)), 4) : null,
           spread_pct: { throughput: spread(ok.map((r) => r.throughput_rps)), latency_p50: spread(ok.map((r) => r.latency_ms.med)), latency_p99: spread(ok.map((r) => r.latency_ms.p99)) },
           memory_max: mem ? { rss_mb: mem.rss_mb, unique_mb: mem.unique_mb, processes: mem.processes } : null,
+          ...(ok.some((r) => r.extras)
+            ? {
+                extras: Object.fromEntries(
+                  Object.keys(ok.find((r) => r.extras).extras).map((k) => {
+                    const xs = ok.map((r) => r.extras?.[k]).filter(Boolean);
+                    return [k, { med: round(median(xs.map((x) => x.med))), p95: round(median(xs.map((x) => x.p95))), p99: round(median(xs.map((x) => x.p99))), max: round(Math.max(...xs.map((x) => x.max))), count: xs.reduce((a, x) => a + (x.count || 0), 0), spread_med_pct: spread(xs.map((x) => x.med)) }];
+                  }),
+                ),
+              }
+            : {}),
           repetitions: runs.map((r) =>
             r.error
               ? { error: r.error }
-              : { throughput_rps: round(r.throughput_rps, 1), latency_p50_ms: round(r.latency_ms.med), latency_p95_ms: round(r.latency_ms.p95), latency_p99_ms: round(r.latency_ms.p99), latency_max_ms: round(r.latency_ms.max), error_rate_pct: round(r.error_rate_pct, 4), requests: r.requests },
+              : { throughput_rps: round(r.throughput_rps, 1), latency_p50_ms: round(r.latency_ms.med), latency_p95_ms: round(r.latency_ms.p95), latency_p99_ms: round(r.latency_ms.p99), latency_max_ms: round(r.latency_ms.max), error_rate_pct: round(r.error_rate_pct, 4), requests: r.requests, ...(r.extras ? { extras: r.extras } : {}) },
           ),
         };
         if (mem && (!memoryLoad || mem.rss_mb > memoryLoad.rss_mb)) memoryLoad = { ...mem, scenario: sc.id, level: vus };

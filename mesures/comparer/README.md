@@ -8,6 +8,18 @@ Par livraison : import du grand jeu (durée, sortie de la livraison, taille sur 
 
 Résultats : `mesures/<date>-<démo>-<livraison>.json` (bruts, même schéma pour toutes les livraisons) et `mesures/<date>-<démo>.md` (tableaux comparés).
 
+## Relancer une campagne (Fil)
+
+```sh
+acceptance-fil/tools/gen-data --out jeux/fil-grand && acceptance-fil/tools/check-data jeux/fil-grand
+LINGOT=/chemin/vers/lingot mesures/comparer/comparer campagne --demo fil --livraison lingot --data jeux/fil-grand --warmup 15 --duration 30
+mesures/comparer/comparer campagne --demo fil --livraison symfony --data jeux/fil-grand --warmup 15 --duration 30
+mesures/comparer/comparer rapport --demo fil
+mesures/comparer/comparer arreter --demo fil --livraison symfony --liberer   # supprime les conteneurs jumeau-fil-pg et jumeau-fil-app
+```
+
+Huit scénarios à 1, 16 et 64 connexions, plus V1 (publication du compte aux 50 000 abonnés, une connexion, 5 publications par répétition, avec le délai d'arrivée dans le fil de 4 abonnés). `demos/fil/demo.js` dit quels comptes servent à quoi.
+
 ## Relancer une campagne (Réservations)
 
 ```sh
@@ -43,10 +55,11 @@ Créer `demos/<démo>/` avec trois sortes de fichiers.
    - `nom`, `titre`, `contrat` ;
    - `jeu` : `fichiers` attendus dans le dossier du jeu, `description` ;
    - `env` : variables données à toutes les livraisons et à k6 (par exemple `TEST_TOKEN`) ;
-   - `scenarios` : `[{ id, titre, ecriture? }]` (les scénarios d'écriture passent en dernier) et `k6`, chemin du fichier de scénarios ;
+   - `scenarios` : `[{ id, titre, ecriture?, niveaux?, iterations?, extras? }]` (les scénarios d'écriture passent en dernier) et `k6`, chemin du fichier de scénarios. `niveaux` restreint les niveaux de concurrence d'un scénario ; `iterations` remplace le tir à durée fixe par un nombre d'itérations par utilisateur virtuel, sans échauffement (le faire dans `setup()`), le débit étant rapporté à la durée réelle ; `extras` : `{ x_nom: libellé }`, tendances k6 propres au scénario (métriques nommées `x_*`), reprises dans le compte rendu (« Mesures propres à la démo ») ;
    - `connexion` et `jeton` : `data-testid` du formulaire de connexion et de la page qui crée un jeton d'API ;
    - `echantillon(dossierDuJeu)` : rend `{ comptes, params, pages }`, tirés du jeu sans hasard. `comptes` : `[{ email, password, role, … }]` ; `params` : paramètres passés aux scénarios ; `pages` : `[{ id, titre, url, role }]`, les pages à peser ;
    - `apresDemarrage({ baseUrl, env })`, facultatif (horloge de test, par exemple) ;
+   - `apresSessions({ baseUrl, env, sessions, params })`, facultatif : écritures préalables, identiques pour toutes les livraisons, faites après l'ouverture des sessions et avant la pesée des pages (Fil : notifications à lire). Rend une liste de notes, reprises dans le compte rendu ;
    - `limites` : limites de mesure propres à la démo, reprises dans le compte rendu.
 2. **`scenarios.js`**, pour k6. Il importe `../../lib/k6-harnais.js` (phases, métriques, résumé) et exporte `options`, `setup`, `warmup`, `measure`, `handleSummary`, plus `pivot` si un scénario d'écriture a besoin d'un état neuf entre l'échauffement et la mesure. Il lit les sessions et `params` dans le fichier `SESSIONS`, et `WRITE_SEQ`, numéro de l'exécution d'écriture, unique depuis le dernier import (pour ne jamais écrire deux fois au même endroit).
 3. **`<livraison>.json`**, un par livraison :

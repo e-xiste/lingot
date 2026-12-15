@@ -1,0 +1,40 @@
+{
+  "nom": "symfony",
+  "titre": "Symfony",
+  "pile": "Symfony 8.2 + Doctrine DBAL, FrankenPHP 1.14 en mode worker (8 workers) en conteneur Docker, PostgreSQL 18 en conteneur Docker (réseau hôte, socket Unix)",
+  "dossier": "jumeaux/fil-symfony",
+  "port": 8109,
+  "env": { "PG_PORT": "5440", "PG_CONTAINER": "jumeau-fil-pg", "APP_CONTAINER": "jumeau-fil-app" },
+  "preparer": [["./run.sh", "build"]],
+  "avant_import": [["./run.sh", "stop-db"]],
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/login",
+  "froid": [
+    { "id": "base_arretee", "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)", "avant": [["docker", "stop", "jumeau-fil-pg"]] },
+    { "id": "base_lancee", "titre": "Démarrage à froid, base déjà lancée", "avant": [] }
+  ],
+  "processus": {
+    "application": { "motifs": ["^/sbin/docker-init -- .*fil-start"] },
+    "base": { "motifs": ["^postgres .*port=5440"] }
+  },
+  "disque": [
+    { "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)", "commande": ["sh", "-c", "docker exec jumeau-fil-pg du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"] },
+    { "nom": "dont base fil (pg_database_size)", "compte": false, "commande": ["sh", "-c", "docker exec jumeau-fil-pg psql -U fil -d fil -p 5440 -Atc 'select pg_database_size(current_database())'"] }
+  ],
+  "arreter_base": [["docker", "stop", "jumeau-fil-pg"]],
+  "liberer": [["./run.sh", "stop-db"], ["docker", "rm", "-f", "jumeau-fil-app"]],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [
+      ".gitignore", "app/.gitignore", "app/.editorconfig", "app/AGENTS.md", "app/composer.json", "app/composer.lock", "app/symfony.lock",
+      "app/src/Kernel.php", "app/public/index.php", "app/bin/console", "app/config/preload.php",
+      "app/config/bundles.php", "app/config/routes.yaml", "app/config/routes/framework.yaml", "app/config/reference.php", "app/config/schema.json"
+    ],
+    "dependances": [
+      { "nom": "image Docker de l'application (FrankenPHP, PHP 8.5, extensions, vendor/ Composer)", "image": "jumeau-fil-symfony:latest", "paquets": "app/composer.lock" },
+      { "nom": "image Docker postgres:18-alpine", "image": "postgres:18-alpine" }
+    ],
+    "prerequis": "Docker, bash (PHP, Composer et les extensions sont dans l'image)"
+  }
+}
