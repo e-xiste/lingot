@@ -83,6 +83,11 @@ pub enum Fmt {
     /// `timestamp` en forme longue, dans la langue de la requête ou celle
     /// nommée.
     Date(Option<String>),
+    /// `{{money chemin 'EUR'}}` ou `{{money chemin 'EUR' 'fr'}}` (15 décembre
+    /// 2026) : un `int` compté dans la plus petite unité de la devise (des
+    /// centimes), écrit comme un montant dans la langue de la requête ou
+    /// celle nommée.
+    Money { currency: String, lang: Option<String> },
     /// `{{links chemin tag='/tag/' mention='/u/'}}` : le texte échappé,
     /// `#mot` et `@nom` devenus des liens vers ces préfixes.
     Links {
@@ -1996,11 +2001,15 @@ impl<'a> P<'a> {
                                     })
                                     .map(|e| format!("`<{e}>`"))
                             }),
-                            Fmt::Date(_) => in_field,
+                            Fmt::Date(_) | Fmt::Money { .. } => in_field,
                             Fmt::Input(_) => None,
                         };
                         if let Some(what) = refused {
-                            let name = if matches!(kind, Fmt::Date(_)) { "date" } else { "links" };
+                            let name = match kind {
+                                Fmt::Date(_) => "date",
+                                Fmt::Money { .. } => "money",
+                                _ => "links",
+                            };
                             return self.fail(
                                 "E0120",
                                 span,
@@ -2948,7 +2957,7 @@ impl<'a> P<'a> {
                                     return self.fail(
                                         "E0501",
                                         sp,
-                                        format!("`{{{{date}}}}` or `{{{{links}}}}` in the attribute `{attr}`"),
+                                        format!("`{{{{date}}}}`, `{{{{money}}}}` or `{{{{links}}}}` in the attribute `{attr}`"),
                                         format!("a formatted value is written in the content of an element; in an attribute, write the raw value: `{{{{{}}}}}` (`<time datetime=\"{{{{x}}}}\">{{{{date x}}}}</time>`)", path.join(".")),
                                     );
                                 }
@@ -9096,6 +9105,35 @@ impl<'a> P<'a> {
                     format!("`{{{{markdown {}}}}}` does not name a value", crate::diag::clip(p)),
                     "write the path of a `text` value: `{{markdown note.body}}`",
                 )
+            }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("money ")
+            .or_else(|| trimmed.strip_prefix("money\t"))
+        {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let quoted = |w: &&str| {
+                w.strip_prefix('\'')
+                    .and_then(|w| w.strip_suffix('\''))
+                    .filter(|w| {
+                        !w.is_empty() && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+                    })
+                    .map(String::from)
+            };
+            let currency = words.get(1).and_then(quoted);
+            let lang = match words.get(2) {
+                None => Some(None),
+                Some(w) => quoted(w).map(Some),
+            };
+            match (words.first(), currency, lang) {
+                (Some(p), Some(currency), Some(lang)) if words.len() <= 3 && is_path(p) => Ok(Tag::Fmt(
+                    p.split('.').map(String::from).collect(),
+                    Fmt::Money { currency, lang },
+                )),
+                _ => fail(
+                    self,
+                    format!("malformed `{{{{money {}}}}}`", crate::diag::clip(rest.trim())),
+                    "write `{{money order.total_cents 'EUR'}}` (an `int` counted in cents, written as an amount in the language of the request), or name the language: `{{money order.total_cents 'EUR' 'fr'}}`",
+                ),
             }
         } else if let Some(rest) = trimmed.strip_prefix("date ").or_else(|| trimmed.strip_prefix("date\t")) {
             let words: Vec<&str> = rest.split_whitespace().collect();

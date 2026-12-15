@@ -24,6 +24,7 @@ mod ingest;
 pub mod ir;
 pub mod pages;
 pub mod pickers;
+mod prefilter;
 pub mod report;
 mod roles;
 mod tokens;
@@ -1088,6 +1089,21 @@ pub fn check(src: &SourceSet) -> Checked {
     let (views, actions) = if had_errors {
         (views, actions)
     } else {
+        // Présélection par trigrammes (15 décembre 2026) : les index que
+        // demandent les vues filtrées par `contains`.
+        for v in views.iter().flatten() {
+            for q in std::iter::once(&v.query).chain(v.sorts.iter().map(|s| &s.1.query)) {
+                if let prefilter::Verdict::Plan(found) = prefilter::analyse(&c.schema, q) {
+                    found.request(&c.schema, q, &mut c.search_reqs, &mut c.reqs);
+                }
+            }
+        }
+        // Index couvrant d'un agrégat qui lit un intervalle non borné.
+        for v in views.iter().flatten() {
+            if let Some(req) = compile::cover_request(&c.schema, &v.query) {
+                c.reqs.insert(req);
+            }
+        }
         // Seconde passe : index figés, plans définitifs.
         let reqs = std::mem::take(&mut c.reqs);
         build_indexes(&mut c.schema, &reqs);
@@ -1113,6 +1129,24 @@ pub fn check(src: &SourceSet) -> Checked {
     }
     for v in views.iter_mut().flatten().filter(|_| c.errs.is_empty()) {
         compile::index_only(&c.schema, &mut v.query);
+    }
+    if c.errs.is_empty() {
+        for (decl, v) in d.views.iter().zip(views.iter_mut()) {
+            let Some(v) = v else { continue };
+            match prefilter::analyse(&c.schema, &v.query) {
+                prefilter::Verdict::Plan(found) => found.plan(&c.schema, &mut v.query),
+                prefilter::Verdict::Miss { table, why } => {
+                    let note = unindexed_contains_note(&c, decl, v, table, &why);
+                    c.role_notes.push(note);
+                }
+                prefilter::Verdict::Nothing => {}
+            }
+            for (_, sorted) in &mut v.sorts {
+                if let prefilter::Verdict::Plan(found) = prefilter::analyse(&c.schema, &sorted.query) {
+                    found.plan(&c.schema, &mut sorted.query);
+                }
+            }
+        }
     }
     password_fields_are_secret(&mut actions, &templates);
     if let Some(cfg) = &config {
@@ -2312,6 +2346,37 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
         });
     }
     ok.then_some(out)
+}
+
+/// Note de `lingot check` (15 décembre 2026) : une vue filtre par `contains`
+/// une table qu'aucune égalité ne borne, sous une forme que l'index de
+/// trigrammes ne sert pas. Elle donne la condition à écrire.
+fn unindexed_contains_note(c: &Compiler, decl: &ast::ViewDecl, v: &View, table: usize, why: &str) -> String {
+    let t = &c.schema.tables[table];
+    let from = &decl.select.from;
+    let alias = std::iter::once(from)
+        .chain(decl.select.joins.iter().map(|j| &j.table))
+        .find(|r| r.table.name == t.name)
+        .map_or(from.alias.name.as_str(), |r| r.alias.name.as_str());
+    let col = t
+        .cols
+        .iter()
+        .find(|k| k.ty == ColType::Text)
+        .map_or("name", |k| k.name.as_str());
+    let text = v
+        .params
+        .iter()
+        .find(|p| p.ty == ColType::Text)
+        .map_or("'text'".to_string(), |p| format!(":{}", p.name));
+    let span = decl.name.span;
+    let file = c.files.get(span.file as usize).cloned().unwrap_or_default();
+    format!(
+        "{file}:{}:{}: view `{name}` filters `{tn}` with `contains(...)` and no equality bounds the rows it reads: a text that few rows contain, or none, makes each call read the whole table ({why}). Lingot keeps a trigram index and reads only the rows that can match when the condition stands at the top level of `where` (under `and` only) as `contains(lower({alias}.{col}), lower({text}))`, alone or in an `or` of such conditions on columns of `{tn}` and of tables joined to it by a key; `lingot explain {name}` then shows `Preselect`. Words rather than substrings are the work of `matches(...)`, which has its own index and rules",
+        span.line,
+        span.col,
+        name = v.name,
+        tn = t.name,
+    )
 }
 
 fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>, Vec<Option<Action>>) {

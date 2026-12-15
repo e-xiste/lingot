@@ -310,11 +310,15 @@ impl Schema {
             for x in t.searches.iter().filter(|x| x.geo) {
                 indexes.push_str(&format!("{} geo {:?} {:?} cells\n", self.trees[x.tree], x.part, x.cols));
             }
-            for x in t.searches.iter().filter(|x| !x.geo) {
+            for x in t.searches.iter().filter(|x| !x.geo && !x.tri) {
                 indexes.push_str(&format!(
                     "{} search {:?} {:?} buckets\n",
                     self.trees[x.tree], x.part, x.cols
                 ));
+            }
+            // Index de trigrammes (`contains`, 15 décembre 2026).
+            for x in t.searches.iter().filter(|x| x.tri) {
+                indexes.push_str(&format!("{} grams {:?} slices\n", self.trees[x.tree], x.cols));
             }
         }
         (tables, indexes)

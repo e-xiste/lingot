@@ -1016,6 +1016,52 @@ fn signup_limit_is_checked() {
     }
 }
 
+/// `[auth] import_password_cost` (15 décembre 2026) : `"full"` par défaut,
+/// `"reduced"` déclaré, listé par `lingot access` ; rien d'autre.
+#[test]
+fn import_password_cost_is_checked_and_listed() {
+    let with = |auth: &str| TOML.replace("password_min_length = 8", &format!("password_min_length = 8\n{auth}"));
+    let plain = check(&app("", HOME, TOML)).program.unwrap();
+    assert!(!plain.config.import_reduced_cost);
+    let full = check(&app("", HOME, &with("import_password_cost = \"full\"")))
+        .program
+        .unwrap();
+    assert!(!full.config.import_reduced_cost);
+    assert!(
+        lingot_check::report::settings(&full)
+            .iter()
+            .all(|s| s.name != "[auth] import_password_cost")
+    );
+    let res = check(&app("", HOME, &with("import_password_cost = \"reduced\"")));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    assert!(p.config.import_reduced_cost);
+    let listed = lingot_check::report::settings(&p);
+    let s = listed
+        .iter()
+        .find(|s| s.name == "[auth] import_password_cost")
+        .expect("listed");
+    assert!(
+        s.value.contains("until the first successful login") && s.default == "\"full\"",
+        "{s:?}"
+    );
+    for auth in [
+        "import_password_cost = \"fast\"",
+        "import_password_cost = 4",
+        "import_password_cost = true",
+    ] {
+        let res = check(&app("", HOME, &with(auth)));
+        assert_eq!(res.errors.len(), 1, "{auth}");
+        assert_eq!(res.errors[0].code, "E0130");
+        // La correction se recopie.
+        assert!(
+            res.errors[0].fix.contains("`import_password_cost = \"reduced\"`"),
+            "{}",
+            res.errors[0].fix
+        );
+    }
+}
+
 // ---- Arithmétique (ajout du 6 décembre 2026) ----
 
 const STOCK: &str = "table stock (

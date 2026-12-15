@@ -49,6 +49,14 @@ pub enum Write {
     OpenSession {
         user: u64,
     },
+    /// Ouvre la session d'un compte dont le hachage vérifié, `checked`,
+    /// était d'un coût réduit (import, 15 décembre 2026) : `new`, le même mot
+    /// de passe au coût nominal, le remplace.
+    OpenSessionRehashed {
+        user: u64,
+        checked: String,
+        new: String,
+    },
     /// Connexion par un fournisseur d'identité, jeton d'identité vérifié :
     /// ouvre une session pour le compte lié à (`issuer`, `sub`). Sans
     /// compte lié, `email` (vérifié chez le fournisseur, inscription admise
@@ -325,6 +333,13 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             session: Some(auth::create_session(w, user, real)?),
             ..Default::default()
         },
+        Write::OpenSessionRehashed { user, checked, new } => {
+            auth::rehash(w, user, &checked, &new)?;
+            Written {
+                session: Some(auth::create_session(w, user, real)?),
+                ..Default::default()
+            }
+        }
         Write::Oidc {
             issuer,
             sub,

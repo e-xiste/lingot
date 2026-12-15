@@ -447,6 +447,36 @@ fn a_date_is_written_in_a_named_language() {
     page_err("{{date first.due fr}}", "E0120", "malformed `{{date");
 }
 
+/// `{{money}}` (15 décembre 2026) : un `int` en centimes, une devise connue,
+/// la langue nommée sans `[i18n]`.
+#[test]
+fn an_amount_is_written_in_a_named_language() {
+    page_ok(
+        "{{#each posts.rows as r}}<b>{{money r.likes 'EUR' 'fr'}}</b>{{/each}}{{money first.likes 'USD' 'en'}}{{money first.likes 'JPY' 'ja'}}",
+        "",
+    );
+    let e = page_err("{{money first.likes 'EUR'}}", "E0505", "has no language");
+    assert!(e.fix.contains("`{{money first.likes 'EUR' 'en'}}`"), "{e:?}");
+    let e = page_err("{{money first.likes 'EUR' 'xx'}}", "E0505", "unknown language 'xx'");
+    assert!(e.fix.contains("`{{money first.likes 'EUR' 'en'}}`"), "{e:?}");
+    let e = page_err("{{money first.likes 'XXX' 'fr'}}", "E0505", "unknown currency 'XXX'");
+    assert!(
+        e.fix.contains("`{{money first.likes 'EUR'}}`") && e.fix.contains("'USD'"),
+        "{e:?}"
+    );
+    let e = page_err("{{money first.body 'EUR' 'fr'}}", "E0505", "not an `int`");
+    assert!(e.fix.contains("`{{first.body}}`"), "{e:?}");
+    page_err(
+        "<p title=\"{{money first.likes 'EUR' 'fr'}}\">x</p>",
+        "E0501",
+        "in the attribute",
+    );
+    let e = page_err("{{money first.likes}}", "E0120", "malformed `{{money");
+    assert!(e.fix.contains("`{{money order.total_cents 'EUR'}}`"), "{e:?}");
+    page_err("{{money first.likes EUR}}", "E0120", "malformed `{{money");
+    page_err("{{money first.likes 'EUR' 'fr' 'x'}}", "E0120", "malformed `{{money");
+}
+
 #[test]
 fn links_are_written_from_a_text() {
     page_ok(

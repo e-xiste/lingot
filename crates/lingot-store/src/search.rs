@@ -64,6 +64,58 @@ pub struct SearchDef {
     /// Index géographique (`within`, `inside`) : une entrée par ligne, rangée
     /// par cellule (`crate::geo`), et non par mot.
     pub geo: bool,
+    /// Index de trigrammes (`contains`, 15 décembre 2026) : les « mots » sont
+    /// les suites de trois caractères du texte de `cols[0]` (voir
+    /// `each_gram`), sans partition ni poids. Il ne mène pas une vue : il
+    /// présélectionne les lignes d'un parcours filtré par `contains`.
+    pub tri: bool,
+}
+
+/// Octets, après `unaccent`, au-delà desquels un texte n'est plus découpé en
+/// trigrammes : la ligne porte alors la seule marque `GRAM_LONG`, et toute
+/// présélection la retient. Une écriture garde ainsi un coût borné (au plus
+/// un trigramme par octet), et un long texte reste trouvé, par le parcours.
+pub const GRAM_TEXT_BYTES: usize = 1024;
+
+/// Marque d'une ligne dont le texte dépasse `GRAM_TEXT_BYTES` : quatre
+/// caractères, ce qu'aucun trigramme n'est.
+pub const GRAM_LONG: &str = "\u{1}\u{1}\u{1}\u{1}";
+
+/// Appelle `f` pour chaque trigramme de `text` : le texte passe par
+/// `unaccent` (minuscules, sans accent : la forme que comparent
+/// `contains(lower(x), lower(:q))` et `contains(unaccent(x), unaccent(:q))`,
+/// et que toute sous-chaîne exacte garde), puis chaque position donne les
+/// trois caractères qui y commencent ; les deux dernières positions donnent
+/// les deux, puis le seul caractère qui restent. Un motif d'un ou deux
+/// caractères est ainsi le début d'un trigramme de chaque texte qui le
+/// contient. Rend `false` (et n'appelle `f` que pour `GRAM_LONG`) quand le
+/// texte est trop long pour être découpé.
+pub fn each_gram(text: &str, mut f: impl FnMut(&str)) -> bool {
+    let folded = gram_fold(text);
+    if folded.len() > GRAM_TEXT_BYTES {
+        f(GRAM_LONG);
+        return false;
+    }
+    each_gram_folded(&folded, &mut f);
+    true
+}
+
+/// La forme d'un texte dans un index de trigrammes : `unaccent`, puis le `s`
+/// long (`ſ`, que `unaccent` rend pour `ẛ`) ramené à `s`. Elle est la même
+/// pour un texte, sa minuscule et son `unaccent` (essai
+/// `the_folded_form_is_stable_under_lower_and_unaccent`).
+pub fn gram_fold(text: &str) -> String {
+    let u = unaccent(text);
+    if u.contains('ſ') { u.replace('ſ', "s") } else { u }
+}
+
+/// Les trigrammes d'un texte déjà passé par `gram_fold`.
+pub fn each_gram_folded(folded: &str, f: &mut dyn FnMut(&str)) {
+    let starts: Vec<usize> = folded.char_indices().map(|(i, _)| i).collect();
+    for (n, &at) in starts.iter().enumerate() {
+        let end = starts.get(n + 3).copied().unwrap_or(folded.len());
+        f(&folded[at..end]);
+    }
 }
 
 /// Spécification de clé d'un mot.
@@ -551,6 +603,10 @@ pub fn insert_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<
             crate::geo::insert_row(w, t, def, vals, id)?;
             continue;
         }
+        if def.tri {
+            crate::grams::put_row(w, def, vals, id)?;
+            continue;
+        }
         part_key(def, vals, &mut s.part);
         let part = std::mem::take(&mut s.part);
         rt.fill(def, vals);
@@ -572,6 +628,10 @@ pub fn delete_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<
     for def in &t.searches {
         if def.geo {
             crate::geo::delete_row(w, t, def, vals, id)?;
+            continue;
+        }
+        if def.tri {
+            crate::grams::drop_row(w, def, id)?;
             continue;
         }
         part_key(def, vals, &mut s.part);
@@ -596,6 +656,14 @@ pub fn update_row(w: &WriteTx, t: &TableDef, old: &[Value], new: &[Value], id: u
     for def in &t.searches {
         if def.geo {
             crate::geo::update_row(w, t, def, old, new, id)?;
+            continue;
+        }
+        if def.tri {
+            // Un texte changé rejoint les textes récents ; ses anciennes
+            // entrées restent dans les listes (sur-ensemble).
+            if def.cols.iter().any(|&c| old[c] != new[c]) {
+                crate::grams::put_row(w, def, new, id)?;
+            }
             continue;
         }
         let touched = def
@@ -670,6 +738,10 @@ pub fn rebuild(w: &WriteTx, t: &TableDef, rows: &[(u64, Vec<u8>)]) -> Result<(),
     for def in &t.searches {
         if def.geo {
             crate::geo::rebuild(w, t, def, rows)?;
+            continue;
+        }
+        if def.tri {
+            crate::grams::rebuild(w, t, def, rows)?;
             continue;
         }
         w.clear(def.tree)?;
@@ -815,7 +887,43 @@ mod tests {
             part: Vec::new(),
             cols,
             geo: false,
+            tri: false,
         }
+    }
+
+    fn grams(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        each_gram(text, |g| out.push(g.to_string()));
+        out
+    }
+
+    #[test]
+    fn a_text_is_cut_in_trigrams_of_its_folded_form() {
+        assert_eq!(grams("Éléa"), ["ele", "lea", "ea", "a"]);
+        assert_eq!(grams("ab"), ["ab", "b"]);
+        assert!(grams("").is_empty());
+        // Sous-chaîne exacte, `lower` et `unaccent` : la même forme.
+        assert_eq!(grams("ŒUF"), grams("oeuf"));
+        assert_eq!(grams("Σίσυφος"), grams(&"Σίσυφος".to_lowercase()));
+        // Trop long : la seule marque.
+        let long = "x".repeat(GRAM_TEXT_BYTES + 1);
+        assert_eq!(grams(&long), [GRAM_LONG]);
+        assert_eq!(grams(&"x".repeat(GRAM_TEXT_BYTES)).len(), GRAM_TEXT_BYTES);
+    }
+
+    /// Ce sur quoi repose la présélection : un caractère, sa minuscule et
+    /// son `unaccent` ont la même forme. Tous les caractères Unicode.
+    #[test]
+    fn the_folded_form_is_stable_under_lower_and_unaccent() {
+        let mut bad = Vec::new();
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            let s = c.to_string();
+            let g = gram_fold(&s);
+            if gram_fold(&unaccent(&s)) != g || gram_fold(&s.to_lowercase()) != g || gram_fold(&g) != g {
+                bad.push(c);
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     #[test]

@@ -119,6 +119,16 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture. Rapport n° 70 : ce qui est garanti exactement (compte par périodes, préfixes quand la table est pleine, simultanéité de `failures`, 401 non compté) ; la recette promettait plus que le compteur ne tenait",
     ),
     (
+        "lingot://recettes/listes",
+        2_300,
+        "15 décembre 2026 : la forme de `contains` que l'index de trigrammes sert et la note de `lingot check` ; sans elles un agent écrit une recherche qui lit toute la table (Réservations : 12 requêtes par seconde)",
+    ),
+    (
+        "lingot://recettes/gabarits",
+        2_300,
+        "15 décembre 2026 : `{{money}}` ; sans lui un agent double chaque vue de page pour mettre un montant en forme",
+    ),
+    (
         "lingot://recettes/recherche",
         2_200,
         "banc n° 4 : résultats et liste paginée dans la même page, un curseur par liste",
@@ -135,8 +145,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/exploitation",
-        3_800,
-        "banc n° 4 : la précision après le code de `X-Lingot-Error` et le jeton `_csrf` d'une page sans formulaire, deux défauts du script de vérification de l'agent. le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
+        4_100,
+        "15 décembre 2026 : `--port` et `import_password_cost`, que l'agent de Réservations a contournés par une copie de l'application et 146 s d'import. banc n° 4 : la précision après le code de `X-Lingot-Error` et le jeton `_csrf` d'une page sans formulaire, deux défauts du script de vérification de l'agent. le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
     ),
     (
         "lingot://recettes/direct",

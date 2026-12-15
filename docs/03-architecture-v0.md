@@ -51,6 +51,8 @@ Les analyseurs sont écrits à la main, en descente récursive. C'est ce qui per
 | `meta` | nom | compteurs d'identifiants, version du schéma |
 | `auth/users`, `auth/sessions`, `auth/tokens` | voir Authentification | |
 
+**Cache (15 décembre 2026).** `lingot_web::cache_bytes` : `LINGOT_CACHE_MB`, sinon un huitième de `MemTotal`, entre 64 et 512 Mio. redb garde les pages jusqu'à ce plafond et ne les rend pas. `lingot import` compacte le fichier à la fin : la construction des index laisse des pages libres.
+
 ### Encodage des clés
 
 Les clés d'index sont comparables octet par octet, pour que l'ordre de redb soit l'ordre voulu.
@@ -113,6 +115,17 @@ L'index se tient dans `rows.rs`, au même endroit que l'historique : `insert_row
 
 À l'exécution, le plan d'une vue qui cherche commence par `Access::Search { search, eq, query, order }` (`lingot-exec/src/search.rs`). La requête est découpée en mots entiers et un début de mot ; chaque mot est une liste triée par `!id` (un saut lit le paquet de la cible, et le suivant si aucune de ses lignes n'est sous la cible). L'intersection saute (leapfrog) de liste en liste : la liste en tête propose un `id`, chaque autre cherche la première entrée au moins égale. Le début de mot devient l'union des listes des mots qu'il couvre, s'il en couvre au plus 32 (1 024 s'il est seul) ; au-delà, il est vérifié sur la ligne chargée, ou, seul, toutes ses entrées sont lues. `SearchOrder::Recent` rend les lignes au fil de l'intersection et s'arrête à la page ; `SearchOrder::Rank` lit toutes les lignes trouvées, les trie par (`rank`, `id`) décroissants et reprend au curseur (4 octets de rang, 8 d'`id`). Chaque saut, entrée lue (une ligne d'un paquet, pas un paquet) et ligne chargée compte dans le budget de lecture : le budget est celui de l'ancien format, entrée pour entrée. Une base sans l'arbre l'obtient par `migrate`.
 
+### Index de trigrammes pour `contains` (15 décembre 2026)
+
+Troisième sorte de `SearchDef` (`tri: true`, une colonne `text`, sans partition), et deux arbres :
+
+- `i/<table>/tri(<col>)~new`, **les textes récents** : `id` → forme pliée du texte (`search::gram_fold` : `unaccent`, puis `ſ` ramené à `s` ; la même pour un texte, sa minuscule et son `unaccent`). Une ligne écrite n'y pose qu'une clé.
+- `i/<table>/tri(<col>)`, **les listes** : (tranche de 65 536 `id`, trigramme) → rangs des lignes de la tranche, croissants, en écarts de longueur variable (un octet par ligne quand elles se suivent). Les trigrammes d'un texte : chaque suite de trois caractères de sa forme pliée, plus les deux et le dernier caractères de la fin, pour qu'un motif d'un ou deux caractères soit le début d'une clé. Un texte de plus de 1 024 octets ne porte que la marque `GRAM_LONG`.
+
+Quand 1 024 textes récents attendent (`grams::MERGE_AT`), la transaction qui pose le dernier les verse dans les listes (`grams::merge`, sous le journal d'annulation de l'action). Les listes sont rangées par tranche d'abord : celles que touchent des lignes nouvelles sont voisines, et verser coûte des pages en proportion des octets, pas du nombre de trigrammes. La première version tenait une liste par trigramme à chaque écriture, comme l'index de `matches` : vingt à trente pages touchées par ligne, et le débit des créations de Réservations divisé par trois (137 → 80 req/s à une connexion). Les listes sont un sur-ensemble : une ligne supprimée ou un texte changé y laissent leurs entrées, que la reconstruction (`lingot migrate`) retire ; le lecteur relit chaque candidate et lui applique les filtres de la vue.
+
+Côté vérificateur (`lingot-check/src/prefilter.rs`) : après la première passe, `analyse` cherche dans chaque vue une condition toujours vraie pour une ligne rendue qui soit un `or` de termes connus (`PreTerm::Free`, `Own`, `Joined`), et `request` demande les index (`SearchReq { tri: true }`, et un index ordinaire sur la colonne de jointure pour remonter d'une table jointe). Après la seconde, `plan` pose `Step::prefilter`. À l'exécution (`Exec::preselect`, `lingot-exec/src/grams.rs`) : les textes récents sont comparés au motif, les listes de chaque tranche croisées, de la plus récente à la plus ancienne ; au-delà de la borne (`ir::prefilter_cap`) la présélection s'efface et le parcours du plan se fait. Sinon les candidates sont lues par `id`, leurs clés d'index calculées, bornées par l'intervalle du plan, triées, et données à la boucle du parcours, inchangée. L'empreinte des index porte une ligne `grams ... slices`.
+
 ### Recherche géographique (8 décembre 2026)
 
 `within(x.lat, x.lon, :lat, :lon, :km)` et `inside(x.lat, x.lon, :south, :west, :north, :east)` suivent le chemin de `matches` : `compile::geo_spec` lit l'appel, `request_search` demande un `SearchReq` marqué `geo`, `build_searches` ajoute un `SearchDef { geo: true, cols: [lat, lon] }` et l'arbre `i/<table>/<part>+geo(<lat>,<lon>)`. L'empreinte des index porte une ligne `geo ... cells` (une table sans recherche géographique garde la sienne) : ajouter la vue fait refuser `serve` et reconstruire par `migrate`. L'accès est `Access::Search { geo: Some(GeoQuery { shape, args, scales }), order }`, `query` valant la constante nulle ; la règle d'accès (`search_policy`), le refus de `scan`, la partition par les égalités et le direct sont ceux de `matches`. `distance` se compile en `CExpr::Distance(slot)`, permis seulement dans la projection d'une vue `within` (`Compiler::geo_distance`, effacé à l'entrée de toute sous-requête).
@@ -132,6 +145,7 @@ Le plan est un arbre d'opérateurs interprété :
 | Opérateur | Rôle |
 |---|---|
 | `IndexRange` | Parcours d'un index sur un préfixe d'égalités, avec borne d'inégalité et reprise au curseur |
+| `IndexOnlyRange` | Le même parcours quand l'index porte toutes les colonnes lues : aucune ligne n'est chargée, les colonnes sont relues de la clé. Depuis le 15 décembre 2026, une vue groupée sans page qui lit un intervalle non borné demande un index couvrant (`compile::cover_request` : au plus quatre colonnes de largeur fixe à la suite de celles du parcours) ; deux agrégats identiques n'en font qu'un |
 | `PointGet` | Lecture d'une ligne par `id` |
 | `Lookup` | Jointure par boucle imbriquée : pour chaque ligne, `IndexRange` ou `PointGet` dans la table jointe |
 | `SemiJoin` | `exists` et `not exists` |
@@ -171,7 +185,7 @@ Les routes sont connues à la compilation : pages, actions de formulaire (`POST 
 
 ### Sessions et authentification
 
-- Mots de passe hachés avec Argon2id (crate à vérifier sur crates.io).
+- Mots de passe hachés avec Argon2id (19 Mio, deux passes). Le hachage porte ses paramètres : un import déclaré `import_password_cost = "reduced"` écrit des hachages à 1 Mio et une passe, que `auth::needs_rehash` reconnaît ; la connexion qui en vérifie un calcule aussi le hachage au coût entier, et la transaction qui ouvre la session le range (`auth::rehash`, 15 décembre 2026). Une seule mémoire de travail de 19 Mio est gardée d'un hachage à l'autre ; les hachages simultanés réservent la leur au-dessus du seuil où l'allocateur rend la mémoire au système.
 - Session : identifiant aléatoire de 256 bits dans un cookie `HttpOnly`, `SameSite=Lax`, `Secure` en production. Table `auth/sessions`.
 - Jeton CSRF par session, ajouté par le compilateur à chaque formulaire, comparé en temps constant.
 - Jetons d'API : valeur aléatoire montrée une fois, seule son empreinte SHA-256 est stockée.
@@ -236,7 +250,7 @@ Après le contre-essai n° 63 (`docs/08-decisions.md`).
 
 ## Import
 
-`lingot import <app> --dir <dossier>` lit un fichier `<table>.csv` par table, avec en-tête. Les `id` sont fournis par le fichier et les compteurs sont ajustés. `auth_user.csv` porte `id,email,password` en clair : les mots de passe sont hachés à l'import, en parallèle. L'import écrit par lots et construit les index à la fin.
+`lingot import <app> --dir <dossier>` lit un fichier `<table>.csv` par table, avec en-tête. Les `id` sont fournis par le fichier et les compteurs sont ajustés. `auth_user.csv` porte `id,email,password` en clair : les mots de passe sont hachés à l'import, en parallèle sur tous les cœurs (30 ms de processeur par compte au coût entier, 0,6 ms sous `[auth] import_password_cost = "reduced"`) ; l'import dit le nombre, le coût et le temps. L'import écrit par lots et construit les index à la fin.
 
 ## Export (7 décembre 2026)
 

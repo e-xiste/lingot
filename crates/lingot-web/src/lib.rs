@@ -65,21 +65,52 @@ pub enum Mode {
     Dev,
 }
 
-/// Taille du cache de redb, en octets (`LINGOT_CACHE_MB`, 512 par défaut).
+/// Taille du cache de redb, en octets : `LINGOT_CACHE_MB`, sinon un huitième
+/// de la mémoire de la machine, entre 64 et 512 Mio (15 décembre 2026 : le
+/// défaut fixe de 512 prenait la moitié d'une machine de 1 Gio). Le cache
+/// garde les pages lues et écrites jusqu'à ce plafond et ne les rend pas :
+/// c'est lui qui fait monter la mémoire d'un serveur qui écrit.
 pub fn cache_bytes() -> usize {
     std::env::var("LINGOT_CACHE_MB")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(512)
+        .unwrap_or_else(|| default_cache_mb(machine_memory_mb()))
         << 20
 }
 
+/// Le cache par défaut, en Mio, d'une machine de `memory` Mio (`None` :
+/// inconnue).
+fn default_cache_mb(memory: Option<usize>) -> usize {
+    memory.map_or(512, |m| (m / 8).clamp(64, 512))
+}
+
+/// Mémoire de la machine, en Mio (`MemTotal` de `/proc/meminfo`).
+fn machine_memory_mb() -> Option<usize> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    let kb: usize = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb / 1024)
+}
+
 /// Vérifie la source d'une application. En cas d'erreur, rend leur texte.
+/// Le port donné à la ligne de commande (`lingot serve <app> --port N`, 15
+/// décembre 2026) : il remplace `[server] port` pour ce processus, à chaque
+/// chargement de la source, et pour celui qui prend sa suite.
+static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+/// Fait écouter ce processus sur `port` au lieu de `[server] port`.
+pub fn listen_on(port: u16) {
+    let _ = PORT.set(port);
+}
+
 pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     let src = SourceSet::load(app_dir).map_err(|e| format!("cannot read `{}`: {e}", app_dir.display()))?;
     let res = check(&src);
     match res.program {
-        Some(p) => {
+        Some(mut p) => {
+            if let Some(port) = PORT.get() {
+                p.config.port = *port;
+            }
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
@@ -1908,12 +1939,12 @@ fn upgrade_on_signal(
             // (rapport n° 55, M3). Le mutex est tenu le temps du lancement.
             let token = upgrade::new_token();
             let mut slot = expected.hold();
-            let started = tokio::process::Command::new(&binary)
-                .arg("serve")
-                .arg(&app_dir)
-                .arg("--takeover")
-                .env(upgrade::TOKEN_ENV, &token)
-                .spawn();
+            let mut command = tokio::process::Command::new(&binary);
+            command.arg("serve").arg(&app_dir).arg("--takeover");
+            if let Some(port) = PORT.get() {
+                command.arg(format!("--port={port}"));
+            }
+            let started = command.env(upgrade::TOKEN_ENV, &token).spawn();
             let pid = started.as_ref().ok().and_then(tokio::process::Child::id);
             *slot = pid.map(|p| (token, p));
             drop(slot);
@@ -2421,6 +2452,19 @@ mod r60_tests {
 
 #[cfg(test)]
 mod r59_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_cache_follows_the_memory_of_the_machine() {
+        assert_eq!(default_cache_mb(None), 512);
+        assert_eq!(default_cache_mb(Some(256)), 64);
+        assert_eq!(default_cache_mb(Some(1024)), 128);
+        assert_eq!(default_cache_mb(Some(2048)), 256);
+        assert_eq!(default_cache_mb(Some(4096)), 512);
+        assert_eq!(default_cache_mb(Some(65536)), 512);
+        // La machine des essais dit sa mémoire.
+        assert!(machine_memory_mb().is_none_or(|m| m > 0));
+    }
     use super::IdleWrite;
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -718,14 +718,15 @@ fn a_paged_administration_list_scans_by_cursor() {
     let v = &p.views[0];
     assert!(v.paged() && v.declared_scan() && v.query.sort.is_empty());
     // La table filtrée est parcourue dans l'ordre du tri ; la jointure reste
-    // une lecture par clé, et la recherche un filtre.
+    // une lecture par clé, et la recherche un filtre, que précède depuis le
+    // 15 décembre 2026 une présélection par l'index de trigrammes.
     assert!(v.query.steps[0].unbounded && !v.query.steps[1].unbounded);
     assert!(matches!(&v.query.steps[0].access, Access::Range { eq, .. } if eq.is_empty()));
     assert!(matches!(v.query.steps[1].access, Access::Point { .. }));
     assert_eq!(v.query.steps[1].on.len(), 1);
     let e = explain(&p, "all_bookings").unwrap();
     let text = e.plan.join("\n");
-    assert!(text.contains("IndexRange bookings using i/bookings/start~desc (declared scan)\nLookup PointGet services where id = bookings.service_id\n  Filter (:q is null or contains(lower(bookings.client), lower(:q)) or contains(lower(services.name), lower(:q)))\nLimit 20 per page, cursor on the index key"), "{text}");
+    assert!(text.contains("IndexRange bookings using i/bookings/start~desc (declared scan)\n  Preselect by trigrams using i/bookings/tri(client), i/services/tri(name) then i/bookings/service_id: the rows that can match are read by id, in the order of the index, when they are few (at most 4096, fewer in a small table); else, or for an empty searched text, the range is read as written\nLookup PointGet services where id = bookings.service_id\n  Filter (:q is null or contains(lower(bookings.client), lower(:q)) or contains(lower(services.name), lower(:q)))\nLimit 20 per page, cursor on the index key"), "{text}");
     assert_eq!(e.rows_read_bound, None);
     assert!(explain_text(&e).contains("rows read at most: the whole table (declared scan)\n"));
 

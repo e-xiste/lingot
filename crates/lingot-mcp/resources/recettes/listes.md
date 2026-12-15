@@ -29,5 +29,5 @@ policy revenue: is_staff();
 
 - `scan` nomme la première table, et seulement si aucune égalité ne la borne ; table jointe et sous-requête restent atteintes par une égalité. Refusé hors d'une vue, dans une unité `operator`, une vue `returns one` sans agrégat. `lingot_explain` et `lingot_access` l'affichent.
 - Personnel (tout) et client (les siennes, par index) sur une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (E0607).
-- `contains(t, motif)` : sous-chaîne exacte. Un filtre : la page lit jusqu'à trouver ses lignes, toute la table si rien ne correspond. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>`.
+- `contains(t, motif)` : sous-chaîne exacte. Écrit comme ci-dessus (colonne nue ou sous `lower`, seul ou en `or`, tables jointes par une clé), Lingot tient un index de trigrammes : un motif rare ou absent ne lit que ses lignes (`Preselect` dans `lingot_explain`) ; sinon `lingot check` écrit une note et la forme à écrire. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>`.
 - Tri par expression ou alias (`order by total desc`) : en mémoire, donc `limit`, jamais `page`.

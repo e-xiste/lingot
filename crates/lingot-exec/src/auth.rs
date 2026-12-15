@@ -5,7 +5,7 @@
 //! Lingot : ils vivent dans un arbre que seul ce module ouvre.
 
 use crate::eval::ExecError;
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use lingot_check::ir::{Schema, Value};
 use lingot_store::rows::id_key;
 use lingot_store::schema::{
@@ -120,21 +120,108 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Octets au-dessus desquels l'allocateur du système (glibc) prend toujours
+/// une allocation à part et la rend au système dès qu'elle est libérée : le
+/// plus haut que puisse monter son seuil, 32 Mio.
+const RETURNED_ABOVE: usize = 32 << 20;
+
+/// Mémoire de travail d'un hachage au coût nominal (19 Mio), gardée pour le
+/// suivant : une seule. Mesures du 15 décembre 2026 : sans rien garder, une
+/// connexion passe de 19 à 34 ms (19 Mio de pages neuves à chaque fois) ;
+/// en laissant faire l'allocateur, huit connexions simultanées laissaient
+/// 96 Mo au processus pour toujours. Un hachage qui trouve la place prise
+/// réserve la sienne au-dessus de `RETURNED_ABOVE` : elle est rendue à la
+/// fin. Le processus garde donc 19 Mio, quel que soit le nombre de cœurs.
+static SPARE: std::sync::Mutex<Option<Vec<Block>>> = std::sync::Mutex::new(None);
+
 fn argon(m: u32, t: u32, p: u32, pw: &[u8], salt: &[u8]) -> Option<[u8; 32]> {
     let params = Params::new(m, t, p, Some(32)).ok()?;
+    let n = params.block_count();
+    // Un coût réduit (import) travaille dans 1 Mio : l'allocateur suffit.
+    let large = n * Block::SIZE >= 8 << 20;
+    let kept = if large {
+        SPARE.lock().ok().and_then(|mut s| s.take()).filter(|b| b.len() == n)
+    } else {
+        None
+    };
+    let mut blocks = match kept {
+        Some(b) => b,
+        None => {
+            let room = if large {
+                n.max(RETURNED_ABOVE / Block::SIZE + 1)
+            } else {
+                n
+            };
+            let mut b: Vec<Block> = Vec::with_capacity(room);
+            b.resize(n, Block::new());
+            b
+        }
+    };
     let mut out = [0u8; 32];
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(pw, salt, &mut out)
-        .ok()?;
+    let done = Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into_with_memory(
+        pw,
+        salt,
+        &mut out,
+        &mut blocks[..],
+    );
+    if large
+        && let Ok(mut spare) = SPARE.lock()
+        && spare.is_none()
+    {
+        *spare = Some(blocks);
+    }
+    done.ok()?;
     Some(out)
 }
 
 /// Hache un mot de passe. Coûteux (dizaines de millisecondes) : à appeler
 /// hors du fil d'écriture et hors des tâches asynchrones.
 pub fn hash_password(pw: &str) -> String {
+    hash_at(pw, M_COST, T_COST)
+}
+
+fn hash_at(pw: &str, m: u32, t: u32) -> String {
     let salt: [u8; 16] = random_bytes();
-    let h = argon(M_COST, T_COST, P_COST, pw.as_bytes(), &salt).expect("argon2 parameters are valid");
-    format!("argon2id${M_COST}${T_COST}${P_COST}${}${}", hex(&salt), hex(&h))
+    let h = argon(m, t, P_COST, pw.as_bytes(), &salt).expect("argon2 parameters are valid");
+    format!("argon2id${m}${t}${P_COST}${}${}", hex(&salt), hex(&h))
+}
+
+// Coût réduit d'un import déclaré `[auth] import_password_cost = "reduced"`
+// (15 décembre 2026) : 1 Mio, une passe, soit environ 1/40 du coût nominal.
+// Le hachage porte ses paramètres : il se vérifie comme un autre, et la
+// première connexion réussie le remplace par un hachage au coût nominal
+// (`needs_rehash`).
+const IMPORT_M_COST: u32 = 1024;
+const IMPORT_T_COST: u32 = 1;
+
+/// Hache un mot de passe au coût réduit d'un import déclaré. Jamais pour une
+/// inscription ni pour un changement de mot de passe.
+pub fn hash_password_for_import(pw: &str) -> String {
+    hash_at(pw, IMPORT_M_COST, IMPORT_T_COST)
+}
+
+/// Vrai si ce hachage a été calculé sous le coût nominal (import à coût
+/// réduit, ou coût relevé depuis) : la connexion qui le vérifie le refait.
+pub fn needs_rehash(stored: &str) -> bool {
+    let mut parts = stored.split('$');
+    match (
+        parts.next(),
+        parts.next().map(str::parse::<u32>),
+        parts.next().map(str::parse::<u32>),
+    ) {
+        (Some("argon2id"), Some(Ok(m)), Some(Ok(t))) => m < M_COST || t < T_COST,
+        _ => false,
+    }
+}
+
+/// Remplace le hachage `checked` du compte par `new`, calculé du même mot de
+/// passe au coût nominal. Rien si le hachage a changé entre-temps. Les
+/// sessions restent ouvertes : le mot de passe est le même.
+pub fn rehash(w: &WriteTx, user: u64, checked: &str, new: &str) -> Result<(), ExecError> {
+    if password_hash(w, user)?.as_deref() == Some(checked) {
+        w.put(TREE_AUTH_PW, &id_key(user), new.as_bytes())?;
+    }
+    Ok(())
 }
 
 pub fn verify_password(pw: &str, stored: &str) -> bool {
