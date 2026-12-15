@@ -82,6 +82,7 @@ Dépendances Composer directes : 7 (dont `symfony/flex`, greffon d'installation)
 8. **`./run.sh import` pendant que l'application tourne** fonctionne (vérifié), mais les sessions et jetons sont vidés, comme demandé.
 9. **Recherche et accents** : `é` et `e` sont distincts ; la casse est ignorée (y compris, par `ILIKE`, pour les lettres accentuées quand la collation de la base le permet).
 10. **Nom de fichier téléversé** : gardé tel qu'il est envoyé, séparateurs `/` et `\` compris (`../../x.pdf` s'affiche `../../x.pdf`). Ce n'est qu'un libellé : le contenu est en base, rien n'est écrit sur disque sous ce nom. L'en-tête `Content-Disposition` du téléchargement ne propose, lui, que le dernier segment du nom, sans `..` ni point initial (`../../etc/passwd.pdf` donne `filename=passwd.pdf` ; un nom sans segment utilisable donne `fichier`).
+11. **Chemins d'URL non normalisés** : `/static/app.css` n'est servie que pour cette URL exacte. `/x/../static/app.css`, `/static/./app.css`, `/static//app.css` répondent 404, comme toute URL à `..` ; `/index.php` et `/index.php/...` répondent 404.
 
 ## Ce qui a été vérifié, et comment
 

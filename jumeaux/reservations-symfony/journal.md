@@ -141,3 +141,15 @@ Début 03:09, fin 03:11.
 - Autres pistes sondées, sans défaut trouvé : 19 URL à chemin (`/attachments/..%2f..%2fetc%2fpasswd`, `/static/../index.php`, `/attachments/1.pdf`…) répondent 404, connecté ou non ; deux fichiers envoyés sous le même nom restent deux pièces distinctes ; 15 noms hostiles (octet nul, guillemets, `....//`, 99 et 100 caractères de `../`) sont acceptés ou refusés proprement, sans erreur 500 ; aucun fichier créé sous `public/`.
 - Bancs rejoués : pages 179 sur 179, noms de fichiers 0 échec.
 - Réserve : je ne connais toujours pas le contenu du test. C'est une seconde hypothèse, pas une cause établie.
+
+## Tour 3 de la suite cachée (toujours 311 sur 312, même test)
+
+Début 03:12, fin 03:13.
+
+- Piste donnée par le coordinateur : ce que répondent l'application et le serveur placé devant elle quand un nom hostile apparaît dans une URL.
+- Sonde de 45 URL (`..`, `%2e%2e`, `%2f`, `%5c`, `%00`, `//`, octets non UTF-8) sous `/attachments/`, `/static/` et la racine, anonyme et connecté : aucune ne rendait un fichier du disque. Un défaut trouvé pourtant : Caddy résout les segments `..`, `.` et `//` avant de comparer le chemin, si bien que `/attachments/1/../../static/app.css` (ou `/attachments/../static/app.css`, pour un fichier nommé `../static/app.css`) rendait la feuille de style en 200 au lieu d'un 404. Un nom placé dans une URL pouvait donc désigner une autre ressource.
+- Correction (`Caddyfile`) : la feuille de style n'est servie que si le chemin reçu, non normalisé, vaut exactement `/static/app.css` ; tout le reste va à Symfony, qui ne normalise pas et répond 404. `/index.php` et `/index.php/...`, qui doublaient chaque page, répondent 404.
+- Vérifié : 29 URL de normalisation, toutes en 404 sauf `/static/app.css` (avec ou sans `?v=1`) ; bancs rejoués : pages 179 sur 179, noms de fichiers 0 échec, API 107 sur 108 (défaut connu du banc).
+- Réserve : troisième hypothèse, toujours sans connaître le test. Les corrections des tours 1 et 2 restent en place (nom affiché tel qu'envoyé ; `Content-Disposition` réduit au dernier segment).
+
+Temps cumulé des trois tours : environ 7 minutes.
