@@ -1,0 +1,160 @@
+path: /demos/fil/
+section: demos
+title: Fil : Lingot face à Symfony
+description: Le même réseau social écrit deux fois à l'aveugle, en Lingot et en Symfony, sur le même cahier des charges et la même suite de 174 tests. Développement, charge, et ce que Symfony fait mieux.
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Fil : Lingot face à Symfony</h1>
+<p class="lede">Deux agents IA ont écrit le même réseau social, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. Voici l'essai du 15 décembre 2026 : le développement, la charge, ce que Symfony fait mieux, et les limites de la mesure.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">Ce qui est comparé</h2>
+<p>Les chiffres de cette page viennent de deux livraisons écrites à l'aveugle pour cet essai, rangées dans le dossier <code>jumeaux/</code> du dépôt : <a href="{{github}}/tree/main/jumeaux/fil-lingot">la livraison Lingot</a> et <a href="{{github}}/tree/main/jumeaux/fil-symfony">la livraison Symfony</a>.</p>
+<p><strong>La démo Fil en ligne est une autre application Lingot</strong>, écrite plus tôt sur un autre cahier des charges, avec avatars et photos. Aucun chiffre de cette page ne vient d'elle.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">Le protocole</h2>
+<ul>
+<li><strong>Le même cahier des charges</strong> pour les deux agents : <a href="{{github}}/blob/main/docs/11-fil-cahier-des-charges.md">un réseau social réduit</a>, avec messages et réponses, abonnements, « j'aime », notifications, recherche, fil d'accueil en direct, e-mail de bienvenue par un service extérieur qui peut tomber en panne, et une API JSON.</li>
+<li><strong>À l'aveugle.</strong> Chaque agent ne reçoit que le cahier des charges. Il ne voit ni la suite de tests ni l'autre livraison.</li>
+<li><strong>L'agent Lingot</strong> n'a qu'une source : la documentation servie par le serveur MCP de Lingot, 108 Ko lus.</li>
+<li><strong>L'agent Symfony</strong> choisit sa pile et lit la documentation publique. Il a pris Symfony 8.2.1, Doctrine DBAL sans ORM, Messenger pour les e-mails, PostgreSQL 18, FrankenPHP 1.14.1 en mode worker et PHP 8.5.</li>
+<li><strong>La même suite cachée de 174 tests</strong> juge chaque livraison : 114 fonctionnels, 35 de sécurité, 14 de concurrence et 11 lents (reprise de l'e-mail à travers une panne et un redémarrage). Elle a d'abord été éprouvée sur une application témoin, où elle attrape 47 des 48 fautes qu'on y a glissées.</li>
+<li><strong>La même machine et le même outil</strong> mesurent ensuite chaque livraison, l'une après l'autre, avec le même jeu de données, les mêmes scénarios et les mêmes comptes.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Le développement</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th></th><th class="n">Lingot</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Durée d'écriture</th><td class="n">37 min</td><td class="n">39 min</td></tr>
+<tr><th>Suite cachée, premier passage</th><td class="n">174 sur 174</td><td class="n">174 sur 174</td></tr>
+<tr><th>Tours de correction</th><td class="n">0</td><td class="n">0</td></tr>
+<tr><th>Tokens consommés</th><td class="n">environ 249 000</td><td class="n">environ 273 000</td></tr>
+<tr><th>Lignes écrites</th><td class="n">838 dans 23 fichiers</td><td class="n">2 405 dans 56 fichiers</td></tr>
+<tr><th>Documentation</th><td class="n">108 Ko par MCP, seule source</td><td class="n">documentation publique de la pile</td></tr>
+</tbody>
+</table>
+</div>
+<p>Les deux livraisons passent toute la suite au premier passage. Le développement ne départage presque pas les deux agents : deux minutes et 9 % de tokens d'écart. Le code, lui, est près de trois fois plus court en Lingot.</p>
+<p>L'agent Lingot a été arrêté 42 minutes à la demande du porteur du projet, puis relancé avec son contexte : la pause n'est pas comptée. Le journal de l'agent Symfony annonce 1 h 38, mais ses propres heures (16 h 35, 17 h 13) et la durée relevée de son exécution donnent 39 minutes. Les lignes sont comptées par l'outil de mesure ; celles de Lingot comprennent un script Python de 98 lignes qui prépare l'import.</p>
+<p><strong>Ce que l'agent Lingot a dû contourner.</strong> Les reprises d'un appel sortant s'espacent jusqu'à deux heures et ne se règlent pas : il a écrit sa propre file d'envoi, relancée toutes les 2 secondes. L'adresse d'un appel sortant est écrite dans la source : son script de lancement recopie l'application pour y mettre celle du service. Un fil paginé se lit sur une seule table : il a donc écrit le fil à la publication, une ligne par abonné.</p>
+</div>
+</section>
+
+<section class="band" id="runtime">
+<div class="wrap text">
+<h2 class="bar-purple">L'exécution</h2>
+<p>Jeu de données : 100 000 comptes, 1 000 000 de messages, 2 000 000 d'abonnements dont 50 000 vers un même compte, 1 000 000 de « j'aime ». Machine : AMD EPYC 7543, 4 cœurs, 15 988 Mo, Ubuntu 24.04. Outil : k6, 15 secondes d'échauffement puis 30 secondes de mesure, trois répétitions à 1, 16 et 64 connexions, médiane retenue. Aucune mesure n'est invalide : aucune répétition ne dépasse 0,1 % d'erreurs.</p>
+<p>La livraison Lingot est un binaire seul. La livraison Symfony tourne sous FrankenPHP avec 8 workers dans un conteneur Docker, et sa base PostgreSQL dans un autre.</p>
+<p><strong>Les deux agents n'ont pas fait le même choix pour le fil.</strong> Lingot l'écrit à la publication, une ligne par abonné ; Symfony le calcule à la lecture. Les lectures du fil favorisent le premier choix, les publications le second.</p>
+
+<h3>Import, démarrage, mémoire</h3>
+{{cmp measures}}
+<p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. La mémoire est donnée sans double compte. Celle de l'application Symfony vient de son conteneur, dont les processus ne laissent pas lire leur détail.</p>
+<p>Le fil écrit à la publication pèse lourd côté Lingot : 36,6 millions de lignes après l'import, et 5,1 Go sur disque contre 874 Mo.</p>
+
+<h3>Débit à 64 connexions, en requêtes par seconde</h3>
+{{cmp throughput 64}}
+
+<h3>Temps de réponse à 64 connexions</h3>
+<p>Temps médian (p50) et 99ᵉ centile (p99). Le cahier des charges vise moins de 20 ms au 99ᵉ centile pour le fil, un profil et la page d'un message, et moins de 100 ms pour publier.</p>
+{{cmp latency 64 P1 P2 P3 A1 A2 A3}}
+
+<h3>Publier depuis le compte aux 50 000 abonnés</h3>
+<p>Une publication à la fois, cinq par répétition, trois répétitions. On relève le temps de réponse, puis le délai avant que le message soit dans le fil de quatre abonnés observés.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Médiane</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Rapport</th></tr></thead>
+<tbody>
+<tr><th>Temps de réponse de la publication</th><td class="n">3 004 ms</td><td class="n">2,84 ms</td><td class="n">×1 057 Symfony</td></tr>
+<tr><th>Délai avant d'être dans le fil des abonnés</th><td class="n">23 543 ms</td><td class="n">6 ms</td><td class="n">×3 924 Symfony</td></tr>
+</tbody>
+</table>
+</div>
+<p>Le cahier exige moins de 5 secondes. Lingot ne les tient pas, et sa livraison le reconnaît ; le pire cas relevé est de 36 secondes.</p>
+
+<h3>Publier, aux trois niveaux</h3>
+{{cmp levels A2}}
+
+<h3>Poids des pages</h3>
+<p>Relevé dans Chromium, cache vide. Seul le fil d'accueil charge du JavaScript, pour sa mise à jour en direct : 2 719 octets côté Lingot, qui garde une connexion ouverte, et 1 108 côté Symfony, qui interroge le serveur toutes les 2 secondes.</p>
+{{cmp weight}}
+
+<h3>Taille du livrable et dépendances</h3>
+{{cmp size}}
+</div>
+</section>
+
+<section class="band band-mist" id="symfony-better">
+<div class="wrap text">
+<h2 class="bar-red">Là où Symfony fait mieux</h2>
+<ul>
+<li><strong>Publier : 16 fois plus de débit à 64 connexions.</strong> 1 707 publications par seconde contre 109 ; temps médian 36 ms contre 599 ms. À une connexion, 461 contre 31. Lingot écrit une ligne par abonné à chaque message, et la publication n'atteint pas les 100 ms visées.</li>
+<li><strong>Le compte aux 50 000 abonnés.</strong> La publication répond en 2,8 ms contre 3,0 s, et le message est dans le fil des abonnés en 6 ms contre 23,5 s.</li>
+<li><strong>L'import : 21 fois plus rapide.</strong> 13,6 s contre 284,7 s, dont l'écriture des 36,6 millions de lignes du fil.</li>
+<li><strong>Le disque : 6 fois moins.</strong> 874 Mo contre 5,1 Go.</li>
+<li><strong>Le pic de mémoire sous charge.</strong> 479 Mo contre 611 Mo, pendant les publications du compte aux 50 000 abonnés.</li>
+<li><strong>Aimer, à 1 et 16 connexions.</strong> 416 contre 111 par seconde à une connexion, 955 contre 665 à 16.</li>
+</ul>
+<h3>Ce que Lingot en fait</h3>
+<p>Inscrit au travail à venir, sans date promise : lire un fil paginé fusionné sur les comptes suivis, sans l'écrire à la publication ; l'écriture à faible concurrence ; des reprises d'appel sortant réglables ; l'adresse d'un appel sortant lue dans l'environnement.</p>
+</div>
+</section>
+
+<section class="band" id="lingot-better">
+<div class="wrap text">
+<h2 class="bar-green">Là où Lingot fait mieux</h2>
+<ul>
+<li><strong>Toutes les lectures</strong>, de 6 à 8,5 fois le débit de Symfony à 16 et 64 connexions : le fil d'accueil sert 9 943 requêtes par seconde contre 1 172, la page d'un message 13 497 contre 1 580.</li>
+<li><strong>Le temps de réponse de ces lectures.</strong> À 64 connexions, seul Lingot tient l'objectif de 20 ms au 99ᵉ centile pour le fil (18,4 ms contre 66,8 ms), un profil (15,7 contre 48,1) et la page d'un message (14,0 contre 51,6).</li>
+<li><strong>Le code.</strong> 838 lignes contre 2 405, pour le même résultat à la suite cachée.</li>
+<li><strong>Le démarrage à froid.</strong> 26 ms, contre 636 ms pour Symfony quand sa base tourne déjà et 1 482 ms quand il faut la relancer.</li>
+<li><strong>La mémoire au repos.</strong> 55 Mo contre 218 Mo.</li>
+<li><strong>Aimer, à 64 connexions.</strong> 1 242 par seconde contre 913, au même 99ᵉ centile.</li>
+<li><strong>Le nombre de pièces.</strong> Un processus contre 22, une dépendance de 15,6 Mo contre 58 et 330 Mo.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-ink" id="limits">
+<div class="wrap text">
+<h2>Ce qui limite la portée du résultat</h2>
+<ul>
+<li><strong>Un seul essai par pile.</strong> Aucune idée de la variance.</li>
+<li><strong>La livraison Lingot était présente dans l'arbre de travail de l'agent Symfony</strong>, parti du dépôt après qu'elle y a été versée. La consigne lui interdisait de la lire, et son journal ne montre aucune lecture de ce dossier ; rien ne le prouve pour autant.</li>
+<li><strong>Deux choix de conception, pas deux technologies.</strong> Le fil écrit à la publication favorise les lectures de Lingot et pénalise ses écritures. Il vient en partie d'une limite de Lingot, décrite plus haut.</li>
+<li><strong>Le générateur de charge tourne sur la machine mesurée</strong>, qui a 4 cœurs : les débits sont inférieurs à ceux d'une machine dédiée, et les rapports sont comprimés pour les pages les plus rapides.</li>
+<li><strong>Le compte aux 50 000 abonnés</strong> ne publie que 15 fois de chaque côté, et le délai n'est observé que chez quatre abonnés, pas chez le dernier servi.</li>
+<li><strong>Des écarts de plus de 20 % entre répétitions</strong> sur quelques points, dont la publication de Lingot à 64 connexions (28 % sur le débit). Le compte rendu complet les liste.</li>
+<li><strong>Le cahier des charges et la suite de tests viennent du projet Lingot.</strong> Les durées d'écriture viennent des journaux des agents, recoupées par la durée de leur exécution.</li>
+<li><strong>Tout n'est pas mesuré en charge</strong> : ni le fil en direct, ni l'inscription, ni l'e-mail de bienvenue.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="sources">
+<div class="wrap text">
+<h2 class="bar-purple">Le code et les mesures brutes</h2>
+<ul>
+<li><strong>Livraison Lingot</strong> : <a href="{{github}}/tree/main/jumeaux/fil-lingot">le code</a>, <a href="{{github}}/blob/main/jumeaux/fil-lingot/LIVRAISON.md">la note de livraison</a> et <a href="{{github}}/blob/main/jumeaux/fil-lingot/journal.md">le journal de l'agent</a>.</li>
+<li><strong>Livraison Symfony</strong> : <a href="{{github}}/tree/main/jumeaux/fil-symfony">le code</a>, <a href="{{github}}/blob/main/jumeaux/fil-symfony/LIVRAISON.md">la note de livraison</a> et <a href="{{github}}/blob/main/jumeaux/fil-symfony/journal.md">le journal de l'agent</a>.</li>
+<li><strong>Suite cachée</strong> : <a href="{{github}}/tree/main/acceptance-fil"><code>acceptance-fil/</code></a>, publiée maintenant que l'essai est fini.</li>
+<li><strong>Mesures</strong> : <a href="{{github}}/blob/main/mesures/2026-12-15-fil.md">le compte rendu complet</a>, <a href="{{github}}/blob/main/mesures/2026-12-15-fil-lingot.json">la campagne de Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-15-fil-symfony.json">celle de Symfony</a>.</li>
+<li><strong>Outil de mesure</strong> : <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, pour refaire la campagne.</li>
+</ul>
+<p>Les autres comparaisons : <a href="/demos/reservations/">Réservations</a> et <a href="/poc/">la liste de tâches du POC</a>.</p>
+</div>
+</section>

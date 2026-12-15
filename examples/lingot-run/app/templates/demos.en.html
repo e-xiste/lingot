@@ -43,6 +43,19 @@
 <li><code>user2@example.test</code>: an ordinary account following about ten others.</li>
 </ul>
 <p>Password for these accounts: <code>demo-lingot</code>. If you create your own, your timeline starts empty: follow <a href="https://fil.lingot.run/u/star" target="_blank" rel="noopener">@star</a> or search for an account. The welcome e-mail is not sent: the demo has no e-mail service.</p>
+<aside class="versus">
+<h3>Versus Symfony</h3>
+<p>Trial of December 15, 2026: two agents write a reduced social network blind, one in Lingot, the other in Symfony. Both pass the 174 tests of the hidden suite on the first pass. The figures come from those two deliveries, not from the demo online, which is another application.</p>
+<ul>
+<li><span>Writing time</span><p class="vs-a"><i>Lingot</i><b>37 min</b></p><p class="vs-b"><i>Symfony</i>39 min</p></li>
+<li><span>Lines written</span><p class="vs-a"><i>Lingot</i><b>838</b></p><p class="vs-b"><i>Symfony</i>2,405</p></li>
+<li><span>Home feed, at 64 connections</span><p class="vs-a"><i>Lingot</i><b>9,943 req/s</b></p><p class="vs-b"><i>Symfony</i>1,172 req/s</p></li>
+<li><span>Publishing, at 64 connections</span><p class="vs-a"><i>Lingot</i>109 req/s</p><p class="vs-b"><i>Symfony</i><b>1,707 req/s</b></p></li>
+<li><span>Post of the account with 50,000 followers, in their feed</span><p class="vs-a"><i>Lingot</i>23.5 s</p><p class="vs-b"><i>Symfony</i><b>6 ms</b></p></li>
+<li><span>Import of the large dataset</span><p class="vs-a"><i>Lingot</i>284.7 s</p><p class="vs-b"><i>Symfony</i><b>13.6 s</b></p></li>
+</ul>
+<p><a href="/demos/fil/">Read the full comparison</a></p>
+</aside>
 </div>
 </section>
 

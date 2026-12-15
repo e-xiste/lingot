@@ -1,0 +1,33 @@
+{
+  "mesures": "2026-12-15-fil",
+  "page": "demos-fil",
+  "en_ligne": {
+    "lingot": "",
+    "symfony": ""
+  },
+  "ecriture": ["A2", "A3", "V1"],
+  "scenarios": {
+    "P1": { "fr": ["Profil public", "GET /u/{handle}"], "en": ["Public profile", "GET /u/{handle}"] },
+    "P2": { "fr": ["Fil d'accueil", "GET /"], "en": ["Home feed", "GET /"] },
+    "P3": { "fr": ["Page d'un message", "GET /p/{id}"], "en": ["Post page", "GET /p/{id}"] },
+    "P4": { "fr": ["Notifications", "GET /notifications"], "en": ["Notifications", "GET /notifications"] },
+    "P5": { "fr": ["Recherche de comptes", "GET /search?q="], "en": ["Account search", "GET /search?q="] },
+    "A1": { "fr": ["API : fil", "GET /api/feed"], "en": ["API: feed", "GET /api/feed"] },
+    "A2": { "fr": ["API : publier", "POST /api/posts"], "en": ["API: publish", "POST /api/posts"] },
+    "A3": { "fr": ["API : aimer", "PUT /api/posts/{id}/like"], "en": ["API: like", "PUT /api/posts/{id}/like"] },
+    "V1": { "fr": ["API : publier, compte aux 50 000 abonnés", "POST /api/posts"], "en": ["API: publish, account with 50,000 followers", "POST /api/posts"] }
+  },
+  "pages": {
+    "profil": { "fr": "Profil public", "en": "Public profile" },
+    "connexion": { "fr": "Connexion", "en": "Login" },
+    "fil": { "fr": "Fil d'accueil", "en": "Home feed" },
+    "message": { "fr": "Page d'un message", "en": "Post page" },
+    "notifications": { "fr": "Notifications", "en": "Notifications" },
+    "recherche": { "fr": "Recherche", "en": "Search" },
+    "vedette": { "fr": "Profil du compte aux 50 000 abonnés", "en": "Profile of the account with 50,000 followers" }
+  },
+  "froid": {
+    "base_arretee": { "fr": "Démarrage à froid, base de Symfony arrêtée", "en": "Cold start, Symfony's database stopped" },
+    "base_lancee": { "fr": "Démarrage à froid, base de Symfony déjà lancée", "en": "Cold start, Symfony's database already running" }
+  }
+}

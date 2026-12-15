@@ -73,6 +73,7 @@ T = {
 TYPES_EN = {
     "Gabarits (HTML)": "Templates (HTML)",
     "Gabarits (Twig)": "Templates (Twig)",
+    "Autre": "Other",
 }
 
 
@@ -160,7 +161,10 @@ class Demo:
             b = cb.get(key) or next(iter(cb.values()))
             title = self.label(lang, "froid", key)[0] if len(ca) + len(cb) > 2 else L["cold"]
             rows.append([title, *self.pair(lang, a["median_ms"], b["median_ms"], True, 0, "ms")])
-        reads = [s for s in A["scenarios"] if s not in self.cfg.get("ecriture", [])]
+        reads = [
+            s for s in A["scenarios"]
+            if s not in self.cfg.get("ecriture", []) and str(top) in A["scenarios"][s]["levels"]
+        ]
 
         def read_max(side: dict) -> float:
             return max(side["scenarios"][s]["levels"][str(top)]["memory_max"]["unique_mb"] for s in reads)
@@ -178,6 +182,8 @@ class Demo:
     def throughput(self, lang: str, level: str) -> str:
         L, rows = T[lang], []
         for s in self.A["scenarios"]:
+            if level not in self.A["scenarios"][s]["levels"]:
+                continue  # scénario à rythme imposé, mesuré à un seul niveau (son débit n'est pas une capacité)
             a = self.A["scenarios"][s]["levels"][level]["throughput_rps"]
             b = self.B["scenarios"][s]["levels"][level]["throughput_rps"]
             title, sub = self.label(lang, "scenarios", s)

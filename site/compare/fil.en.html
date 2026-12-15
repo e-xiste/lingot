@@ -1,0 +1,160 @@
+path: /demos/fil/
+section: demos
+title: Fil: Lingot against Symfony
+description: The same social network written twice, blind, in Lingot and in Symfony, from the same specification and judged by the same suite of 174 tests. Development, load, and what Symfony does better.
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Fil: Lingot against Symfony</h1>
+<p class="lede">Two AI agents wrote the same social network, one in Lingot, the other in Symfony, without seeing the tests that judged them. This is the trial of December 15, 2026: development, load, what Symfony does better, and the limits of the measurement.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">What is compared</h2>
+<p>The figures on this page come from two deliveries written blind for this trial, kept in the repository's <code>jumeaux/</code> folder: <a href="{{github}}/tree/main/jumeaux/fil-lingot">the Lingot delivery</a> and <a href="{{github}}/tree/main/jumeaux/fil-symfony">the Symfony delivery</a>.</p>
+<p><strong>The Fil demo online is another Lingot application</strong>, written earlier from another specification, with avatars and photos. No figure on this page comes from it.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">The protocol</h2>
+<ul>
+<li><strong>The same specification</strong> for both agents: <a href="{{github}}/blob/main/docs/11-fil-cahier-des-charges.md">a reduced social network</a> (in French), with posts and replies, follows, likes, notifications, search, a live home feed, a welcome e-mail sent through an outside service that can fail, and a JSON API.</li>
+<li><strong>Blind.</strong> Each agent receives only the specification. It sees neither the test suite nor the other delivery.</li>
+<li><strong>The Lingot agent</strong> has a single source: the documentation served by Lingot's MCP server, 108 KB read.</li>
+<li><strong>The Symfony agent</strong> chooses its stack and reads the public documentation. It took Symfony 8.2.1, Doctrine DBAL without the ORM, Messenger for e-mails, PostgreSQL 18, FrankenPHP 1.14.1 in worker mode and PHP 8.5.</li>
+<li><strong>The same hidden suite of 174 tests</strong> judges each delivery: 114 functional, 35 security, 14 concurrency and 11 slow ones (the e-mail retried across an outage and a restart). It was first tried on a witness application, where it catches 47 of the 48 faults slipped into it.</li>
+<li><strong>The same machine and the same tool</strong> then measure each delivery, one after the other, with the same dataset, the same scenarios and the same accounts.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Development</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th></th><th class="n">Lingot</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Writing time</th><td class="n">37 min</td><td class="n">39 min</td></tr>
+<tr><th>Hidden suite, first pass</th><td class="n">174 of 174</td><td class="n">174 of 174</td></tr>
+<tr><th>Correction rounds</th><td class="n">0</td><td class="n">0</td></tr>
+<tr><th>Tokens used</th><td class="n">about 249,000</td><td class="n">about 273,000</td></tr>
+<tr><th>Lines written</th><td class="n">838 in 23 files</td><td class="n">2,405 in 56 files</td></tr>
+<tr><th>Documentation</th><td class="n">108 KB through MCP, only source</td><td class="n">public documentation of the stack</td></tr>
+</tbody>
+</table>
+</div>
+<p>Both deliveries pass the whole suite on the first pass. Development barely separates the two agents: two minutes and 9% of tokens apart. The code, though, is nearly three times shorter in Lingot.</p>
+<p>The Lingot agent was stopped for 42 minutes at the project owner's request, then resumed with its context: the pause is not counted. The Symfony agent's journal states 1 h 38, but its own times (16:35, 17:13) and the recorded duration of its run give 39 minutes. Lines are counted by the measurement tool; Lingot's include a 98-line Python script that prepares the import.</p>
+<p><strong>What the Lingot agent had to work around.</strong> Retries of an outgoing call grow up to two hours apart and cannot be set: it wrote its own sending queue, run every 2 seconds. The address of an outgoing call is written in the source: its start script copies the application to put the service's address in it. A paginated feed reads from a single table: so it wrote the feed at publication, one row per follower.</p>
+</div>
+</section>
+
+<section class="band" id="runtime">
+<div class="wrap text">
+<h2 class="bar-purple">Runtime</h2>
+<p>Dataset: 100,000 accounts, 1,000,000 posts, 2,000,000 follows of which 50,000 point at one account, 1,000,000 likes. Machine: AMD EPYC 7543, 4 cores, 15,988 MB, Ubuntu 24.04. Tool: k6, 15 seconds of warm-up then 30 seconds of measurement, three repetitions at 1, 16 and 64 connections, median kept. No measurement is invalid: no repetition exceeds 0.1% errors.</p>
+<p>The Lingot delivery is a single binary. The Symfony delivery runs under FrankenPHP with 8 workers in one Docker container, and its PostgreSQL database in another.</p>
+<p><strong>The two agents did not make the same choice for the feed.</strong> Lingot writes it at publication, one row per follower; Symfony computes it at read time. Feed reads favour the first choice, publications the second.</p>
+
+<h3>Import, start-up, memory</h3>
+{{cmp measures}}
+<p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Memory is given without double counting. The Symfony application's memory comes from its container, whose processes do not expose their detail.</p>
+<p>The feed written at publication weighs heavily on the Lingot side: 36.6 million rows after the import, and 5.1 GB on disk against 874 MB.</p>
+
+<h3>Throughput at 64 connections, in requests per second</h3>
+{{cmp throughput 64}}
+
+<h3>Response time at 64 connections</h3>
+<p>Median time (p50) and 99th percentile (p99). The specification aims for under 20 ms at the 99th percentile for the feed, a profile and a post page, and under 100 ms to publish.</p>
+{{cmp latency 64 P1 P2 P3 A1 A2 A3}}
+
+<h3>Publishing from the account with 50,000 followers</h3>
+<p>One publication at a time, five per repetition, three repetitions. We record the response time, then the delay before the post is in the feed of four watched followers.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Median</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Response time of the publication</th><td class="n">3,004 ms</td><td class="n">2.84 ms</td><td class="n">×1,057 Symfony</td></tr>
+<tr><th>Delay before it is in the followers' feed</th><td class="n">23,543 ms</td><td class="n">6 ms</td><td class="n">×3,924 Symfony</td></tr>
+</tbody>
+</table>
+</div>
+<p>The specification requires under 5 seconds. Lingot does not meet it, and its delivery says so; the worst case recorded is 36 seconds.</p>
+
+<h3>Publishing, at all three levels</h3>
+{{cmp levels A2}}
+
+<h3>Page weight</h3>
+<p>Recorded in Chromium, empty cache. Only the home feed loads JavaScript, for its live update: 2,719 bytes on the Lingot side, which keeps a connection open, and 1,108 on the Symfony side, which polls the server every 2 seconds.</p>
+{{cmp weight}}
+
+<h3>Size of the delivery and dependencies</h3>
+{{cmp size}}
+</div>
+</section>
+
+<section class="band band-mist" id="symfony-better">
+<div class="wrap text">
+<h2 class="bar-red">Where Symfony does better</h2>
+<ul>
+<li><strong>Publishing: 16 times the throughput at 64 connections.</strong> 1,707 publications per second against 109; median time 36 ms against 599 ms. At one connection, 461 against 31. Lingot writes one row per follower for each post, and publishing misses the 100 ms target.</li>
+<li><strong>The account with 50,000 followers.</strong> Publishing answers in 2.8 ms against 3.0 s, and the post is in the followers' feed in 6 ms against 23.5 s.</li>
+<li><strong>The import: 21 times faster.</strong> 13.6 s against 284.7 s, which includes writing the feed's 36.6 million rows.</li>
+<li><strong>Disk: 6 times less.</strong> 874 MB against 5.1 GB.</li>
+<li><strong>Peak memory under load.</strong> 479 MB against 611 MB, during the publications of the account with 50,000 followers.</li>
+<li><strong>Liking, at 1 and 16 connections.</strong> 416 against 111 per second at one connection, 955 against 665 at 16.</li>
+</ul>
+<h3>What Lingot does about it</h3>
+<p>On the list of work to come, with no promised date: reading a paginated feed merged over followed accounts, without writing it at publication; writes at low concurrency; settable retries for outgoing calls; the address of an outgoing call read from the environment.</p>
+</div>
+</section>
+
+<section class="band" id="lingot-better">
+<div class="wrap text">
+<h2 class="bar-green">Where Lingot does better</h2>
+<ul>
+<li><strong>Every read</strong>, from 6 to 8.5 times Symfony's throughput at 16 and 64 connections: the home feed serves 9,943 requests per second against 1,172, a post page 13,497 against 1,580.</li>
+<li><strong>The response time of those reads.</strong> At 64 connections, only Lingot meets the 20 ms target at the 99th percentile for the feed (18.4 ms against 66.8 ms), a profile (15.7 against 48.1) and a post page (14.0 against 51.6).</li>
+<li><strong>The code.</strong> 838 lines against 2,405, for the same result on the hidden suite.</li>
+<li><strong>Cold start.</strong> 26 ms, against 636 ms for Symfony when its database is already running and 1,482 ms when it must be started.</li>
+<li><strong>Memory at rest.</strong> 55 MB against 218 MB.</li>
+<li><strong>Liking, at 64 connections.</strong> 1,242 per second against 913, at the same 99th percentile.</li>
+<li><strong>The number of parts.</strong> One process against 22, one 15.6 MB dependency against 58 and 330 MB.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-ink" id="limits">
+<div class="wrap text">
+<h2>What limits the scope of the result</h2>
+<ul>
+<li><strong>One trial per stack.</strong> No idea of the variance.</li>
+<li><strong>The Lingot delivery was present in the Symfony agent's working tree</strong>, which started from the repository after it had been added. The instructions forbade reading it, and its journal shows no read of that folder; nothing proves it either.</li>
+<li><strong>Two design choices, not two technologies.</strong> The feed written at publication favours Lingot's reads and penalises its writes. It comes partly from a Lingot limit, described above.</li>
+<li><strong>The load generator runs on the measured machine</strong>, which has 4 cores: throughputs are lower than on a dedicated machine, and ratios are compressed for the fastest pages.</li>
+<li><strong>The account with 50,000 followers</strong> publishes only 15 times on each side, and the delay is observed at four followers only, not at the last one served.</li>
+<li><strong>Gaps above 20% between repetitions</strong> on a few points, including Lingot's publishing at 64 connections (28% on throughput). The full report lists them.</li>
+<li><strong>The specification and the test suite come from the Lingot project.</strong> Writing times come from the agents' journals, cross-checked against the duration of their run.</li>
+<li><strong>Not everything is measured under load</strong>: neither the live feed, nor sign-up, nor the welcome e-mail.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="sources">
+<div class="wrap text">
+<h2 class="bar-purple">The code and the raw measurements</h2>
+<ul>
+<li><strong>Lingot delivery</strong>: <a href="{{github}}/tree/main/jumeaux/fil-lingot">the code</a>, <a href="{{github}}/blob/main/jumeaux/fil-lingot/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/fil-lingot/journal.md">the agent's journal</a> (in French).</li>
+<li><strong>Symfony delivery</strong>: <a href="{{github}}/tree/main/jumeaux/fil-symfony">the code</a>, <a href="{{github}}/blob/main/jumeaux/fil-symfony/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/fil-symfony/journal.md">the agent's journal</a> (in French).</li>
+<li><strong>Hidden suite</strong>: <a href="{{github}}/tree/main/acceptance-fil"><code>acceptance-fil/</code></a>, published now that the trial is over.</li>
+<li><strong>Measurements</strong>: <a href="{{github}}/blob/main/mesures/2026-12-15-fil.md">the full report</a> (in French), <a href="{{github}}/blob/main/mesures/2026-12-15-fil-lingot.json">Lingot's campaign</a> and <a href="{{github}}/blob/main/mesures/2026-12-15-fil-symfony.json">Symfony's</a>.</li>
+<li><strong>Measurement tool</strong>: <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, to run the campaign again.</li>
+</ul>
+<p>The other comparisons: <a href="/demos/reservations/">Bookings</a> and <a href="/poc/">the POC's task list</a>.</p>
+</div>
+</section>

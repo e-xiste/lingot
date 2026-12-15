@@ -47,6 +47,19 @@ description: Cinq applications écrites en Lingot par des agents IA et servies e
 <li><code>user2@example.test</code> : un compte ordinaire, qui suit une dizaine de comptes.</li>
 </ul>
 <p>Mot de passe de ces comptes : <code>demo-lingot</code>. Si vous créez le vôtre, votre fil est vide au départ : abonnez-vous à <a href="https://fil.lingot.run/u/star" target="_blank" rel="noopener">@star</a> ou cherchez un compte. L'e-mail de bienvenue n'est pas envoyé : la démo n'a pas de service d'e-mail.</p>
+<aside class="versus">
+<h3>Face à Symfony</h3>
+<p>Essai du 15 décembre 2026 : deux agents écrivent à l'aveugle un réseau social réduit, l'un en Lingot, l'autre en Symfony. Les deux passent les 174 tests de la suite cachée au premier passage. Les chiffres viennent de ces deux livraisons, pas de la démo en ligne, qui est une autre application.</p>
+<ul>
+<li><span>Durée d'écriture</span><p class="vs-a"><i>Lingot</i><b>37 min</b></p><p class="vs-b"><i>Symfony</i>39 min</p></li>
+<li><span>Lignes écrites</span><p class="vs-a"><i>Lingot</i><b>838</b></p><p class="vs-b"><i>Symfony</i>2 405</p></li>
+<li><span>Fil d'accueil, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>9 943 req/s</b></p><p class="vs-b"><i>Symfony</i>1 172 req/s</p></li>
+<li><span>Publier, à 64 connexions</span><p class="vs-a"><i>Lingot</i>109 req/s</p><p class="vs-b"><i>Symfony</i><b>1 707 req/s</b></p></li>
+<li><span>Message du compte aux 50 000 abonnés, dans leur fil</span><p class="vs-a"><i>Lingot</i>23,5 s</p><p class="vs-b"><i>Symfony</i><b>6 ms</b></p></li>
+<li><span>Import du grand jeu</span><p class="vs-a"><i>Lingot</i>284,7 s</p><p class="vs-b"><i>Symfony</i><b>13,6 s</b></p></li>
+</ul>
+<p><a href="/demos/fil/">Lire la comparaison complète</a></p>
+</aside>
 </div>
 </section>
 
