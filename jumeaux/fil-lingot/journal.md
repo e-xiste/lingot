@@ -78,3 +78,26 @@ Début : 2026-12-15 14:55 (heure de la machine).
 ## Pause
 
 - Arrêt demandé par le porteur du projet à 15:19 ; reprise à 16:01. La pause (42 min) n'est pas comptée dans la durée. Le second import du grand jeu, interrompu par l'arrêt, est relancé.
+| 18 | 16:08 | échec | E0305 (essai : `timeline.owner` sans `references`) | oui (`unscoped (posts, auth_user)`), puis essai annulé : aucun gain mesuré |
+| 19 | 16:09 | ok (retour au schéma précédent) | | |
+
+## Suite des mesures (après la pause)
+
+- Import du grand jeu avec le fil allégé : 3 min 37 (`lingot import` 173 s, compactage 6 s, 0 octet libéré), pic 4,2 Go, base 3,4 Go. Démarrage à froid 0,05 s.
+- Publier : 50/s sur 1 connexion (p50 12 ms, p99 101 ms), 79/s à 64 connexions (p50 889 ms). Mêmes chiffres avec un cache de 3 Go (`LINGOT_CACHE_MB`) et sans l'index du compte : la diffusion dispersée coûte, pas le cache. Comptes sans abonné : 2 900/s, p50 19 ms.
+- Compte aux 50 000 abonnés : 201 en 426 ms ; diffusion en 24 s (104 lots) : **écart** aux 5 s du cahier ; « j'aime » simultanés p99 508 ms (moins d'une seconde).
+- Lecture à 64 connexions : fil 6 400/s, profil 5 900/s, message 6 100/s (p99 client 39 à 55 ms, le client Python étant le goulet ; p99 serveur ~1 ms). Mémoire après charge : 400 Mo.
+- Service e-mail qui ne répond pas : tentatives toutes les ~14 s (Lingot attend ~10 s), service revenu à 16:02:14, e-mail à 16:02:17.
+- Dossier propre (`git archive`) : `run.sh import` puis `run.sh start` avec `MAIL_URL` différente : e-mail reçu sur la nouvelle URL, connexion d'un compte importé.
+
+## Vérifié par curl / client HTTP (petit jeu de 60 comptes, plusieurs comptes)
+
+Inscription (erreurs : e-mail pris sans casse, majuscule dans l'identifiant, mot de passe court, identifiant pris, nom vide, identifiant trop court), connexion d'un compte importé, publication (retrait des blancs, balisage échappé, sauts de ligne gardés, 280 points de code acceptés, 281 refusés, vide refusé), suivre / ne plus suivre (compteurs, fil, bouton), aimer / ne plus aimer (notification retirée), répondre, notifications et « tout marquer comme lu », suppression (réponses « supprimé », redirection vers `/` depuis la page du message, 404 ensuite), suppression forgée d'un message d'autrui refusée, CSRF absent refusé (403), anonyme renvoyé à `/login` sur les pages protégées et les actions, 404 sur compte et message absents, pagination du fil (75 lignes, chacune une fois), lien `next-page` absent à exactement 20 lignes, recherche (casse, blancs, trop court, trop long, absente), API complète (codes 401/404/403/400 `invalid`, `limit` hors bornes, curseur forgé, `reply_to` absent, se suivre soi-même, idempotence), compteurs exacts sous 39 « j'aime » simultanés (dont 10 du même compte) et 35 abonnements simultanés, cookie `HttpOnly`, e-mail de bienvenue (en-têtes, corps), panne + redémarrage + retour.
+
+## Bilan
+
+- Fin : 2026-12-15 16:14. Durée de travail : 14:55 → 15:19 puis 16:01 → 16:14, soit ~37 min (pause de 42 min non comptée ; une grande part du temps a été de l'attente d'imports et de mesures).
+- `lingot check` : 19 exécutions, 9 en échec.
+- Documentation lue : ~108 Ko (liste des ressources et outils ~22 Ko, 25 ressources 85 798 octets).
+- Fichiers écrits : 7 `.lingot`/configuration (5 `.lingot` 457 lignes, `lingot.toml` 23), 14 gabarits (200 lignes), 1 CSS (19 lignes), 0 JavaScript, `run.sh` (41 lignes), `import.py` (98 lignes, Python).
+- `unscoped` : 6, tous pour des compteurs tenus à l'écriture sur la ligne d'un autre compte : `posts` (`like_count`, `reply_count` : create_post, delete_post, like_post, unlike_post) et `profiles` (`follower_count` : follow, unfollow).
