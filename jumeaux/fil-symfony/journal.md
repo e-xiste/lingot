@@ -20,3 +20,56 @@ Début : 2026-12-15 16:35 (UTC du serveur).
   - Fil : requête en deux temps (identifiants par parcours d'index seul, puis lecture des 20 messages) et `VACUUM ANALYZE` à l'import pour la carte de visibilité.
   - Gabarits : un seul jeton CSRF par page, boucle des messages en ligne au lieu d'un `include` par message.
   - Résultat : fil 1 400 req/s, profil 1 750, message 2 090. 8 workers aussi rapides que 16 ou 24, p99 meilleur : 8 retenus.
+- 17:08 Publication sous charge : compte ordinaire 1 130 req/s (p99 80 ms) ; compte à 50 000 abonnés pendant des publications ordinaires : aucun échec, p99 38 ms.
+- 17:09 Fil en direct vérifié dans Chrome sans interface par le protocole DevTools (script Node, pas de Playwright disponible hors des dossiers interdits) : 0,6 s pour un compte suivi, 1,9 s pour soi depuis ailleurs, brouillon conservé.
+- 17:10 `FRANKENPHP_LOOP_MAX` porté à 20 000 (Symfony redémarre un worker toutes les 500 requêtes par défaut, lu dans `vendor/symfony/runtime/SymfonyRuntime.php`) ; page d'erreur avec l'en-tête du compte. Mesures finales : fil 1 480 req/s p99 58 ms ; profil 1 850 p99 56 ms ; message 2 240 p99 37 ms. Import du grand jeu 10,1 s (11,7 s par `run.sh`). Démarrage à froid 0,64 s. Mémoire 80 Mio au repos, 150 Mio en charge.
+- 17:11 Clone propre, image et volumes supprimés : `run.sh import` puis `run.sh start`, script de vérification sans échec, e-mail reçu.
+- 17:12 Contraintes Composer de Doctrine fixées (`*` laissé par `composer require` → `^4.6`, `^3.4`). `LIVRAISON.md`.
+- 17:13 Conteneurs, volumes et récepteur d'e-mail arrêtés et supprimés.
+
+Fin : 2026-12-15 17:13. Durée : 1 h 38.
+
+## Erreurs et temps perdu
+
+- `composer require` a appliqué la recette DoctrineBundle avec une section `orm` : `cache:clear` échoue sans doctrine/orm (2 min).
+- Heredoc mal placé derrière un `||` dans le shell : fichier Twig écrit par erreur, vérifié (1 min).
+- `grep` réécrit en `rg` par l'outil RTK : motif `?::bigint` refusé, chaîne de commandes interrompue (1 min).
+- Option `ATTR_DISABLE_PREPARES` mise à `true` par moi en croyant gagner un aller-retour, alors que DBAL l'active déjà : requêtes planifiées à chaque appel ; trouvé par le journal de PostgreSQL (≈ 10 min avec l'enquête de performance).
+- `INSERT … SELECT ?` : paramètre non typé dans une liste de sélection, il fallait `?::bigint` (repéré à la relecture, 0 min).
+- Deux assertions fausses dans mon script de vérification (hypothèses sur le petit jeu), corrigées dans le script.
+
+## Recherches de documentation
+
+Aucune page web consultée. Lu dans `vendor/` : `AGENTS.md` du squelette (clés de configuration à la racine en 8.2), `NativePasswordHasher` (coût bcrypt 13, vérification argon2 par sodium), `PostgreSqlConnection` de doctrine-messenger (`check_delayed_interval` à 60 s par défaut : ramené à 2 s, sinon une reprise attend jusqu'à une minute), `Connection` (`redeliver_timeout`), `AccessTokenAuthenticator`, `SymfonyRuntime` (mode worker FrankenPHP natif, `FRANKENPHP_LOOP_MAX`), pilote PDO PgSQL de DBAL.
+
+## Décisions de conception
+
+- DBAL sans ORM, SQL à la main ; compteurs dénormalisés mis à jour seulement si l'insertion ou la suppression a eu lieu.
+- Fil calculé à la lecture (pas de table de fil par abonné) : publier ne dépend pas du nombre d'abonnés, l'import reste court.
+- Messenger + transport Doctrine pour l'e-mail, dans la transaction de l'inscription.
+- Fil en direct par interrogation (2 s) plutôt que Mercure.
+- CSRF par jeton de session ou même origine ; écouteur avant le pare-feu.
+- Sessions en fichiers sans verrou ; requêtes préparées gardées par worker ; base par socket Unix ; 8 workers.
+- Import : `COPY` CSV en parallèle, argon2id minimal pour les mots de passe importés, mise à niveau en bcrypt 13 à la première connexion.
+
+## Volume écrit
+
+Écrit à la main (hors `vendor/`) :
+
+| Langage | Fichiers | Lignes |
+|---|---|---|
+| PHP (`src/`) | 20 | 1 729 |
+| Twig | 15 | 185 |
+| YAML (configuration réécrite) | 6 | 86 |
+| Docker (Dockerfile, Caddyfile, php.ini, .dockerignore) | 4 | 57 |
+| CSS | 1 | 34 |
+| JavaScript | 1 | 25 |
+| SQL | 1 | 74 |
+| Shell (`run.sh`, `entrypoint.sh`) | 2 | 114 |
+| Total | 50 | 2 304 |
+
+Généré par les outils (non compté) : `Kernel.php` (19), `public/index.php` (9), `bin/console` (21), `config/reference.php` (1 537), `config/schema.json` (8 887), `.env` (retouché de 6 lignes), `services.yaml`, `routes*.yaml`, `bundles.php`, `composer.lock`, `symfony.lock`.
+
+Dépendances Composer : 13 directes (hors `php`, `ext-*`), 57 installées en tout (aucune de développement). `vendor/` : 27 Mio. Image Docker : 934 Mo (base FrankenPHP).
+
+Outils jetables non commités (dossier temporaire) : générateur de jeux CSV (Python), récepteur d'e-mail (Python, port 8099), script de vérification HTTP (Python, ≈ 170 lignes), script Chrome DevTools (Node), micro-mesures PHP.
