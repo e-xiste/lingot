@@ -455,7 +455,10 @@ else if (o.cmd === 'arreter') {
   const names = o.livraisons || fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
   const files = names.map((n) => path.join(REPO, 'mesures', `${o.date}-${o.demo}-${n}.json`));
   for (const f of files) if (!fs.existsSync(f)) fail(`résultat absent : ${f}`, 2);
-  const md = rapport(demo, files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8'))), files.map((f) => path.relative(REPO, f)));
+  // Observations propres à une campagne, écrites à la main : demos/<démo>/notes-<date>.md, si le fichier existe.
+  const notesFile = path.join(dir, `notes-${o.date}.md`);
+  const notesMd = fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : null;
+  const md = rapport(demo, files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8'))), files.map((f) => path.relative(REPO, f)), notesMd);
   const out = o.out || path.join(REPO, 'mesures', `${o.date}-${o.demo}.md`);
   fs.writeFileSync(out, md);
   process.stdout.write(`${out}\n`);

@@ -15,7 +15,7 @@ const int = (x) => fr(x, 0);
 const cx = (n) => `${n} connexion${n > 1 ? 's' : ''}`;
 const ms = (x) => (x === null || x === undefined ? 'n. m.' : x < 10 ? fr(x, 2) : x < 100 ? fr(x, 1) : fr(x, 0));
 
-function rapport(demo, results, files) {
+function rapport(demo, results, files, notesMd = null) {
   if (results.length !== 2) throw new Error('le compte rendu compare exactement deux livraisons');
   const [A, B] = results;
   const names = [A.titre, B.titre];
@@ -86,7 +86,7 @@ function rapport(demo, results, files) {
   {
     const lines = [
       ['Mémoire résidente au repos', (x) => x.memory.idle],
-      ['Mémoire résidente sous charge (maximum relevé)', (x) => x.memory.under_load_max],
+      ['Mémoire résidente sous charge, tous scénarios (maximum relevé)', (x) => x.memory.under_load_max],
       ['Mémoire résidente après la charge, au repos', (x) => x.memory.after_load],
     ];
     for (const [label, get] of lines) {
@@ -100,6 +100,16 @@ function rapport(demo, results, files) {
       sMem.push(ru);
       if (label !== lines[2][0]) summary.push(r, ru);
     }
+    // Maximum sous charge hors scénarios d'écriture, au niveau le plus haut.
+    const writes = new Set(demo.scenarios.filter((x) => x.ecriture).map((x) => x.id));
+    const readMax = (x, key) => {
+      const vs = Object.entries(x.scenarios).filter(([id]) => !writes.has(id)).map(([, sc]) => sc.levels[x.top_level]?.memory_max?.[key]).filter((v) => typeof v === 'number');
+      return vs.length ? Math.max(...vs) : null;
+    };
+    for (const [key, label] of [['rss_mb', 'somme des RSS'], ['unique_mb', 'sans double compte']]) {
+      const cr = cmp(readMax(A, key), readMax(B, key), true, `Mémoire résidente sous charge de lecture (maximum, ${A.top_level} connexions), ${label}`, 'Mo');
+      sMem.splice(sMem.length - 2, 0, [`Mémoire résidente sous charge de lecture (maximum à ${A.top_level} connexions), ${label} (Mo)`, fr(readMax(A, key)), fr(readMax(B, key)), cr.ratio, cr.better]);
+    }
     const c = cmp(A.processes?.count, B.processes?.count, true, 'Nombre de processus de la pile au repos', '', { fmt: int });
     const r = ['Nombre de processus au repos', int(A.processes?.count), int(B.processes?.count), c.ratio, c.better];
     sMem.push(r);
@@ -111,6 +121,7 @@ function rapport(demo, results, files) {
   const scIds = Object.keys(A.scenarios).filter((id) => B.scenarios[id]);
   const loadTables = [];
   const invalid = [];
+  const wide = [];
   for (const lv of levels) {
     const thr = [];
     const lat = [];
@@ -121,6 +132,9 @@ function rapport(demo, results, files) {
       const valid = a.valid && b.valid;
       if (!a.valid) invalid.push(`${id} à ${cx(lv)}, ${names[0]} : ${a.error_rate_pct_max === null ? 'exécution en échec' : `${fr(a.error_rate_pct_max, 2)} % d'erreurs`}`);
       if (!b.valid) invalid.push(`${id} à ${cx(lv)}, ${names[1]} : ${b.error_rate_pct_max === null ? 'exécution en échec' : `${fr(b.error_rate_pct_max, 2)} % d'erreurs`}`);
+      for (const [x, n] of [[a, names[0]], [b, names[1]]]) {
+        if (x.spread_pct?.throughput > 10) wide.push(`${id} à ${cx(lv)}, ${n} : débits des répétitions ${x.repetitions.map((r) => int(r.throughput_rps)).join(', ')} req/s (écart ${fr(x.spread_pct.throughput)} %).`);
+      }
       const title = `${id} ${A.scenarios[id].titre}`;
       const mark = (x) => (x.valid ? '' : ' (invalide)');
       const c = cmp(a.throughput_rps, b.throughput_rps, false, `${title}, débit à ${cx(lv)}`, 'req/s', { fmt: int, valid });
@@ -254,7 +268,10 @@ function rapport(demo, results, files) {
 
   push('## Mesures invalides ou non faites', '');
   const notes = [...invalid, ...A.notes.map((n) => `${names[0]} : ${n}`), ...B.notes.map((n) => `${names[1]} : ${n}`)];
-  push(...(notes.length ? notes.map((n) => `- ${n}`) : ['Aucune.']), '');
+  push(...(notes.length ? notes.map((n) => `- ${n}`) : ['Aucune mesure invalide (aucune répétition à plus de 0,1 % d\'erreurs), aucune mesure prévue non faite.']), '');
+  push('Points dont le débit varie de plus de 10 % entre répétitions (à lire avec prudence) :', '');
+  push(...(wide.length ? wide.map((n) => `- ${n}`) : ['- Aucun.']), '');
+  if (notesMd) push('## Observations de cette campagne', '', notesMd.trim(), '');
 
   push('## Limites de la mesure', '');
   const limits = [
@@ -264,7 +281,7 @@ function rapport(demo, results, files) {
     'Démarrage à froid : le cache disque du système n\'est pas purgé ; le premier lancement d\'une livraison (téléchargements, installation des dépendances, construction des caches) n\'est pas mesuré.',
     'Mémoire : les processus du moteur Docker (dockerd, containerd-shim) ne sont pas comptés ; le cache de fichiers du système non plus.',
     'Les livraisons sont mesurées telles que livrées, avec leurs réglages (nombre de workers, tampons de la base, coût de hachage des mots de passe) : la mesure compare deux livraisons, pas deux technologies réglées au mieux.',
-    ...(A.limites || []),
+    ...(demo.limites || []),
   ];
   push(...limits.map((l) => `- ${l}`), '');
   return `${L.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;

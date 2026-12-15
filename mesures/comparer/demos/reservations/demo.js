@@ -120,6 +120,8 @@ module.exports = {
 
   /** Limites propres à cette démo, reprises dans le compte rendu. */
   limites: [
+    'Import : les deux livraisons ne hachent pas les mots de passe au même coût. Symfony importe en bcrypt de coût 4 (le minimum) et refait le hachage au coût 10 à la première connexion ; Lingot hache chaque compte à l\'import au coût fixe de son moteur, environ 30 ms de processeur par compte (`LIVRAISON.md` des deux livraisons). La durée d\'import mesure donc surtout ce choix.',
+    'Mémoire sous charge : maximum de relevés pris chaque seconde pendant les tirs ; un pic plus court qu\'une seconde peut manquer.',
     'L\'horloge de l\'application est fixée pendant la charge (date de référence du jeu, 1er mars 2027, comme dans la suite d\'acceptation) : la tâche planifiée automatique est donc suspendue des deux côtés et ne pèse pas dans les mesures.',
     'Création par l\'API : chaque requête vise un créneau distinct de la prestation la plus courte (15 minutes), dans une plage de jours vide située après la fin du jeu ; l\'horloge de test avance de 30 jours chaque fois que 30 jours d\'agenda sont remplis. Le coût d\'un conflit (409) et celui d\'un agenda déjà chargé ne sont pas mesurés. Les réservations créées restent en base : ce scénario passe en dernier.',
     'Recherche : un seul terme fréquent (le nom de famille le plus porté) et un seul terme absent ; les termes rares mais présents ne sont pas mesurés.',

@@ -25,6 +25,8 @@ mesures/comparer/comparer arreter --demo reservations --livraison symfony --libe
 
 La campagne vérifie d'abord que rien ne répond sur le port, relève la charge de la machine, puis enchaîne : import, démarrages à froid, sessions par les formulaires réels, poids des pages, mémoire au repos, tirs, mémoire après charge. À la fin elle arrête l'application par le PID de son groupe de processus, puis la base (`arreter_base`). `--liberer` lance aussi les commandes `liberer` (suppression de la base). Options : `comparer --help` (`--warmup`, `--duration`, `--reps`, `--levels`, `--scenarios`, `--skip-import`, `--date`).
 
+Des observations écrites à la main pour une campagne (réductions, contrôles faits à côté) vont dans `demos/<démo>/notes-<date>.md` : `rapport` les reprend dans une section à part.
+
 Défauts : 20 s d'échauffement, 40 s de mesure, 3 répétitions, niveaux 1, 16 et 64 (Réservations, 11 scénarios : environ 105 minutes par livraison ; la campagne du 15 décembre 2026 a pris `--warmup 15 --duration 30` pour tenir en 90 minutes). Une mesure à plus de 0,1 % d'erreurs est marquée invalide. Le générateur de charge tourne sur la machine mesurée : le compte rendu le dit.
 
 ## Ajouter une démo
