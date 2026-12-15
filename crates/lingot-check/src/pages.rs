@@ -472,6 +472,14 @@ pub fn compile_pages(
                 continue;
             }
             let none: &[ParamDef] = &[];
+            let taken = loads
+                .iter()
+                .any(|x: &Load| x.cursor.is_some_and(|i| params.get(i).is_some_and(|d| d.name == "cursor")));
+            let cn = if taken {
+                format!("{}_cursor", l.name.name)
+            } else {
+                "cursor".to_string()
+            };
             let (args, (cursor, limit, sort), args_ok) = view_args(
                 c,
                 view,
@@ -479,6 +487,7 @@ pub fn compile_pages(
                 if optional { none } else { &params },
                 l.view.span,
                 "page",
+                &cn,
             );
             ok &= args_ok;
             // `or` : les vues suivantes, de mêmes colonnes et de même forme.
@@ -492,7 +501,7 @@ pub fn compile_pages(
                 let Some(av) = views[alt].as_ref() else { continue };
                 names.push(av.name.as_str());
                 let (args, (alt_cursor, alt_limit, alt_sort), args_ok) =
-                    view_args(c, av, aargs, &params, an.span, "page");
+                    view_args(c, av, aargs, &params, an.span, "page", &cn);
                 ok &= args_ok;
                 // Rapport n° 48 : le tri et le curseur vont à toutes les vues
                 // de l'`or`, ou à aucune. Sinon la vue qui répond ignore le
@@ -1839,7 +1848,7 @@ fn through_download(
         );
         return None;
     }
-    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
     if cursor.is_some() || limit.is_some() || sort.is_some() {
         c.err(
             "E0605",
@@ -1949,7 +1958,7 @@ fn csv_download(
             return None;
         }
     };
-    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
     if cursor.is_some() || limit.is_some() || sort.is_some() {
         c.err(
             "E0605",
@@ -2102,6 +2111,10 @@ fn view_args(
     params: &[ParamDef],
     view_span: Span,
     owner: &str,
+    // Le nom à proposer pour le paramètre du curseur : `cursor`, ou
+    // `<chargement>_cursor` quand une autre liste de la page tient déjà
+    // `cursor` (rapport n° 70, A-m8).
+    cn: &str,
 ) -> (Vec<ArgSrc>, LoadParams, bool) {
     let what = if owner == "page" { "load" } else { "download" };
     let mut ok = true;
@@ -2263,7 +2276,11 @@ fn view_args(
                                     params[pi].name
                                 )
                             },
-                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into that parameter; a second paged list of the same page takes its own, named `<list>_cursor`"),
+                            if cn == "cursor" {
+                                format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into that parameter; a second paged list of the same page takes its own, named `<list>_cursor`")
+                            } else {
+                                format!("declare `{cn} text = null` on the {owner} and pass `cursor => :{cn}`: another list of this page already reads `:cursor`, and each paged list has its own cursor parameter, named `cursor` or ending in `_cursor`")
+                            },
                         );
                         ok = false;
                     }
@@ -2272,7 +2289,7 @@ fn view_args(
                             "E0212",
                             ae.span,
                             format!("`cursor` must come from a {owner} parameter of type `text`"),
-                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`"),
+                            format!("declare `{cn} text = null` on the {owner} and pass `cursor => :{cn}`"),
                         );
                         ok = false;
                     }
@@ -2282,7 +2299,7 @@ fn view_args(
                         "E0212",
                         ae.span,
                         format!("`cursor` must be a {owner} parameter"),
-                        format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`"),
+                        format!("declare `{cn} text = null` on the {owner} and pass `cursor => :{cn}`"),
                     );
                     ok = false;
                 }
@@ -2469,10 +2486,11 @@ fn view_args(
                 c.err(
                     "E0212",
                     ae.span,
-                    format!("`:{what}` is passed to `{}` as well as to `{what}`", an.name),
+                    format!("`:{}` is passed to `{}` as well as to `{what}`", params[pi].name, an.name),
                     format!(
-                        "give `{}` its own {owner} parameter: `:{what}` carries only the {}",
+                        "give `{}` its own {owner} parameter: `:{}` carries only the {}",
                         an.name,
+                        params[pi].name,
                         if what == "cursor" {
                             "position Lingot writes in the next link"
                         } else {
@@ -5342,7 +5360,7 @@ fn compile_download(
         );
         return;
     }
-    let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
     if ok && args_ok {
         let shared = d.image
             && !view.reads_session()

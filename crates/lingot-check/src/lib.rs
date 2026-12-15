@@ -1368,6 +1368,14 @@ pub fn check(src: &SourceSet) -> Checked {
                 }),
         };
         if let Some(mut root) = root {
+            // Rapport n° 70, A-m9 : la seule voie proposée est la forme
+            // prouvée. `unscoped (<conteneur>)` collé tel quel ne compilait
+            // pas (les E0305 retenues reviennent une à une, sans suite).
+            if let Some(from) = root.fix.find(authority::SEAT_FIX)
+                && let Some(to) = root.fix[from..].find(authority::SEAT_FIX_END)
+            {
+                root.fix = root.fix[from..from + to + authority::SEAT_FIX_END.len()].to_string();
+            }
             let direct_others = errors.iter().filter(|e| direct(e)).count().saturating_sub(1);
             let withheld = held.saturating_sub(1 + direct_others);
             errors.retain(|e| e.code != "E0305");

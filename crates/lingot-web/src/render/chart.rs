@@ -77,9 +77,6 @@ pub struct Spec<'a> {
     pub labels: Vec<&'a str>,
     /// Noms des séries (non échappés) ; vide : une seule série.
     pub series: Vec<String>,
-    /// Lignes dessinées et lignes rendues par la vue, si le graphique a
-    /// coupé (rapport n° 69, A-m1) : la table des données le dit.
-    pub cut: Option<(usize, usize)>,
 }
 
 /// Une colonne de la table : une valeur de l'axe.
@@ -549,13 +546,6 @@ impl Draw<'_> {
     fn table(&self, out: &mut String) {
         let loc = self.spec.loc;
         let _ = write!(out, "<details class=\"ui-chart-data\"><summary>{}", self.label(2));
-        if let Some((drawn, all)) = self.spec.cut {
-            out.push_str(" (");
-            loc.int(drawn as i64, out);
-            out.push_str(" / ");
-            loc.int(all as i64, out);
-            out.push(')');
-        }
         out.push_str("</summary><div><table>");
         let many = !self.spec.series.is_empty();
         if many {
@@ -1594,7 +1584,10 @@ impl<'a> Render<'a> {
         let mut by_name: HashMap<String, usize> = HashMap::new();
         let mut points: Vec<Point> = Vec::new();
         let rows = self.rows(&s.src, vars);
-        let cut = (rows.len() > s.max).then_some((s.max, rows.len()));
+        // Rapport n° 70 : la vérification garantit que la vue ne rend pas
+        // plus de lignes que `data-chart-max` (E0549) ; l'annonce d'une
+        // coupe dans le titre de la table n'avait plus de chemin et a été
+        // retirée. `take` reste la garde du rendu.
         let no_value = no_value(&labels);
         for row in rows.iter().take(s.max) {
             vars[s.var] = row;
@@ -1663,7 +1656,6 @@ impl<'a> Render<'a> {
             loc,
             labels,
             series: if s.series.is_some() { series } else { Vec::new() },
-            cut,
         };
         draw(&spec, &points, out);
     }
@@ -1689,7 +1681,6 @@ mod tests {
             loc: loc("en"),
             labels: vec!["Month", "Sales", "Data", "No data", "Other"],
             series: Vec::new(),
-            cut: None,
         }
     }
 
@@ -2239,15 +2230,14 @@ mod tests {
         assert!(out.contains(">A rath…</text>"), "{out}");
     }
 
-    /// A-m1, A-m14 : la coupe est dite dans la table ; beaucoup de barres
-    /// n'ont pas de filet sur un écran étroit ; un axe de dates garde un
-    /// seul style par largeur.
+    /// A-m14 : beaucoup de barres n'ont pas de filet sur un écran étroit ;
+    /// un axe de dates garde un seul style par largeur. (Rapport n° 70 :
+    /// l'annonce d'une coupe, que la vérification rend impossible, est
+    /// retirée, et son contrôle avec elle.)
     #[test]
     fn the_cut_is_said_and_dense_bars_lose_their_rule() {
-        let mut s = spec(ChartKind::Bar);
-        s.cut = Some((500, 1_203));
-        let out = html(&s, &[pt("a", 1)]);
-        assert!(out.contains("<summary>Data (500 / 1,203)</summary>"), "{out}");
+        let out = html(&spec(ChartKind::Bar), &[pt("a", 1)]);
+        assert!(out.contains("<summary>Data</summary>"), "{out}");
         let many: Vec<Point> = (0..60).map(|i| pt(&format!("c{i}"), 1)).collect();
         assert!(html(&spec(ChartKind::Bar), &many).contains("class=\"ui-chart-plot ui-chart-dense\""));
         assert!(!html(&spec(ChartKind::Bar), &many[..10]).contains("ui-chart-dense"));
