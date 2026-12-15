@@ -1,0 +1,462 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Mesure comparée des démos : une campagne par livraison, puis un compte rendu comparé.
+ *
+ *   comparer campagne --demo <démo> --livraison <nom> --data <jeu> [options]
+ *   comparer rapport  --demo <démo> [--date AAAA-MM-JJ] [--livraisons a,b]
+ *   comparer arreter  --demo <démo> --livraison <nom> [--liberer]
+ *
+ * Copie adaptée de acceptance/tools/load/run-all (protocole du POC d'origine). Voir README.md.
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync, spawn } = require('child_process');
+const releves = require('./lib/releves');
+const { livrable } = require('./lib/livrable');
+const { rapport } = require('./lib/rapport');
+
+const HERE = __dirname;
+const REPO = path.resolve(HERE, '..', '..');
+
+const HELP = `Usage :
+  comparer campagne --demo <démo> --livraison <nom> --data <dossier du jeu> [options]
+  comparer rapport  --demo <démo> [--date AAAA-MM-JJ] [--livraisons lingot,symfony]
+  comparer arreter  --demo <démo> --livraison <nom> [--liberer]
+
+Options de campagne :
+  --levels 1,16,64      niveaux de concurrence
+  --warmup 20           échauffement, en secondes
+  --duration 40         mesure, en secondes
+  --reps 3              répétitions (médiane, et écart entre elles)
+  --scenarios P1,...    scénarios (défaut : tous ceux de la démo)
+  --froid 3             répétitions du démarrage à froid
+  --skip-import         ne pas réimporter le jeu (import et taille sur disque non mesurés)
+  --liberer             à la fin, lancer aussi les commandes « liberer » (suppression de la base)
+  --k6 <binaire>        défaut : acceptance/tools/bin/k6, sinon k6 du PATH
+  --date AAAA-MM-JJ     date du nom de fichier (défaut : aujourd'hui)
+  --out <fichier>       défaut : mesures/<date>-<démo>-<livraison>.json
+`;
+
+function fail(message, code = 1) {
+  process.stderr.write(`${String(message).trimEnd()}\n`);
+  process.exit(code);
+}
+const log = (m) => process.stderr.write(`[comparer ${new Date().toISOString().slice(11, 19)}] ${m}\n`);
+const median = (xs) => {
+  const s = xs.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
+  if (s.length === 0) return null;
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+const round = (x, d = 3) => (x === null || x === undefined ? null : Math.round(x * 10 ** d) / 10 ** d);
+/** Écart entre répétitions : (max − min) / médiane, en %. */
+const spread = (xs) => {
+  const s = xs.filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const m = median(s);
+  return s.length < 2 || !m ? null : round(((Math.max(...s) - Math.min(...s)) / m) * 100, 1);
+};
+
+function parse(argv) {
+  const o = {
+    cmd: argv[0], demo: null, livraison: null, data: null, levels: [1, 16, 64], warmup: 20, duration: 40, reps: 3,
+    scenarios: null, froid: 3, skipImport: false, liberer: false, k6: null, out: null, date: new Date().toISOString().slice(0, 10), livraisons: null,
+  };
+  const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  for (let i = 1; i < argv.length; i++) {
+    const k = argv[i];
+    const v = () => {
+      if (i + 1 >= argv.length) fail(`valeur manquante pour ${k}`, 2);
+      return argv[++i];
+    };
+    if (k === '--demo') o.demo = v();
+    else if (k === '--livraison') o.livraison = v();
+    else if (k === '--livraisons') o.livraisons = list(v());
+    else if (k === '--data') o.data = path.resolve(v());
+    else if (k === '--levels') o.levels = list(v()).map(Number);
+    else if (k === '--warmup') o.warmup = Number(v());
+    else if (k === '--duration') o.duration = Number(v());
+    else if (k === '--reps') o.reps = Number(v());
+    else if (k === '--froid') o.froid = Number(v());
+    else if (k === '--scenarios') o.scenarios = list(v());
+    else if (k === '--skip-import') o.skipImport = true;
+    else if (k === '--liberer') o.liberer = true;
+    else if (k === '--k6') o.k6 = v();
+    else if (k === '--date') o.date = v();
+    else if (k === '--out') o.out = path.resolve(v());
+    else if (k === '-h' || k === '--help') {
+      process.stdout.write(HELP);
+      process.exit(0);
+    } else fail(`option inconnue : ${k}\n\n${HELP}`, 2);
+  }
+  if (!['campagne', 'rapport', 'arreter'].includes(o.cmd) || !o.demo) fail(HELP, 2);
+  if (!/^[a-z0-9-]+$/.test(o.demo)) fail('--demo : nom de dossier sous demos/', 2);
+  return o;
+}
+
+function loadDemo(name) {
+  const dir = path.join(HERE, 'demos', name);
+  if (!fs.existsSync(path.join(dir, 'demo.js'))) fail(`démo inconnue : ${name} (pas de ${path.join(dir, 'demo.js')})`, 2);
+  return { dir, demo: require(path.join(dir, 'demo.js')) };
+}
+
+/** Lit la description d'une livraison et résout {env:NOM}. */
+function loadDelivery(demoDir, name) {
+  const file = path.join(demoDir, `${name}.json`);
+  if (!fs.existsSync(file)) fail(`livraison inconnue : ${file} absent`, 2);
+  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const resolve = (s) =>
+    s.replace(/\{env:(\w+)\}/g, (m, k) => {
+      if (!process.env[k]) fail(`la livraison ${name} demande la variable d'environnement ${k}`, 2);
+      return process.env[k];
+    });
+  d.env = Object.fromEntries(Object.entries(d.env || {}).map(([k, v]) => [k, resolve(v)]));
+  d.resolve = resolve;
+  d.cwd = path.resolve(REPO, d.dossier);
+  if (!fs.existsSync(d.cwd)) fail(`dossier de la livraison absent : ${d.cwd}`, 2);
+  d.baseUrl = `http://localhost:${d.port}`;
+  return d;
+}
+
+function findK6(explicit) {
+  const candidates = explicit ? [explicit] : [path.join(REPO, 'acceptance', 'tools', 'bin', 'k6'), 'k6'];
+  for (const bin of candidates) {
+    const r = spawnSync(bin, ['version'], { encoding: 'utf8' });
+    if (r.status === 0) return { bin, version: r.stdout.trim().split('\n')[0] };
+  }
+  fail('k6 introuvable : lancer acceptance/tools/load/install-k6 (ou donner --k6 <binaire>)', 2);
+}
+
+/** Une exécution de k6 ; rend le résumé écrit par handleSummary, ou { error }. `onStart` rend une fonction d'arrêt dont la valeur est jointe. */
+function runK6(k6, script, env, tmp, onStart) {
+  return new Promise((resolve) => {
+    const summary = path.join(tmp, `k6-${env.SCENARIO}-${env.VUS}-${Date.now()}.json`);
+    const args = ['run', '--quiet', '--no-usage-report', '--no-color'];
+    for (const [k, v] of Object.entries({ ...env, SUMMARY_OUT: summary })) args.push('-e', `${k}=${v}`);
+    args.push(script);
+    const child = spawn(k6.bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d) => (stderr += d));
+    const stop = onStart ? onStart() : null;
+    child.on('error', (e) => resolve({ error: e.message }));
+    child.on('exit', (code) => {
+      const extra = stop ? stop() : undefined;
+      let result = null;
+      try {
+        result = JSON.parse(fs.readFileSync(summary, 'utf8'));
+        fs.unlinkSync(summary);
+      } catch {}
+      if (code !== 0 || !result || !result.latency_ms) {
+        const last = stderr.trim().split('\n').filter(Boolean).slice(-3).join(' | ');
+        resolve({ error: `k6 a échoué (code ${code})${last ? ` : ${last}` : ''}`, extra });
+      } else resolve({ ...result, extra });
+    });
+  });
+}
+
+function workDir(o) {
+  const dir = path.join(HERE, '.travail', `${o.demo}-${o.livraison}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function runAll(cmds, ctx, { tolerant = false } = {}) {
+  for (const argv of cmds || []) {
+    const r = releves.run(argv, { ...ctx, quiet: true });
+    if (r.status !== 0 && !tolerant) throw new Error(`${argv.join(' ')} a échoué (code ${r.status}) : ${r.output.trim().split('\n').slice(-2).join(' | ')}`);
+  }
+}
+
+async function arreter(o) {
+  const { dir } = loadDemo(o.demo);
+  const d = loadDelivery(dir, o.livraison);
+  const pidFile = path.join(workDir(o), 'pid');
+  if (fs.existsSync(pidFile)) {
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    try {
+      process.kill(-pid, 'SIGTERM');
+      log(`groupe de processus ${pid} arrêté`);
+    } catch {}
+    fs.unlinkSync(pidFile);
+  }
+  const ctx = { cwd: d.cwd, env: { ...process.env, ...d.env, PORT: String(d.port) }, vars: {} };
+  runAll(d.arreter_base, ctx, { tolerant: true });
+  if (o.liberer) runAll(d.liberer, ctx, { tolerant: true });
+  await releves.sleep(500);
+  log(`${d.baseUrl} : ${(await releves.status(`${d.baseUrl}/`, 500)) === 0 ? 'plus rien ne répond' : 'répond encore'}`);
+}
+
+async function campagne(o) {
+  if (!o.livraison || !o.data) fail(HELP, 2);
+  const { dir: demoDir, demo } = loadDemo(o.demo);
+  const d = loadDelivery(demoDir, o.livraison);
+  const k6 = findK6(o.k6);
+  const ids = demo.scenarios.map((s) => s.id);
+  const wanted = o.scenarios || ids;
+  for (const s of wanted) if (!ids.includes(s)) fail(`scénario inconnu : ${s}`, 2);
+  // Les scénarios d'écriture passent en dernier : ils laissent des lignes en base.
+  const scenarios = demo.scenarios.filter((s) => wanted.includes(s.id)).sort((a, b) => Number(!!a.ecriture) - Number(!!b.ecriture));
+  for (const n of [...o.levels, o.duration, o.reps, o.froid]) if (!(Number.isFinite(n) && n > 0)) fail('niveaux, durée et répétitions : nombres positifs', 2);
+  for (const f of demo.jeu.fichiers) if (!fs.existsSync(path.join(o.data, f))) fail(`jeu de données incomplet : ${path.join(o.data, f)} absent`, 2);
+
+  const out = o.out || path.join(REPO, 'mesures', `${o.date}-${o.demo}-${o.livraison}.json`);
+  const work = workDir(o);
+  const tmp = fs.mkdtempSync(path.join(work, 'run-'));
+  const stateFile = path.join(work, 'etat.json');
+  const pidFile = path.join(work, 'pid');
+  const appLog = path.join(work, 'application.log');
+  const env = { ...process.env, ...(demo.env || {}), ...d.env, PORT: String(d.port) };
+  const ctx = { cwd: d.cwd, env, vars: { data: o.data, port: d.port } };
+  const notes = [];
+  const t0 = Date.now();
+  let app = null;
+
+  const stopApp = async () => {
+    if (!app) return;
+    await app.stop();
+    app = null;
+    fs.rmSync(pidFile, { force: true });
+  };
+  const startApp = async () => {
+    app = await releves.start(d.demarrer, { ...ctx, url: `${d.baseUrl}${d.url_froid || '/'}`, logFile: appLog });
+    fs.writeFileSync(pidFile, String(app.child.pid));
+    return app.ms;
+  };
+  const cleanup = async () => {
+    await stopApp().catch(() => {});
+    try {
+      runAll(d.arreter_base, ctx, { tolerant: true });
+      if (o.liberer) runAll(d.liberer, ctx, { tolerant: true });
+    } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true });
+  };
+  let interrupted = false;
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, async () => {
+      if (interrupted) return;
+      interrupted = true;
+      await cleanup();
+      process.exit(130);
+    });
+  }
+
+  try {
+    if ((await releves.status(`${d.baseUrl}/`, 1000)) !== 0) fail(`une application répond déjà sur ${d.baseUrl} : l'arrêter d'abord (comparer arreter)`, 3);
+
+    // Préparation hors mesure (téléchargements, installation des dépendances) : jamais chronométrée.
+    if (d.preparer && d.preparer.length) {
+      log('préparation hors mesure (dépendances)');
+      runAll(d.preparer, ctx);
+    }
+
+    // 0. Charge de la machine avant la campagne.
+    const loadBefore = await releves.load(5000);
+    log(`charge de la machine : ${loadBefore.cpu_busy_pct} % de processeur occupé, moyenne ${loadBefore.loadavg.join(' ')}`);
+    if (loadBefore.cpu_busy_pct > 10) notes.push(`machine occupée avant la campagne : ${loadBefore.cpu_busy_pct} % de processeur`);
+
+    // 1. Import (durée, sortie de la livraison, taille sur disque).
+    let importResult = null;
+    let diskResult = null;
+    if (!o.skipImport) {
+      // État de départ identique d'une campagne à l'autre (base supprimée, par exemple).
+      runAll(d.avant_import, ctx, { tolerant: true });
+      log(`import : ${d.importer.join(' ')}`);
+      const r = releves.run(d.importer, ctx);
+      if (r.status !== 0) throw new Error(`l'import a échoué (code ${r.status})`);
+      importResult = { seconds: r.seconds, output: r.output.trim().split('\n').slice(-40) };
+      fs.writeFileSync(stateFile, JSON.stringify({ write_seq: 0 }));
+      log(`import : ${r.seconds} s`);
+      await releves.sleep(1000);
+      diskResult = releves.disk(d.disque, ctx);
+      log(`données sur disque : ${diskResult.mb} Mo`);
+    } else notes.push('import non mesuré (--skip-import)');
+    const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { write_seq: 0 };
+    state.write_seq = Number(state.write_seq) || 0;
+
+    // 2. Démarrage à froid, par variante (base arrêtée, base lancée…), `froid` fois chacune.
+    const coldStart = {};
+    for (const variant of d.froid) {
+      const runs = [];
+      for (let i = 0; i < o.froid; i++) {
+        await stopApp();
+        runAll(variant.avant, ctx, { tolerant: true });
+        await releves.sleep(500);
+        runs.push(await startApp());
+      }
+      coldStart[variant.id] = { titre: variant.titre, median_ms: median(runs), runs_ms: runs, spread_pct: spread(runs) };
+      log(`${variant.titre} : ${runs.join(', ')} ms`);
+    }
+    // L'application reste lancée depuis le dernier démarrage.
+    if (demo.apresDemarrage) await demo.apresDemarrage({ baseUrl: d.baseUrl, env });
+
+    const groups = {};
+    for (const [name, g] of Object.entries(d.processus)) groups[name] = { pids: g.arbre ? [app.child.pid] : [], patterns: g.motifs || [] };
+
+    // 3. Échantillon, sessions et jetons par les formulaires réels.
+    log('échantillon et sessions');
+    const sample = demo.echantillon(o.data);
+    const planFile = path.join(tmp, 'plan.json');
+    const sessionsFile = path.join(tmp, 'sessions.json');
+    fs.writeFileSync(planFile, JSON.stringify({ comptes: sample.comptes, connexion: demo.connexion, jeton: demo.jeton, params: sample.params }));
+    const s = spawnSync(process.execPath, [path.join(HERE, 'lib', 'sessions.mjs'), '--plan', planFile, '--out', sessionsFile, '--base-url', d.baseUrl], { stdio: ['ignore', 2, 2] });
+    if (s.status !== 0) throw new Error('préparation des sessions impossible');
+    const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')).sessions;
+    const byRole = {};
+    for (const x of sessions) byRole[x.role] = (byRole[x.role] || 0) + 1;
+
+    // 4. Poids des pages (avant la charge : la base est encore celle de l'import).
+    let pageWeight = null;
+    const pagesFile = path.join(tmp, 'pages.json');
+    fs.writeFileSync(pagesFile, JSON.stringify(sample.pages));
+    const w = spawnSync(process.execPath, [path.join(HERE, 'lib', 'page-weight.mjs'), '--sessions', sessionsFile, '--pages', pagesFile, '--base-url', d.baseUrl], { encoding: 'utf8', stdio: ['ignore', 'pipe', 2] });
+    if (w.status === 0) {
+      const weights = JSON.parse(w.stdout);
+      pageWeight = Object.fromEntries(sample.pages.map((p) => [p.id, { titre: p.titre, ...weights[p.id] }]));
+      for (const [id, p] of Object.entries(pageWeight)) if (p.status !== 200) notes.push(`poids : la page ${id} a répondu ${p.status}`);
+    } else notes.push('poids des pages non mesuré (page-weight.mjs a échoué)');
+
+    // 5. Mémoire et processus au repos (après les sessions, avant toute charge).
+    await releves.sleep(2000);
+    const memoryIdle = releves.memory(groups);
+    const processList = releves.processList(groups);
+    log(`au repos : ${memoryIdle.processes} processus, ${memoryIdle.rss_mb} Mo résidents`);
+
+    // 6. Charge : chaque scénario, à chaque niveau, `reps` fois ; médiane et écart des répétitions.
+    const loadBeforeRuns = await releves.load(5000);
+    log(`charge de la machine avant les tirs : ${loadBeforeRuns.cpu_busy_pct} % de processeur occupé`);
+    if (loadBeforeRuns.cpu_busy_pct > 10) notes.push(`machine occupée avant les tirs : ${loadBeforeRuns.cpu_busy_pct} % de processeur`);
+    const tLoad = Date.now();
+    const results = {};
+    const invalid = [];
+    const top = Math.max(...o.levels);
+    let memoryLoad = null;
+    for (const sc of scenarios) {
+      results[sc.id] = { titre: sc.titre, levels: {} };
+      for (const vus of o.levels) {
+        const runs = [];
+        let mem = null;
+        for (let rep = 1; rep <= o.reps; rep++) {
+          // Compteur des exécutions d'écriture, gardé jusqu'au prochain import : jamais deux fois la même plage.
+          if (sc.ecriture) {
+            state.write_seq++;
+            fs.writeFileSync(stateFile, JSON.stringify(state));
+          }
+          const r = await runK6(
+            k6,
+            demo.k6,
+            { ...(demo.env || {}), BASE_URL: d.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc.id, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, WRITE_SEQ: state.write_seq },
+            tmp,
+            () => {
+              const samples = [];
+              const timer = setInterval(() => samples.push(releves.memory(groups)), 1000);
+              return () => {
+                clearInterval(timer);
+                return samples;
+              };
+            },
+          );
+          if (r.error) log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${r.error}`);
+          else log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${round(r.throughput_rps, 1)} req/s, p50 ${round(r.latency_ms.med, 2)} ms, p99 ${round(r.latency_ms.p99, 2)} ms, erreurs ${round(r.error_rate_pct, 3)} %`);
+          for (const x of r.extra || []) {
+            if (!mem || x.rss_mb > mem.rss_mb) mem = x;
+          }
+          delete r.extra;
+          runs.push(r);
+        }
+        const ok = runs.filter((r) => !r.error);
+        // Une mesure à plus de 0,1 % d'erreurs est invalide ; une répétition invalide invalide le point.
+        const valid = ok.length === o.reps && ok.every((r) => r.error_rate_pct <= 0.1);
+        if (!valid) invalid.push(`${sc.id}@${vus}`);
+        results[sc.id].levels[vus] = {
+          valid,
+          throughput_rps: round(median(ok.map((r) => r.throughput_rps)), 1),
+          latency_p50_ms: round(median(ok.map((r) => r.latency_ms.med))),
+          latency_p95_ms: round(median(ok.map((r) => r.latency_ms.p95))),
+          latency_p99_ms: round(median(ok.map((r) => r.latency_ms.p99))),
+          error_rate_pct_max: ok.length ? round(Math.max(...ok.map((r) => r.error_rate_pct)), 4) : null,
+          spread_pct: { throughput: spread(ok.map((r) => r.throughput_rps)), latency_p50: spread(ok.map((r) => r.latency_ms.med)), latency_p99: spread(ok.map((r) => r.latency_ms.p99)) },
+          memory_max: mem ? { rss_mb: mem.rss_mb, unique_mb: mem.unique_mb, processes: mem.processes } : null,
+          repetitions: runs.map((r) =>
+            r.error
+              ? { error: r.error }
+              : { throughput_rps: round(r.throughput_rps, 1), latency_p50_ms: round(r.latency_ms.med), latency_p95_ms: round(r.latency_ms.p95), latency_p99_ms: round(r.latency_ms.p99), latency_max_ms: round(r.latency_ms.max), error_rate_pct: round(r.error_rate_pct, 4), requests: r.requests },
+          ),
+        };
+        if (mem && (!memoryLoad || mem.rss_mb > memoryLoad.rss_mb)) memoryLoad = { ...mem, scenario: sc.id, level: vus };
+      }
+    }
+    const loadSeconds = Math.round((Date.now() - tLoad) / 1000);
+
+    // 7. Mémoire après la charge, application de nouveau au repos.
+    await releves.sleep(5000);
+    const memoryAfter = releves.memory(groups);
+
+    // 8. Taille du livrable.
+    const size = livrable(d.cwd, d.livrable, d.resolve);
+
+    const result = {
+      demo: demo.nom,
+      livraison: d.nom,
+      titre: d.titre,
+      pile: d.pile,
+      date: o.date,
+      base_url: d.baseUrl,
+      tool: { name: 'k6', version: k6.version },
+      machine: releves.machine(),
+      conditions: {
+        dataset: path.relative(REPO, o.data),
+        dataset_description: demo.jeu.description,
+        warmup_s: o.warmup,
+        duration_s: o.duration,
+        repetitions: o.reps,
+        levels: o.levels,
+        sessions: byRole,
+        aggregation: 'médiane des répétitions ; écart = (max − min) / médiane',
+        error_threshold_pct: 0.1,
+        load_generator: 'k6 sur la même machine que l\'application',
+        cold_start_repetitions: o.froid,
+        params: sample.params,
+      },
+      machine_load: { before_campaign: loadBefore, before_runs: loadBeforeRuns },
+      valid: invalid.length === 0,
+      invalid,
+      import: importResult,
+      disk: diskResult,
+      cold_start: coldStart,
+      memory: { idle: memoryIdle, under_load_max: memoryLoad, after_load: memoryAfter },
+      processes: { count: memoryIdle.processes, list: processList },
+      scenarios: results,
+      top_level: top,
+      page_weight: pageWeight,
+      livrable: size,
+      durations: { campaign_s: Math.round((Date.now() - t0) / 1000), load_s: loadSeconds },
+      limites: demo.limites || [],
+      notes,
+    };
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
+    log(`résultats : ${out}${invalid.length ? ` (mesures invalides : ${invalid.join(', ')})` : ''}`);
+    await cleanup();
+    log('application arrêtée (et sa base, si elle en a une)');
+    process.stdout.write(`${out}\n`);
+    process.exit(0);
+  } catch (e) {
+    await cleanup();
+    fail(`comparer : ${e.message}`, 1);
+  }
+}
+
+const o = parse(process.argv.slice(2));
+if (o.cmd === 'campagne') campagne(o);
+else if (o.cmd === 'arreter') {
+  if (!o.livraison) fail(HELP, 2);
+  arreter(o);
+} else {
+  const { dir, demo } = loadDemo(o.demo);
+  const names = o.livraisons || fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+  const files = names.map((n) => path.join(REPO, 'mesures', `${o.date}-${o.demo}-${n}.json`));
+  for (const f of files) if (!fs.existsSync(f)) fail(`résultat absent : ${f}`, 2);
+  const md = rapport(demo, files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8'))), files.map((f) => path.relative(REPO, f)));
+  const out = o.out || path.join(REPO, 'mesures', `${o.date}-${o.demo}.md`);
+  fs.writeFileSync(out, md);
+  process.stdout.write(`${out}\n`);
+}
