@@ -16,6 +16,7 @@ pub mod rows;
 pub mod schema;
 pub mod search;
 pub mod tz;
+mod unibase;
 pub mod value;
 
 pub use codec::{KeyCol, RowLayout, encode_key_part, encode_text_prefix, prefix_end};

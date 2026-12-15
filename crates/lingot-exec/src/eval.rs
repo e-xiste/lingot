@@ -846,7 +846,9 @@ impl<'a, R: Reader> Exec<'a, R> {
                 (_, Value::Null) => Value::Null,
                 (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase(), self.text_cap.get())?,
                 (UnOp::Unaccent, Value::Text(t)) => {
-                    computed_text(lingot_store::search::unaccent(&t), self.text_cap.get())?
+                    // Une clé : coupée à la borne, jamais `overflow`
+                    // (rapport n° 70, A-m6).
+                    Value::Text(lingot_store::search::unaccent_within(&t, self.text_cap.get()).into())
                 }
                 (UnOp::Trim, Value::Text(t)) => {
                     let cut = t.trim();
