@@ -12,6 +12,7 @@
 
 :{$PORT:8080} {
 	root /app/public
+	header /app.css Cache-Control "public, max-age=31536000, immutable"
 	@compressible not path /attachments/*
 	encode @compressible zstd gzip
 	php_server {
