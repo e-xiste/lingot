@@ -1,0 +1,24 @@
+# Jumelle Symfony de Notes (jumeaux/notes-symfony), servie telle quelle : même construction que
+# jumeaux/notes-symfony/docker/Dockerfile, plus le jeu de démonstration et un démarrage qui l'importe.
+# Contexte de construction : la racine du dépôt ; jeu préparé par demo/prepare-seeds.py.
+FROM dunglas/frankenphp:php8.5-bookworm
+RUN install-php-extensions pdo_pgsql apcu @composer \
+    && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+ENV APP_ENV=prod APP_DEBUG=0 COMPOSER_ALLOW_SUPERUSER=1
+WORKDIR /app
+COPY jumeaux/notes-symfony/app/composer.json jumeaux/notes-symfony/app/composer.lock jumeaux/notes-symfony/app/symfony.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --prefer-dist --no-progress
+COPY jumeaux/notes-symfony/app/ ./
+COPY jumeaux/notes-symfony/sql/ /sql/
+RUN rm -rf var && composer dump-autoload --no-dev --classmap-authoritative && composer dump-env prod
+COPY jumeaux/notes-symfony/docker/php.ini $PHP_INI_DIR/conf.d/zz-app.ini
+COPY jumeaux/notes-symfony/docker/Caddyfile /etc/frankenphp/Caddyfile
+COPY demo/seed/notes-symfony /seed
+COPY jumeaux/demo/start-notes-symfony.sh /start.sh
+USER 33:33
+# Système de fichiers en lecture seule : Caddy écrit sa configuration dans /tmp, les pièces jointes dans /data/files.
+ENV XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy PORT=8080 WORKERS=2 FILES_DIR=/data/files
+EXPOSE 8080
+CMD ["/start.sh"]

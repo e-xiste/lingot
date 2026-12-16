@@ -205,6 +205,33 @@ def notes():
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 
+def notes_symfony():
+    """Le même jeu pour la jumelle Symfony de Notes, aux colonnes de l'annexe C de
+    docs/12-notes-cahier-des-charges.md : auteur et date de modification ajoutés, mots-clés par mot."""
+    src, out = os.path.join(SEED, 'notes'), fresh('notes-symfony')
+    def rows(name):
+        with open(os.path.join(src, name + '.csv'), newline='') as f:
+            return list(csv.DictReader(f))
+    def write(name, cols, data):
+        with open(os.path.join(out, name + '.csv'), 'w', newline='') as f:
+            w = csv.writer(f, lineterminator='\n')
+            w.writerow(cols)
+            w.writerows(data)
+    users = rows('auth_user')
+    write('users', ['id', 'email', 'password', 'name'],
+          [(u['id'], u['email'], u['password'], u['email'].split('@')[0].capitalize()) for u in users])
+    write('notebooks', ['id', 'name', 'created_at'], [(b['id'], b['name'], b['created_at']) for b in rows('notebooks')])
+    members = rows('members')
+    write('members', ['notebook_id', 'user_id', 'role'], [(m['notebook_id'], m['user_id'], m['role']) for m in members])
+    owner = {m['notebook_id']: m['user_id'] for m in members if m['role'] == 'owner'}
+    write('notes', ['id', 'notebook_id', 'author_id', 'title', 'body', 'pinned', 'remind_on', 'created_at', 'updated_at'],
+          [(n['id'], n['notebook_id'], owner[n['notebook_id']], n['title'], n['body'], n['pinned'], n['remind_on'],
+            n['created_at'], n['created_at']) for n in rows('notes')])
+    words = {k['id']: k['word'] for k in rows('keywords')}
+    write('note_keywords', ['note_id', 'word'], [(k['note_id'], words[k['keyword_id']]) for k in rows('note_keywords')])
+    return len(users)
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -213,3 +240,4 @@ if __name__ == '__main__':
     print('fil :', fil(), 'comptes')
     print('fil-symfony :', fil_symfony(), 'comptes')
     print('notes :', notes(), 'comptes')
+    print('notes-symfony :', notes_symfony(), 'comptes')

@@ -1,0 +1,43 @@
+{
+  "mesures": "2026-12-16-notes",
+  "page": "demos-notes",
+  "en_ligne": {
+    "lingot": "https://notes.lingot.run/",
+    "symfony": "https://notes-symfony.lingot.run/"
+  },
+  "ecriture": ["W1", "W2", "W3"],
+  "invalides": { "lingot": ["R5@16", "R5@64", "R6@1"] },
+  "hors_comparaison": ["R3", "R6"],
+  "scenarios": {
+    "P1": { "fr": ["Mes carnets", "GET /"], "en": ["My notebooks", "GET /"] },
+    "P2": { "fr": ["Carnet aux 200 000 notes", "GET /notebooks/1"], "en": ["Notebook with 200,000 notes", "GET /notebooks/1"] },
+    "P3": { "fr": ["Carnet ordinaire", "GET /notebooks/{id}"], "en": ["Ordinary notebook", "GET /notebooks/{id}"] },
+    "P4": { "fr": ["Page d'une note", "GET /notes/{id}"], "en": ["Note page", "GET /notes/{id}"] },
+    "P5": { "fr": ["Historique d'une note", "GET /notes/{id}/history"], "en": ["Note history", "GET /notes/{id}/history"] },
+    "P6": { "fr": ["Rappels", "GET /reminders"], "en": ["Reminders", "GET /reminders"] },
+    "A1": { "fr": ["API : notes du grand carnet", "GET /api/notebooks/1/notes"], "en": ["API: notes of the large notebook", "GET /api/notebooks/1/notes"] },
+    "R1": { "fr": ["Recherche, mot rare, membre du grand carnet", "GET /api/search?q=quetzal"], "en": ["Search, rare word, member of the large notebook", "GET /api/search?q=quetzal"] },
+    "R2": { "fr": ["Recherche, mot fréquent, membre du grand carnet", "GET /api/search?q=dossier"], "en": ["Search, frequent word, member of the large notebook", "GET /api/search?q=dossier"] },
+    "R3": { "fr": ["Recherche, deux mots, membre du grand carnet", "GET /api/search?q=quetzal matin"], "en": ["Search, two words, member of the large notebook", "GET /api/search?q=quetzal matin"] },
+    "R4": { "fr": ["Recherche, mot rare, compte ordinaire", "GET /api/search?q=quetzal"], "en": ["Search, rare word, ordinary account", "GET /api/search?q=quetzal"] },
+    "R5": { "fr": ["Recherche, mot fréquent, compte ordinaire", "GET /api/search?q=dossier"], "en": ["Search, frequent word, ordinary account", "GET /api/search?q=dossier"] },
+    "R6": { "fr": ["Recherche, deux mots, compte ordinaire", "GET /api/search?q=quetzal matin"], "en": ["Search, two words, ordinary account", "GET /api/search?q=quetzal matin"] },
+    "W1": { "fr": ["API : créer une note, carnet ordinaire", "POST /api/notebooks/{id}/notes"], "en": ["API: create a note, ordinary notebook", "POST /api/notebooks/{id}/notes"] },
+    "W2": { "fr": ["API : modifier une note", "PUT /api/notes/{id}"], "en": ["API: update a note", "PUT /api/notes/{id}"] },
+    "W3": { "fr": ["API : créer une note, grand carnet", "POST /api/notebooks/1/notes"], "en": ["API: create a note, large notebook", "POST /api/notebooks/1/notes"] }
+  },
+  "pages": {
+    "connexion": { "fr": "Connexion", "en": "Login" },
+    "carnets": { "fr": "Mes carnets", "en": "My notebooks" },
+    "grand": { "fr": "Carnet aux 200 000 notes", "en": "Notebook with 200,000 notes" },
+    "carnet": { "fr": "Carnet ordinaire", "en": "Ordinary notebook" },
+    "note": { "fr": "Page d'une note", "en": "Note page" },
+    "historique": { "fr": "Historique", "en": "History" },
+    "rappels": { "fr": "Rappels", "en": "Reminders" },
+    "recherche": { "fr": "Recherche", "en": "Search" }
+  },
+  "froid": {
+    "base_arretee": { "fr": "Démarrage à froid, base de Symfony arrêtée", "en": "Cold start, Symfony's database stopped" },
+    "base_lancee": { "fr": "Démarrage à froid, base de Symfony déjà lancée", "en": "Cold start, Symfony's database already running" }
+  }
+}

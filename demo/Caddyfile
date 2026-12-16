@@ -118,6 +118,24 @@ fil-symfony.lingot.run {
 	}
 }
 
+notes-symfony.lingot.run {
+	header >X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 4MB
+	}
+	reverse_proxy 127.0.0.1:8809 {
+		header_up X-Forwarded-Proto https
+	}
+	log {
+		output file /var/log/caddy/lingot-poc-access.log {
+			roll_size 20mb
+			roll_keep 7
+		}
+		format json
+	}
+}
+
 notes.lingot.run {
 	encode zstd gzip
 	# Remplace celui que Lingot pose sur ses erreurs (pas de double en-tête, rapport n° 58).

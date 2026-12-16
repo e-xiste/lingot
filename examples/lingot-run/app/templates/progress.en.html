@@ -98,6 +98,8 @@
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 16, 2026</dt>
+<dd><p><strong>Notes compared with its Symfony twin.</strong> Symfony passes 153 hidden tests of 155, Lingot 130: its gaps (<code>PATCH</code>, multi-word search) are upcoming work. Lingot reads 4 to 10 times faster, but a slow search blocks its server: see <a href="/demos/notes/">the comparison</a>.</p></dd>
 <dt>December 15, 2026</dt>
 <dd><p><strong>Fil compared with its Symfony twin.</strong> Both deliveries pass the 174 hidden tests on the first pass. Lingot reads 6 to 8 times faster, Symfony publishes 16 times faster: see <a href="/demos/fil/">the comparison</a> and <a href="https://fil-symfony.lingot.run/" target="_blank" rel="noopener">the twin online</a>.</p></dd>
 <dd><p><strong>A substring search is indexed.</strong> A <code>contains</code> that filters a scanned table gets a deduced trigram index: an absent term answers in under a millisecond. Import at a declared hashing cost, <code>--port</code> and <code>&#123;&#123;money&#125;&#125;</code>.</p></dd>

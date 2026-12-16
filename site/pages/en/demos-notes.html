@@ -1,0 +1,248 @@
+path: /demos/notes/
+section: demos
+title: Notes: Lingot versus Symfony
+description: Shared notebooks written twice blind, in Lingot and in Symfony, from the same specification and the same suite of 155 tests. Development, load, and what Symfony does better.
+source: site/compare/notes.en.html, written here by site/compare.py (edit the source, not this file)
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Notes: Lingot versus Symfony</h1>
+<p class="lede">Two AI agents wrote the same shared-notebook application, one in Lingot, the other in Symfony, without seeing the tests that judged them. Here is the trial of December 16, 2026: development, load, what Symfony does better, and the limits of the measurement.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">What is compared</h2>
+<p>The figures on this page come from two deliveries written blind for this trial, kept in the repository's <code>jumeaux/</code> folder: <a href="{{github}}/tree/main/jumeaux/notes-lingot">the Lingot delivery</a> and <a href="{{github}}/tree/main/jumeaux/notes-symfony">the Symfony delivery</a>.</p>
+<p><strong>The Notes demo online is another Lingot application</strong>: the example the MCP server gives to agents, smaller than this specification. No figure on this page comes from it. The Symfony twin online, on the other hand, is the measured delivery, loaded with the same two accounts and the same two notebooks as the Lingot demo.</p>
+<p class="actions"><a class="button" href="https://notes.lingot.run/" target="_blank" rel="noopener">Open the Lingot version</a><a class="button button-ghost" href="https://notes-symfony.lingot.run/" target="_blank" rel="noopener">Open the Symfony version</a></p>
+<p>Accounts <code>alice@example.test</code> and <code>bob@example.test</code>, password <code>demo-lingot</code>, on both sides.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">The protocol</h2>
+<ul>
+<li><strong>The same specification</strong> for both agents: <a href="{{github}}/blob/main/docs/12-notes-cahier-des-charges.md">shared notebooks</a> (in French), with members and roles (owner, editor, reader), versions and edit conflicts, pins, keywords, reminders, multi-word search, attachments up to 2 MiB, and a JSON API.</li>
+<li><strong>Blind, from the same commit.</strong> Each agent receives only the specification. It sees neither the test suite nor the other delivery, which did not exist yet when both started.</li>
+<li><strong>The Lingot agent</strong> has a single source: the documentation served by Lingot's MCP server, 105 KB read.</li>
+<li><strong>The Symfony agent</strong> picks its stack and reads the public documentation. It chose Symfony 8.2, Doctrine DBAL 4.6 without the ORM, PostgreSQL 18, FrankenPHP in worker mode and PHP 8.5.</li>
+<li><strong>The same hidden suite</strong> judges each delivery: 155 tests (97 functional, 49 security, 9 concurrency) and 3 slow tests (two imports, then a restart). It was first tried on a witness application, where it catches all 53 faults planted there.</li>
+<li><strong>One correction round.</strong> After the first pass, each agent receives only the names of the failing tests, and corrects once.</li>
+<li><strong>The same machine and the same tool</strong> then measure each delivery, one after the other, with the same dataset, the same scenarios and the same accounts.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Development</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th></th><th class="n">Lingot</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Writing time</th><td class="n">30 min</td><td class="n">45 min</td></tr>
+<tr><th>Hidden suite, first pass</th><td class="n">128 of 155, slow 2 of 3</td><td class="n">153 of 155, slow 3 of 3</td></tr>
+<tr><th>Correction round</th><td class="n">12 min</td><td class="n">2 min</td></tr>
+<tr><th>Hidden suite, after correction</th><td class="n">130 of 155, slow 2 of 3</td><td class="n">153 of 155, slow 2 of 3</td></tr>
+<tr><th>Lines written</th><td class="n">2,483 in 32 files</td><td class="n">3,454 in 56 files</td></tr>
+<tr><th>Documentation</th><td class="n">105 KB over MCP, sole source</td><td class="n">public documentation of the stack</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Symfony clearly wins on correctness.</strong> It misses 2 tests, Lingot 25. Most of Lingot's failures come from gaps in the language, which its agent listed precisely, not from writing mistakes.</p>
+<p>Lingot's lines include 776 lines of Lingot source, 303 of templates, a 146-line Rust extension module for Unicode text rules, and 181 lines of Python that prepare the import.</p>
+<p><strong>Two defects of the suite</strong> were found during the trial, because both deliveries failed the same way: an attachment name the browser encodes, and a member leaving taken for a forbidden write. They were fixed and the tests rerun on the witness and both deliveries; the results above exclude them.</p>
+<p><strong>Symfony's correction round</strong> guessed a cause other than the real one for its two failures: a note created through the API without text is accepted, and a nonexistent version answers 403. Its restart test, passed on the first pass on its trial volumes, fails from fresh volumes: downloading an attachment answers 500 after a restart.</p>
+<p><strong>What the Lingot agent could not write.</strong> No <code>PATCH</code> method; no splitting of a text into words inside a query, so the API searches "two words" as a single string; a per-route size bound that triggers a "busy" refusal under simultaneous writes by one account; an empty <code>limit</code> read as absent; a file name truncated before the action; an unknown form field refused; an access rule that cannot answer 404.</p>
+</div>
+</section>
+
+<section class="band" id="runtime">
+<div class="wrap text">
+<h2 class="bar-purple">Runtime</h2>
+<p>Dataset: 50,000 accounts, 100,000 notebooks, 300,000 memberships including 5,000 in one notebook, 1,000,000 notes including 200,000 in that notebook, 1,500,000 keywords. Machine: AMD EPYC 7543, 4 cores, 15,988 MB, Ubuntu 24.04. Tool: k6, 15 seconds of warm-up then 30 seconds of measurement, three repetitions at 1, 16 and 64 connections, median kept.</p>
+<p>The Lingot delivery is a single binary. The Symfony delivery runs under FrankenPHP with 16 workers in a Docker container, and its PostgreSQL database in another.</p>
+<p><strong>Three of Lingot's measurements are invalid.</strong> The frequent-word search by an ordinary account does not complete at 64 connections and exceeds the error threshold at 16; the two-word search by the same account, at one connection, rests on a single repetition. They are left out of the tables; the next section says why.</p>
+
+<h3>Import, startup, memory</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Measurement</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Import of the large dataset</th><td class="n">159.2 s</td><td class="n">82.2 s</td><td class="n">×1.94 Symfony</td></tr>
+<tr><th>Data on disk after the import</th><td class="n">1,635.5 MB</td><td class="n">2,784.0 MB</td><td class="n">×1.70 Lingot</td></tr>
+<tr><th>Cold start, Symfony's database stopped</th><td class="n">26 ms</td><td class="n">1,783 ms</td><td class="n">×69 Lingot</td></tr>
+<tr><th>Cold start, Symfony's database already running</th><td class="n">26 ms</td><td class="n">875 ms</td><td class="n">×34 Lingot</td></tr>
+<tr><th>Memory at rest</th><td class="n">594.0 MB</td><td class="n">244.8 MB</td><td class="n">×2.4 Symfony</td></tr>
+<tr><th>Memory under read load, maximum at 64 connections</th><td class="n">1,756.9 MB</td><td class="n">327.3 MB</td><td class="n">×5.4 Symfony</td></tr>
+<tr><th>Memory under load, maximum over all scenarios</th><td class="n">2,396.4 MB</td><td class="n">1,357.7 MB</td><td class="n">×1.77 Symfony</td></tr>
+<tr><th>Memory after the load, at rest</th><td class="n">2,396.4 MB</td><td class="n">1,382.0 MB</td><td class="n">×1.73 Symfony</td></tr>
+<tr><th>Processes at rest</th><td class="n">1</td><td class="n">18</td><td class="n">×18 Lingot</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Memory is given without double counting. The Symfony application's comes from its container.</p>
+<p>After the load, neither gives its memory back: Lingot keeps 2.4 GB, Symfony 1.38 GB, mostly PostgreSQL's cache.</p>
+
+<h3>Throughput at 64 connections, in requests per second</h3>
+<ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>
+<div class="bars">
+<div class="bars-row"><span>My notebooks<small>GET /</small></span><div class="bar bar-a" style="--v:100%">10,382</div><div class="bar" style="--v:24.4%">2,529</div></div>
+<div class="bars-row"><span>Notebook with 200,000 notes<small>GET /notebooks/1</small></span><div class="bar bar-a" style="--v:100%">6,659</div><div class="bar" style="--v:17.4%">1,159</div></div>
+<div class="bars-row"><span>Ordinary notebook<small>GET /notebooks/{id}</small></span><div class="bar bar-a" style="--v:100%">9,568</div><div class="bar" style="--v:13.9%">1,332</div></div>
+<div class="bars-row"><span>Note page<small>GET /notes/{id}</small></span><div class="bar bar-a" style="--v:100%">13,015</div><div class="bar" style="--v:14.9%">1,933</div></div>
+<div class="bars-row"><span>Note history<small>GET /notes/{id}/history</small></span><div class="bar bar-a" style="--v:100%">9,563</div><div class="bar" style="--v:10.3%">987</div></div>
+<div class="bars-row"><span>Reminders<small>GET /reminders</small></span><div class="bar bar-a" style="--v:100%">3,494</div><div class="bar" style="--v:23.7%">830</div></div>
+<div class="bars-row"><span>API: notes of the large notebook<small>GET /api/notebooks/1/notes</small></span><div class="bar bar-a" style="--v:100%">6,993</div><div class="bar" style="--v:23.8%">1,663</div></div>
+<div class="bars-row"><span>Search, rare word, member of the large notebook<small>GET /api/search?q=quetzal</small></span><div class="bar bar-a" style="--v:100%">1,207</div><div class="bar" style="--v:17.7%">214</div></div>
+<div class="bars-row"><span>Search, frequent word, member of the large notebook<small>GET /api/search?q=dossier</small></span><div class="bar bar-a" style="--v:100%">2,033</div><div class="bar" style="--v:37.4%">759</div></div>
+<div class="bars-row"><span>Search, rare word, ordinary account<small>GET /api/search?q=quetzal</small></span><div class="bar bar-a" style="--v:99.1%">1,102</div><div class="bar" style="--v:100%">1,113</div></div>
+<div class="bars-row"><span>API: create a note, ordinary notebook<small>POST /api/notebooks/{id}/notes</small></span><div class="bar bar-a" style="--v:77.3%">853</div><div class="bar" style="--v:100%">1,104</div></div>
+<div class="bars-row"><span>API: update a note<small>PUT /api/notes/{id}</small></span><div class="bar bar-a" style="--v:70.7%">526</div><div class="bar" style="--v:100%">744</div></div>
+<div class="bars-row"><span>API: create a note, large notebook<small>POST /api/notebooks/1/notes</small></span><div class="bar bar-a" style="--v:100%">1,284</div><div class="bar" style="--v:35.4%">455</div></div>
+</div>
+<p class="note">Each row has its own scale: bars compare within a row, not across rows.</p><p class="note">Left out of this table (invalid measurement or different results, see the text): Search, two words, member of the large notebook, Search, frequent word, ordinary account, Search, two words, ordinary account.</p>
+
+<h3>Response time at 64 connections</h3>
+<p>Median time (p50) and 99th percentile (p99). The specification targets under 20 ms at the 99th percentile for a notebook, a note and my notebooks, under 100 ms for a search, and under 50 ms for an update.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Scenario</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th><th class="n">p99 Lingot</th><th class="n">p99 Symfony</th></tr></thead>
+<tbody>
+<tr><th>My notebooks</th><td class="n">4.90 ms</td><td class="n">24.6 ms</td><td class="n">21.2 ms</td><td class="n">46.4 ms</td></tr>
+<tr><th>Notebook with 200,000 notes</th><td class="n">8.78 ms</td><td class="n">54.5 ms</td><td class="n">24.4 ms</td><td class="n">79.2 ms</td></tr>
+<tr><th>Ordinary notebook</th><td class="n">5.78 ms</td><td class="n">47.3 ms</td><td class="n">18.7 ms</td><td class="n">72.1 ms</td></tr>
+<tr><th>Note page</th><td class="n">4.00 ms</td><td class="n">32.4 ms</td><td class="n">16.8 ms</td><td class="n">54.8 ms</td></tr>
+<tr><th>Search, rare word, member of the large notebook</th><td class="n">52.9 ms</td><td class="n">305 ms</td><td class="n">97.5 ms</td><td class="n">354 ms</td></tr>
+<tr><th>Search, frequent word, member of the large notebook</th><td class="n">31.3 ms</td><td class="n">85.3 ms</td><td class="n">58.0 ms</td><td class="n">105 ms</td></tr>
+<tr><th>API: update a note</th><td class="n">111 ms</td><td class="n">82.2 ms</td><td class="n">157 ms</td><td class="n">141 ms</td></tr>
+</tbody>
+</table>
+</div>
+<p>Lingot meets the target for the note page (16.8 ms) and the ordinary notebook (18.7 ms), and narrowly misses it for the large notebook (24.4 ms) and my notebooks (21.2 ms). Symfony meets it for no page. Neither meets the 50 ms update target.</p>
+
+<h3>Writing, at the three levels</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Connections</th><th class="n">Throughput Lingot</th><th class="n">Throughput Symfony</th><th class="n">Ratio</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th></tr></thead>
+<tbody>
+<tr><th>1</th><td class="n">95 req/s</td><td class="n">302 req/s</td><td class="n">×3.2 Symfony</td><td class="n">3.65 ms</td><td class="n">3.08 ms</td></tr>
+<tr><th>16</th><td class="n">437 req/s</td><td class="n">1,083 req/s</td><td class="n">×2.5 Symfony</td><td class="n">43.3 ms</td><td class="n">13.8 ms</td></tr>
+<tr><th>64</th><td class="n">853 req/s</td><td class="n">1,104 req/s</td><td class="n">×1.29 Symfony</td><td class="n">55.3 ms</td><td class="n">55.6 ms</td></tr>
+</tbody>
+</table>
+</div>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Connections</th><th class="n">Throughput Lingot</th><th class="n">Throughput Symfony</th><th class="n">Ratio</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th></tr></thead>
+<tbody>
+<tr><th>1</th><td class="n">188 req/s</td><td class="n">229 req/s</td><td class="n">×1.22 Symfony</td><td class="n">3.83 ms</td><td class="n">4.05 ms</td></tr>
+<tr><th>16</th><td class="n">461 req/s</td><td class="n">741 req/s</td><td class="n">×1.61 Symfony</td><td class="n">39.8 ms</td><td class="n">20.1 ms</td></tr>
+<tr><th>64</th><td class="n">526 req/s</td><td class="n">744 req/s</td><td class="n">×1.42 Symfony</td><td class="n">111 ms</td><td class="n">82.2 ms</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Page weight</h3>
+<p>Measured in Chromium, empty cache. Neither delivery loads any JavaScript.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Page (bytes)</th><th class="n">Raw Lingot</th><th class="n">Raw Symfony</th><th class="n">Ratio</th><th class="n">Transferred Lingot</th><th class="n">Transferred Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Login</th><td class="n">1,760</td><td class="n">2,798</td><td class="n">×1.59 Lingot</td><td class="n">1,760</td><td class="n">1,318</td><td class="n">×1.34 Symfony</td></tr>
+<tr><th>My notebooks</th><td class="n">3,346</td><td class="n">4,297</td><td class="n">×1.28 Lingot</td><td class="n">1,770</td><td class="n">1,745</td><td class="n">≈</td></tr>
+<tr><th>Notebook with 200,000 notes</th><td class="n">16,070</td><td class="n">17,133</td><td class="n">×1.07 Lingot</td><td class="n">3,881</td><td class="n">3,952</td><td class="n">≈</td></tr>
+<tr><th>Ordinary notebook</th><td class="n">7,493</td><td class="n">7,808</td><td class="n">≈</td><td class="n">2,558</td><td class="n">2,557</td><td class="n">≈</td></tr>
+<tr><th>Note page</th><td class="n">6,639</td><td class="n">6,830</td><td class="n">≈</td><td class="n">2,432</td><td class="n">2,468</td><td class="n">≈</td></tr>
+<tr><th>History</th><td class="n">17,054</td><td class="n">12,781</td><td class="n">×1.33 Symfony</td><td class="n">2,089</td><td class="n">1,893</td><td class="n">×1.10 Symfony</td></tr>
+<tr><th>Reminders</th><td class="n">13,577</td><td class="n">14,895</td><td class="n">×1.10 Lingot</td><td class="n">3,114</td><td class="n">3,123</td><td class="n">≈</td></tr>
+<tr><th>Search</th><td class="n">9,119</td><td class="n">9,394</td><td class="n">≈</td><td class="n">2,734</td><td class="n">2,723</td><td class="n">≈</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Deliverable size and dependencies</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Measurement</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Lines written</th><td class="n">2,483 (32 files)</td><td class="n">3,454 (56 files)</td><td class="n">×1.39 Lingot</td></tr>
+<tr><th>of which Lingot (.lingot)</th><td class="n">776 (5 files)</td><td class="n">0</td><td class="n"></td></tr>
+<tr><th>of which Configuration (YAML, TOML, Caddyfile)</th><td class="n">67 (4 files)</td><td class="n">93 (7 files)</td><td class="n"></td></tr>
+<tr><th>of which Other</th><td class="n">1,293 (8 files)</td><td class="n">469 (7 files)</td><td class="n"></td></tr>
+<tr><th>of which CSS</th><td class="n">16 (1 file)</td><td class="n">17 (1 file)</td><td class="n"></td></tr>
+<tr><th>of which Templates (HTML)</th><td class="n">303 (13 files)</td><td class="n">0</td><td class="n"></td></tr>
+<tr><th>of which Shell (run.sh)</th><td class="n">28 (1 file)</td><td class="n">141 (1 file)</td><td class="n"></td></tr>
+<tr><th>of which PHP</th><td class="n">0</td><td class="n">2,336 (20 files)</td><td class="n"></td></tr>
+<tr><th>of which Templates (Twig)</th><td class="n">0</td><td class="n">251 (15 files)</td><td class="n"></td></tr>
+<tr><th>of which SQL</th><td class="n">0</td><td class="n">147 (5 files)</td><td class="n"></td></tr>
+<tr><th>Files generated by a tool, counted apart</th><td class="n">375 lines (2 files)</td><td class="n">6,094 lines (17 files)</td><td class="n"></td></tr>
+<tr><th>Dependencies: packages, binaries, images</th><td class="n">1</td><td class="n">40</td><td class="n">×40 Lingot</td></tr>
+<tr><th>Dependencies: size</th><td class="n">15.6 MB</td><td class="n">327.5 MB</td><td class="n">×21 Lingot</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band band-mist" id="symfony-better">
+<div class="wrap text">
+<h2 class="bar-red">Where Symfony does better</h2>
+<ul>
+<li><strong>Correctness.</strong> 153 tests of 155 against 130, on the first pass as after correction.</li>
+<li><strong>A slow search occupies the whole Lingot server.</strong> An account that is a member of no large notebook searches a frequent word: Lingot scans the table and answers in 2.8 s at one connection, then nothing completes at 64; meanwhile the server does not even answer the login page. Symfony answers in 2.8 ms, and serves 891 searches per second at 64 connections.</li>
+<li><strong>Multi-word search.</strong> Symfony returns the notes that contain both words; Lingot's API searches both words as a single string and returns nothing. These scenarios therefore do not compare.</li>
+<li><strong>Creating and updating.</strong> In an ordinary notebook, 1,104 creations per second against 853, p99 of 101 ms against 415; for updates, 744 against 526. Lingot serializes its writes.</li>
+<li><strong>Import: twice as fast.</strong> 82 s against 159 s.</li>
+<li><strong>Memory.</strong> 245 MB at rest against 594 MB, 1.36 GB at most under load against 2.4 GB.</li>
+</ul>
+<h3>What Lingot does about it</h3>
+<p>Listed as upcoming work, with no promised date: a slow request must not stop the others; splitting a text into words inside a query; the <code>PATCH</code> method and parameters that tell "absent" from <code>null</code>; a per-route size bound without a "busy" refusal; an access rule that answers 404; an empty <code>limit</code> refused; a file name passed whole to the action.</p>
+</div>
+</section>
+
+<section class="band" id="lingot-better">
+<div class="wrap text">
+<h2 class="bar-green">Where Lingot does better</h2>
+<ul>
+<li><strong>All reads</strong>, from 4 to 9.7 times Symfony's throughput at 64 connections: the notebook with 200,000 notes serves 6,659 requests per second against 1,159, the note page 13,015 against 1,933.</li>
+<li><strong>Search by a member of the large notebook.</strong> 1,207 searches per second against 214 for a rare word, p99 of 97 ms against 354.</li>
+<li><strong>Creating in the notebook with 200,000 notes.</strong> 1,284 per second against 455: Symfony locks the notebook row to keep its exact counter. Its p99 stays better, 255 ms against 431.</li>
+<li><strong>Cold start.</strong> 26 ms, against 875 ms for Symfony when its database is already running and 1,783 ms when it must be restarted.</li>
+<li><strong>Disk.</strong> 1.6 GB against 2.8 GB.</li>
+<li><strong>Writing time and code.</strong> 30 minutes against 45, 2,483 lines against 3,454.</li>
+<li><strong>Number of parts.</strong> One process and one 15.6 MB dependency, against two containers, 39 Composer packages and 327 MB of images.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-ink" id="limits">
+<div class="wrap text">
+<h2>What limits the scope of the result</h2>
+<ul>
+<li><strong>One trial per stack.</strong> No idea of the variance.</li>
+<li><strong>The two deliveries do not do exactly the same thing.</strong> Lingot's misses 25 tests, including multi-word search through the API and <code>PATCH</code>: a higher throughput only holds for what it does.</li>
+<li><strong>The load generator runs on the measured machine</strong>, which has 4 cores: throughputs are lower than on a dedicated machine, and ratios are compressed for the fastest pages.</li>
+<li><strong>Gaps of more than 20% between repetitions</strong>, mostly for Lingot: my notebooks at 64 connections (53% on throughput) and the p99 of the three writes. The full report lists them.</li>
+<li><strong>The specification and the test suite come from the Lingot project.</strong> Writing times come from the agents' logs.</li>
+<li><strong>Not everything is measured under load</strong>: neither the search form, nor attachments, keywords, version conflicts or sign-ups.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="sources">
+<div class="wrap text">
+<h2 class="bar-purple">The code and the raw measurements</h2>
+<ul>
+<li><strong>Lingot delivery</strong>: <a href="{{github}}/tree/main/jumeaux/notes-lingot">the code</a>, <a href="{{github}}/blob/main/jumeaux/notes-lingot/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/notes-lingot/journal.md">the agent's log</a> (in French).</li>
+<li><strong>Symfony delivery</strong>: <a href="{{github}}/tree/main/jumeaux/notes-symfony">the code</a>, <a href="{{github}}/blob/main/jumeaux/notes-symfony/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/notes-symfony/journal.md">the agent's log</a>.</li>
+<li><strong>Hidden suite</strong>: <a href="{{github}}/tree/main/acceptance-notes"><code>acceptance-notes/</code></a>, published now that the trial is over.</li>
+<li><strong>Measurements</strong>: <a href="{{github}}/blob/main/mesures/2026-12-16-notes.md">the full report</a>, <a href="{{github}}/blob/main/mesures/2026-12-16-notes-lingot.json">Lingot's campaign</a> and <a href="{{github}}/blob/main/mesures/2026-12-16-notes-symfony.json">Symfony's</a>.</li>
+<li><strong>Measurement tool</strong>: <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, to rerun the campaign.</li>
+</ul>
+<p>The other comparisons: <a href="/demos/reservations/">Bookings</a>, <a href="/demos/fil/">Fil</a> and <a href="/poc/">the POC's task list</a>.</p>
+</div>
+</section>

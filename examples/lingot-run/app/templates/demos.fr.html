@@ -65,6 +65,18 @@
 <p>Des carnets de notes partagés entre plusieurs membres, avec des notes épinglées, des mots-clés et des rappels. C'est l'application d'exemple que le serveur MCP donne aux agents.</p>
 <p class="actions"><a class="button" href="https://notes.lingot.run/" target="_blank" rel="noopener">Ouvrir Notes</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/examples/notes/app">Lire la source</a></p>
 <p>Comptes <code>alice@example.test</code> et <code>bob@example.test</code>, mot de passe <code>demo-lingot</code>. Ils partagent le carnet « Projet commun » : Alice en est propriétaire, Bob peut le modifier. Connectez-vous avec l'un, puis avec l'autre dans une fenêtre privée, pour voir le partage.</p>
+<aside class="versus">
+<h3>Face à Symfony</h3>
+<p>Essai du 16 décembre 2026 : deux agents écrivent à l'aveugle des carnets partagés plus complets (versions, recherche à plusieurs mots, pièces jointes, API), l'un en Lingot, l'autre en Symfony. Les chiffres viennent de ces deux livraisons, pas de la démo en ligne, qui est une autre application.</p>
+<ul>
+<li><span>Suite cachée de 155 tests</span><p class="vs-a"><i>Lingot</i>130</p><p class="vs-b"><i>Symfony</i><b>153</b></p></li>
+<li><span>Durée d'écriture</span><p class="vs-a"><i>Lingot</i><b>30 min</b></p><p class="vs-b"><i>Symfony</i>45 min</p></li>
+<li><span>Carnet aux 200 000 notes, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>6 659 req/s</b></p><p class="vs-b"><i>Symfony</i>1 159 req/s</p></li>
+<li><span>Recherche d'un mot fréquent, compte ordinaire</span><p class="vs-a"><i>Lingot</i>2,8 s</p><p class="vs-b"><i>Symfony</i><b>2,8 ms</b></p></li>
+<li><span>Modifier une note, à 64 connexions</span><p class="vs-a"><i>Lingot</i>526 req/s</p><p class="vs-b"><i>Symfony</i><b>744 req/s</b></p></li>
+</ul>
+<p><a href="/demos/notes/">Lire la comparaison complète</a> ou <a href="https://notes-symfony.lingot.run/" target="_blank" rel="noopener">ouvrir la jumelle Symfony</a> (mêmes comptes)</p>
+</aside>
 </div>
 </section>
 

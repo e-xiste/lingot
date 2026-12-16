@@ -65,6 +65,18 @@
 <p>Notebooks shared between several members, with pinned notes, keywords and reminders. It is the example application the MCP server gives to agents.</p>
 <p class="actions"><a class="button" href="https://notes.lingot.run/" target="_blank" rel="noopener">Open Notes</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/examples/notes/app">Read the source</a></p>
 <p>Accounts <code>alice@example.test</code> and <code>bob@example.test</code>, password <code>demo-lingot</code>. They share the « Projet commun » notebook: Alice owns it, Bob can edit it. Log in as one, then as the other in a private window, to see the sharing.</p>
+<aside class="versus">
+<h3>Versus Symfony</h3>
+<p>Trial of December 16, 2026: two agents write fuller shared notebooks blind (versions, multi-word search, attachments, API), one in Lingot, the other in Symfony. The figures come from those two deliveries, not from the demo online, which is another application.</p>
+<ul>
+<li><span>Hidden suite of 155 tests</span><p class="vs-a"><i>Lingot</i>130</p><p class="vs-b"><i>Symfony</i><b>153</b></p></li>
+<li><span>Writing time</span><p class="vs-a"><i>Lingot</i><b>30 min</b></p><p class="vs-b"><i>Symfony</i>45 min</p></li>
+<li><span>Notebook with 200,000 notes, at 64 connections</span><p class="vs-a"><i>Lingot</i><b>6,659 req/s</b></p><p class="vs-b"><i>Symfony</i>1,159 req/s</p></li>
+<li><span>Frequent-word search, ordinary account</span><p class="vs-a"><i>Lingot</i>2.8 s</p><p class="vs-b"><i>Symfony</i><b>2.8 ms</b></p></li>
+<li><span>Updating a note, at 64 connections</span><p class="vs-a"><i>Lingot</i>526 req/s</p><p class="vs-b"><i>Symfony</i><b>744 req/s</b></p></li>
+</ul>
+<p><a href="/demos/notes/">Read the full comparison</a> or <a href="https://notes-symfony.lingot.run/" target="_blank" rel="noopener">open the Symfony twin</a> (same accounts)</p>
+</aside>
 </div>
 </section>
 

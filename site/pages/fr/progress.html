@@ -102,6 +102,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>16 décembre 2026</dt>
+<dd><p><strong>Notes comparée à sa jumelle Symfony.</strong> Symfony passe 153 tests cachés sur 155, Lingot 130 : ses manques (<code>PATCH</code>, recherche à plusieurs mots) sont au travail à venir. Lingot lit 4 à 10 fois plus vite, mais une recherche lente bloque son serveur : voir <a href="/demos/notes/">la comparaison</a>.</p></dd>
 <dt>15 décembre 2026</dt>
 <dd><p><strong>Fil comparé à sa jumelle Symfony.</strong> Les deux livraisons passent les 174 tests cachés au premier passage. Lingot lit 6 à 8 fois plus vite, Symfony publie 16 fois plus vite : voir <a href="/demos/fil/">la comparaison</a> et <a href="https://fil-symfony.lingot.run/" target="_blank" rel="noopener">la jumelle en ligne</a>.</p></dd>
 <dd><p><strong>Une recherche par sous-chaîne est indexée.</strong> Un <code>contains</code> qui filtre une table parcourue reçoit un index de trigrammes déduit : un terme absent répond en moins d'une milliseconde. Import à coût de hachage déclaré, <code>--port</code> et <code>{{money}}</code>.</p></dd>

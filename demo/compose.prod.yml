@@ -1,6 +1,6 @@
 # /var/www/lingot-poc/compose.prod.yml — démonstrations de Lingot sur la VM mutualisée mutu-1 :
 # les deux livraisons du POC, puis les applications servies par le binaire courant (image demos).
-# Plage de ports du site : 88xx (POC Lingot 8800, POC Symfony 8801, Réservations 8802, Fil 8803, Notes 8804, Vitrine des composants 8805, lingot.run en Lingot 8806, jumelle Symfony de Réservations 8807, jumelle Symfony du Fil 8808). Aucune donnée durable : les bases
+# Plage de ports du site : 88xx (POC Lingot 8800, POC Symfony 8801, Réservations 8802, Fil 8803, Notes 8804, Vitrine des composants 8805, lingot.run en Lingot 8806, jumelle Symfony de Réservations 8807, jumelle Symfony du Fil 8808, jumelle Symfony de Notes 8809). Aucune donnée durable : les bases
 # sont en mémoire et chaque démarrage recharge le jeu de démonstration.
 # Secret dans /var/www/lingot-poc/shared/app.env (APP_SECRET).
 # Supervision d'une démo (APP = reservations, fil, notes, ui, site ou todo) : l'application est dans /apps/$APP, pas dans le dossier de départ.
@@ -125,6 +125,36 @@ services:
     tmpfs:
       - /app/var:uid=33,gid=33,size=128m
       - /tmp:uid=33,gid=33,size=32m
+    read_only: true
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+          cpus: "0.5"
+    logging: *logging
+
+  # Jumelle Symfony de Notes (jumeaux/notes-symfony), écrite à l'aveugle, servie telle quelle.
+  # Sa base `notes` est créée au démarrage dans le service `db`, puis chargée du jeu de démonstration.
+  notes-symfony:
+    image: lingot-poc/notes-symfony:${NOTES_SYMFONY_VERSION:?NOTES_SYMFONY_VERSION non définie — voir /var/www/lingot-poc/.env}
+    container_name: lingot-poc-notes-symfony
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      DB_HOST: db
+      WORKERS: "2"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+    ports:
+      - "127.0.0.1:8809:8080"
+    tmpfs:
+      - /app/var:uid=33,gid=33,size=128m
+      - /tmp:uid=33,gid=33,size=32m
+      - /data/files:uid=33,gid=33,size=64m
     read_only: true
     deploy:
       resources:
