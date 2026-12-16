@@ -196,7 +196,8 @@ view search_mine(q text = null) as
     and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
   order by n.updated_at desc, n.id desc
   limit 20;
-policy search_mine: authenticated;
+-- Bornée par members (m.user_id = session.user_id), première table.
+policy search_mine: authenticated unguarded (notes);
 
 -- Drapeau pour la page de recherche : le terme est-il recevable ?
 view search_term(q text = null) returns one as
@@ -230,4 +231,5 @@ view reminders_mine() as
   where m.user_id = session.user_id and not scan_is_cheap() and n.remind_on is not null
   order by n.remind_on, n.id
   limit 50;
-policy reminders_mine: authenticated;
+-- Bornée par members (m.user_id = session.user_id), première table.
+policy reminders_mine: authenticated unguarded (notes);

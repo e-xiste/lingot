@@ -112,6 +112,9 @@ begin
   check can_edit(:notebook_id) else 'forbidden' status 403;
   check length(trim(:title)) between 1 and 120 else 'invalid';
   check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
+  -- keywords : une liste (ni texte, ni nombre, ni booléen).
+  check :keywords is null or (json_text(:keywords, '') is null and json_int(:keywords, '') is null
+                              and json_bool(:keywords, '') is null) else 'invalid';
   let note_id = insert into notes (notebook_id, author_id, title, body, pinned, remind_on)
     values (:notebook_id, session.user_id, trim(:title), trim(coalesce(:body, '')),
             coalesce(:pinned, false), :remind_on)
