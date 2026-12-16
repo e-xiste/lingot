@@ -2,8 +2,8 @@
   "mesures": "2026-12-15-fil",
   "page": "demos-fil",
   "en_ligne": {
-    "lingot": "",
-    "symfony": ""
+    "lingot": "https://fil.lingot.run/",
+    "symfony": "https://fil-symfony.lingot.run/"
   },
   "ecriture": ["A2", "A3", "V1"],
   "scenarios": {

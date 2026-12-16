@@ -1541,3 +1541,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Campagnes (`mesures/2026-12-15-fil*.{json,md}`, grand jeu de 100 000 comptes) : Lingot lit 6 à 8,5 fois plus vite et seul tient 20 ms au p99 ; Symfony publie 16 fois plus vite, diffuse le message du compte aux 50 000 abonnés en 6 ms contre 23,5 s, importe 21 fois plus vite et prend 6 fois moins de disque. Page `/demos/fil/`.
 - Écart au protocole, dit sur la page : la livraison Lingot était présente (lecture interdite) dans l'arbre de l'agent Symfony. Pour les démos suivantes, les deux arbres partent du même commit, avant toute fusion.
 - Manques de Lingot relevés par l'agent, au travail à venir : fil paginé fusionné sur les comptes suivis (l'agent a écrit le fil à la publication, une ligne par abonné, faute de mieux) ; reprises d'appel sortant réglables (contournées par une file relancée toutes les 2 s) ; adresse d'un appel sortant lue dans l'environnement ; écritures lentes après un gros import tant qu'on ne compacte pas ; écriture à faible concurrence.
+
+## Fil : jumelle Symfony en ligne (16 décembre 2026)
+
+- `fil-symfony.lingot.run` sert `jumeaux/fil-symfony/` sans retouche (`jumeaux/demo/Dockerfile.fil-symfony`, même construction que celle de la livraison). Le démarrage recrée une base `fil` dans le PostgreSQL partagé et l'importe par la commande de la livraison.
+- Jeu : celui de la démo Fil Lingot, ramené aux colonnes de l'annexe C par `demo/prepare-seeds.py` (`fil_symfony`) ; mêmes comptes de démonstration des deux côtés, sans images.
+- Plafonds : 384 Mo et un demi-cœur, deux workers. Aucun service d'envoi en ligne : l'e-mail de bienvenue reste en file, l'inscription réussit. La sonde de santé de l'image interroge l'administration de Caddy, que la livraison coupe : `compose` la remplace par une requête sur `/login`.
+- Vérifié en ligne : connexion du compte `star`, fil de 20 messages, publication (en local), conteneur « healthy », 128 Mo au repos.

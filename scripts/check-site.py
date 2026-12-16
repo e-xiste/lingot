@@ -23,7 +23,7 @@ DIST = SITE / "dist"
 # Sections d'une page de comparaison : mêmes ancres dans les deux langues.
 COMPARE_IDS = ("try", "protocol", "development", "runtime", "symfony-better", "lingot-better", "limits", "sources")
 # Jumelles Symfony servies en ligne. Une adresse `*-symfony.lingot.run` absente d'ici est un lien mort.
-SYMFONY_LIVE = {"todo-symfony.lingot.run", "reservations-symfony.lingot.run"}
+SYMFONY_LIVE = {"todo-symfony.lingot.run", "reservations-symfony.lingot.run", "fil-symfony.lingot.run"}
 
 
 class Page(HTMLParser):

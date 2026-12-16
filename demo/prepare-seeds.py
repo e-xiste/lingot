@@ -159,6 +159,27 @@ def fil():
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 
+def fil_symfony():
+    """Le même jeu pour la jumelle Symfony du Fil, aux colonnes de l'annexe C de
+    docs/11-fil-cahier-des-charges.md : sans images, compteurs ni fil précalculé."""
+    src, out = os.path.join(SEED, 'fil'), fresh('fil-symfony')
+    def rows(name):
+        with open(os.path.join(src, name + '.csv'), newline='') as f:
+            return list(csv.DictReader(f))
+    def write(name, cols, data):
+        with open(os.path.join(out, name + '.csv'), 'w', newline='') as f:
+            w = csv.writer(f, lineterminator='\n')
+            w.writerow(cols)
+            w.writerows([r[c] for c in cols] for r in data)
+    auth = {r['id']: r for r in rows('auth_user')}
+    users = [dict(auth[p['user_id']], handle=p['handle'], name=p['name']) for p in rows('profiles')]
+    write('users', ['id', 'email', 'password', 'handle', 'name'], sorted(users, key=lambda r: int(r['id'])))
+    write('posts', ['id', 'author_id', 'reply_to', 'body', 'created_at'], rows('posts'))
+    write('follows', ['follower_id', 'followee_id', 'created_at'], rows('follows'))
+    write('likes', ['user_id', 'post_id', 'created_at'], rows('likes'))
+    return len(users)
+
+
 def notes():
     """Deux comptes qui partagent un carnet, et un carnet personnel."""
     out = fresh('notes')
@@ -190,4 +211,5 @@ if __name__ == '__main__':
     print('reservations :', reservations(sys.argv[1]), 'comptes')
     print('reservations-symfony :', reservations_symfony(), 'comptes')
     print('fil :', fil(), 'comptes')
+    print('fil-symfony :', fil_symfony(), 'comptes')
     print('notes :', notes(), 'comptes')

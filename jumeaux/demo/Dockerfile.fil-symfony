@@ -1,0 +1,23 @@
+# Jumelle Symfony du Fil (jumeaux/fil-symfony), servie telle quelle : même construction que
+# jumeaux/fil-symfony/docker/Dockerfile, plus le jeu de démonstration et un démarrage qui l'importe.
+# Contexte de construction : la racine du dépôt ; jeu préparé par demo/prepare-seeds.py.
+FROM dunglas/frankenphp:php8.5-bookworm
+RUN install-php-extensions pdo_pgsql pgsql apcu intl pcntl @composer \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+ENV APP_ENV=prod APP_DEBUG=0 COMPOSER_ALLOW_SUPERUSER=1
+WORKDIR /app
+COPY jumeaux/fil-symfony/app/composer.json jumeaux/fil-symfony/app/composer.lock jumeaux/fil-symfony/app/symfony.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-progress
+COPY jumeaux/fil-symfony/app/ ./
+RUN rm -rf var && composer dump-autoload --no-dev --classmap-authoritative && composer dump-env prod
+COPY jumeaux/fil-symfony/docker/php.ini /usr/local/etc/php/conf.d/zz-fil.ini
+COPY jumeaux/fil-symfony/docker/Caddyfile /etc/frankenphp/Caddyfile
+COPY jumeaux/fil-symfony/docker/entrypoint.sh /usr/local/bin/fil-start
+COPY demo/seed/fil-symfony /seed
+COPY jumeaux/demo/start-fil-symfony.sh /start.sh
+USER 33:33
+# Système de fichiers en lecture seule : Caddy écrit sa configuration dans /tmp.
+ENV XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy PORT=8080 WORKERS=2
+EXPOSE 8080
+CMD ["/start.sh"]
