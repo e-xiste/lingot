@@ -15,6 +15,9 @@ path = "data/notes.redb"
 [uploads]
 max_file_bytes = 2097152
 
+[extensions]
+budgets_per_minute = 100000
+
 [api.errors]
 unauthenticated = "unauthorized"
 invalid_param = "invalid"

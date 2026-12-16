@@ -1,5 +1,5 @@
 <h1>Recherche</h1>
-<form method="get" action="/search">
+<form lingot-action="search_go">
   <input name="q" data-testid="search-q" value="{{params.q}}">
   <button data-testid="search-submit">Chercher</button>
 </form>
@@ -15,5 +15,5 @@
   {{/each}}
 </ul>
 {{#if found.next_cursor}}
-<a data-testid="next-page" href="/search?q={{params.q}}&amp;cursor={{found.next_cursor}}">Page suivante</a>
+<a data-testid="next-page" href="/search?q={{params.q}}&amp;w1={{params.w1}}&amp;w2={{params.w2}}&amp;w3={{params.w3}}&amp;w4={{params.w4}}&amp;w5={{params.w5}}&amp;cursor={{found.next_cursor}}">Page suivante</a>
 {{/if}}

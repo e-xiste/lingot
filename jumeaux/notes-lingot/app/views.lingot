@@ -171,13 +171,21 @@ policy search: authenticated;
 
 -- La même pour la page : un terme refusé ne rend rien (la page affiche
 -- form-error d'après search_term) au lieu d'une page 400.
-view search_page(q text = null) as
+-- w1..w5 : mots du terme, posés par l'action search_go (sans eux : le terme
+-- entier, comme dans l'API).
+view search_page(q text = null, w1 text = null, w2 text = null, w3 text = null,
+                 w4 text = null, w5 text = null) as
   select note_json(n, u, p)
   from notes n
   join auth_user u on u.id = n.author_id
   join profiles p on p.user_id = n.author_id
   where length(trim(:q)) between 2 and 100 and scan_is_cheap()
-    and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and (contains(lower(n.title), lower(coalesce(:w1, trim(:q))))
+         or contains(lower(n.body), lower(coalesce(:w1, trim(:q)))))
+    and (:w2 is null or contains(lower(n.title), lower(:w2)) or contains(lower(n.body), lower(:w2)))
+    and (:w3 is null or contains(lower(n.title), lower(:w3)) or contains(lower(n.body), lower(:w3)))
+    and (:w4 is null or contains(lower(n.title), lower(:w4)) or contains(lower(n.body), lower(:w4)))
+    and (:w5 is null or contains(lower(n.title), lower(:w5)) or contains(lower(n.body), lower(:w5)))
     and can_read(n.notebook_id)
   order by n.updated_at desc, n.id desc
   page 20 scan (notes);
@@ -185,7 +193,8 @@ policy search_page: authenticated;
 
 -- Grande base, compte sans très grand carnet : ses notes, par ses adhésions,
 -- triées en mémoire ; 20 lignes, sans page suivante.
-view search_mine(q text = null) as
+view search_mine(q text = null, w1 text = null, w2 text = null, w3 text = null,
+                 w4 text = null, w5 text = null) as
   select note_json(n, u, p)
   from members m
   join notes n on n.notebook_id = m.notebook_id
@@ -193,7 +202,12 @@ view search_mine(q text = null) as
   join profiles p on p.user_id = n.author_id
   where m.user_id = session.user_id
     and length(trim(:q)) between 2 and 100 and not scan_is_cheap()
-    and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and (contains(lower(n.title), lower(coalesce(:w1, trim(:q))))
+         or contains(lower(n.body), lower(coalesce(:w1, trim(:q)))))
+    and (:w2 is null or contains(lower(n.title), lower(:w2)) or contains(lower(n.body), lower(:w2)))
+    and (:w3 is null or contains(lower(n.title), lower(:w3)) or contains(lower(n.body), lower(:w3)))
+    and (:w4 is null or contains(lower(n.title), lower(:w4)) or contains(lower(n.body), lower(:w4)))
+    and (:w5 is null or contains(lower(n.title), lower(:w5)) or contains(lower(n.body), lower(:w5)))
   order by n.updated_at desc, n.id desc
   limit 20;
 -- Bornée par members (m.user_id = session.user_id), première table.

@@ -36,10 +36,12 @@ page "/notes/{note_id}/versions/{version}" (note_id id, version int)
   load v = note_version(note_id => :note_id, version => :version)
   render "version.html" layout "base.html";
 
-page "/search" (q text = null, cursor text = null)
+page "/search" (q text = null, w1 text = null, w2 text = null, w3 text = null,
+               w4 text = null, w5 text = null, cursor text = null)
   load term = search_term(q => :q)
-  load found = search_page(q => :q, cursor => :cursor)
-  load mine = search_mine(q => :q)
+  load found = search_page(q => :q, w1 => :w1, w2 => :w2, w3 => :w3, w4 => :w4, w5 => :w5,
+                           cursor => :cursor)
+  load mine = search_mine(q => :q, w1 => :w1, w2 => :w2, w3 => :w3, w4 => :w4, w5 => :w5)
   render "search.html" layout "base.html";
 
 page "/reminders" (cursor text = null)

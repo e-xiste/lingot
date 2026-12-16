@@ -79,5 +79,61 @@ Fin : 16:08 (environ 2 h 30 depuis 15:38).
 
 - `lingot check` : 22 exécutions, 10 en échec (dont 3 essais volontaires : prototype `patch`, clés de `lingot.toml`, `or` de formes différentes). Codes : E0101, E0305 (×4 passages), E0217, E0205 (×2), E0210, E0506, E0212, E0501, E0130, E0607, E0207. Les corrections proposées ont compilé telles quelles pour E0217, E0205, E0210, E0501, E0207 et les `unscoped` proposés par E0305 ; pour E0212 et une partie des E0305 (404/403), j'ai pris une autre voie.
 - Documentation lue : 33 ressources, 105 041 octets (tableau ci-dessus), plus `resources/list`/`tools/list` (~12 Ko), 4 recettes parcourues par grep (production, supervision, lots, stockage : 8 Ko) et un grep de toutes les ressources (197 Ko, non lues).
-- Écrit par moi : 5 fichiers `.lingot` (748 lignes), 13 gabarits HTML (303 lignes), `lingot.toml` (25), CSS (16), `run.sh` (28), Python 2 fichiers (181 : prep 90, gen 91), plus LIVRAISON.md et ce journal.
+- Écrit par moi (premier tour) : 5 fichiers `.lingot` (748 lignes), 13 gabarits HTML (303 lignes), `lingot.toml` (25), CSS (16), `run.sh` (28), Python 2 fichiers (181 : prep 90, gen 91), plus LIVRAISON.md et ce journal.
 - `unscoped` : 7 actions (11 tables exemptées). Raisons : compteurs partagés (`kw_counts`, `app_stats`), contrôle par `check` pour répondre 404 puis 403 (`notebooks`, `notes`), propriété transférée qui survit à l'ancien propriétaire (`members`). Détail dans LIVRAISON.md. `unguarded` : 6 vues, gardées par `check` ou par une jointure de session.
+
+## Second tour (correction) : 17:05:54 → 17:18
+
+Retour de la suite cachée (petit jeu de l'annexe C) : 128/155, et 2/3 pour import et redémarrage. Corrections faites dans l'ordre suivant.
+
+**Ressources MCP lues pendant ce tour** (octets) :
+- lue en entier : `lingot://recettes/extensions-kit` (3 224) ;
+- parcourues par grep : `ref/acces` (7 064), `ref/donnees` (2 832), `recettes/exploitation` (4 035), `recettes/debit` (≈3 125), `recettes/production` (≈1 900), `ref/pages` (≈1 410), `ref/expressions` (≈2 840), `ref/api` (≈1 340) ;
+- `resources/list`.
+
+Total lu : environ 28 Ko.
+
+**`lingot check` pendant ce tour** : 13 exécutions, 3 en échec.
+
+- Copie d'essai `try/` : E0305 « `unscoped` names `kw_counts` … nothing to exempt », dont la correction proposée a compilé telle quelle ; puis 5 réussites.
+- Application, avec E0130 et E0305 dans la même exécution :
+  - E0130 (`budgets_per_minute` au-delà de 100 000) : la correction proposée (`= 30`) n'a pas été suivie ; j'ai mis la borne, 100 000.
+  - E0305 : `authenticated unscoped (members)` sur l'invitation retire la confiance dans `members` à 5 actions. Je n'ai pas suivi les corrections proposées : la règle reste `authenticated`, et l'`insert` tire `notebook_id` de la ligne `owner` de l'appelant, ce qui compile.
+- Application, E0305 « `unscoped` names `members` … nothing to exempt » pour `transfer_owner` : la correction proposée a compilé telle quelle. Un `unscoped` de moins.
+- 5 réussites.
+
+**Constats et corrections :**
+- **`503 busy`** (C3-01, C3-02, C4-02) : sa cause est `notes.body max_bytes`. Une colonne relevée et remplie depuis un paramètre relève la taille de requête admise (64 Kio plus 3 fois la colonne) et réserve la mémoire par compte. Mesures :
+  - avec `max_bytes 65537` ou `131072` : 2 à 5 créations simultanées réussies sur 20 ;
+  - sans `max_bytes` : 20 sur 20, puis 30 sur 30, compteur exact.
+
+  Je retire `max_bytes`. Contrepartie : 413 au-delà de 64 Kio. Passer le texte par un `let` ne relève pas la limite : le `let` reste à 64 Kio, vérifié.
+- **Module wasm `txt`** (`lingot ext new/build`, 50,7 Ko, `cargo test` 3 sur 3) :
+  - `trim` du cahier : `\r\n` normalisé, blancs Unicode gardés ;
+  - mot-clé en lettres Unicode ;
+  - liste `keywords` de l'API : dédoublonnée, 10 au plus, éléments non textuels refusés ;
+  - découpage du terme de recherche.
+- **Recherche par formulaire** : action `search_go`, puis redirection vers `/search?q&w1..w5` ; la vue exige tous les mots. Vérifié sur le petit jeu : un mot, deux mots, trois mots comparés à un calcul Python, et une page de 20 avec `next-page`.
+- **Invitation par un non-membre** : 404 (était 403).
+- **Champs forgés** (`author_id`, `notebook_id`, `version`, dates) acceptés et ignorés par `create_note` et `update_note`.
+- **Vérifié sans changement** :
+  - 11ᵉ mot-clé et 11ᵉ pièce jointe refusés, ordre d'ajout gardé ;
+  - dates invalides par la page ;
+  - épingle, rappel et pièce jointe ne créent pas de version et ne changent pas la date ;
+  - compteurs après retrait et suppression ;
+  - redémarrage : jeton, session, versions, rappels, mots-clés et pièce jointe à l'octet ;
+  - textes hostiles relus tels quels ; recherches hostiles sans erreur 500 ;
+  - boutons par rôle (A.1 à A.3, `restore` sauf version courante) ;
+  - 404 et 403 de l'API, route par route, pour un non-membre, un lecteur et un éditeur.
+- **Impossible en Lingot** : PATCH ; `limit=` vide ; nom de fichier de plus de 255 caractères (tronqué avant l'action) ; recherche à plusieurs mots par URL directe ou par l'API. Détail et ce qu'il faudrait au langage : LIVRAISON.md.
+
+**Lignes écrites (total après ce tour)** :
+- `.lingot` : 776 ;
+- HTML : 303 ;
+- `lingot.toml` : 28 ;
+- CSS : 16 ;
+- `run.sh` : 28 ;
+- Python : 181 ;
+- Rust du module : 146 (le kit `ext-src/txt/kit/` est généré par `lingot ext new`).
+
+**`unscoped`** : 6 actions, `transfer_owner` n'en a plus besoin.

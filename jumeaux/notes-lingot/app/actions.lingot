@@ -3,18 +3,20 @@
 
 action register(email text, password text, name text) as
 begin
-  check length(trim(:name)) between 1 and 50 else 'invalid_name';
+  let nm = app_trim(:name);
+  check :nm is not null and length(:nm) between 1 and 50 else 'invalid_name';
   check not contains(:email, ' ') else 'email_invalid';
   let uid = auth_signup(:email, :password);
-  insert into profiles (user_id, name) values (:uid, trim(:name));
+  insert into profiles (user_id, name) values (:uid, :nm);
   return '/' as redirect;
 end;
 policy register: public;
 
 action create_notebook(name text) as
 begin
-  check length(trim(:name)) between 1 and 80 else 'invalid';
-  let notebook_id = insert into notebooks (name) values (trim(:name)) returning id;
+  let nm = app_trim(:name);
+  check :nm is not null and length(:nm) between 1 and 80 else 'invalid';
+  let notebook_id = insert into notebooks (name) values (:nm) returning id;
   insert into members (notebook_id, user_id, role)
     values (:notebook_id, session.user_id, 'owner');
   return :notebook_id as id, '/notebooks/' || :notebook_id as redirect;
@@ -25,8 +27,9 @@ action rename_notebook(notebook_id id, name text) as
 begin
   check can_read(:notebook_id) else 'not_found' status 404;
   check owns(:notebook_id) else 'forbidden' status 403;
-  check length(trim(:name)) between 1 and 80 else 'invalid';
-  update notebooks set name = trim(:name) where id = :notebook_id and owns(id);
+  let nm = app_trim(:name);
+  check :nm is not null and length(:nm) between 1 and 80 else 'invalid';
+  update notebooks set name = :nm where id = :notebook_id and owns(id);
 end;
 policy rename_notebook: authenticated;
 
@@ -41,10 +44,12 @@ end;
 -- unscoped (app_stats) : compteur global de notes, sans propriétaire.
 policy delete_notebook: authenticated unscoped (app_stats);
 
--- Règle `owns` : la confiance dans `members` l'exige (E0305) ; un
--- non-membre reçoit donc 403 ici, et non 404.
+-- Accès par les check (non-membre 404, rôle 403) ; le carnet inséré vient
+-- de la ligne `owner` de l'appelant, ce qui prouve le lien (E0305).
 action invite_member(notebook_id id, email text, role text) as
 begin
+  check can_read(:notebook_id) else 'not_found' status 404;
+  check owns(:notebook_id) else 'forbidden' status 403;
   check :role in ('editor', 'reader') else 'invalid';
   check exists (select 1 from auth_user u where u.email = lower(trim(:email))) else 'invalid';
   check not exists (select 1 from members m
@@ -52,12 +57,13 @@ begin
                     where m.notebook_id = :notebook_id and u.email = lower(trim(:email)))
     else 'invalid';
   insert into members (notebook_id, user_id, role)
-    select :notebook_id, u.id, case when :role = 'editor' then 'editor' else 'reader' end
-    from auth_user u where u.email = lower(trim(:email));
+    select o.notebook_id, u.id, case when :role = 'editor' then 'editor' else 'reader' end
+    from members o join auth_user u on u.email = lower(trim(:email))
+    where o.notebook_id = :notebook_id and o.user_id = session.user_id and o.role = 'owner';
   let user_id = select u.id from auth_user u where u.email = lower(trim(:email));
   return :user_id as user_id;
 end;
-policy invite_member: owns(:notebook_id);
+policy invite_member: authenticated;
 
 action set_role(notebook_id id, user_id id, role text) as
 begin
@@ -89,8 +95,8 @@ begin
 end;
 policy remove_member: authenticated;
 
--- unscoped (members) : le rôle 'owner' donné survit, voulu, à l'ancien
--- propriétaire devenu editor (E0305 le demande). Accès par les check.
+-- Le premier update se fait sous `owns`, avant que l'ancien propriétaire ne
+-- devienne editor.
 action transfer_owner(notebook_id id, user_id id) as
 begin
   check can_read(:notebook_id) else 'not_found' status 404;
@@ -103,35 +109,36 @@ begin
   update members set role = 'editor'
     where notebook_id = :notebook_id and user_id = session.user_id;
 end;
-policy transfer_owner: authenticated unscoped (members);
+policy transfer_owner: authenticated;
 
+-- author_id, version, created_at, updated_at : champs qu'un formulaire
+-- forgé pourrait ajouter ; acceptés et ignorés (l'auteur est la session).
 action create_note(notebook_id id, title text, body text = '', pinned bool = false,
-                   remind_on date = null, keywords json = null) as
+                   remind_on date = null, keywords json = null,
+                   author_id text = null, version text = null,
+                   created_at text = null, updated_at text = null) as
 begin
   check can_read(:notebook_id) else 'not_found' status 404;
   check can_edit(:notebook_id) else 'forbidden' status 403;
-  check length(trim(:title)) between 1 and 120 else 'invalid';
-  check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
-  -- keywords : une liste (ni texte, ni nombre, ni booléen).
-  check :keywords is null or (json_text(:keywords, '') is null and json_int(:keywords, '') is null
-                              and json_bool(:keywords, '') is null) else 'invalid';
+  let t = app_trim(:title);
+  let b = app_trim(coalesce(:body, ''));
+  check :t is not null and length(:t) between 1 and 120 else 'invalid';
+  check :b is not null and length(:b) <= 20000 else 'invalid';
+  -- keywords : liste de mots valides, doublons fusionnés, 10 au plus.
+  let kws = app_kw_list(:keywords);
+  check :keywords is null or :kws is not null else 'invalid';
   let note_id = insert into notes (notebook_id, author_id, title, body, pinned, remind_on)
-    values (:notebook_id, session.user_id, trim(:title), trim(coalesce(:body, '')),
-            coalesce(:pinned, false), :remind_on)
+    values (:notebook_id, session.user_id, :t, :b, coalesce(:pinned, false), :remind_on)
     returning id;
   insert into note_versions (note_id, version, author_id)
     values (:note_id, 1, session.user_id);
   update notebooks set note_count = note_count + 1 where id = :notebook_id and can_edit(id);
   update app_stats set notes = notes + 1 where id = 1;
   insert into note_keywords (note_id, notebook_id, word, pinned)
-    select :note_id, :notebook_id, lower(trim(coalesce(json_text(e.value, ''), ''))),
+    select :note_id, :notebook_id, coalesce(json_text(e.value, ''), ''),
            coalesce(:pinned, false)
-    from json_each(:keywords, '') e
+    from json_each(:kws, '') e
     on conflict do nothing;
-  check not exists (select 1 from note_keywords k where k.note_id = :note_id and not kw_ok(k.word))
-    else 'invalid';
-  let nk = select count(*) from note_keywords k where k.note_id = :note_id;
-  check :nk <= 10 else 'invalid';
   insert into kw_counts (notebook_id, word, n)
     select k.notebook_id, k.word, 1 from note_keywords k where k.note_id = :note_id
     on conflict (notebook_id, word) do update set n = kw_counts.n + 1;
@@ -144,16 +151,20 @@ policy create_note: authenticated unscoped (notebooks, kw_counts, app_stats);
 
 -- Modification : contrôle de version d'abord (409), puis validation.
 -- Version enregistrée seulement si le titre ou le texte change.
-action update_note(note_id id, title text, body text, version int) as
+-- notebook_id, author_id, created_at, updated_at : champs ajoutés par un
+-- formulaire forgé, acceptés et ignorés.
+action update_note(note_id id, title text, body text, version int,
+                   notebook_id text = null, author_id text = null,
+                   created_at text = null, updated_at text = null) as
 begin
   check can_read_note(:note_id) else 'not_found' status 404;
   check can_edit_note(:note_id) else 'forbidden' status 403;
   check exists (select 1 from notes n where n.id = :note_id and n.version = :version)
     else 'conflict' status 409;
-  check length(trim(:title)) between 1 and 120 else 'invalid';
-  check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
-  let t = trim(:title);
-  let b = trim(coalesce(:body, ''));
+  let t = app_trim(:title);
+  let b = app_trim(coalesce(:body, ''));
+  check :t is not null and length(:t) between 1 and 120 else 'invalid';
+  check :b is not null and length(:b) <= 20000 else 'invalid';
   let ct = select n.title from notes n where n.id = :note_id;
   let cb = select n.body from notes n where n.id = :note_id;
   -- La version courante garde son texte avant d'être remplacée.
@@ -239,17 +250,18 @@ action add_keyword(note_id id, word text) as
 begin
   check can_read_note(:note_id) else 'not_found' status 404;
   check can_edit_note(:note_id) else 'forbidden' status 403;
-  check kw_ok(lower(trim(:word))) else 'invalid';
+  let w = app_kw(:word);
+  check :w is not null else 'invalid';
   let nb = select n.notebook_id from notes n where n.id = :note_id;
   check :nb is not null else 'not_found' status 404;
   let added = insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
-    select n.id, n.notebook_id, lower(trim(:word)), n.pinned, n.updated_at
+    select n.id, n.notebook_id, :w, n.pinned, n.updated_at
     from notes n where n.id = :note_id
     on conflict do nothing;
   let nk = select count(*) from note_keywords k where k.note_id = :note_id;
   check :nk <= 10 else 'invalid';
   insert into kw_counts (notebook_id, word, n)
-    values (:nb, lower(trim(:word)), :added)
+    values (:nb, :w, :added)
     on conflict (notebook_id, word) do update set n = kw_counts.n + :added;
 end;
 -- unscoped (notes) : la note visée est contrôlée par les check de tête
@@ -294,3 +306,13 @@ begin
     where id = :note_id and can_edit(notebook_id);
 end;
 policy remove_attachment: authenticated;
+
+-- Formulaire de recherche : découpe le terme en mots (3.7) et ouvre la page
+-- de résultats avec ces mots ; terme refusé : form-error.
+action search_go(q text) as
+begin
+  let qs = app_search_qs(:q);
+  check :qs is not null else 'invalid';
+  return '/search?' || :qs as redirect;
+end;
+policy search_go: authenticated;

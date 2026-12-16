@@ -29,7 +29,7 @@ table notes (
   notebook_id      id not null references notebooks(id) on delete cascade,
   author_id        id not null references auth_user(id) on delete cascade,
   title            text not null,
-  body             text not null default '' max_bytes 131072,
+  body             text not null default '',
   version          int not null default 1,
   pinned           bool not null default false,
   remind_on        date,
