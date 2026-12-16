@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../schema.json
+twig:
+    file_name_pattern: '*.twig'
+    strict_variables: false
+
+when@dev:
+    twig:
+        strict_variables: false

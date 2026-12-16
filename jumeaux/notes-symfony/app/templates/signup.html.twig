@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Sign up{% endblock %}
+{% block main %}
+<h1>Create an account</h1>
+<form method="post" action="/signup" class="stack narrow">
+<label>Email <input data-testid="signup-email" name="email" type="text" inputmode="email" autocomplete="email" value="{{ email|default }}"></label>
+<label>Password <small>(8 characters or more)</small> <input data-testid="signup-password" name="password" type="password" autocomplete="new-password"></label>
+<label>Display name <input data-testid="signup-name" name="name" type="text" autocomplete="name" value="{{ name|default }}"></label>
+<button data-testid="signup-submit">Sign up</button>
+</form>
+<p>Already registered? <a href="/login">Log in</a></p>
+{% endblock %}

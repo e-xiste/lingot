@@ -1,0 +1,57 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ note.title }}{% endblock %}
+{% block main %}
+<article data-testid="note-detail" data-note-id="{{ note.id }}">
+<p class="muted"><a data-testid="notebook-link" href="/notebooks/{{ note.notebook_id }}">← Notebook</a></p>
+<h1 data-testid="note-title">{{ note.title }}</h1>
+<p class="meta">
+<span data-testid="note-pinned" data-pinned="{{ note.pinned ? 'true' : 'false' }}">{{ note.pinned ? 'Pinned' : 'Not pinned' }}</span> ·
+Version <span data-testid="note-version" data-version="{{ note.version }}">{{ note.version }}</span> ·
+updated <time data-testid="note-updated-at" data-updated-at="{{ note.updated_at|instant }}">{{ note.updated_at|instant }}</time> ·
+by <span data-testid="note-author" data-email="{{ note.author_email }}">{{ note.author_name }}</span> ·
+reminder <span data-testid="note-remind-on" data-remind-on="{{ note.remind_on }}">{{ note.remind_on ?: 'none' }}</span>
+</p>
+<p class="kws">{% for w in note.keywords %}<span data-testid="keyword" data-word="{{ w }}" class="kw">{{ w }}{% if canEdit %}<form method="post" action="/notes/{{ note.id }}/keywords/remove" class="inline">{% include '_csrf.html.twig' %}<input type="hidden" name="word" value="{{ w }}"><button data-testid="keyword-remove" class="link" aria-label="Remove keyword {{ w }}">×</button></form>{% endif %}</span> {% endfor %}</p>
+<div data-testid="note-body" class="body" style="white-space:pre-wrap">{{ note.body }}</div>
+<p><a data-testid="history-link" href="/notes/{{ note.id }}/history">History</a></p>
+</article>
+
+<h2>Attachments</h2>
+{% if attachments %}
+<ul class="rows">
+{% for a in attachments %}
+<li data-testid="attachment" data-attachment-id="{{ a.id }}"><a data-testid="attachment-link" href="/attachments/{{ a.id }}">{{ a.name }}</a>
+<span data-testid="attachment-size" data-bytes="{{ a.size }}" class="muted">{{ a.size }} bytes</span>
+{% if canEdit %}<form method="post" action="/notes/{{ note.id }}/attachments/{{ a.id }}/remove" class="inline">{% include '_csrf.html.twig' %}<button data-testid="attachment-remove">Remove</button></form>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted">No attachment.</p>{% endif %}
+
+{% if canEdit %}
+<form method="post" action="/notes/{{ note.id }}/attachments" enctype="multipart/form-data" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="attachment-file" name="file" type="file" aria-label="File (2 MiB at most)">
+<button data-testid="attachment-submit">Attach</button>
+</form>
+
+<h2>Edit</h2>
+<form method="post" action="/notes/{{ note.id }}/edit" class="stack">{% include '_csrf.html.twig' %}
+<input type="hidden" name="version" value="{{ note.version }}">
+<label>Title <input data-testid="edit-title" name="title" type="text" value="{{ draft ? draft.title : note.title }}"></label>
+<label>Text <textarea data-testid="edit-body" name="body" rows="10">{{ draft ? draft.body : note.body }}</textarea></label>
+<button data-testid="edit-submit">Save</button>
+</form>
+
+<h2>Organize</h2>
+<form method="post" action="/notes/{{ note.id }}/{{ note.pinned ? 'unpin' : 'pin' }}" class="inline">{% include '_csrf.html.twig' %}
+<button data-testid="{{ note.pinned ? 'unpin' : 'pin' }}">{{ note.pinned ? 'Unpin' : 'Pin' }}</button></form>
+<form method="post" action="/notes/{{ note.id }}/keywords" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="keyword-input" name="word" type="text" placeholder="keyword" aria-label="Keyword">
+<button data-testid="keyword-submit">Add keyword</button></form>
+<form method="post" action="/notes/{{ note.id }}/remind" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="remind-input" name="remind_on" type="text" placeholder="YYYY-MM-DD" value="{{ note.remind_on }}" aria-label="Reminder date (empty to remove)">
+<button data-testid="remind-submit">Set reminder</button></form>
+<form method="post" action="/notes/{{ note.id }}/delete" class="inline">{% include '_csrf.html.twig' %}
+<button data-testid="delete-note" class="danger">Delete note</button></form>
+{% endif %}
+{% endblock %}

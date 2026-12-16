@@ -1,0 +1,15 @@
+{% extends 'base.html.twig' %}
+{% block title %}Reminders{% endblock %}
+{% block main %}
+<h1>My reminders</h1>
+{% if notes %}
+<ul class="rows">
+{% for n in notes %}
+<li data-testid="reminder-row" data-note-id="{{ n.id }}" data-remind-on="{{ n.remind_on }}" data-overdue="{{ n.remind_on < today ? 'true' : 'false' }}"{% if n.remind_on < today %} class="late"{% endif %}>
+<time>{{ n.remind_on }}</time> <a href="/notes/{{ n.id }}">{{ n.title }}</a>{% if n.remind_on < today %} <span class="role">overdue</span>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted">No reminder.</p>{% endif %}
+{% if next %}<p><a data-testid="next-page" href="{{ next }}">Next page</a></p>{% endif %}
+{% endblock %}

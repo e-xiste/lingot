@@ -1,0 +1,32 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ nb.name }}{% endblock %}
+{% block main %}
+<h1 data-testid="notebook-title">{{ nb.name }}</h1>
+<p class="muted">Your role: <span data-testid="my-role" data-role="{{ nb.role }}">{{ nb.role }}</span> · {{ nb.note_count }} note{{ nb.note_count == 1 ? '' : 's' }} · <a data-testid="members-link" href="/notebooks/{{ nb.id }}/members">Members</a></p>
+<p class="filters"><a href="/notebooks/{{ nb.id }}"{% if not pinned and not keyword %} class="on"{% endif %}>All</a>
+<a data-testid="filter-pinned" href="?pinned=true"{% if pinned %} class="on"{% endif %}>Pinned</a>
+{% for k in keywords %}<a data-testid="keyword-filter" data-word="{{ k.word }}" data-count="{{ k.count }}" href="?keyword={{ k.word|url_encode }}"{% if keyword == k.word %} class="on"{% endif %}>{{ k.word }} <small>{{ k.count }}</small></a>
+{% endfor %}</p>
+{% if notes %}
+<ul class="rows">{% for n in notes %}{% include '_note_row.html.twig' %}{% endfor %}</ul>
+{% else %}<p class="muted">No note.</p>{% endif %}
+{% if next %}<p><a data-testid="next-page" href="{{ next }}">Next page</a></p>{% endif %}
+{% if nb.role != 'reader' %}
+<h2>New note</h2>
+<form method="post" action="/notebooks/{{ nb.id }}/notes" class="stack">{% include '_csrf.html.twig' %}
+<label>Title <input data-testid="new-note-title" name="title" type="text"></label>
+<label>Text <textarea data-testid="new-note-body" name="body" rows="6"></textarea></label>
+<button data-testid="new-note-submit">Create note</button>
+</form>
+{% endif %}
+{% if nb.role == 'owner' %}
+<h2>Notebook</h2>
+<form method="post" action="/notebooks/{{ nb.id }}/rename" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="rename-name" name="name" type="text" value="{{ nb.name }}" aria-label="Notebook name">
+<button data-testid="rename-submit">Rename</button>
+</form>
+<form method="post" action="/notebooks/{{ nb.id }}/delete" class="inline">{% include '_csrf.html.twig' %}
+<button data-testid="delete-notebook" class="danger">Delete this notebook</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends 'base.html.twig' %}
+{% block title %}History of {{ note.title }}{% endblock %}
+{% block main %}
+<h1>History of <a href="/notes/{{ note.id }}">{{ note.title }}</a></h1>
+<ul class="rows">
+{% for v in versions %}
+<li data-testid="version-row" data-version="{{ v.version }}" data-author="{{ v.author_email }}" data-created-at="{{ v.created_at|instant }}">
+<a data-testid="version-link" href="/notes/{{ note.id }}/versions/{{ v.version }}">Version {{ v.version }}</a>
+<span class="muted">{{ v.created_at|instant }} · {{ v.author_name }}</span>
+{% if canEdit and v.version != note.version %}<form method="post" action="/notes/{{ note.id }}/versions/{{ v.version }}/restore" class="inline">{% include '_csrf.html.twig' %}<button data-testid="restore">Restore</button></form>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% if next %}<p><a data-testid="next-page" href="{{ next }}">Next page</a></p>{% endif %}
+{% endblock %}

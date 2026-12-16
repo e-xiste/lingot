@@ -1,0 +1,17 @@
+{% extends 'base.html.twig' %}
+{% block title %}My notebooks{% endblock %}
+{% block main %}
+<h1>My notebooks</h1>
+{% if notebooks %}
+<ul class="rows">
+{% for b in notebooks %}
+<li data-testid="notebook-row" data-notebook-id="{{ b.id }}" data-role="{{ b.role }}"><a data-testid="notebook-link" href="/notebooks/{{ b.id }}">{{ b.name }}</a>
+<span data-testid="note-count" data-count="{{ b.note_count }}" class="muted">{{ b.note_count }} note{{ b.note_count == 1 ? '' : 's' }}</span> <span class="role">{{ b.role }}</span></li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted">No notebook yet.</p>{% endif %}
+<form method="post" action="/notebooks" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="notebook-name" name="name" type="text" placeholder="New notebook name" aria-label="Notebook name">
+<button data-testid="notebook-submit">Create notebook</button>
+</form>
+{% endblock %}

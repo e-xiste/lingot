@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Notes{% endblock %}</title>
+<link rel="stylesheet" href="/app.css?v=1">
+</head>
+<body>
+{% if me %}
+<header>
+<nav><a href="/" class="brand">Notes</a><a href="/search">Search</a><a href="/reminders">Reminders</a><a href="/settings">Settings</a></nav>
+<div class="who"><span data-testid="current-user" data-email="{{ me.email }}">{{ me.name }}</span>
+<form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ me.csrf }}"><button data-testid="logout" class="link">Log out</button></form></div>
+</header>
+{% endif %}
+<main>
+{% if error|default %}<p data-testid="form-error" class="error" role="alert">{{ error }}</p>{% endif %}
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{% extends 'base.html.twig' %}
+{% block title %}Search{% endblock %}
+{% block main %}
+<h1>Search</h1>
+<form method="get" action="/search" class="inline">
+<input data-testid="search-q" name="q" type="search" value="{{ q }}" aria-label="Words to find">
+<button data-testid="search-submit">Search</button>
+</form>
+{% if notes %}<ul class="rows">{% for n in notes %}{% include '_note_row.html.twig' %}{% endfor %}</ul>
+{% elseif q != '' and not error %}<p class="muted">No note matches.</p>{% endif %}
+{% if next %}<p><a data-testid="next-page" href="{{ next }}">Next page</a></p>{% endif %}
+{% endblock %}

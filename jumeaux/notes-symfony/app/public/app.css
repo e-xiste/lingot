@@ -1,0 +1,17 @@
+:root{--fg:#1d232a;--muted:#66707a;--line:#e3e6ea;--accent:#2457c5;--bad:#b42318;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg)}
+body{margin:0}main{max-width:52rem;margin:0 auto;padding:1rem 1.25rem 3rem}
+header{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.6rem 1.25rem;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav a{margin-right:1rem}.brand{font-weight:700}.who{display:flex;gap:.6rem;align-items:center}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:1.6rem;margin:.8rem 0}h2{font-size:1.15rem;margin:2rem 0 .6rem}
+.rows{list-style:none;padding:0;margin:0}.rows li{padding:.55rem 0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline}
+.muted,time{color:var(--muted);font-size:.9rem}.role{font-size:.75rem;border:1px solid var(--line);border-radius:1rem;padding:0 .5rem;color:var(--muted)}
+.kw{background:#eef2fb;border-radius:1rem;padding:0 .55rem;font-size:.85rem}.pin{color:var(--accent)}
+.filters a{margin-right:.4rem;display:inline-block;padding:0 .5rem;border-radius:1rem}.filters a.on{background:var(--accent);color:#fff}
+.body{background:#fafbfc;border:1px solid var(--line);border-radius:.4rem;padding:.9rem;overflow-wrap:anywhere}
+.error{color:var(--bad);background:#fef3f2;border:1px solid #fecdca;border-radius:.4rem;padding:.6rem .8rem}
+form.inline{display:inline-flex;gap:.4rem;align-items:center;margin:.2rem .4rem .2rem 0}.stack{display:grid;gap:.7rem}.narrow{max-width:22rem}
+label{display:grid;gap:.2rem;font-size:.9rem}input,textarea,select,button{font:inherit}input[type=text],input[type=search],input[type=password],textarea{padding:.4rem .5rem;border:1px solid #c9ced4;border-radius:.3rem}
+button{padding:.35rem .8rem;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:.3rem;cursor:pointer}
+button.link{background:none;border:0;color:var(--accent);padding:0}button.danger{background:#fff;color:var(--bad);border-color:var(--bad)}
+.late time{color:var(--bad)}.meta{color:var(--muted);font-size:.9rem}

@@ -1,0 +1,7 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ status }}{% endblock %}
+{% block main %}
+<h1>{{ status == 404 ? 'Not found' : (status == 403 ? 'Not allowed' : 'Refused') }}</h1>
+{% if status == 400 or status == 409 %}<p data-testid="form-error" class="error">{{ message }}</p>{% else %}<p>{{ message }}</p>{% endif %}
+<p><a href="/">Back to my notebooks</a></p>
+{% endblock %}
