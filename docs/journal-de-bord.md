@@ -1548,3 +1548,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Jeu : celui de la démo Fil Lingot, ramené aux colonnes de l'annexe C par `demo/prepare-seeds.py` (`fil_symfony`) ; mêmes comptes de démonstration des deux côtés, sans images.
 - Plafonds : 384 Mo et un demi-cœur, deux workers. Aucun service d'envoi en ligne : l'e-mail de bienvenue reste en file, l'inscription réussit. La sonde de santé de l'image interroge l'administration de Caddy, que la livraison coupe : `compose` la remplace par une requête sur `/login`.
 - Vérifié en ligne : connexion du compte `star`, fil de 20 messages, publication (en local), conteneur « healthy », 128 Mo au repos.
+
+## Notes : cahier et suite cachée (16 décembre 2026)
+
+- Cahier `docs/12-notes-cahier-des-charges.md` : carnets partagés à trois rôles, versions avec refus d'une modification concurrente (409), recherche de sous-chaînes multi-mots, mots-clés, rappels, pièces jointes de 2 Mio, API, import de cinq fichiers ; grand jeu d'un million de notes, dont 200 000 dans un carnet à 5 000 membres.
+- Suite `acceptance-notes/` (agent dédié) : 97 tests fonctionnels, 49 de sécurité, 9 de concurrence, 3 lents, 7 de volume. Témoin jetable : 155 sur 155 (`all`, rejoué par moi depuis le dépôt), 3 sur 3 (`slow`), 7 sur 7 (`volume`, grand jeu complet) ; 53 fautes injectées sur 53 attrapées.
+- Cahier précisé sur les points relevés par l'agent avant remise aux agents : adresse enregistrée en minuscules, version future ou inconnue refusée comme une version dépassée, restaurations simultanées toutes admises, longueur du terme de recherche après retrait des blancs, place du bouton `keyword-remove`, curseur étranger (400 ou page sans fuite), `limit` vide mal formé. La suite garde la lecture la plus tolérante sur chacun.
+

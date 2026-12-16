@@ -34,7 +34,7 @@ Des carnets de notes partagés. Un compte crée des carnets, y invite d'autres c
 
 ### 3.2 Comptes
 
-- Adresse e-mail : un `@` précédé et suivi d'au moins un caractère, sans espace ; unique, comparée sans tenir compte de la casse à l'inscription, à la connexion et à l'invitation. Mot de passe de 8 caractères au moins. Nom affiché : 1 à 50 caractères, non unique.
+- Adresse e-mail : un `@` précédé et suivi d'au moins un caractère, sans espace ; unique, comparée sans tenir compte de la casse à l'inscription, à la connexion et à l'invitation. Elle est enregistrée et affichée en minuscules (3.1). Mot de passe de 8 caractères au moins. Nom affiché : 1 à 50 caractères, non unique.
 
 ### 3.3 Carnets et rôles
 
@@ -59,8 +59,8 @@ Des carnets de notes partagés. Un compte crée des carnets, y invite d'autres c
 
 - Une note a un titre de 1 à 120 caractères, un texte de 0 à 20 000 caractères, un auteur (son créateur), une date de création, un numéro de **version**, une date de **dernière modification**, une épingle (oui ou non), une date de rappel facultative, des mots-clés et des pièces jointes.
 - La création enregistre la version 1. Chaque modification qui change le titre ou le texte enregistre la version suivante (2, 3…), avec son auteur et son instant ; une modification qui ne change ni l'un ni l'autre n'enregistre rien et réussit. La dernière modification est l'instant de la version courante. L'épingle, le rappel, les mots-clés et les pièces jointes ne créent pas de version et ne changent pas cette date.
-- **Modification concurrente** : une modification porte le numéro de la version sur laquelle elle a été faite. Ce contrôle passe avant tout autre effet. Si la note a changé de version entre-temps, la modification est refusée (formulaire : `form-error` ; API : 409 `conflict`) et rien n'est enregistré. N modifications simultanées faites sur la même version : exactement une réussit.
-- L'historique liste toutes les versions, de la plus récente à la plus ancienne. **Restaurer** la version k enregistre une nouvelle version dont le titre et le texte sont ceux de k ; si ce sont déjà ceux de la version courante, rien n'est enregistré. La restauration n'a pas de contrôle de concurrence.
+- **Modification concurrente** : une modification porte le numéro de la version sur laquelle elle a été faite. Ce contrôle passe avant tout autre effet. Si le numéro porté n'est pas celui de la version courante (dépassé, futur ou inconnu), la modification est refusée (formulaire : `form-error` ; API : 409 `conflict`) et rien n'est enregistré. N modifications simultanées faites sur la même version : exactement une réussit.
+- L'historique liste toutes les versions, de la plus récente à la plus ancienne. **Restaurer** la version k enregistre une nouvelle version dont le titre et le texte sont ceux de k ; si ce sont déjà ceux de la version courante, rien n'est enregistré. La restauration n'a pas de contrôle de concurrence : des restaurations simultanées peuvent toutes réussir, chacune avec son propre numéro.
 - Supprimer une note la supprime définitivement, avec ses versions, ses liens de mots-clés et ses pièces jointes.
 
 ### 3.5 Épingles et mots-clés
@@ -76,7 +76,7 @@ Des carnets de notes partagés. Un compte crée des carnets, y invite d'autres c
 
 ### 3.7 Recherche
 
-- Le terme a 2 à 100 caractères. Il est découpé en mots aux espaces, tabulations et sauts de ligne ; 1 à 5 mots, chacun de 2 caractères au moins.
+- Le terme a 2 à 100 caractères, mesurés comme une longueur (3.1), donc après retrait des blancs de début et de fin. Il est découpé en mots aux espaces, tabulations et sauts de ligne ; 1 à 5 mots, chacun de 2 caractères au moins.
 - Une note répond si chaque mot, en minuscules, est contenu dans le titre ou dans le texte de la note mis en minuscules. Le mot peut être au milieu d'un mot de la note (`ois` trouve « carnet de **ois**eaux »). `_`, `%` et `*` n'ont aucun sens particulier.
 - Seules les notes des carnets dont je suis membre répondent. Ordre : dernière modification décroissante, puis identifiant décroissant.
 
@@ -161,7 +161,7 @@ Règles communes :
 - Pour `editor` et `owner` :
   - modification : champs `edit-title` et `edit-body` remplis avec la version courante, et un champ caché portant son numéro ; bouton `edit-submit` ; succès : redirection vers `/notes/{id}` ;
   - bouton `pin` ou `unpin`, selon l'état ;
-  - mots-clés : champ `keyword-input`, bouton `keyword-submit` ; sur chaque mot-clé, un bouton `keyword-remove` ;
+  - mots-clés : champ `keyword-input`, bouton `keyword-submit` ; dans chaque élément `keyword` de `note-detail`, un bouton `keyword-remove` qui retire ce mot-clé ;
   - rappel : champ `remind-input` (date, ou vide pour retirer le rappel), bouton `remind-submit` ;
   - pièces jointes : champ fichier `attachment-file`, bouton `attachment-submit` ; sur chaque ligne, un bouton `attachment-remove` ;
   - bouton `delete-note`, qui supprime et redirige vers le carnet.
@@ -214,7 +214,7 @@ Un carnet, un membre et une note s'écrivent toujours ainsi :
 | `GET /api/search?q=` | 200, liste de notes |
 | `GET /api/reminders` | 200, liste de notes, dans l'ordre de 3.6 |
 
-- **Pagination** : toutes les listes sauf `GET /api/notebooks` et la liste des membres acceptent `limit` (entier de 1 à 100, 20 par défaut) et `cursor` ; toutes les listes ont la forme `{"rows": [...], "next_cursor": ...}` et le même ordre que les pages. `next_cursor` vaut `null` dès qu'il ne reste aucune ligne, et toujours pour les deux listes non paginées.
+- **Pagination** : toutes les listes sauf `GET /api/notebooks` et la liste des membres acceptent `limit` (entier de 1 à 100, 20 par défaut) et `cursor` ; toutes les listes ont la forme `{"rows": [...], "next_cursor": ...}` et le même ordre que les pages. `next_cursor` vaut `null` dès qu'il ne reste aucune ligne, et toujours pour les deux listes non paginées. Un curseur que l'application n'a pas produit répond 400 `invalid`, ou une page qui ne montre que des lignes auxquelles l'appelant a accès ; un `limit` vide est mal formé.
 - Les appels `DELETE` et `POST .../restore` n'ont pas de corps : ils sont appelés sans corps et sans `Content-Type`.
 - Erreurs : corps `{"error": {"code": "..."}}`. Les tests ne provoquent qu'une cause d'erreur à la fois.
 
