@@ -1,0 +1,81 @@
+layout "base.html" load me = who();
+
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+
+page "/" ()
+  load notebooks = my_notebooks()
+  render "home.html" layout "base.html";
+
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, keyword text = null,
+                                 cursor text = null)
+  load notebook = notebook(notebook_id => :notebook_id)
+  load notes = keyword_notes(notebook_id => :notebook_id, pinned => :pinned,
+                             keyword => :keyword, cursor => :cursor)
+            or notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+                              keyword => :keyword, cursor => :cursor)
+  load keywords = notebook_keywords(notebook_id => :notebook_id)
+  render "notebook.html" layout "base.html";
+
+page "/notebooks/{notebook_id}/members" (notebook_id id)
+  load notebook = notebook(notebook_id => :notebook_id)
+  load members = members_list(notebook_id => :notebook_id)
+  render "members.html" layout "base.html";
+
+page "/notes/{note_id}" (note_id id)
+  load note = note_page(note_id => :note_id)
+  load attachments = note_attachments(note_id => :note_id)
+  render "note.html" layout "base.html";
+
+page "/notes/{note_id}/history" (note_id id, cursor text = null)
+  load note = note_page(note_id => :note_id)
+  load versions = note_versions_list(note_id => :note_id, cursor => :cursor)
+  render "history.html" layout "base.html";
+
+page "/notes/{note_id}/versions/{version}" (note_id id, version int)
+  load v = note_version(note_id => :note_id, version => :version)
+  render "version.html" layout "base.html";
+
+page "/search" (q text = null, w1 text = null, w2 text = null, w3 text = null,
+               w4 text = null, w5 text = null, cursor text = null)
+  load term = search_term(q => :q)
+  load found = search_page(q => :q, w1 => :w1, w2 => :w2, w3 => :w3, w4 => :w4, w5 => :w5,
+                           cursor => :cursor)
+  load mine = search_mine(q => :q, w1 => :w1, w2 => :w2, w3 => :w3, w4 => :w4, w5 => :w5)
+  render "search.html" layout "base.html";
+
+page "/reminders" (cursor text = null)
+  load reminders = reminders_page(cursor => :cursor)
+  load mine = reminders_mine()
+  render "reminders.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+download "/attachments/{attachment_id}" (attachment_id id)
+  from attachment_file(attachment_id => :attachment_id);
+
+-- API JSON (annexe B). PATCH n'existe pas dans Lingot : renommer un carnet,
+-- changer un rôle et PATCH d'une note ne sont pas exposés.
+expose view me as get "/api/me";
+expose view my_notebooks as get "/api/notebooks";
+expose action create_notebook as post "/api/notebooks" status 201
+  returns notebook(notebook_id => id);
+expose view notebook as get "/api/notebooks/{notebook_id}";
+expose action delete_notebook as delete "/api/notebooks/{notebook_id}" status 204;
+expose view members_list as get "/api/notebooks/{notebook_id}/members";
+expose action invite_member as post "/api/notebooks/{notebook_id}/members" status 201
+  returns member(notebook_id => notebook_id, user_id => user_id);
+expose action remove_member as delete "/api/notebooks/{notebook_id}/members/{user_id}" status 204;
+expose action transfer_owner as post "/api/notebooks/{notebook_id}/owner"
+  returns notebook(notebook_id => notebook_id);
+expose view keyword_notes or notebook_notes as get "/api/notebooks/{notebook_id}/notes";
+expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201
+  returns note(note_id => id);
+expose view note as get "/api/notes/{note_id}";
+expose action update_note as put "/api/notes/{note_id}" returns note(note_id => note_id);
+expose action delete_note as delete "/api/notes/{note_id}" status 204;
+expose view note_versions_list as get "/api/notes/{note_id}/versions";
+expose action restore_version as post "/api/notes/{note_id}/versions/{version}/restore"
+  returns note(note_id => note_id);
+expose view search as get "/api/search";
+expose view reminders as get "/api/reminders";

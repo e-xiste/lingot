@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Notes</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  {{#if session.user_id}}
+  <nav class="top">
+    <a href="/">Carnets</a>
+    <a href="/reminders">Rappels</a>
+    <a href="/search">Recherche</a>
+    <a href="/settings">Réglages</a>
+    <span data-testid="current-user" data-email="{{me.email}}">{{me.name}} ({{me.email}})</span>
+    <form lingot-action="auth_logout" lingot-then="/login"><button data-testid="logout">Déconnexion</button></form>
+  </nav>
+  {{/if}}
+  {{#if request.error}}<p class="error" data-testid="form-error">Refusé : {{request.error}}</p>{{/if}}
+  <main>{{> content}}</main>
+</body>
+</html>

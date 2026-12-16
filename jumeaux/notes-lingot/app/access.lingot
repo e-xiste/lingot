@@ -1,0 +1,40 @@
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate owns(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate can_read_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id);
+
+predicate can_edit_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+-- Règles de texte du cahier que les fonctions intégrées n'expriment pas
+-- (module ext/txt.wasm, source dans ext-src/txt) : retrait des seuls
+-- espaces, tabulations et sauts de ligne (3.1), mot-clé fait de lettres
+-- Unicode (3.5), liste JSON de mots-clés, découpage du terme cherché (3.7).
+extern function app_trim(t text) returns text from "txt.wasm";
+extern function app_kw(w text) returns text from "txt.wasm";
+extern function app_kw_list(doc json) returns json from "txt.wasm";
+extern function app_search_qs(q text) returns text from "txt.wasm";
+
+-- Balayer toute la table des notes est bon marché (petite base), ou le
+-- compte est membre d'un très grand carnet (ses notes y sont denses).
+predicate scan_is_cheap() as
+  not exists (select 1 from app_stats s where s.id = 1 and s.notes > 50000)
+  or exists (select 1 from members m join notebooks b on b.id = m.notebook_id
+             where m.user_id = session.user_id and b.note_count >= 20000);
