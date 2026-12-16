@@ -2,7 +2,6 @@
 
 namespace App\Domain;
 
-use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 
 /** Notes, versions, keywords, reminders and search. */
@@ -24,19 +23,21 @@ final class Notes
         $this->db->role($userId, $notebookId);
         $after = $this->cursor->decode('notes', $cursor, 3);
         $p = ['nb' => $notebookId, 'lim' => $limit + 1];
+        // The LIMIT sits in a subquery: the planner then joins 21 rows, not its estimate of the notebook size.
         if (null !== $keyword) {
             $p['w'] = Text::lower($keyword);
-            $sql = 'SELECT '.self::COLS.' FROM note_keywords k JOIN notes n ON n.id = k.note_id JOIN users u ON u.id = n.author_id
-                WHERE k.notebook_id = :nb AND k.word = :w'
+            $inner = 'SELECT note_id AS id, pinned, updated_at FROM note_keywords k WHERE k.notebook_id = :nb AND k.word = :w'
                 .($pinnedOnly ? ' AND k.pinned' : '')
                 .(null !== $after ? ' AND (k.pinned, k.updated_at, k.note_id) < (CAST(:p AS boolean), CAST(:u AS timestamptz), CAST(:i AS bigint))' : '')
                 .' ORDER BY k.pinned DESC, k.updated_at DESC, k.note_id DESC LIMIT :lim';
         } else {
-            $sql = 'SELECT '.self::COLS.' FROM notes n JOIN users u ON u.id = n.author_id WHERE n.notebook_id = :nb'
+            $inner = 'SELECT id, pinned, updated_at FROM notes n WHERE n.notebook_id = :nb'
                 .($pinnedOnly ? ' AND n.pinned' : '')
                 .(null !== $after ? ' AND (n.pinned, n.updated_at, n.id) < (CAST(:p AS boolean), CAST(:u AS timestamptz), CAST(:i AS bigint))' : '')
                 .' ORDER BY n.pinned DESC, n.updated_at DESC, n.id DESC LIMIT :lim';
         }
+        $sql = 'SELECT '.self::COLS.' FROM ('.$inner.') x JOIN notes n ON n.id = x.id JOIN users u ON u.id = n.author_id
+            ORDER BY x.pinned DESC, x.updated_at DESC, x.id DESC';
         if (null !== $after) {
             [$ap, $au, $ai] = $after;
             if (!\is_bool($ap) || !\is_string($au) || !\is_int($ai)) {
@@ -45,14 +46,14 @@ final class Notes
             $p += ['p' => Db::bool($ap), 'u' => $au, 'i' => $ai];
         }
 
-        return $this->page($this->db->c->fetchAllAssociative($sql, $p), $limit, 'notes',
+        return $this->page($this->db->all($sql, $p), $limit, 'notes',
             fn (array $r) => [$r['pinned'], $r['updated_at'], $r['id']]);
     }
 
     /** Keywords of a notebook with their note counts, alphabetical. */
     public function notebookKeywords(int $notebookId): array
     {
-        return $this->db->c->fetchAllAssociative(
+        return $this->db->all(
             'SELECT word, count FROM notebook_keywords WHERE notebook_id = ? AND count > 0 ORDER BY word',
             [$notebookId],
         );
@@ -61,7 +62,7 @@ final class Notes
     /** @return array{0: array, 1: string} the note and the caller's role */
     public function get(int $userId, int $noteId): array
     {
-        $row = $this->db->c->fetchAssociative(
+        $row = $this->db->row(
             'SELECT '.self::COLS.', m.role FROM notes n JOIN users u ON u.id = n.author_id
              JOIN members m ON m.notebook_id = n.notebook_id AND m.user_id = ? WHERE n.id = ?',
             [$userId, $noteId],
@@ -353,44 +354,69 @@ final class Notes
         return array_map(Text::lower(...), $words);
     }
 
+    /**
+     * One branch per notebook, each with its notebook id written in the SQL: PostgreSQL then plans each
+     * branch with the statistics of that notebook (ordered scan that stops early for common words in
+     * a large notebook, trigram index for rare words) instead of a generic estimate.
+     */
     public function search(int $userId, mixed $q, ?string $cursor, int $limit): array
     {
         $words = self::searchWords($q);
         $after = $this->cursor->decode('search', $cursor, 2);
-        $p = ['me' => $userId, 'lim' => $limit + 1];
-        $sql = 'SELECT '.self::COLS.' FROM notes n JOIN users u ON u.id = n.author_id
-            WHERE n.notebook_id IN (SELECT notebook_id FROM members WHERE user_id = :me)';
+        if (null !== $after && (!\is_string($after[0]) || !\is_int($after[1]))) {
+            throw DomainError::invalid('The cursor is not valid.');
+        }
+        $notebooks = $this->db->c->fetchFirstColumn('SELECT notebook_id FROM members WHERE user_id = ? ORDER BY notebook_id', [$userId]);
+        if (!$notebooks) {
+            return ['rows' => [], 'next' => null];
+        }
+        $p = ['lim' => $limit + 1];
+        $where = '';
         foreach ($words as $i => $w) {
-            $sql .= " AND lower(n.title || E'\\n' || n.body) LIKE :w$i";
-            $p["w$i"] = '%'.addcslashes($w, '\\%_').'%';
+            // The trigram index only helps a word with 3 letters or digits in a row; for the others
+            // strpos() keeps PostgreSQL from scanning the whole index.
+            if (preg_match('/[\p{L}\p{N}]{3}/u', $w)) {
+                $where .= " AND lower(title || E'\\n' || body) LIKE :w$i";
+                $p["w$i"] = '%'.addcslashes($w, '\\%_').'%';
+            } else {
+                $where .= " AND strpos(lower(title || E'\\n' || body), :w$i) > 0";
+                $p["w$i"] = $w;
+            }
         }
         if (null !== $after) {
-            if (!\is_string($after[0]) || !\is_int($after[1])) {
-                throw DomainError::invalid('The cursor is not valid.');
-            }
-            $sql .= ' AND (n.updated_at, n.id) < (CAST(:u AS timestamptz), CAST(:i AS bigint))';
+            $where .= ' AND (updated_at, id) < (CAST(:u AS timestamptz), CAST(:i AS bigint))';
             $p += ['u' => $after[0], 'i' => $after[1]];
         }
-        $sql .= ' ORDER BY n.updated_at DESC, n.id DESC LIMIT :lim';
+        $branches = [];
+        foreach ($notebooks as $nb) {
+            $branches[] = '(SELECT id, updated_at FROM notes WHERE notebook_id = '.(int) $nb.$where.' ORDER BY updated_at DESC, id DESC LIMIT :lim)';
+        }
+        $sql = 'SELECT '.self::COLS.' FROM ('.implode(' UNION ALL ', $branches).') x
+            JOIN notes n ON n.id = x.id JOIN users u ON u.id = n.author_id
+            ORDER BY x.updated_at DESC, x.id DESC LIMIT :lim';
 
         return $this->page($this->db->c->fetchAllAssociative($sql, $p), $limit, 'search',
             fn (array $r) => [$r['updated_at'], $r['id']]);
     }
 
+    /** Per notebook, the first rows of the reminder index; then merged. */
     public function reminders(int $userId, ?string $cursor, int $limit): array
     {
         $after = $this->cursor->decode('reminders', $cursor, 2);
         $p = ['me' => $userId, 'lim' => $limit + 1];
-        $sql = 'SELECT '.self::COLS.' FROM notes n JOIN users u ON u.id = n.author_id
-            WHERE n.notebook_id IN (SELECT notebook_id FROM members WHERE user_id = :me) AND n.remind_on IS NOT NULL';
+        $cond = '';
         if (null !== $after) {
             if (!\is_string($after[0]) || !\is_int($after[1])) {
                 throw DomainError::invalid('The cursor is not valid.');
             }
-            $sql .= ' AND (n.remind_on, n.id) > (CAST(:d AS date), CAST(:i AS bigint))';
+            $cond = ' AND (r.remind_on, r.id) > (CAST(:d AS date), CAST(:i AS bigint))';
             $p += ['d' => $after[0], 'i' => $after[1]];
         }
-        $sql .= ' ORDER BY n.remind_on, n.id LIMIT :lim';
+        $sql = 'SELECT '.self::COLS.' FROM members m
+            CROSS JOIN LATERAL (SELECT r.id, r.remind_on FROM notes r WHERE r.notebook_id = m.notebook_id AND r.remind_on IS NOT NULL'.$cond.'
+                                ORDER BY r.remind_on, r.id LIMIT :lim) x
+            JOIN notes n ON n.id = x.id JOIN users u ON u.id = n.author_id
+            WHERE m.user_id = :me ORDER BY x.remind_on, x.id LIMIT :lim';
 
         return $this->page($this->db->c->fetchAllAssociative($sql, $p), $limit, 'reminders',
             fn (array $r) => [$r['remind_on'], $r['id']]);
@@ -406,9 +432,9 @@ final class Notes
         }
         if ($keywords && $rows) {
             $byNote = [];
-            foreach ($this->db->c->fetchAllAssociative(
-                'SELECT note_id, word FROM note_keywords WHERE note_id IN (?) ORDER BY word',
-                [array_column($rows, 'id')], [ArrayParameterType::INTEGER],
+            foreach ($this->db->all(
+                'SELECT note_id, word FROM note_keywords WHERE note_id = ANY(CAST(? AS bigint[])) ORDER BY word',
+                [Db::ids(array_column($rows, 'id'))],
             ) as $k) {
                 $byNote[$k['note_id']][] = $k['word'];
             }
@@ -422,6 +448,6 @@ final class Notes
 
     private function withKeywords(array &$note): void
     {
-        $note['keywords'] = $this->db->c->fetchFirstColumn('SELECT word FROM note_keywords WHERE note_id = ? ORDER BY word', [$note['id']]);
+        $note['keywords'] = $this->db->column('SELECT word FROM note_keywords WHERE note_id = ? ORDER BY word', [$note['id']]);
     }
 }

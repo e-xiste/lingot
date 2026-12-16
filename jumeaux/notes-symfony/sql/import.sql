@@ -6,7 +6,7 @@ FROM import_keywords k JOIN notes n ON n.id = k.note_id;
 DROP TABLE import_keywords;
 
 INSERT INTO notebook_keywords (notebook_id, word, count)
-SELECT notebook_id, word, count(*) FROM note_keywords GROUP BY notebook_id, word;
+SELECT notebook_id, word, count(*) FROM note_keywords GROUP BY notebook_id, word ORDER BY notebook_id, word;
 
 UPDATE notebooks b SET note_count = c.n
 FROM (SELECT notebook_id, count(*) AS n FROM notes GROUP BY notebook_id) c

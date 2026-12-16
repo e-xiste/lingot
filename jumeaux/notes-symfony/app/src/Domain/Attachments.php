@@ -16,7 +16,7 @@ final class Attachments
 
     public function ofNote(int $noteId): array
     {
-        return $this->db->c->fetchAllAssociative('SELECT id, name, size FROM attachments WHERE note_id = ? ORDER BY id', [$noteId]);
+        return $this->db->all('SELECT id, name, size FROM attachments WHERE note_id = ? ORDER BY id', [$noteId]);
     }
 
     public function add(int $userId, int $noteId, ?UploadedFile $file): int

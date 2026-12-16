@@ -10,8 +10,57 @@ final class Db
 {
     public const RANK = ['reader' => 1, 'editor' => 2, 'owner' => 3];
 
+    /** @var array<string, \PDOStatement> */
+    private array $statements = [];
+
     public function __construct(public readonly Connection $c)
     {
+    }
+
+    /**
+     * Read queries of the hot paths go through server-side prepared statements kept for the life of the
+     * worker, so PostgreSQL parses and plans them once instead of at every request.
+     */
+    public function all(string $sql, array $params = []): array
+    {
+        return $this->run($sql, $params)->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    public function row(string $sql, array $params = []): array|false
+    {
+        $st = $this->run($sql, $params);
+        $row = $st->fetch(\PDO::FETCH_ASSOC);
+        $st->closeCursor();
+
+        return $row;
+    }
+
+    public function one(string $sql, array $params = []): mixed
+    {
+        $st = $this->run($sql, $params);
+        $v = $st->fetchColumn();
+        $st->closeCursor();
+
+        return $v;
+    }
+
+    public function column(string $sql, array $params = []): array
+    {
+        return $this->run($sql, $params)->fetchAll(\PDO::FETCH_COLUMN);
+    }
+
+    private function run(string $sql, array $params): \PDOStatement
+    {
+        $st = $this->statements[$sql] ??= $this->c->getNativeConnection()->prepare($sql, [\Pdo\Pgsql::ATTR_DISABLE_PREPARES => false]);
+        $st->execute($params);
+
+        return $st;
+    }
+
+    /** A PostgreSQL array literal of integers, for "= ANY(CAST(? AS bigint[]))". */
+    public static function ids(array $ids): string
+    {
+        return '{'.implode(',', array_map('intval', $ids)).'}';
     }
 
     /**
@@ -40,7 +89,7 @@ final class Db
     /** Role of the user in the notebook; not_found if not a member, forbidden if the role is too low. */
     public function role(int $userId, int $notebookId, string $needed = 'reader'): string
     {
-        $role = $this->c->fetchOne('SELECT role FROM members WHERE notebook_id = ? AND user_id = ?', [$notebookId, $userId]);
+        $role = $this->one('SELECT role FROM members WHERE notebook_id = ? AND user_id = ?', [$notebookId, $userId]);
         if (false === $role) {
             throw DomainError::notFound();
         }

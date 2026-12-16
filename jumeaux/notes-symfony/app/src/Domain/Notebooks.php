@@ -16,7 +16,7 @@ final class Notebooks
     /** My notebooks, by name (code point order) then id. */
     public function mine(int $userId): array
     {
-        return $this->db->c->fetchAllAssociative(
+        return $this->db->all(
             'SELECT '.self::COLS.' FROM members m JOIN notebooks b ON b.id = m.notebook_id
              WHERE m.user_id = ? ORDER BY b.name, b.id',
             [$userId],
@@ -25,7 +25,7 @@ final class Notebooks
 
     public function get(int $userId, int $id): array
     {
-        $row = $this->db->c->fetchAssociative(
+        $row = $this->db->row(
             'SELECT '.self::COLS.' FROM notebooks b JOIN members m ON m.notebook_id = b.id AND m.user_id = ? WHERE b.id = ?',
             [$userId, $id],
         );

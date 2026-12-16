@@ -45,7 +45,7 @@ db_up() {
       -c port="$DB_PORT" -c listen_addresses=127.0.0.1 -c max_connections=200 \
       -c shared_buffers=2GB -c effective_cache_size=8GB -c work_mem=16MB -c maintenance_work_mem=1GB \
       -c max_wal_size=8GB -c checkpoint_timeout=15min -c random_page_cost=1.1 -c effective_io_concurrency=200 \
-      -c jit=off -c timezone=UTC -c max_parallel_maintenance_workers=4 >/dev/null
+      -c jit=off -c timezone=UTC -c shared_preload_libraries=pg_stat_statements -c max_parallel_maintenance_workers=4 >/dev/null
   fi
   for _ in $(seq 1 120); do
     if docker exec "$DB_CTN" pg_isready -q -h 127.0.0.1 -p "$DB_PORT" -U notes -d notes 2>/dev/null; then return 0; fi

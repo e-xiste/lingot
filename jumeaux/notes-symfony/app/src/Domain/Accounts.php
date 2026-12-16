@@ -90,7 +90,7 @@ final class Accounts
         if (\strlen($token) > 100) {
             return null;
         }
-        $row = $this->db->c->fetchAssociative(
+        $row = $this->db->row(
             'SELECT u.id, u.email, u.name, s.csrf FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
             [hash('sha256', $token)],
         );
@@ -111,7 +111,7 @@ final class Accounts
         if (\strlen($token) > 100) {
             return null;
         }
-        $row = $this->db->c->fetchAssociative(
+        $row = $this->db->row(
             'SELECT u.id, u.email, u.name FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?',
             [hash('sha256', $token)],
         );
