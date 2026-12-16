@@ -110,3 +110,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { scope: 'worker', timeout: 180_000 },
   ],
 });
+
+/** Un carnet de l'owner où toute la foule est editor. */
+export async function crowdNotebook(owner: Api, crowd: Member[]): Promise<number> {
+  const nb = await owner.createNotebook('Foule');
+  await Promise.all(crowd.map((m) => owner.invite(nb.id, m.email, 'editor')));
+  return nb.id;
+}
