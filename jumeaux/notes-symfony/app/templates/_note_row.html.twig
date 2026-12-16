@@ -1,0 +1,5 @@
+<li data-testid="note-row" data-note-id="{{ n.id }}" data-pinned="{{ n.pinned ? 'true' : 'false' }}">
+{% if n.pinned %}<span class="pin" title="Pinned">●</span> {% endif %}<a data-testid="note-link" href="/notes/{{ n.id }}">{{ n.title }}</a>
+<time data-testid="note-updated-at" data-updated-at="{{ n.updated_at|instant }}">{{ n.updated_at|instant }}</time>
+{% for w in n.keywords %}<span data-testid="keyword" data-word="{{ w }}" class="kw">{{ w }}</span>{% endfor %}
+</li>

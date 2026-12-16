@@ -1,0 +1,29 @@
+{% extends 'base.html.twig' %}
+{% block title %}Members of {{ nb.name }}{% endblock %}
+{% block main %}
+<h1>Members of <a href="/notebooks/{{ nb.id }}">{{ nb.name }}</a></h1>
+<ul class="rows">
+{% for m in members %}
+<li data-testid="member-row" data-user-id="{{ m.user_id }}" data-email="{{ m.email }}" data-role="{{ m.role }}">
+<span>{{ m.name }}</span> <span class="muted">{{ m.email }}</span> <span class="role">{{ m.role }}</span>
+{% if nb.role == 'owner' and m.user_id != me.id %}
+<form method="post" action="/notebooks/{{ nb.id }}/members/{{ m.user_id }}/role" class="inline">{% include '_csrf.html.twig' %}
+<select data-testid="role-select" name="role" aria-label="Role"><option value="editor"{% if m.role == 'editor' %} selected{% endif %}>editor</option><option value="reader"{% if m.role == 'reader' %} selected{% endif %}>reader</option></select>
+<button data-testid="role-submit">Change role</button></form>
+<form method="post" action="/notebooks/{{ nb.id }}/members/{{ m.user_id }}/remove" class="inline">{% include '_csrf.html.twig' %}<button data-testid="remove-member">Remove</button></form>
+<form method="post" action="/notebooks/{{ nb.id }}/members/{{ m.user_id }}/transfer" class="inline">{% include '_csrf.html.twig' %}<button data-testid="transfer-owner">Make owner</button></form>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% if nb.role == 'owner' %}
+<h2>Invite</h2>
+<form method="post" action="/notebooks/{{ nb.id }}/members" class="inline">{% include '_csrf.html.twig' %}
+<input data-testid="invite-email" name="email" type="text" inputmode="email" placeholder="Email address" aria-label="Email address">
+<select data-testid="invite-role" name="role" aria-label="Role"><option value="editor">editor</option><option value="reader">reader</option></select>
+<button data-testid="invite-submit">Invite</button>
+</form>
+{% else %}
+<form method="post" action="/notebooks/{{ nb.id }}/leave">{% include '_csrf.html.twig' %}<button data-testid="leave" class="danger">Leave this notebook</button></form>
+{% endif %}
+{% endblock %}

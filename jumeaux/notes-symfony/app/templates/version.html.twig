@@ -1,0 +1,7 @@
+{% extends 'base.html.twig' %}
+{% block title %}Version {{ v.version }}{% endblock %}
+{% block main %}
+<p class="muted"><a href="/notes/{{ noteId }}">← Note</a> · <a href="/notes/{{ noteId }}/history">History</a> · version {{ v.version }}</p>
+<h1 data-testid="version-title">{{ v.title }}</h1>
+<div data-testid="version-body" class="body">{{ v.body|nl2br }}</div>
+{% endblock %}

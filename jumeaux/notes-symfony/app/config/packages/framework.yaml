@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../schema.json
+framework:
+    secret: '%env(APP_SECRET)%'
+    # Sessions live in PostgreSQL (App\Http\Gate), not in the Symfony session.
+    session: false
+    http_method_override: false
+
+when@test:
+    framework:
+        test: true

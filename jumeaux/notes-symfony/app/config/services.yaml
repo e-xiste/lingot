@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../vendor/symfony/dependency-injection/Loader/schema/services.schema.json
+parameters:
+    files_dir: '%env(FILES_DIR)%'
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        bind:
+            string $filesDir: '%files_dir%'
+            string $secret: '%env(APP_SECRET)%'
+
+    App\:
+        resource: '../src/'
+
+    Doctrine\DBAL\Connection:
+        factory: ['App\Infra\ConnectionFactory', 'create']
+        arguments: ['%env(DATABASE_URL)%']

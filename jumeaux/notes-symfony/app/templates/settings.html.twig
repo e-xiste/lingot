@@ -1,0 +1,9 @@
+{% extends 'base.html.twig' %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+<h2>API tokens</h2>
+<p class="muted">A token gives access to the JSON API with <code>Authorization: Bearer &lt;token&gt;</code>. It is shown once.</p>
+{% if token|default %}<p>New token: <code data-testid="token-value">{{ token }}</code></p>{% endif %}
+<form method="post" action="/settings/tokens">{% include '_csrf.html.twig' %}<button data-testid="create-token">Create a token</button></form>
+{% endblock %}
