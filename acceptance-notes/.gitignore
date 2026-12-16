@@ -1,0 +1,5 @@
+# Jeux de données générés : ils contiennent les mots de passe en clair des comptes.
+/data/
+/node_modules
+/test-results/
+/report*.json

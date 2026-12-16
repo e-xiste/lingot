@@ -1,0 +1,15 @@
+{
+  "name": "notes-acceptance",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Suite d'acceptation boîte noire de l'application Notes (contrat : docs/12, annexes A à C)",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "list": "VOLUME=1 SLOW=1 playwright test --list"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,430 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Générateur déterministe des jeux de données de l'application Notes
+ * (annexe C de docs/12-notes-cahier-des-charges.md).
+ *
+ *   tools/gen-data --out data/petit --small     # 40 / 30 / 120 / 500 / 800
+ *   tools/gen-data --out data/grand             # 50 000 / 100 000 / 300 000 / 1 000 000 / 1 500 000
+ *
+ * --reduction 20 (1, 2, 4, 5, 10 ou 20) divise les volumes du grand jeu, pour essayer le groupe « volume » sans lui.
+ *
+ * Mêmes graine et taille : fichiers identiques octet pour octet. Aucune dépendance, aucun
+ * Math.random, aucune lecture de l'horloge. Les fichiers sont écrits par flux.
+ *
+ * À côté du dossier, <dossier>.cas.json nomme les lignes dont les tests ont besoin (il n'est pas
+ * dans le dossier : l'import ne voit que les cinq fichiers CSV).
+ */
+const fs = require('fs');
+const path = require('path');
+
+/** Dernier instant possible des jeux : tous les instants doivent être passés à l'import. */
+const END = Date.parse('2026-12-01T00:00:00Z') / 1000;
+const DAY = 86400;
+
+function usage(code) {
+  process.stderr.write('Usage : gen-data --out <dossier> [--seed 42] [--small | --reduction <n>]\n');
+  process.exit(code);
+}
+const args = { seed: 42, out: null, small: false, reduction: 1 };
+for (let i = 2; i < process.argv.length; i++) {
+  const k = process.argv[i];
+  if (k === '--small') args.small = true;
+  else if (k === '--reduction') args.reduction = Number(process.argv[++i]);
+  else if (k === '--seed') args.seed = Number(process.argv[++i]);
+  else if (k === '--out') args.out = process.argv[++i];
+  else usage(k === '-h' || k === '--help' ? 0 : 2);
+}
+if (!args.out || !Number.isInteger(args.seed) || ![1, 2, 4, 5, 10, 20].includes(args.reduction)) usage(2);
+
+/* ---------- Hasard à graine (mulberry32) ---------- */
+let state = args.seed >>> 0;
+function rnd() {
+  state = (state + 0x6d2b79f5) >>> 0;
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const int = (a, b) => a + Math.floor(rnd() * (b - a + 1)); // bornes comprises
+const pick = (list) => list[Math.floor(rnd() * list.length)];
+function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+/* ---------- CSV ---------- */
+const iso = (s) => new Date(s * 1000).toISOString().slice(0, 19) + 'Z';
+const dateOf = (s) => new Date(s * 1000).toISOString().slice(0, 10);
+const cell = (v) => {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const csvLine = (row) => row.map(cell).join(',') + '\n';
+
+fs.mkdirSync(args.out, { recursive: true });
+/** Écrit un fichier ligne à ligne, par paquets. */
+function writeCsv(name, header, rows) {
+  const fd = fs.openSync(path.join(args.out, name), 'w');
+  let buf = header.join(',') + '\n';
+  let n = 0;
+  for (const row of rows) {
+    buf += csvLine(row);
+    n++;
+    if (buf.length > 1 << 20) {
+      fs.writeSync(fd, buf);
+      buf = '';
+    }
+  }
+  fs.writeSync(fd, buf);
+  fs.closeSync(fd);
+  process.stderr.write(`${name} : ${n} lignes\n`);
+}
+
+/* ---------- Textes ---------- */
+const WORDS = ('le la les un une des du de et ou mais donc car avec sans pour par sur sous dans entre vers chez '
+  + 'matin soir midi semaine journée café thé train vélo voiture route pluie soleil neige vent jardin maison bureau '
+  + 'réunion équipe projet client budget planning rapport dossier contrat facture livraison commande stock '
+  + 'livre musique fenêtre été hiver printemps automne déjà peut-être où voilà forêt île cœur façon Noël naïf maïs '
+  + 'août pêche théâtre cinéma montagne mer plage ville village pain fromage lecture demain hier toujours jamais '
+  + 'encore bientôt trop peu bien mal vite lentement prévoir relire envoyer appeler vérifier noter penser acheter '
+  + 'préparer ranger corriger valider idée question réponse liste tâche priorité suivi point ordre jour').split(' ');
+const FIRST = ['Ana', 'Luc', 'Zoé', 'Noël', 'Inès', 'Jean', 'Léa', 'Omar', 'Chloé', 'Théo', 'Maïa', 'Hugo', 'Élise', 'Yann'];
+const LAST = ['Petit', 'Martin', "L'Hostis", 'Dupré', 'Garçon', 'Nguyễn', 'Öztürk', 'Da Silva', 'Lefèvre', 'Kowalski'];
+const PW = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const password = () => {
+  let s = '';
+  for (let i = 0; i < 12; i++) s += PW[Math.floor(rnd() * PW.length)];
+  return s;
+};
+const words = (n) => {
+  let s = '';
+  for (let i = 0; i < n; i++) s += (i ? ' ' : '') + WORDS[Math.floor(rnd() * WORDS.length)];
+  return s;
+};
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const title = () => cap(words(int(2, 7)));
+const sentence = () => cap(words(int(4, 16))) + pick(['.', '.', '.', ' !', ' ?', '…']);
+
+const cases = args.small ? small() : large();
+fs.writeFileSync(args.out.replace(/\/+$/, '') + '.cas.json', JSON.stringify(cases, null, 1) + '\n');
+
+/* ---------- Petit jeu ---------- */
+function small() {
+  const named = [
+    ['ana', 'Ana Petit', 'ana@example.test'],
+    ['casse', 'Casse Mêlée', 'Casse.Melee@Example.test'],
+    ['redac', 'Rédac Teur', 'redac@example.test'],
+    ['lecteur', 'Lec "Teur", junior', 'lecteur@example.test'],
+    ['seul', 'Seul', 'seul@example.test'],
+    ['voisin', "Voisin <b>d'à côté</b>", 'voisin@example.test'],
+    ['bavard', 'Bavard <script>window.__xss=1</script>', 'bavard@example.test'],
+  ];
+  const users = named.map(([key, name, email], i) => ({ id: i + 1, key, name, email }));
+  while (users.length < 40) {
+    const n = users.length + 1;
+    users.push({ id: n, key: `membre_${n}`, name: `${pick(FIRST)} ${pick(LAST)}`, email: `membre_${n}@example.test` });
+  }
+  const U = Object.fromEntries(users.map((u) => [u.key, u.id]));
+  writeCsv('users.csv', ['id', 'email', 'password', 'name'], users.map((u) => [u.id, u.email, password(), u.name]));
+
+  // Carnets : les noms d'`ana` couvrent l'ordre des points de code (chiffre, balise, majuscules, « _ »,
+  // minuscules, lettre accentuée, pleine chasse, caractère hors du plan de base) et deux homonymes.
+  const nbDefs = [
+    ['grand', 'Grand carnet', 'ana'], ['vingt', 'Vingt', 'ana'], ['vide', 'Vide', 'ana'],
+    ['secret', 'Secret, du voisin', 'voisin'], ['partage', 'Partagé avec Ana', 'redac'], ['lecture', 'Lecture seule', 'casse'],
+    ['alpha', 'alpha', 'ana'], ['Alpha', 'Alpha', 'ana'], ['ete', 'Été', 'ana'], ['souligne', '_souligné', 'ana'],
+    ['premier', '1er carnet', 'ana'], ['zebre', 'Zèbre', 'ana'], ['doublon1', 'Doublon', 'ana'], ['doublon2', 'Doublon', 'ana'],
+    ['balise', '<b>Balisé</b> & "cité"', 'ana'], ['zenith', 'Ｚénith', 'ana'], ['memo', '🗒 Mémo', 'ana'],
+  ];
+  while (nbDefs.length < 30) nbDefs.push([`carnet_${nbDefs.length + 1}`, title(), `membre_${nbDefs.length - 1}`]);
+  const nbs = nbDefs.map(([key, name, owner], i) => ({ id: i + 1, key, name, owner: U[owner], at: END - 400 * DAY + i * 7 * DAY + int(0, DAY) }));
+  const N = Object.fromEntries(nbs.map((n) => [n.key, n.id]));
+  writeCsv('notebooks.csv', ['id', 'name', 'created_at'], nbs.map((n) => [n.id, n.name, iso(n.at)]));
+
+  const members = new Map(nbs.map((n) => [n.id, new Map([[n.owner, 'owner']])]));
+  const add = (nb, user, role) => members.get(N[nb] ?? nb).set(U[user] ?? user, role);
+  [['redac', 'editor'], ['lecteur', 'reader'], ['bavard', 'editor'], ['membre_8', 'editor'], ['membre_9', 'reader'],
+    ['membre_10', 'reader'], ['membre_11', 'editor'], ['membre_12', 'reader']].forEach(([u, r]) => add('grand', u, r));
+  add('vingt', 'redac', 'reader');
+  add('vide', 'membre_15', 'reader');
+  add('secret', 'membre_13', 'editor');
+  add('secret', 'membre_14', 'reader');
+  add('partage', 'ana', 'editor');
+  add('partage', 'lecteur', 'reader');
+  add('lecture', 'ana', 'reader');
+  add('lecture', 'lecteur', 'editor');
+  add('balise', 'bavard', 'reader');
+  let total = [...members.values()].reduce((s, m) => s + m.size, 0);
+  const pool = users.map((u) => u.id).filter((i) => i !== U.ana && i !== U.seul);
+  while (total < 120) {
+    const nb = int(18, 30);
+    const u = pick(pool);
+    if (members.get(nb).has(u)) continue;
+    members.get(nb).set(u, rnd() < 0.5 ? 'editor' : 'reader');
+    total++;
+  }
+  const memberRows = [];
+  for (const [nb, m] of members) for (const [u, role] of m) memberRows.push([nb, u, role]);
+  writeCsv('members.csv', ['notebook_id', 'user_id', 'role'], shuffle(memberRows));
+
+  // Notes : 500, mêlées entre les carnets, pour que l'identifiant ne suive ni le carnet ni la date.
+  const quota = { grand: 150, vingt: 20, vide: 0, secret: 15, partage: 25, lecture: 25, alpha: 3, Alpha: 2, ete: 1, souligne: 1,
+    premier: 1, zebre: 0, doublon1: 2, doublon2: 1, balise: 2, zenith: 1, memo: 1 };
+  const slots = [];
+  for (const [k, q] of Object.entries(quota)) for (let i = 0; i < q; i++) slots.push(N[k]);
+  while (slots.length < 500) slots.push(int(18, 30));
+  shuffle(slots);
+  const writers = (nb) => [...members.get(nb)].filter(([, r]) => r !== 'reader').map(([u]) => u);
+  const notes = slots.map((nb, i) => {
+    const upd = END - int(2, 300) * DAY + int(0, DAY - 1);
+    return {
+      id: i + 1, nb, author: pick(writers(nb)), title: title(),
+      body: rnd() < 0.05 ? '' : Array.from({ length: int(1, 5) }, sentence).join(rnd() < 0.3 ? '\n' : ' '),
+      pinned: rnd() < 0.03, remind: '', upd, created: rnd() < 0.2 ? upd : upd - int(1, 30 * DAY),
+    };
+  });
+  const inNb = (key) => notes.filter((n) => n.nb === N[key]);
+  const grand = inNb('grand');
+  // Trois notes de suite, dans l'ordre des identifiants, partagent le même instant : l'identifiant départage.
+  for (let i = 0; i + 2 < 30; i += 3) for (const n of grand.slice(i + 1, i + 3)) n.upd = grand[i].upd;
+  for (const n of notes) if (n.created > n.upd) n.created = n.upd;
+  for (const n of notes) if (n.nb === N.grand || n.nb === N.vingt || n.nb === N.partage) n.pinned = false;
+  for (const n of shuffle(grand.slice()).slice(0, 5)) n.pinned = true;
+  inNb('vingt')[7].pinned = true;
+  inNb('partage')[3].pinned = true;
+  inNb('partage')[11].pinned = true;
+
+  // Rappels : passés et futurs, des dates répétées.
+  const remindPool = [];
+  for (let i = 0; i < 15; i++) remindPool.push(dateOf(END - int(10, 600) * DAY));
+  for (let i = 0; i < 15; i++) remindPool.push(`${int(2030, 2032)}-${String(int(1, 12)).padStart(2, '0')}-${String(int(1, 28)).padStart(2, '0')}`);
+  const remind = (list, n) => { for (const x of shuffle(list.slice()).slice(0, n)) x.remind = pick(remindPool); };
+  remind(grand, 40);
+  remind(inNb('partage'), 8);
+  remind(inNb('lecture'), 8);
+  remind(inNb('vingt'), 4);
+  remind(inNb('secret'), 5);
+  remind(notes.filter((n) => n.nb >= 18), 12);
+
+  // Textes particuliers, dans le grand carnet.
+  const SPECIAL = [
+    ['<b>gras</b> & "guillemets", virgule', 'a < b && c > d, &amp; et &lt;\n<script>window.__xss=1</script>'],
+    ['Deux\tmots', 'première ligne\ndeuxième ligne\n\ntroisième, après une ligne vide'],
+    ['"Entre guillemets"', '"tout", entre "guillemets", et une virgule'],
+    ["L'apostrophe", "l'apostrophe ' et l'accent ` grave ; {{ 7 * 7 }} ${7*7}"],
+    ['Émoji 🚲 et accents éèêà', '👨‍👩‍👧 famille, 🇫🇷 drapeau, é décomposé et é composé'],
+    ['مرحبا 日本語', 'Robert\'); DROP TABLE notes;--'],
+  ];
+  const cas = {};
+  SPECIAL.forEach(([t, b], i) => { grand[40 + i].title = t; grand[40 + i].body = b; });
+  cas.balise = grand[40].id;
+  cas.multiligne = grand[41].id;
+  const empty = grand.find((n, i) => i > 50 && n.body === '') ?? grand[60];
+  empty.body = '';
+  cas.vide = empty.id;
+  grand[70].body = 'Taux_10%*b réel, à ne pas confondre.';
+  grand[71].body = 'TauxA10B*b, presque pareil.';
+  cas.litteral = grand[70].id;
+  cas.litteralFaux = grand[71].id;
+  grand[72].body = 'é'.repeat(2000) + '\n' + '🚲'.repeat(500);
+  cas.longue = grand[72].id;
+
+  // Mots rares pour la recherche, en titre, en majuscules, au milieu d'un mot.
+  const rare = (n, form) => {
+    if (form === 0) n.title = (n.title + ' zygomatique').slice(-120).trim();
+    else if (form === 1) n.body = `${n.body} ZYGOMATIQUE`.trim();
+    else n.body = `Les antizygomatiques, ${n.body}`.trim();
+  };
+  const rareSets = [[grand.slice(80, 95), 15], [inNb('partage').slice(0, 5), 5], [inNb('lecture').slice(0, 5), 5], [inNb('secret').slice(0, 5), 5],
+    [notes.filter((n) => n.nb >= 18 && !members.get(n.nb).has(U.ana)).slice(0, 3), 3]];
+  for (const [list] of rareSets) list.forEach((n, i) => rare(n, i % 3));
+  for (const n of [...grand.slice(80, 84), ...grand.slice(100, 102), ...inNb('lecture').slice(10, 12)]) n.body = `${n.body}\nPivoine blanche`.trim();
+
+  writeCsv('notes.csv', ['id', 'notebook_id', 'author_id', 'title', 'body', 'pinned', 'remind_on', 'created_at', 'updated_at'],
+    notes.map((n) => [n.id, n.nb, n.author, n.title, n.body, n.pinned, n.remind, iso(n.created), iso(n.upd)]));
+
+  // Mots-clés : 800 liens ; une note du grand carnet en porte 10.
+  const KW = ['réunion', 'équipe', 'été', 'budget', 'urgent', 'à-faire', 'x_1', '2027', 'ñandú', 'idée', 'priorité', 'café',
+    'projet', 'client', 'suivi', 'perso', 'lecture', 'voyage', 'santé', 'привет'];
+  const kw = new Map(notes.map((n) => [n.id, new Set()]));
+  const ten = grand[45];
+  for (const w of KW.slice(0, 10)) kw.get(ten.id).add(w);
+  cas.dixMotsCles = ten.id;
+  let links = 10;
+  while (links < 800) {
+    const n = rnd() < 0.55 ? pick(grand) : pick(notes);
+    const set = kw.get(n.id);
+    const w = KW[Math.min(KW.length - 1, Math.floor(Math.pow(rnd(), 1.6) * KW.length))];
+    if (n === ten || set.size >= 9 || set.has(w)) continue;
+    set.add(w);
+    links++;
+  }
+  const kwRows = [];
+  for (const [id, set] of kw) for (const w of set) kwRows.push([id, w]);
+  writeCsv('note_keywords.csv', ['note_id', 'word'], shuffle(kwRows));
+
+  return { taille: 'petit', users: U, notebooks: N, notes: cas, rare: 'zygomatique', second: 'pivoine' };
+}
+
+/* ---------- Grand jeu ---------- */
+function large() {
+  const R = args.reduction;
+  const U = 50000 / R, NB = 100000 / R, M = 300000 / R, P = 1000000 / R, K = 1500000 / R;
+  const SHARED = 1, SHARED_MEMBERS = 5000 / R, SHARED_NOTES = 200000 / R, SAMPLE_NB = 2, SAMPLE_NOTES = 150;
+  /** Le compte échantillon : membre du carnet partagé et de quelques autres. */
+  const S = Math.floor(SHARED_MEMBERS / 2) + 1;
+
+  writeCsv('users.csv', ['id', 'email', 'password', 'name'], (function* () {
+    for (let i = 1; i <= U; i++) yield [i, `compte${i}@example.test`, password(), `${pick(FIRST)} ${pick(LAST)}`];
+  })());
+
+  const nbName = new Array(NB + 1);
+  writeCsv('notebooks.csv', ['id', 'name', 'created_at'], (function* () {
+    for (let i = 1; i <= NB; i++) {
+      nbName[i] = i === SHARED ? 'Carnet partagé' : i === SAMPLE_NB ? 'Carnet échantillon' : title();
+      yield [i, nbName[i], iso(END - 800 * DAY + int(0, 60 * DAY))];
+    }
+  })());
+
+  // Membres : le carnet partagé a SHARED_MEMBERS membres ; chaque autre carnet a son owner et un ou deux membres.
+  const owner = new Int32Array(NB + 1);
+  const sampleRoles = new Map(); // carnets du compte échantillon → rôle
+  const sharedWriters = [1];
+  writeCsv('members.csv', ['notebook_id', 'user_id', 'role'], (function* () {
+    owner[SHARED] = 1;
+    yield [SHARED, 1, 'owner'];
+    for (let u = 2; u <= SHARED_MEMBERS; u++) {
+      const role = u % 3 === 0 ? 'editor' : 'reader';
+      if (role === 'editor') sharedWriters.push(u);
+      if (u === S) sampleRoles.set(SHARED, role);
+      yield [SHARED, u, role];
+    }
+    const extra = M - SHARED_MEMBERS - (NB - 1);
+    const twice = extra - (NB - 1);
+    for (let nb = 2; nb <= NB; nb++) {
+      owner[nb] = 1 + ((nb * 7919) % U);
+      if (nb === SAMPLE_NB) owner[nb] = S;
+      if (owner[nb] === S) sampleRoles.set(nb, 'owner');
+      yield [nb, owner[nb], 'owner'];
+      const seen = new Set([owner[nb]]);
+      const n = nb - 2 < twice ? 2 : 1;
+      while (seen.size < n + 1) {
+        const u = nb % 997 === 0 ? S : int(1, U);
+        if (seen.has(u)) { if (u === S) break; continue; }
+        seen.add(u);
+        const role = rnd() < 0.5 ? 'editor' : 'reader';
+        if (u === S) sampleRoles.set(nb, role);
+        yield [nb, u, role];
+      }
+      if (seen.size < n + 1) while (seen.size < n + 1) {
+        const u = int(1, U);
+        if (seen.has(u)) continue;
+        seen.add(u);
+        yield [nb, u, rnd() < 0.5 ? 'editor' : 'reader'];
+      }
+    }
+  })());
+
+  // Notes.
+  const KW = ['réunion', 'équipe', 'été', 'budget', 'urgent', 'à-faire', 'projet', 'client', 'suivi', 'perso', 'idée', 'priorité',
+    'café', 'lecture', 'voyage', 'santé', 'facture', 'contrat', 'livraison', 'planning', 'rapport', 'relance', 'achat', 'stock',
+    'recette', 'jardin', 'vélo', 'école', 'médecin', 'banque', 'impôts', 'loisirs', 'famille', 'amis', 'sport', 'musique',
+    'cinéma', 'théâtre', 'noël', 'ñandú'];
+  const RARE_KW = 'éphémère';
+  const RARE = ['quetzal', 'zinzolin', 'grimoire'];
+  const PATTERN = [0, 1, 3, 0, 2, 5, 1, 0, 2, 1]; // 15 mots-clés pour 10 notes
+  const noteCount = new Int32Array(NB + 1);
+  const sharedNotes = []; // [pinned, upd, id]
+  const sampleNbNotes = [];
+  const sharedKw = new Map();
+  const ephemere = [];
+  const searchOne = [], searchTwo = [];
+  const reminders = [];
+  const start = END - 700 * DAY;
+  let block = [];
+  let kwLines = 0;
+  const kwFile = fs.openSync(path.join(args.out, 'note_keywords.csv'), 'w');
+  let kwBuf = 'note_id,word\n';
+  let left1 = SHARED_NOTES, left2 = SAMPLE_NOTES;
+  writeCsv('notes.csv', ['id', 'notebook_id', 'author_id', 'title', 'body', 'pinned', 'remind_on', 'created_at', 'updated_at'], (function* () {
+    for (let i = 1; i <= P; i++) {
+      const r = rnd() * (P - i + 1);
+      const nb = r < left1 ? SHARED : r < left1 + left2 ? SAMPLE_NB : int(3, NB);
+      if (nb === SHARED) left1--; else if (nb === SAMPLE_NB) left2--;
+      noteCount[nb]++;
+      const author = nb === SHARED ? pick(sharedWriters) : owner[nb];
+      const upd = start + Math.floor(rnd() * 700 * DAY);
+      const created = rnd() < 0.3 ? upd : upd - int(1, 60 * DAY);
+      const pinned = rnd() < 0.002;
+      let remind = '';
+      if (rnd() < 0.03) remind = rnd() < 0.5 ? dateOf(END - int(1, 900) * DAY) : dateOf(Date.parse('2030-01-01T00:00:00Z') / 1000 + int(0, 1400) * DAY);
+      const t = title();
+      // Environ 400 caractères : des phrases de mots fréquents ; quelques mots rares.
+      let body = '';
+      const target = int(150, 650);
+      while (body.length < target) body += (body ? (rnd() < 0.1 ? '\n' : ' ') : '') + sentence();
+      for (const w of RARE) if (rnd() < 0.0004) body += ' ' + (rnd() < 0.3 ? w.toUpperCase() : w);
+      // Mots-clés.
+      if (block.length === 0) block = shuffle(PATTERN.slice());
+      const k = block.pop();
+      const set = new Set();
+      while (set.size < k) set.add(rnd() < 0.0005 ? RARE_KW : KW[Math.min(KW.length - 1, Math.floor(Math.pow(rnd(), 2) * KW.length))]);
+      for (const w of set) {
+        kwBuf += `${i},${w}\n`;
+        kwLines++;
+        if (nb === SHARED) sharedKw.set(w, (sharedKw.get(w) ?? 0) + 1);
+      }
+      if (kwBuf.length > 1 << 20) { fs.writeSync(kwFile, kwBuf); kwBuf = ''; }
+      if (nb === SHARED) {
+        sharedNotes.push([pinned ? 1 : 0, upd, i]);
+        if (set.has(RARE_KW)) ephemere.push([pinned ? 1 : 0, upd, i]);
+      }
+      if (nb === SAMPLE_NB) sampleNbNotes.push([pinned ? 1 : 0, upd, i]);
+      if (sampleRoles.has(nb)) {
+        const text = (t + '\n' + body).toLowerCase();
+        if (text.includes('quetzal')) {
+          searchOne.push([upd, i]);
+          if (text.includes('matin')) searchTwo.push([upd, i]);
+        }
+        if (remind) reminders.push([remind, i]);
+      }
+      yield [i, nb, author, t, body, pinned, remind, iso(created), iso(upd)];
+    }
+  })());
+  fs.writeSync(kwFile, kwBuf);
+  fs.closeSync(kwFile);
+  if (kwLines !== K) throw new Error(`mots-clés : ${kwLines} au lieu de ${K}`);
+  process.stderr.write(`note_keywords.csv : ${kwLines} lignes\n`);
+
+  const byList = (a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
+  const byDate = (a, b) => b[0] - a[0] || b[1] - a[1];
+  const cp = (a, b) => {
+    const x = [...a], y = [...b];
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0);
+    return x.length - y.length;
+  };
+  return {
+    taille: 'grand',
+    reduction: R,
+    partage: {
+      id: SHARED, name: nbName[SHARED], owner: 1, members: SHARED_MEMBERS, note_count: noteCount[SHARED],
+      top: sharedNotes.sort(byList).slice(0, 40).map((x) => x[2]),
+      keywords: Object.fromEntries([...sharedKw].sort((a, b) => cp(a[0], b[0]))),
+      rareKeyword: RARE_KW,
+      ephemere: ephemere.sort(byList).map((x) => x[2]),
+    },
+    echantillon: { id: SAMPLE_NB, note_count: noteCount[SAMPLE_NB], order: sampleNbNotes.sort(byList).map((x) => x[2]) },
+    compte: {
+      id: S, email: `compte${S}@example.test`,
+      notebooks: [...sampleRoles].map(([id, role]) => ({ id, name: nbName[id], role, note_count: noteCount[id] }))
+        .sort((a, b) => cp(a.name, b.name) || a.id - b.id),
+      search: { one: 'quetzal', two: 'quetzal matin', oneIds: searchOne.sort(byDate).map((x) => x[1]), twoIds: searchTwo.sort(byDate).map((x) => x[1]) },
+      reminders: { count: reminders.length, first: reminders.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, 100).map((x) => x[1]) },
+    },
+    max: { user: U, notebook: NB, note: P },
+  };
+}

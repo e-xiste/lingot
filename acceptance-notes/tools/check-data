@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Contrôle d'un jeu de données, indépendant du générateur : tools/check-data <dossier>
+ * Relit les CSV par flux avec son propre analyseur ; vérifie volumes, unicité, références, bornes,
+ * instants passés, règles de l'annexe C, et recalcule les cas nommés de <dossier>.cas.json.
+ * Code de sortie 1 au moindre écart.
+ */
+const fs = require('fs');
+const path = require('path');
+const dir = (process.argv[2] || '').replace(/\/+$/, '');
+if (!dir) {
+  process.stderr.write('Usage : check-data <dossier>\n');
+  process.exit(2);
+}
+const errors = [];
+const check = (ok, message) => { if (!ok && errors.length < 50) errors.push(message); return ok; };
+
+/** Lit un CSV par flux et appelle `onRow(champs, numéro)` pour chaque ligne après l'en-tête. */
+async function readCsv(name, header, onRow) {
+  let row = [], field = '', quoted = false, wasQuoted = false, pendingQuote = false, n = -1;
+  const endField = () => { row.push(field); field = ''; wasQuoted = false; };
+  const endRow = () => {
+    endField();
+    if (n === -1) check(row.join() === header.join(), `${name} : en-tête ${row.join()}`);
+    else if (check(row.length === header.length, `${name} ligne ${n + 1} : ${row.length} champs`)) onRow(row, n);
+    n++;
+    row = [];
+  };
+  for await (const chunk of fs.createReadStream(path.join(dir, name), { encoding: 'utf8', highWaterMark: 1 << 20 })) {
+    for (let i = 0; i < chunk.length; i++) {
+      const c = chunk[i];
+      if (pendingQuote) {
+        pendingQuote = false;
+        if (c === '"') { field += '"'; continue; }
+        quoted = false;
+      }
+      if (quoted) { if (c === '"') pendingQuote = true; else field += c; }
+      else if (c === '"') { check(field === '' && !wasQuoted, `${name} : guillemet inattendu`); quoted = true; wasQuoted = true; }
+      else if (c === ',') endField();
+      else if (c === '\n') endRow();
+      else { check(c !== '\r', `${name} : retour chariot hors guillemets`); field += c; }
+    }
+  }
+  check(!quoted && field === '' && row.length === 0, `${name} : fin de fichier au milieu d'une ligne`);
+  return n;
+}
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const now = Date.now();
+const instant = (s, where) => {
+  const t = Date.parse(s);
+  check(INSTANT.test(s) && t < now && new Date(t).toISOString().slice(0, 19) + 'Z' === s, `${where} : instant ${s} mal formé ou futur`);
+  return t / 1000;
+};
+const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+const len = (s) => [...s].length;
+const clean = (s) => !/^[ \t\r\n]|[ \t\r\n]$/.test(s) && !s.includes('\r');
+const int = (s) => (/^[1-9]\d*$/.test(s) ? Number(s) : NaN);
+const KEYWORD = /^[\p{L}0-9_-]{1,30}$/u;
+const lowerSimple = (s) => [...s].map((c) => { const l = c.toLowerCase(); return [...l].length === 1 ? l : c; }).join('');
+/** Ordre des points de code. */
+const cp = (a, b) => {
+  const x = [...a], y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0);
+  return x.length - y.length;
+};
+
+(async () => {
+  const cas = JSON.parse(fs.readFileSync(`${dir}.cas.json`, 'utf8'));
+  const big = cas.taille === 'grand';
+  const R = cas.reduction ?? 1;
+  const want = big ? [50000, 100000, 300000, 1000000, 1500000].map((n) => n / R) : [40, 30, 120, 500, 800];
+
+  const emails = new Map(), emailOf = [''];
+  const users = await readCsv('users.csv', ['id', 'email', 'password', 'name'], ([id, email, password, name], n) => {
+    check(int(id) === n + 1, `users ${n + 1} : identifiant ${id}`);
+    check(/^[^\s@]+@[^\s@]+$/.test(email) && !emails.has(email.toLowerCase()), `users ${id} : adresse ${email}`);
+    emails.set(email.toLowerCase(), n + 1);
+    emailOf.push(email);
+    check(len(password) >= 8 && !/[,"\s]/.test(password), `users ${id} : mot de passe`);
+    check(len(name) >= 1 && len(name) <= 50 && clean(name), `users ${id} : nom`);
+  });
+
+  const nbName = [''], nbAt = [0];
+  const notebooks = await readCsv('notebooks.csv', ['id', 'name', 'created_at'], ([id, name, at], n) => {
+    check(int(id) === n + 1, `notebooks ${n + 1} : identifiant ${id}`);
+    check(len(name) >= 1 && len(name) <= 80 && clean(name), `notebooks ${id} : nom`);
+    nbName.push(name);
+    nbAt.push(instant(at, `notebooks ${id}`));
+  });
+
+  const role = new Map(); // nb * 2^20 + user → rôle
+  const key = (nb, u) => nb * 1048576 + u;
+  const owners = new Int32Array(notebooks + 1), memberCount = new Int32Array(notebooks + 1);
+  const byUser = new Map();
+  const members = await readCsv('members.csv', ['notebook_id', 'user_id', 'role'], ([a, b, r], n) => {
+    const nb = int(a), u = int(b);
+    if (!check(nb >= 1 && nb <= notebooks && u >= 1 && u <= users, `members ${n + 1} : ${a} ${b}`)) return;
+    check(['owner', 'editor', 'reader'].includes(r), `members ${n + 1} : rôle ${r}`);
+    check(!role.has(key(nb, u)), `members : doublon ${nb} ${u}`);
+    role.set(key(nb, u), r);
+    memberCount[nb]++;
+    if (r === 'owner') owners[nb]++;
+    if (!big || u === cas.compte?.id) (byUser.get(u) ?? byUser.set(u, []).get(u)).push(nb);
+  });
+  for (let nb = 1; nb <= notebooks; nb++) check(owners[nb] === 1, `carnet ${nb} : ${owners[nb]} owner`);
+
+  const P = want[3];
+  const nbOf = new Int32Array(P + 2), upd = new Float64Array(P + 2), pinned = new Uint8Array(P + 2), kwCount = new Uint8Array(P + 2);
+  const remindOf = big ? null : [], text = big ? null : [];
+  const noteCount = new Int32Array(notebooks + 1);
+  const kinds = { accent: 0, emoji: 0, quote: 0, comma: 0, newline: 0, markup: 0, empty: 0, tab: 0 };
+  const sample = big ? new Set(byUser.get(cas.compte.id)) : null;
+  const sampleSearch = { one: [], two: [] }, sampleReminders = [];
+  let bodyChars = 0, sharedNotes = [];
+  const notes = await readCsv('notes.csv', ['id', 'notebook_id', 'author_id', 'title', 'body', 'pinned', 'remind_on', 'created_at', 'updated_at'],
+    ([id, nbS, a, t, body, p, remind, created, updated], n) => {
+      const i = int(id), nb = int(nbS), au = int(a);
+      if (!check(i === n + 1 && i <= P, `notes ${n + 1} : identifiant ${id} (tri)`)) return;
+      check(nb >= 1 && nb <= notebooks, `notes ${id} : carnet ${nbS}`);
+      check(role.has(key(nb, au)), `notes ${id} : l'auteur ${a} n'est pas membre du carnet ${nb}`);
+      check(len(t) >= 1 && len(t) <= 120 && clean(t), `notes ${id} : titre`);
+      check(len(body) <= 20000 && clean(body), `notes ${id} : texte`);
+      check(p === 'true' || p === 'false', `notes ${id} : épingle ${p}`);
+      check(remind === '' || validDate(remind), `notes ${id} : rappel ${remind}`);
+      const c = instant(created, `notes ${id}`), u = instant(updated, `notes ${id}`);
+      check(c <= u, `notes ${id} : updated_at avant created_at`);
+      nbOf[i] = nb; upd[i] = u; pinned[i] = p === 'true' ? 1 : 0;
+      noteCount[nb]++;
+      bodyChars += len(body);
+      if (!big) {
+        remindOf[i] = remind;
+        text[i] = { title: t, body };
+        const all = t + '\n' + body;
+        if (/[éèêàçïôû]/.test(all)) kinds.accent++;
+        if (/\p{Extended_Pictographic}/u.test(all)) kinds.emoji++;
+        if (all.includes('"')) kinds.quote++;
+        if (all.includes(',')) kinds.comma++;
+        if (body.includes('\n')) kinds.newline++;
+        if (all.includes('\t')) kinds.tab++;
+        if (/<\w/.test(all)) kinds.markup++;
+        if (body === '') kinds.empty++;
+      } else {
+        if (nb === cas.partage.id) sharedNotes.push(i);
+        if (sample.has(nb)) {
+          const lower = lowerSimple(t) + '\n' + lowerSimple(body);
+          const words = (q) => q.split(/[ \t\n]+/).every((w) => lower.includes(w));
+          if (words(cas.compte.search.one)) sampleSearch.one.push(i);
+          if (words(cas.compte.search.two)) sampleSearch.two.push(i);
+          if (remind) sampleReminders.push([remind, i]);
+        }
+      }
+    });
+
+  const pairs = new Set();
+  const nbKw = new Map(); // carnet suivi → mot → nombre
+  const kwNotes = new Map(); // mot rare → notes
+  const kwOf = big ? null : new Map();
+  const tracked = big ? cas.partage.id : null;
+  const keywords = await readCsv('note_keywords.csv', ['note_id', 'word'], ([a, w], n) => {
+    const i = int(a);
+    if (!check(i >= 1 && i <= notes, `note_keywords ${n + 1} : note ${a}`)) return;
+    check(KEYWORD.test(w) && lowerSimple(w) === w, `note_keywords ${n + 1} : mot ${w}`);
+    const k = `${i} ${w}`;
+    check(!pairs.has(k), `note_keywords : doublon ${k}`);
+    pairs.add(k);
+    kwCount[i]++;
+    check(kwCount[i] <= 10, `note ${i} : plus de 10 mots-clés`);
+    if (!big) (kwOf.get(i) ?? kwOf.set(i, []).get(i)).push(w);
+    if (big && nbOf[i] === tracked) {
+      const m = nbKw.get(w) ?? 0;
+      nbKw.set(w, m + 1);
+      if (w === cas.partage.rareKeyword) (kwNotes.get(w) ?? kwNotes.set(w, []).get(w)).push(i);
+    }
+  });
+  check([users, notebooks, members, notes, keywords].join() === want.join(), `volumes ${[users, notebooks, members, notes, keywords]} au lieu de ${want}`);
+
+  const listOrder = (a, b) => pinned[b] - pinned[a] || upd[b] - upd[a] || b - a;
+  const dateOrder = (a, b) => upd[b] - upd[a] || b - a;
+  const eq = (label, got, expected) => check(JSON.stringify(got) === JSON.stringify(expected), `cas ${label} : ${JSON.stringify(got).slice(0, 200)} au lieu de ${JSON.stringify(expected).slice(0, 200)}`);
+
+  if (big) {
+    const avg = bodyChars / notes;
+    check(avg > 350 && avg < 450, `texte moyen de ${Math.round(avg)} caractères au lieu de 400 environ`);
+    const s = cas.partage;
+    eq('carnet partagé, membres', memberCount[s.id], 5000 / R);
+    eq('carnet partagé, notes', noteCount[s.id], 200000 / R);
+    eq('carnet partagé, note_count', s.note_count, noteCount[s.id]);
+    eq('carnet partagé, nom', s.name, nbName[s.id]);
+    eq('carnet partagé, owner', role.get(key(s.id, s.owner)), 'owner');
+    eq('carnet partagé, tête de liste', sharedNotes.sort(listOrder).slice(0, 40), s.top);
+    eq('carnet partagé, mots-clés', Object.fromEntries([...nbKw].sort((a, b) => cp(a[0], b[0]))), s.keywords);
+    eq('carnet partagé, mot-clé rare', (kwNotes.get(s.rareKeyword) ?? []).sort(listOrder), s.ephemere);
+    check(s.ephemere.length >= 60 / R, 'mot-clé rare : trop peu de notes');
+    check([...nbKw.keys()].some((w) => /[^\x00-\x7f]/.test(w)), 'aucun mot-clé accentué');
+    const e = cas.echantillon;
+    const eNotes = [];
+    for (let i = 1; i <= notes; i++) if (nbOf[i] === e.id) eNotes.push(i);
+    eq('carnet échantillon', eNotes.sort(listOrder), e.order);
+    eq('carnet échantillon, note_count', e.note_count, eNotes.length);
+    const c = cas.compte;
+    eq('compte échantillon, adresse', c.email, emailOf[c.id]);
+    eq('compte échantillon, carnets', byUser.get(c.id).map((nb) => ({ id: nb, name: nbName[nb], role: role.get(key(nb, c.id)), note_count: noteCount[nb] }))
+      .sort((a, b) => cp(a.name, b.name) || a.id - b.id), c.notebooks);
+    check(byUser.get(c.id).includes(s.id), 'le compte échantillon est membre du carnet partagé');
+    eq('recherche 1', sampleSearch.one.sort(dateOrder), c.search.oneIds);
+    eq('recherche 2', sampleSearch.two.sort(dateOrder), c.search.twoIds);
+    check(c.search.oneIds.length > 20 / R && c.search.twoIds.length > 0 && c.search.twoIds.length < c.search.oneIds.length, 'recherche : volumes des cas');
+    sampleReminders.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+    eq('rappels, nombre', sampleReminders.length, c.reminders.count);
+    eq('rappels, tête', sampleReminders.slice(0, 100).map((x) => x[1]), c.reminders.first);
+    const today = new Date().toISOString().slice(0, 10);
+    check(sampleReminders.some((x) => x[0] < today) && sampleReminders.some((x) => x[0] > today), 'rappels passés et futurs');
+  } else {
+    for (const [k, v] of Object.entries(kinds)) check(v > 0, `notes : aucun texte de genre ${k}`);
+    const U = cas.users, N = cas.notebooks;
+    for (const [k, id] of Object.entries(U)) check(id >= 1 && id <= users, `cas : compte ${k}`);
+    eq('adresse en casse mêlée', /[A-Z]/.test(emailOf[U.casse]), true);
+    const notesOfNb = (nb) => { const l = []; for (let i = 1; i <= notes; i++) if (nbOf[i] === nb) l.push(i); return l; };
+    eq('grand carnet', notesOfNb(N.grand).length, 150);
+    eq('vingt', notesOfNb(N.vingt).length, 20);
+    eq('vide', notesOfNb(N.vide).length, 0);
+    const grand = notesOfNb(N.grand);
+    check(grand.some((i) => pinned[i]) && grand.some((i, j) => j > 0 && upd[i] === upd[grand[j - 1]]), 'grand carnet : épingles et instants égaux');
+    const anaNbs = byUser.get(U.ana);
+    check(anaNbs.length >= 15, 'ana : au moins 15 carnets');
+    check(!anaNbs.includes(N.secret) && (byUser.get(U.seul) ?? []).length === 0, 'ana hors du carnet secret ; seul sans carnet');
+    eq('ana editor de partage', role.get(key(N.partage, U.ana)), 'editor');
+    eq('ana reader de lecture', role.get(key(N.lecture, U.ana)), 'reader');
+    const anaSet = new Set(anaNbs);
+    const reminders = []; for (let i = 1; i <= notes; i++) if (anaSet.has(nbOf[i]) && remindOf[i]) reminders.push(i);
+    check(reminders.length > 50 && reminders.length <= 100, `ana : ${reminders.length} rappels (51 à 100 attendus)`);
+    const search = (nbs, w) => { const l = []; for (let i = 1; i <= notes; i++) if (nbs.has(nbOf[i]) && (lowerSimple(text[i].title) + '\n' + lowerSimple(text[i].body)).includes(w)) l.push(i); return l; };
+    const all = new Set(Array.from({ length: notebooks }, (_, i) => i + 1));
+    check(search(anaSet, cas.rare).length > 20 && search(all, cas.rare).length > search(anaSet, cas.rare).length, 'mot rare : plus de 20 notes pour ana, et ailleurs');
+    check(search(anaSet, cas.second).length > 0, 'second mot');
+    eq('dix mots-clés', kwCount[cas.notes.dixMotsCles], 10);
+    eq('note vide', text[cas.notes.vide].body, '');
+    check(text[cas.notes.multiligne].body.includes('\n'), 'note multiligne');
+    check(/</.test(text[cas.notes.balise].title), 'note balisée');
+    check(text[cas.notes.litteral].body.includes('x_10%*') && !text[cas.notes.litteralFaux].body.includes('x_10%*'), 'notes littérales');
+    check(len(text[cas.notes.longue].body) > 2000, 'note longue');
+    for (const k of Object.values(cas.notes)) check(nbOf[k] === N.grand, `cas : note ${k} dans le grand carnet`);
+    check([...kwOf.values()].flat().some((w) => /[^\x00-\x7f]/.test(w)), 'mots-clés accentués');
+  }
+  if (errors.length) {
+    process.stderr.write(errors.join('\n') + `\n${errors.length} écart(s) dans ${dir}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${dir} : ${users} comptes, ${notebooks} carnets, ${members} membres, ${notes} notes, ${keywords} mots-clés ; cohérent\n`);
+})();
