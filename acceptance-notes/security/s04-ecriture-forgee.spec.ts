@@ -37,7 +37,7 @@ async function writerForms(who: Actor, nb: number, noteId: number): Promise<Forg
 }
 
 /** Les formulaires de l'owner. */
-async function ownerForms(t: Team): Promise<Forged[]> {
+async function ownerForms(t: Team, replayer?: Actor): Promise<Forged[]> {
   const p = t.owner.page;
   const out: Forged[] = [];
   await open(p, `/notebooks/${t.nb.id}`);
@@ -49,7 +49,9 @@ async function ownerForms(t: Team): Promise<Forged[]> {
   for (const target of [t.reader, t.editor]) {
     const row = p.locator(`[data-testid="member-row"][data-user-id="${target.id}"]`);
     await row.getByTestId('role-select').selectOption(target === t.reader ? 'editor' : 'reader');
-    for (const id of ['role-submit', 'remove-member', 'transfer-owner']) out.push({ label: `${id} ${target === t.reader ? 'reader' : 'editor'}`, form: await readForm(row.getByTestId(id)) });
+    // Retirer sa propre ligne, c'est quitter le carnet, permis à l'editor et au reader (3.3) : pas une forgerie.
+    const ids = target === replayer ? ['role-submit', 'transfer-owner'] : ['role-submit', 'remove-member', 'transfer-owner'];
+    for (const id of ids) out.push({ label: `${id} ${target === t.reader ? 'reader' : 'editor'}`, form: await readForm(row.getByTestId(id)) });
   }
   return out;
 }
@@ -76,7 +78,7 @@ test("S4-01 Un reader qui rejoue les formulaires d'un editor ne modifie rien", a
 test("S4-02 Un editor qui rejoue les formulaires de l'owner ne modifie rien", async ({ team }) => {
   const t = await team();
   const noteId = await garnish(t);
-  const forms = await ownerForms(t);
+  const forms = await ownerForms(t, t.editor);
   const before = await state(t, noteId);
   await replayAs(t.editor, forms);
   expect(await state(t, noteId)).toEqual(before);

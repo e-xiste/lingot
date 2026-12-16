@@ -62,7 +62,10 @@ test("S1-02 Le balisage d'un nom de carnet, d'un nom affiché et d'un nom de fic
     await open(viewer.page, `/notebooks/${nb.id}/members`);
     expect(norm((await readMembers(viewer.page))[0].text)).toContain(norm(name));
     await open(viewer.page, `/notes/${n.id}`);
-    expect((await readDetail(viewer.page)).attachments[0].name).toBe(oneLine(`${p.replace(/[/\\]/g, '')}.txt`));
+    // Le navigateur encode lui-même « " », CR et LF du nom de fichier en %22, %0D et %0A (norme HTML,
+    // envoi multipart/form-data) : le serveur reçoit le nom ainsi, et le garde tel quel ou le décode.
+    const sent = (await readDetail(viewer.page)).attachments[0].name.replace(/%22/g, '"').replace(/%0D/gi, '\r').replace(/%0A/gi, '\n');
+    expect(oneLine(sent)).toBe(oneLine(`${p.replace(/[/\\]/g, '')}.txt`));
   }
 });
 
