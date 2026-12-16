@@ -34,9 +34,12 @@ action delete_notebook(notebook_id id) as
 begin
   check can_read(:notebook_id) else 'not_found' status 404;
   check owns(:notebook_id) else 'forbidden' status 403;
+  let c = select b.note_count from notebooks b where b.id = :notebook_id;
   delete from notebooks where id = :notebook_id and owns(id);
+  update app_stats set notes = notes - coalesce(:c, 0) where id = 1;
 end;
-policy delete_notebook: authenticated;
+-- unscoped (app_stats) : compteur global de notes, sans propriétaire.
+policy delete_notebook: authenticated unscoped (app_stats);
 
 -- Règle `owns` : la confiance dans `members` l'exige (E0305) ; un
 -- non-membre reçoit donc 403 ici, et non 404.
@@ -116,8 +119,10 @@ begin
   insert into note_versions (note_id, version, author_id)
     values (:note_id, 1, session.user_id);
   update notebooks set note_count = note_count + 1 where id = :notebook_id and can_edit(id);
-  insert into note_keywords (note_id, notebook_id, word)
-    select :note_id, :notebook_id, lower(trim(coalesce(json_text(e.value, ''), '')))
+  update app_stats set notes = notes + 1 where id = 1;
+  insert into note_keywords (note_id, notebook_id, word, pinned)
+    select :note_id, :notebook_id, lower(trim(coalesce(json_text(e.value, ''), ''))),
+           coalesce(:pinned, false)
     from json_each(:keywords, '') e
     on conflict do nothing;
   check not exists (select 1 from note_keywords k where k.note_id = :note_id and not kw_ok(k.word))
@@ -132,7 +137,7 @@ end;
 -- unscoped : notebooks (le carnet visé est contrôlé par les deux premiers
 -- check, pour répondre 404 puis 403 comme l'exige l'annexe B), kw_counts
 -- (compteur partagé du carnet).
-policy create_note: authenticated unscoped (notebooks, kw_counts);
+policy create_note: authenticated unscoped (notebooks, kw_counts, app_stats);
 
 -- Modification : contrôle de version d'abord (409), puis validation.
 -- Version enregistrée seulement si le titre ou le texte change.
@@ -157,6 +162,8 @@ begin
     where x.id = :note_id and (x.title <> :t or x.body <> :b);
   update notes set title = :t, body = :b, version = version + :n, updated_at = now()
     where id = :note_id and can_edit(notebook_id) and :n = 1;
+  update note_keywords set updated_at = now()
+    where note_id = :note_id and can_edit(notebook_id) and :n = 1;
   return :note_id as id;
 end;
 -- unscoped (notes) : la note visée est contrôlée par les check de tête
@@ -185,6 +192,8 @@ begin
     where x.id = :note_id and (x.title <> :kt or x.body <> :kb);
   update notes set title = :kt, body = :kb, version = version + :n, updated_at = now()
     where id = :note_id and can_edit(notebook_id) and :n = 1;
+  update note_keywords set updated_at = now()
+    where note_id = :note_id and can_edit(notebook_id) and :n = 1;
   return :note_id as id;
 end;
 -- unscoped (notes) : la note visée est contrôlée par les check de tête
@@ -201,15 +210,17 @@ begin
     on conflict (notebook_id, word) do update set n = kw_counts.n - 1;
   delete from notes where id = :note_id and can_edit(notebook_id);
   update notebooks set note_count = note_count - 1 where id = :nb and can_edit(id);
+  update app_stats set notes = notes - 1 where id = 1;
   delete from kw_counts where notebook_id = :nb and n <= 0 and can_edit(notebook_id);
 end;
-policy delete_note: authenticated unscoped (kw_counts);
+policy delete_note: authenticated unscoped (kw_counts, app_stats);
 
 action set_pinned(note_id id, pinned bool) as
 begin
   check can_read_note(:note_id) else 'not_found' status 404;
   check can_edit_note(:note_id) else 'forbidden' status 403;
   update notes set pinned = :pinned where id = :note_id and can_edit(notebook_id);
+  update note_keywords set pinned = :pinned where note_id = :note_id and can_edit(notebook_id);
 end;
 policy set_pinned: authenticated;
 
@@ -228,8 +239,9 @@ begin
   check kw_ok(lower(trim(:word))) else 'invalid';
   let nb = select n.notebook_id from notes n where n.id = :note_id;
   check :nb is not null else 'not_found' status 404;
-  let added = insert into note_keywords (note_id, notebook_id, word)
-    values (:note_id, :nb, lower(trim(:word)))
+  let added = insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
+    select n.id, n.notebook_id, lower(trim(:word)), n.pinned, n.updated_at
+    from notes n where n.id = :note_id
     on conflict do nothing;
   let nk = select count(*) from note_keywords k where k.note_id = :note_id;
   check :nk <= 10 else 'invalid';

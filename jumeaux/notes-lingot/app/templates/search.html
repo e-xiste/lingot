@@ -10,6 +10,9 @@
   {{#each found.rows as n}}
   {{> note_row n=n}}
   {{/each}}
+  {{#each mine.rows as n}}
+  {{> note_row n=n}}
+  {{/each}}
 </ul>
 {{#if found.next_cursor}}
 <a data-testid="next-page" href="/search?q={{params.q}}&amp;cursor={{found.next_cursor}}">Page suivante</a>

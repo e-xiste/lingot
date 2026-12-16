@@ -3,8 +3,8 @@ columns note_json(n, u, p) as
   n.id, n.notebook_id, n.title, n.body,
   u.email as author.email, p.name as author.name,
   n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
-  array(select k.word from note_keywords k where k.note_id = n.id
-        order by k.word limit 10) as keywords,
+  array(select nk.word from note_keywords nk where nk.note_id = n.id
+        order by nk.word limit 10) as keywords,
   n.attachment_count;
 
 -- Utilisateur courant, lu par le gabarit commun.
@@ -52,6 +52,21 @@ view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
   page 20 max 100;
 -- Gardée par le check de tête (membre du carnet), pas par un prédicat par ligne.
 policy notebook_notes: authenticated unguarded (notes);
+
+-- Le même filtré par mot-clé, lu sur note_keywords (index notebook_id, word,
+-- pinned, updated_at, note_id) : un mot rare d'un grand carnet reste borné.
+view keyword_notes(notebook_id id, pinned bool = null, keyword text = null) as
+  check can_read(:notebook_id) else 'not_found' status 404
+  select note_json(n, u, p)
+  from note_keywords k
+  join notes n on n.id = k.note_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where k.notebook_id = :notebook_id and k.word = lower(:keyword)
+    and (:pinned is null or k.pinned = :pinned)
+  order by k.pinned desc, k.updated_at desc, k.note_id desc, k.id desc
+  page 20 max 100;
+policy keyword_notes: session.user_id is not null and :keyword is not null unguarded (notes);
 
 view notebook_keywords(notebook_id id) as
   check can_read(:notebook_id) else 'not_found' status 404
@@ -148,11 +163,40 @@ view search(q text = null) as
   from notes n
   join auth_user u on u.id = n.author_id
   join profiles p on p.user_id = n.author_id
-  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
-    and can_read(n.notebook_id)
+  where can_read(n.notebook_id)
+    and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
   order by n.updated_at desc, n.id desc
   page 20 max 100 scan (notes);
 policy search: authenticated;
+
+-- La même pour la page : un terme refusé ne rend rien (la page affiche
+-- form-error d'après search_term) au lieu d'une page 400.
+view search_page(q text = null) as
+  select note_json(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where length(trim(:q)) between 2 and 100 and scan_is_cheap()
+    and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and can_read(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 scan (notes);
+policy search_page: authenticated;
+
+-- Grande base, compte sans très grand carnet : ses notes, par ses adhésions,
+-- triées en mémoire ; 20 lignes, sans page suivante.
+view search_mine(q text = null) as
+  select note_json(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and length(trim(:q)) between 2 and 100 and not scan_is_cheap()
+    and (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+  order by n.updated_at desc, n.id desc
+  limit 20;
+policy search_mine: authenticated;
 
 -- Drapeau pour la page de recherche : le terme est-il recevable ?
 view search_term(q text = null) returns one as
@@ -174,7 +218,16 @@ policy reminders: authenticated;
 view reminders_page() as
   select n.id, n.title, n.remind_on, n.remind_on < today() as overdue
   from notes n
-  where n.remind_on is not null and can_read(n.notebook_id)
+  where scan_is_cheap() and n.remind_on is not null and can_read(n.notebook_id)
   order by n.remind_on, n.id
   page 50 scan (notes);
 policy reminders_page: authenticated;
+
+view reminders_mine() as
+  select n.id, n.title, n.remind_on, n.remind_on < today() as overdue
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  where m.user_id = session.user_id and not scan_is_cheap() and n.remind_on is not null
+  order by n.remind_on, n.id
+  limit 50;
+policy reminders_mine: authenticated;

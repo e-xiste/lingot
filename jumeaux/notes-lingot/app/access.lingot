@@ -41,3 +41,10 @@ function kw_ok(w text) as
    and not contains(:w, '»') and not contains(:w, '’') and not contains(:w, '…')
    and not contains(:w, '€') and not contains(:w, '°') and not contains(:w, '§')
    and not contains(:w, '—') and not contains(:w, '–'));
+
+-- Balayer toute la table des notes est bon marché (petite base), ou le
+-- compte est membre d'un très grand carnet (ses notes y sont denses).
+predicate scan_is_cheap() as
+  not exists (select 1 from app_stats s where s.id = 1 and s.notes > 50000)
+  or exists (select 1 from members m join notebooks b on b.id = m.notebook_id
+             where m.user_id = session.user_id and b.note_count >= 20000);

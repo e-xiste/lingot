@@ -10,7 +10,9 @@ page "/" ()
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, keyword text = null,
                                  cursor text = null)
   load notebook = notebook(notebook_id => :notebook_id)
-  load notes = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+  load notes = keyword_notes(notebook_id => :notebook_id, pinned => :pinned,
+                             keyword => :keyword, cursor => :cursor)
+            or notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
                               keyword => :keyword, cursor => :cursor)
   load keywords = notebook_keywords(notebook_id => :notebook_id)
   render "notebook.html" layout "base.html";
@@ -36,11 +38,13 @@ page "/notes/{note_id}/versions/{version}" (note_id id, version int)
 
 page "/search" (q text = null, cursor text = null)
   load term = search_term(q => :q)
-  load found = search(q => :q, cursor => :cursor)
+  load found = search_page(q => :q, cursor => :cursor)
+  load mine = search_mine(q => :q)
   render "search.html" layout "base.html";
 
 page "/reminders" (cursor text = null)
   load reminders = reminders_page(cursor => :cursor)
+  load mine = reminders_mine()
   render "reminders.html" layout "base.html";
 
 page "/settings" () authenticated render "settings.html" layout "base.html";
@@ -62,7 +66,7 @@ expose action invite_member as post "/api/notebooks/{notebook_id}/members" statu
 expose action remove_member as delete "/api/notebooks/{notebook_id}/members/{user_id}" status 204;
 expose action transfer_owner as post "/api/notebooks/{notebook_id}/owner"
   returns notebook(notebook_id => notebook_id);
-expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
+expose view keyword_notes or notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201
   returns note(note_id => id);
 expose view note as get "/api/notes/{note_id}";

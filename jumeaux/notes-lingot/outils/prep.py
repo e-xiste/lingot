@@ -42,16 +42,17 @@ fp.close()
 # Notes : versions 1, carnet de chaque note, compteur par carnet.
 head, r = rows("notes.csv")
 i = {c: k for k, c in enumerate(head)}
-ci, cn, ca, cu = i["id"], i["notebook_id"], i["author_id"], i["updated_at"]
+ci, cn, ca, cu, cp = i["id"], i["notebook_id"], i["author_id"], i["updated_at"], i["pinned"]
 note_nb = {}
 per_nb = Counter()
 fv, wv = writer("note_versions.csv", ["id", "note_id", "version", "author_id", "created_at"])
 for row in r:
     nid, nb = row[ci], row[cn]
-    note_nb[nid] = nb
+    note_nb[nid] = (nb, row[cp], row[cu])
     per_nb[nb] += 1
     wv.writerow([nid, nid, 1, row[ca], row[cu]])
 fv.close()
+total_notes = len(note_nb)
 os.symlink(os.path.join(src, "notes.csv"), os.path.join(dst, "notes.csv"))
 
 head, r = rows("notebooks.csv")
@@ -71,15 +72,19 @@ fm.close()
 head, r = rows("note_keywords.csv")
 i = {c: k for k, c in enumerate(head)}
 counts = Counter()
-fk, wk = writer("note_keywords.csv", ["id", "note_id", "notebook_id", "word"])
+fk, wk = writer("note_keywords.csv", ["id", "note_id", "notebook_id", "word", "pinned", "updated_at"])
 for k, row in enumerate(r, 1):
     nid, word = row[i["note_id"]], row[i["word"]]
-    nb = note_nb[nid]
+    nb, pinned, updated = note_nb[nid]
     counts[(nb, word)] += 1
-    wk.writerow([k, nid, nb, word])
+    wk.writerow([k, nid, nb, word, pinned, updated])
 fk.close()
 
 fc, wc = writer("kw_counts.csv", ["id", "notebook_id", "word", "n"])
 for k, ((nb, word), n) in enumerate(sorted(counts.items(), key=lambda x: (int(x[0][0]), x[0][1])), 1):
     wc.writerow([k, nb, word, n])
 fc.close()
+
+fs, ws = writer("app_stats.csv", ["id", "notes"])
+ws.writerow([1, total_notes])
+fs.close()

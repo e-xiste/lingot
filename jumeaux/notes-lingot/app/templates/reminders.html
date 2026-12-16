@@ -5,8 +5,12 @@
     {{#if r.overdue}}<span class="late">{{r.remind_on}} (en retard)</span>{{else}}<span>{{r.remind_on}}</span>{{/if}}
     <a href="/notes/{{r.id}}">{{r.title}}</a>
   </li>
-  {{else}}
-  <li>Aucun rappel.</li>
+  {{/each}}
+  {{#each mine.rows as r}}
+  <li data-testid="reminder-row" data-note-id="{{r.id}}" data-remind-on="{{r.remind_on}}" data-overdue="{{r.overdue}}">
+    {{#if r.overdue}}<span class="late">{{r.remind_on}} (en retard)</span>{{else}}<span>{{r.remind_on}}</span>{{/if}}
+    <a href="/notes/{{r.id}}">{{r.title}}</a>
+  </li>
   {{/each}}
 </ul>
 {{#if reminders.next_cursor}}

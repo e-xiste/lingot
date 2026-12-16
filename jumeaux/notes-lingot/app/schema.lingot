@@ -53,11 +53,15 @@ table note_versions (
   unique (note_id, version)
 );
 
+-- pinned et updated_at recopient ceux de la note : la liste d'un carnet
+-- filtrée par mot-clé se lit et se pagine sur cette table seule.
 table note_keywords (
   id          id primary key,
   note_id     id not null references notes(id) on delete cascade,
   notebook_id id not null references notebooks(id) on delete cascade,
   word        text not null,
+  pinned      bool not null default false,
+  updated_at  timestamp not null default now(),
   unique (note_id, word)
 );
 
@@ -74,4 +78,11 @@ table attachments (
   id      id primary key,
   note_id id not null references notes(id) on delete cascade,
   doc     file not null
+);
+
+-- Une ligne (id 1) : nombre total de notes. Sert à choisir le plan des
+-- listes « tous mes carnets » (recherche, rappels) : petite base, balayage.
+table app_stats (
+  id    id primary key,
+  notes int not null default 0
 );

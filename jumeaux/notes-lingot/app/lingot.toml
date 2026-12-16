@@ -2,6 +2,7 @@ name = "notes"
 
 [server]
 port = 8080
+max_rows_read = 2000000
 
 [auth]
 login_page = "/login"
