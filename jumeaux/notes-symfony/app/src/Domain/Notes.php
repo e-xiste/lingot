@@ -88,13 +88,14 @@ final class Notes
         $now = Text::now();
 
         return $this->db->tx(function (Connection $c) use ($userId, $notebookId, $title, $body, $pinned, $remindOn, $keywords, $now): int {
-            $c->executeStatement('UPDATE notebooks SET note_count = note_count + 1 WHERE id = ?', [$notebookId]);
             $id = (int) $c->fetchOne(
                 'INSERT INTO notes (notebook_id, author_id, title, body, pinned, remind_on, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
                 [$notebookId, $userId, $title, $body, Db::bool($pinned), $remindOn, $now, $now],
             );
             $this->addWords($c, $id, $notebookId, $pinned, $now, $keywords);
+            // Counters last: the notebook row stays locked only until the commit that follows.
+            $c->executeStatement('UPDATE notebooks SET note_count = note_count + 1 WHERE id = ?', [$notebookId]);
 
             return $id;
         });
@@ -287,10 +288,10 @@ final class Notes
             $words = $c->fetchFirstColumn('SELECT word FROM note_keywords WHERE note_id = ? ORDER BY word', [$noteId]);
             $files = $c->fetchFirstColumn('SELECT id FROM attachments WHERE note_id = ?', [$noteId]);
             $c->executeStatement('DELETE FROM notes WHERE id = ?', [$noteId]);
-            $c->executeStatement('UPDATE notebooks SET note_count = note_count - 1 WHERE id = ?', [$note['notebook_id']]);
             foreach ($words as $w) {
                 $c->executeStatement('UPDATE notebook_keywords SET count = count - 1 WHERE notebook_id = ? AND word = ?', [$note['notebook_id'], $w]);
             }
+            $c->executeStatement('UPDATE notebooks SET note_count = note_count - 1 WHERE id = ?', [$note['notebook_id']]);
 
             return [$note['notebook_id'], $files];
         });
@@ -355,9 +356,9 @@ final class Notes
     }
 
     /**
-     * One branch per notebook, each with its notebook id written in the SQL: PostgreSQL then plans each
-     * branch with the statistics of that notebook (ordered scan that stops early for common words in
-     * a large notebook, trigram index for rare words) instead of a generic estimate.
+     * One branch per large notebook, with its id written in the SQL, and one branch for all the small ones:
+     * PostgreSQL then plans a large notebook with its own statistics (ordered scan that stops early for
+     * common words, trigram index for rare words) instead of a generic estimate of ten notes per notebook.
      */
     public function search(int $userId, mixed $q, ?string $cursor, int $limit): array
     {
@@ -366,7 +367,10 @@ final class Notes
         if (null !== $after && (!\is_string($after[0]) || !\is_int($after[1]))) {
             throw DomainError::invalid('The cursor is not valid.');
         }
-        $notebooks = $this->db->c->fetchFirstColumn('SELECT notebook_id FROM members WHERE user_id = ? ORDER BY notebook_id', [$userId]);
+        $notebooks = $this->db->all(
+            'SELECT b.id, b.note_count FROM members m JOIN notebooks b ON b.id = m.notebook_id WHERE m.user_id = ? ORDER BY b.id',
+            [$userId],
+        );
         if (!$notebooks) {
             return ['rows' => [], 'next' => null];
         }
@@ -388,8 +392,16 @@ final class Notes
             $p += ['u' => $after[0], 'i' => $after[1]];
         }
         $branches = [];
+        $small = [];
         foreach ($notebooks as $nb) {
-            $branches[] = '(SELECT id, updated_at FROM notes WHERE notebook_id = '.(int) $nb.$where.' ORDER BY updated_at DESC, id DESC LIMIT :lim)';
+            if ($nb['note_count'] >= 2000) {
+                $branches[] = '(SELECT id, updated_at FROM notes WHERE notebook_id = '.(int) $nb['id'].$where.' ORDER BY updated_at DESC, id DESC LIMIT :lim)';
+            } else {
+                $small[] = (int) $nb['id'];
+            }
+        }
+        if ($small) {
+            $branches[] = "(SELECT id, updated_at FROM notes WHERE notebook_id = ANY(CAST('".Db::ids($small)."' AS bigint[]))".$where.' ORDER BY updated_at DESC, id DESC LIMIT :lim)';
         }
         $sql = 'SELECT '.self::COLS.' FROM ('.implode(' UNION ALL ', $branches).') x
             JOIN notes n ON n.id = x.id JOIN users u ON u.id = n.author_id

@@ -17,6 +17,4 @@ DO $$ BEGIN
     PERFORM setval(pg_get_serial_sequence('notes', 'id'), COALESCE((SELECT max(id) FROM notes), 0) + 1, false);
 END $$;
 
--- Wider sample of the indexed text: better LIKE estimates for the search planner.
-ALTER INDEX notes_search ALTER COLUMN 1 SET STATISTICS 1000;
 VACUUM (ANALYZE);

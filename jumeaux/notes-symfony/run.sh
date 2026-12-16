@@ -54,7 +54,7 @@ db_up() {
   for _ in $(seq 1 120); do
     if docker exec "$DB_CTN" pg_isready -q -h 127.0.0.1 -p "$DB_PORT" -U notes -d notes 2>/dev/null; then
       # The volume may come from an earlier checkout with another secret.env: align the password.
-      psql_ -c "ALTER USER notes PASSWORD '$DB_PASSWORD'" >/dev/null
+      printf "ALTER USER notes PASSWORD '%s';\n" "$DB_PASSWORD" | psql_ >/dev/null
       return 0
     fi
     sleep 0.5

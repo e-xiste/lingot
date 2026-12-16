@@ -37,8 +37,8 @@ reminder <span data-testid="note-remind-on" data-remind-on="{{ note.remind_on }}
 <h2>Edit</h2>
 <form method="post" action="/notes/{{ note.id }}/edit" class="stack">{% include '_csrf.html.twig' %}
 <input type="hidden" name="version" value="{{ note.version }}">
-<label>Title <input data-testid="edit-title" name="title" type="text" value="{{ note.title }}"></label>
-<label>Text <textarea data-testid="edit-body" name="body" rows="10">{{ note.body }}</textarea></label>
+<label>Title <input data-testid="edit-title" name="title" type="text" value="{{ draft ? draft.title : note.title }}"></label>
+<label>Text <textarea data-testid="edit-body" name="body" rows="10">{{ draft ? draft.body : note.body }}</textarea></label>
 <button data-testid="edit-submit">Save</button>
 </form>
 

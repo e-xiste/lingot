@@ -25,7 +25,7 @@ final class NoteController extends Page
     }
 
     #[Route('/notes/{id}', requirements: self::ID, methods: ['GET'])]
-    public function show(Request $request, int $id, ?string $error = null, int $status = 200): Response
+    public function show(Request $request, int $id, ?string $error = null, int $status = 200, ?array $draft = null): Response
     {
         [$note, $role] = $this->notes->get(self::me($request)->id, $id);
 
@@ -35,6 +35,7 @@ final class NoteController extends Page
             'canEdit' => Db::RANK[$role] >= Db::RANK['editor'],
             'attachments' => $this->attachments->ofNote($id),
             'error' => $error,
+            'draft' => $draft,
         ], $status);
     }
 
@@ -44,7 +45,9 @@ final class NoteController extends Page
         $v = self::field($request, 'version');
         $version = preg_match('/^\d{1,9}$/', $v) ? (int) $v : -1;
 
-        return $this->act($request, $id, fn (int $me) => $this->notes->update($me, $id, self::field($request, 'title'), self::field($request, 'body'), $version));
+        $draft = ['title' => self::field($request, 'title'), 'body' => self::field($request, 'body')];
+
+        return $this->act($request, $id, fn (int $me) => $this->notes->update($me, $id, $draft['title'], $draft['body'], $version), $draft);
     }
 
     #[Route('/notes/{id}/pin', requirements: self::ID, methods: ['POST'])]
@@ -147,7 +150,7 @@ final class NoteController extends Page
     }
 
     /** Runs a note action: redirect to the note, or show the note with the error. */
-    private function act(Request $request, int $id, callable $action): Response
+    private function act(Request $request, int $id, callable $action, ?array $draft = null): Response
     {
         try {
             $action(self::me($request)->id);
@@ -156,7 +159,8 @@ final class NoteController extends Page
                 throw $e;
             }
 
-            return $this->show($request, $id, $e->getMessage(), 'conflict' === $e->reason ? 409 : 422);
+            // After a conflict the form shows the current version; after an invalid edit, what was typed.
+            return $this->show($request, $id, $e->getMessage(), 'conflict' === $e->reason ? 409 : 422, 'invalid' === $e->reason ? $draft : null);
         }
 
         return self::go("/notes/$id");
