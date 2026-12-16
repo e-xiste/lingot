@@ -219,7 +219,13 @@ export const readNotebooks = (page: Page): Promise<NotebookRow[]> =>
 
 export type NoteRow = { id: number; pinned: string | null; title: string; href: string | null; updatedAt: string | null; keywords: string[] };
 
-export const readNoteRows = (root: Page | Locator): Promise<NoteRow[]> =>
+/** Un titre ou un nom tel qu'affiché : blancs réduits à une espace. */
+export const oneLine = (s: string) => norm(s).replace(/\n/g, ' ');
+
+export const readNoteRows = async (root: Page | Locator): Promise<NoteRow[]> =>
+  (await readNoteRowsRaw(root)).map((r) => ({ ...r, title: oneLine(r.title) }));
+
+const readNoteRowsRaw = (root: Page | Locator): Promise<NoteRow[]> =>
   tid(root, 'note-row').evaluateAll((rows) =>
     rows.map((r) => {
       const link = r.querySelector('[data-testid="note-link"]') as HTMLAnchorElement | null;
@@ -275,7 +281,7 @@ export async function readDetail(page: Page): Promise<Detail> {
       buttons: controls.filter((c) => document.querySelector(`[data-testid="${c}"]`) !== null),
     };
   }, WRITER_CONTROLS);
-  return { ...d, body: norm(d.body) };
+  return { ...d, title: oneLine(d.title), body: norm(d.body), attachments: d.attachments.map((a) => ({ ...a, name: oneLine(a.name) })) };
 }
 
 export type MemberRow = { userId: number; email: string | null; role: string | null; text: string; controls: string[] };
