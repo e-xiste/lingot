@@ -64,8 +64,17 @@ Non vérifié : comportement dans un vrai navigateur (seulement par HTTP) ; la s
 | Docker (Dockerfile, Caddyfile, php.ini) | 3 | 61 |
 | YAML (services, framework, twig ; partant des fichiers de la recette) | 3 | 36 |
 | JavaScript | 0 | 0 |
-| Python (outils de vérification et générateur de données, hors application) | 2 | 373 |
+| Python (outils de vérification et générateur de données, hors application) | 2 | 394 |
 
 Généré par les outils (non compté) : squelette Symfony (`Kernel.php`, `public/index.php`, `bin/console`, `config/bundles.php`, `config/preload.php`, `config/routes*.yaml`, `config/reference.php`, `config/schema.json`, `.env`, `AGENTS.md`), `composer.lock`, `symfony.lock`.
 
 Dépendances Composer : 9 directes (doctrine/dbal, symfony/console, dotenv, flex, framework-bundle, password-hasher, runtime, twig-bundle, yaml), 39 en tout ; `vendor/` : 19 Mio.
+
+## Tour de correction 1
+
+- **Début : 2026-12-16 16:17:53 UTC**, **fin : 2026-12-16 16:18:39 UTC** (`date -u`).
+- Suite cachée : 153/155 et 3/3. En échec : F4-02 (titre 1–120, texte 0–20 000 en points de code ; un refus ne crée rien) et F5-02 (lire une ancienne version ; version inexistante 404).
+- Analyse : mes contrôles de longueur et de 404 passaient déjà ; le point commun des deux tests est la lecture du texte affiché (`note-body`, `version-body`). Le gabarit rendait le texte avec `nl2br` : le texte extrait de la page n'était pas le texte enregistré (`<br />` suivi du saut de ligne d'origine, espaces et tabulations repliés par le rendu HTML). Hypothèse retenue faute d'autre indice.
+- Correction : texte rendu tel quel, échappé, dans un élément `white-space: pre-wrap` (style en ligne, indépendant de la feuille de style) ; le contenu textuel de l'élément est exactement le texte enregistré.
+- `tools/check.py` étendu : bornes 120/121 et 20 000/20 001 en caractères hors plan de base (émoji) par l'API et par les pages, compteur inchangé après refus, texte exact (sauts de ligne, tabulation, doubles espaces) de la note et d'une ancienne version, 404 pour les versions 0, 3, 99, 999999999, 99999999999, -1, x et pour un non-membre. Petit jeu réimporté : 0 échec.
+- Lignes : Twig inchangé (2 lignes modifiées), Python 394 lignes. Conteneurs et volumes supprimés.

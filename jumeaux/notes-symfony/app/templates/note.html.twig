@@ -12,7 +12,7 @@ by <span data-testid="note-author" data-email="{{ note.author_email }}">{{ note.
 reminder <span data-testid="note-remind-on" data-remind-on="{{ note.remind_on }}">{{ note.remind_on ?: 'none' }}</span>
 </p>
 <p class="kws">{% for w in note.keywords %}<span data-testid="keyword" data-word="{{ w }}" class="kw">{{ w }}{% if canEdit %}<form method="post" action="/notes/{{ note.id }}/keywords/remove" class="inline">{% include '_csrf.html.twig' %}<input type="hidden" name="word" value="{{ w }}"><button data-testid="keyword-remove" class="link" aria-label="Remove keyword {{ w }}">×</button></form>{% endif %}</span> {% endfor %}</p>
-<div data-testid="note-body" class="body">{{ note.body|nl2br }}</div>
+<div data-testid="note-body" class="body" style="white-space:pre-wrap">{{ note.body }}</div>
 <p><a data-testid="history-link" href="/notes/{{ note.id }}/history">History</a></p>
 </article>
 

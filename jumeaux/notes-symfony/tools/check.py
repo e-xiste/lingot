@@ -102,7 +102,7 @@ editor.get(f"/notebooks/{nb}"); ok("new-note-submit" in editor.page and "delete-
 r = editor.submit("new-note-submit", {"new-note-title": "Ordre du jour", "new-note-body": "Point 1\r\nPoint 2 <i>x</i>\n\n"})
 note = int(re.search(r"/notes/(\d+)$", r.url).group(1))
 ok(text_of(r.text, "note-title") == "Ordre du jour" and attr(r.text, "note-version", "data-version") == "1", "F4 create note v1")
-ok("Point 1<br />\nPoint 2 &lt;i&gt;" in r.text, "F4 body line breaks visible, escaped")
+ok("Point 1\nPoint 2 &lt;i&gt;x&lt;/i&gt;</div>" in r.text, "F4 body line breaks kept (pre-wrap), escaped")
 ok(attr(r.text, "note-author", "data-email") == E("editor").lower(), "F4 author")
 r = editor.submit("new-note-submit", {"new-note-title": "", "new-note-body": "x"}) if False else None
 editor.get(f"/notebooks/{nb}"); r = editor.submit("new-note-submit", {"new-note-title": "   ", "new-note-body": "x"}); ok(text_of(r.text, "form-error"), "F4 empty title refused")
@@ -296,4 +296,25 @@ th = [threading.Thread(target=lambda: requests.post(f"{B}/api/notebooks/{cnb}/no
 [t.start() for t in th]; [t.join() for t in th]
 ok(requests.get(f"{B}/api/notebooks/{cnb}", headers=OH).json()["note_count"] == 30, "3.9 concurrent creates exact count")
 owner.get(f"/notebooks/{cnb}"); ok({tagattr(t, "data-word"): tagattr(t, "data-count") for t in all_tags(owner.page, "keyword-filter")} == {"a": "30", "b": "30"}, "3.9 keyword counts exact")
+# F4-02 / F5-02 boundaries in code points, exact text of the note and of an old version
+cnt = lambda: requests.get(f"{B}/api/notebooks/{cnb}", headers=OH).json()["note_count"]
+before = cnt()
+for title, body, good in [("😀" * 120, "é" * 20000, True), ("😀" * 121, "b", False), ("t", "😀" * 20001, False), ("t", "", True), ("  x  ", "a\r\nb", True)]:
+    r = requests.post(f"{B}/api/notebooks/{cnb}/notes", headers=OH, json={"title": title, "body": body})
+    ok((r.status_code == 201) == good, f"F4 API title {len(title)} body {len(body)} -> {r.status_code}")
+ok(cnt() == before + 3, "F4 refused API creations create nothing")
+owner.get(f"/notebooks/{cnb}")
+r = owner.submit("new-note-submit", {"new-note-title": "😀" * 120, "new-note-body": "  line 1\n\n\tline  3  "})
+nid = re.search(r"/notes/(\d+)$", r.url).group(1)
+ok(text_of(r.text, "note-title") == "😀" * 120 and text_of(r.text, "note-body") == "line 1\n\n\tline  3", "F4 HTML 120 code points, body text exact")
+owner.get(f"/notebooks/{cnb}"); r = owner.submit("new-note-submit", {"new-note-title": "😀" * 121, "new-note-body": ""}); ok(text_of(r.text, "form-error"), "F4 HTML 121 refused")
+owner.get(f"/notebooks/{cnb}"); r = owner.submit("new-note-submit", {"new-note-title": "t", "new-note-body": "😀" * 20001}); ok(text_of(r.text, "form-error"), "F4 HTML body 20001 refused")
+ok(cnt() == before + 4, "F4 refused HTML creations create nothing")
+owner.get(f"/notes/{nid}"); owner.submit("edit-submit", {"edit-title": "new", "edit-body": "other"})
+r = owner.get(f"/notes/{nid}/versions/1")
+ok(r.status_code == 200 and text_of(r.text, "version-title") == "😀" * 120 and text_of(r.text, "version-body") == "line 1\n\n\tline  3", "F5 old version exact")
+ok(text_of(owner.get(f"/notes/{nid}/versions/2").text, "version-body") == "other", "F5 current version readable")
+for v in ["0", "3", "99", "999999999", "99999999999", "-1", "x"]:
+    ok(owner.get(f"/notes/{nid}/versions/{v}").status_code == 404, f"F5 version {v} -> 404")
+ok(outsider.get(f"/notes/{nid}/versions/1").status_code in (403, 404), "F5 outsider old version 404")
 print("\n%d failures" % len(FAIL)); [print(" -", f) for f in FAIL]
