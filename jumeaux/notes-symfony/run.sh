@@ -27,9 +27,13 @@ secrets() {
   source "$DATA/secret.env"
 }
 
-build() {
+build() { # rebuilds the image only when a source file changed
+  local sum
+  sum="$(cd "$HERE" && find app/src app/config app/templates app/public app/bin app/composer.lock app/.env docker sql -type f -print0 \
+         | sort -z | xargs -0 sha1sum | sha1sum | cut -c1-40)"
+  if [[ "$(docker image inspect -f '{{index .Config.Labels "notes.sources"}}' "$IMAGE" 2>/dev/null)" == "$sum" ]]; then return 0; fi
   log "building image $IMAGE"
-  docker build -q -t "$IMAGE" -f "$HERE/docker/Dockerfile" "$HERE" >/dev/null
+  docker build -q --label "notes.sources=$sum" -t "$IMAGE" -f "$HERE/docker/Dockerfile" "$HERE" >/dev/null
 }
 
 psql_() { docker exec -i "$DB_CTN" psql -X -q -v ON_ERROR_STOP=1 -U notes -d notes -p "$DB_PORT" "$@"; }
@@ -48,7 +52,11 @@ db_up() {
       -c jit=off -c timezone=UTC -c shared_preload_libraries=pg_stat_statements -c max_parallel_maintenance_workers=4 >/dev/null
   fi
   for _ in $(seq 1 120); do
-    if docker exec "$DB_CTN" pg_isready -q -h 127.0.0.1 -p "$DB_PORT" -U notes -d notes 2>/dev/null; then return 0; fi
+    if docker exec "$DB_CTN" pg_isready -q -h 127.0.0.1 -p "$DB_PORT" -U notes -d notes 2>/dev/null; then
+      # The volume may come from an earlier checkout with another secret.env: align the password.
+      psql_ -c "ALTER USER notes PASSWORD '$DB_PASSWORD'" >/dev/null
+      return 0
+    fi
     sleep 0.5
   done
   log "PostgreSQL did not start"; docker logs --tail 30 "$DB_CTN" >&2; exit 1
@@ -86,6 +94,10 @@ cmd_import() {
   copy_csv "notebooks (id, name, created_at)" "$dir/notebooks.csv"
   copy_csv "members (notebook_id, user_id, role)" "$dir/members.csv"
   copy_csv "notes (id, notebook_id, author_id, title, body, pinned, remind_on, created_at, updated_at)" "$dir/notes.csv" "FORCE_NOT_NULL (body)"
+  psql_ -c "ALTER TABLE notes ADD PRIMARY KEY (id)"
+  log "search index (second session)"
+  psql_ < "$HERE/sql/search_index.sql" &
+  local index_pid=$!
   copy_csv "import_keywords (note_id, word)" "$dir/note_keywords.csv"
   wait "$hash_pid"
   copy_csv "users (id, email, password_hash, name)" "$work/users.csv"
@@ -93,8 +105,11 @@ cmd_import() {
 
   log "derived data (keywords, counters)"
   psql_ < "$HERE/sql/import.sql"
-  log "indexes and constraints"
+  log "keys and indexes"
   psql_ < "$HERE/sql/post_load.sql"
+  wait "$index_pid"
+  log "foreign keys, statistics"
+  psql_ < "$HERE/sql/finish.sql"
   log "import done in $((SECONDS - t0)) s"
 }
 
@@ -103,7 +118,8 @@ cmd_start() {
   if [[ "$(psql_ -tAc "SELECT to_regclass('public.users') IS NOT NULL")" != "t" ]]; then
     log "empty base: creating the schema"
     psql_ < "$HERE/sql/tables.sql"
-    psql_ < "$HERE/sql/post_load.sql"
+    psql_ -c "ALTER TABLE notes ADD PRIMARY KEY (id)"
+    cat "$HERE/sql/post_load.sql" "$HERE/sql/search_index.sql" "$HERE/sql/finish.sql" | psql_
   fi
   docker rm -f "$APP_CTN" >/dev/null 2>&1 || true
   log "starting the application on port $PORT ($WORKERS workers)"

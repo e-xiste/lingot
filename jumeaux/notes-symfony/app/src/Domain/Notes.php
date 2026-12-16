@@ -179,7 +179,7 @@ final class Notes
                 $pinned = $changes['pinned'];
             }
             if (\array_key_exists('remind_on', $changes)) {
-                if (null !== $changes['remind_on'] && !\is_string($changes['remind_on'])) {
+                if (null !== $changes['remind_on'] && (!\is_string($changes['remind_on']) || '' === $changes['remind_on'])) {
                     throw DomainError::invalid('The date must be written YYYY-MM-DD.');
                 }
                 $remind = Text::date($changes['remind_on']);

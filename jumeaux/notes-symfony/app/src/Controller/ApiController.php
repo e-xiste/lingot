@@ -136,6 +136,9 @@ final class ApiController
         $me = self::user($request)->id;
         $this->db->role($me, $id, 'editor');
         $b = self::body($request);
+        if (\array_key_exists('remind_on', $b) && null !== $b['remind_on'] && (!\is_string($b['remind_on']) || '' === $b['remind_on'])) {
+            throw DomainError::invalid('The date must be written YYYY-MM-DD.');
+        }
         $note = $this->notes->create($me, $id, self::required($b, 'title'), $b['body'] ?? '',
             $b['pinned'] ?? false, $b['remind_on'] ?? null, $b['keywords'] ?? []);
 
