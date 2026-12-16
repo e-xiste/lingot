@@ -1,0 +1,24 @@
+name = "notes"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+
+[data]
+path = "data/notes.redb"
+
+[uploads]
+max_file_bytes = 2097152
+
+[api.errors]
+unauthenticated = "unauthorized"
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+unique_violation = "invalid"
+foreign_key_violation = "invalid"

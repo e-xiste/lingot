@@ -1,0 +1,48 @@
+<h1>Membres de <a href="/notebooks/{{notebook.id}}">{{notebook.name}}</a></h1>
+<ul class="rows">
+  {{#each members.rows as m}}
+  <li data-testid="member-row" data-user-id="{{m.user_id}}" data-email="{{m.email}}" data-role="{{m.role}}">
+    {{m.name}} &lt;{{m.email}}&gt; : {{m.role}}
+    {{#if notebook.role == 'owner'}}{{#if m.role != 'owner'}}
+    <form lingot-action="set_role">
+      <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+      <input type="hidden" name="user_id" value="{{m.user_id}}">
+      <select name="role" data-testid="role-select">
+        <option value="editor" {{#if m.role == 'editor'}}selected{{/if}}>editor</option>
+        <option value="reader" {{#if m.role == 'reader'}}selected{{/if}}>reader</option>
+      </select>
+      <button data-testid="role-submit">Changer</button>
+    </form>
+    <form lingot-action="remove_member">
+      <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+      <input type="hidden" name="user_id" value="{{m.user_id}}">
+      <button data-testid="remove-member">Retirer</button>
+    </form>
+    <form lingot-action="transfer_owner">
+      <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+      <input type="hidden" name="user_id" value="{{m.user_id}}">
+      <button data-testid="transfer-owner">Transférer la propriété</button>
+    </form>
+    {{/if}}{{/if}}
+  </li>
+  {{/each}}
+</ul>
+
+{{#if notebook.role == 'owner'}}
+<h2>Inviter</h2>
+<form lingot-action="invite_member">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input type="email" name="email" data-testid="invite-email">
+  <select name="role" data-testid="invite-role">
+    <option value="editor">editor</option>
+    <option value="reader">reader</option>
+  </select>
+  <button data-testid="invite-submit">Inviter</button>
+</form>
+{{else}}
+<form lingot-action="remove_member" lingot-then="/">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input type="hidden" name="user_id" value="{{session.user_id}}">
+  <button data-testid="leave">Quitter le carnet</button>
+</form>
+{{/if}}

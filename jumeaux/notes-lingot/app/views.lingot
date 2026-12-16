@@ -1,0 +1,180 @@
+-- Forme JSON d'une note (annexe B), reprise par toutes les listes de notes.
+columns note_json(n, u, p) as
+  n.id, n.notebook_id, n.title, n.body,
+  u.email as author.email, p.name as author.name,
+  n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
+  array(select k.word from note_keywords k where k.note_id = n.id
+        order by k.word limit 10) as keywords,
+  n.attachment_count;
+
+-- Utilisateur courant, lu par le gabarit commun.
+view who() returns one as
+  select u.email, p.name
+  from auth_user u join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy who: public;
+
+view me() returns one as
+  select u.email, p.name
+  from auth_user u join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy me: authenticated;
+
+-- Mes carnets, par nom (ordre des points de code), puis id.
+view my_notebooks() as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  where m.user_id = session.user_id
+  order by b.name, b.id
+  limit 1000;
+policy my_notebooks: authenticated;
+
+-- Un carnet vu par un membre ; non-membre : aucune ligne, donc 404.
+view notebook(notebook_id id) returns one as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from notebooks b
+  join members m on m.notebook_id = b.id
+  where b.id = :notebook_id and m.user_id = session.user_id;
+policy notebook: authenticated;
+
+view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
+  check can_read(:notebook_id) else 'not_found' status 404
+  select note_json(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+    and (:keyword is null or exists (select 1 from note_keywords x
+                                     where x.note_id = n.id and x.word = lower(:keyword)))
+  order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+-- Gardée par le check de tête (membre du carnet), pas par un prédicat par ligne.
+policy notebook_notes: authenticated unguarded (notes);
+
+view notebook_keywords(notebook_id id) as
+  check can_read(:notebook_id) else 'not_found' status 404
+  select c.word, c.n
+  from kw_counts c
+  where c.notebook_id = :notebook_id and c.n > 0
+  order by c.word, c.id
+  limit 1000;
+policy notebook_keywords: authenticated;
+
+view members_list(notebook_id id) as
+  check can_read(:notebook_id) else 'not_found' status 404
+  select m.user_id, u.email, p.name, m.role
+  from members m
+  join auth_user u on u.id = m.user_id
+  join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id
+  order by case when m.role = 'owner' then 0 else 1 end, u.email, m.id
+  limit 1000;
+policy members_list: authenticated;
+
+view member(notebook_id id, user_id id) returns one as
+  select m.user_id, u.email, p.name, m.role
+  from members m
+  join auth_user u on u.id = m.user_id
+  join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id and m.user_id = :user_id
+    and can_read(m.notebook_id);
+policy member: authenticated;
+
+view note(note_id id) returns one as
+  select note_json(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.id = :note_id and can_read(n.notebook_id);
+policy note: authenticated;
+
+-- La note pour sa page : avec le rôle et le nom du carnet.
+view note_page(note_id id) returns one as
+  select note_json(n, u, p), m.role, b.name as notebook_name
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  join notebooks b on b.id = n.notebook_id
+  join members m on m.notebook_id = n.notebook_id
+  where n.id = :note_id and m.user_id = session.user_id;
+-- Gardée par la jointure sur members où m.user_id = session.user_id.
+policy note_page: authenticated unguarded (notes);
+
+view note_attachments(note_id id) as
+  check can_read_note(:note_id) else 'not_found' status 404
+  select a.id, file_name(a.doc) as name, file_size(a.doc) as bytes
+  from attachments a
+  where a.note_id = :note_id
+  order by a.id
+  limit 10;
+policy note_attachments: authenticated;
+
+view attachment_file(attachment_id id) returns one as
+  select a.doc from attachments a where a.id = :attachment_id;
+policy attachment_file: exists (select 1 from attachments a
+                                where a.id = :attachment_id and can_read_note(a.note_id));
+
+view note_versions_list(note_id id) as
+  check can_read_note(:note_id) else 'not_found' status 404
+  select v.version,
+         coalesce(v.title, n.title) as title,
+         coalesce(v.body, n.body) as body,
+         u.email as author.email, p.name as author.name,
+         v.created_at
+  from note_versions v
+  join notes n on n.id = v.note_id
+  join auth_user u on u.id = v.author_id
+  join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+-- Gardée par le check de tête (membre du carnet de la note).
+policy note_versions_list: authenticated unguarded (notes);
+
+view note_version(note_id id, version int) returns one as
+  select v.version, coalesce(v.title, n.title) as title, coalesce(v.body, n.body) as body
+  from note_versions v
+  join notes n on n.id = v.note_id
+  where v.note_id = :note_id and v.version = :version and can_read(n.notebook_id);
+policy note_version: authenticated;
+
+-- Recherche : le terme entier, sous-chaîne sans casse du titre ou du texte,
+-- dans les carnets dont je suis membre.
+view search(q text = null) as
+  check :q is null or length(trim(:q)) between 2 and 100 else 'invalid'
+  select note_json(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and can_read(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search: authenticated;
+
+-- Drapeau pour la page de recherche : le terme est-il recevable ?
+view search_term(q text = null) returns one as
+  select u.id, length(trim(:q)) between 2 and 100 as ok
+  from auth_user u where u.id = session.user_id;
+policy search_term: authenticated;
+
+view reminders() as
+  select note_json(n, u, p), n.remind_on < today() as overdue
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.remind_on is not null and can_read(n.notebook_id)
+  order by n.remind_on, n.id
+  page 20 max 100 scan (notes);
+policy reminders: authenticated;
+
+-- Même liste pour la page /reminders : 50 par page.
+view reminders_page() as
+  select n.id, n.title, n.remind_on, n.remind_on < today() as overdue
+  from notes n
+  where n.remind_on is not null and can_read(n.notebook_id)
+  order by n.remind_on, n.id
+  page 50 scan (notes);
+policy reminders_page: authenticated;
