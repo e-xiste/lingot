@@ -345,6 +345,15 @@ async function campagne(o) {
         let mem = null;
         for (let rep = 1; rep <= o.reps; rep++) {
           // Compteur des exécutions d'écriture, gardé jusqu'au prochain import : jamais deux fois la même plage.
+          // Le serveur peut traiter encore les requêtes du tir précédent (requêtes de plusieurs secondes
+          // abandonnées par k6) : on attend qu'il réponde de nouveau avant de tirer, au plus 10 minutes.
+          const tWait = Date.now();
+          while ((await releves.status(`${d.baseUrl}${d.url_froid || '/'}`, 2000)) === 0 && Date.now() - tWait < 600000) await releves.sleep(1000);
+          const waited = Math.round((Date.now() - tWait) / 1000);
+          if (waited >= 3) {
+            log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${waited} s d'attente avant le tir (serveur occupé par le tir précédent)`);
+            notes.push(`${sc.id} à ${vus}, répétition ${rep} : ${waited} s d'attente avant le tir, le serveur ne répondant pas à ${d.url_froid || '/'} (requêtes du tir précédent encore en cours)`);
+          }
           if (sc.ecriture) {
             state.write_seq++;
             fs.writeFileSync(stateFile, JSON.stringify(state));

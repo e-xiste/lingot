@@ -20,6 +20,17 @@ mesures/comparer/comparer arreter --demo fil --livraison symfony --liberer   # s
 
 Huit scénarios à 1, 16 et 64 connexions, plus V1 (publication du compte aux 50 000 abonnés, une connexion, 5 publications par répétition, avec le délai d'arrivée dans le fil de 4 abonnés). `demos/fil/demo.js` dit quels comptes servent à quoi.
 
+## Relancer une campagne (Notes)
+
+```sh
+acceptance-notes/tools/gen-data --out acceptance-notes/data/grand       # 15 s, 600 Mo
+LINGOT=/chemin/vers/lingot mesures/comparer/comparer campagne --demo notes --livraison lingot --data acceptance-notes/data/grand --warmup 15 --duration 30
+mesures/comparer/comparer campagne --demo notes --livraison symfony --data acceptance-notes/data/grand --warmup 15 --duration 30 --liberer
+mesures/comparer/comparer rapport --demo notes
+```
+
+Seize scénarios à 1, 16 et 64 connexions : six pages (mes carnets, carnet aux 200 000 notes, carnet ordinaire, note, historique, rappels), la liste des notes par l'API, six recherches par l'API (mot rare, mot fréquent, deux mots ; par un membre du grand carnet et par un compte ordinaire) et trois écritures (création dans un carnet ordinaire, modification avec la version courante, création dans le grand carnet). Avant les tirs, 1 600 modifications par l'API donnent 26 versions aux notes d'historique. `--liberer` supprime les conteneurs et les volumes `jumeau-notes-*`. `demos/notes/demo.js` dit quels comptes servent à quoi.
+
 ## Relancer une campagne (Réservations)
 
 ```sh
@@ -35,7 +46,7 @@ mesures/comparer/comparer rapport --demo reservations
 mesures/comparer/comparer arreter --demo reservations --livraison symfony --liberer   # supprime le conteneur de base
 ```
 
-La campagne vérifie d'abord que rien ne répond sur le port, relève la charge de la machine, puis enchaîne : import, démarrages à froid, sessions par les formulaires réels, poids des pages, mémoire au repos, tirs, mémoire après charge. À la fin elle arrête l'application par le PID de son groupe de processus, puis la base (`arreter_base`). `--liberer` lance aussi les commandes `liberer` (suppression de la base). Options : `comparer --help` (`--warmup`, `--duration`, `--reps`, `--levels`, `--scenarios`, `--skip-import`, `--date`).
+La campagne vérifie d'abord que rien ne répond sur le port, relève la charge de la machine, puis enchaîne : import, démarrages à froid, sessions par les formulaires réels, poids des pages, mémoire au repos, tirs, mémoire après charge. Avant chaque tir, elle attend que l'application réponde de nouveau à `url_froid` (au plus 10 minutes) : des requêtes de plusieurs secondes abandonnées par k6 peuvent encore l'occuper ; une attente de 3 s ou plus est notée dans le compte rendu. À la fin elle arrête l'application par le PID de son groupe de processus, puis la base (`arreter_base`). `--liberer` lance aussi les commandes `liberer` (suppression de la base). Options : `comparer --help` (`--warmup`, `--duration`, `--reps`, `--levels`, `--scenarios`, `--skip-import`, `--date`).
 
 Des observations écrites à la main pour une campagne (réductions, contrôles faits à côté) vont dans `demos/<démo>/notes-<date>.md` : `rapport` les reprend dans une section à part.
 
@@ -86,5 +97,5 @@ Créer `demos/<démo>/` avec trois sortes de fichiers.
 | `lib/releves.js` | Machine, charge, mémoire par groupe (RSS, Pss, cgroup du conteneur), disque, import, démarrage à froid |
 | `lib/k6-harnais.js` | Harnais k6 commun |
 | `lib/sessions.mjs`, `lib/page-weight.mjs`, `lib/navigateur.mjs` | Sessions par formulaire et pesée des pages dans Chromium (Playwright de `acceptance/`) |
-| `lib/livrable.js`, `lib/rapport.js`, `lib/csv.js` | Taille du livrable, compte rendu comparé, lecture des CSV |
+| `lib/livrable.js`, `lib/rapport.js`, `lib/csv.js` | Taille du livrable, compte rendu comparé, lecture des CSV (`each` lit par morceaux : un fichier de plus de 512 Mio passe) |
 | `.travail/` | État d'une campagne (journal de l'application, PID, compteur des exécutions d'écriture) ; hors git |
