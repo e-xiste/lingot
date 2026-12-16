@@ -1559,3 +1559,9 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
   - S4-02 faisait rejouer par l'editor le bouton « retirer » de sa propre ligne : c'est quitter le carnet, permis par 3.3. Le test ne rejoue plus ce bouton sur la ligne du compte qui rejoue.
 - Premier passage, défauts de la suite retirés : Lingot 128 sur 155 (`all`) et 2 sur 3 (`slow`) ; Symfony 153 sur 155 et 3 sur 3.
 
+## Notes : livraisons à l'aveugle (16 décembre 2026)
+
+- Les deux agents partent du même commit `29ddc9e`, avant toute fusion (écart du Fil corrigé). Lingot : `jumeaux/notes-lingot/`, 30 min, puis un tour de correction de 12 min. Symfony : `jumeaux/notes-symfony/`, 45 min, puis un tour de 2 min.
+- Suite cachée, premier passage (défauts de la suite retirés) : Lingot 128 sur 155 et 2 sur 3 ; Symfony 153 sur 155 et 3 sur 3. Après le tour de correction (noms des tests seulement) : Lingot 130 sur 155 et 2 sur 3 ; Symfony 153 sur 155 et 2 sur 3. Symfony a deviné une autre cause que la vraie pour F4-02 (création par l'API sans `body` acceptée) et F5-02 (version inexistante répond 403) ; son L2-01 échoue depuis des volumes neufs (téléchargement en 500 après redémarrage), ce que le premier passage, fait sur ses volumes d'essai, ne montrait pas.
+- Manques de Lingot relevés par l'agent, au travail à venir : `expose … as patch` et paramètres qui distinguent absent de `null` ; découpage d'un texte en mots (ou `contains_all`) utilisable dans `where` ; borne de taille par route sans `503 busy` sous écritures simultanées d'un même compte ; `limit=` vide lu comme absent ; nom de fichier tronqué avant l'action ; champ inconnu d'un formulaire refusé ; refus de règle d'accès en 404 (`policy … else not_found`). L'agent a contourné le texte Unicode par un module wasm (146 lignes de Rust).
+
