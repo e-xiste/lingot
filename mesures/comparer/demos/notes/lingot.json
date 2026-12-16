@@ -1,0 +1,30 @@
+{
+  "nom": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus), module wasm `txt` de la livraison",
+  "dossier": "jumeaux/notes-lingot",
+  "port": 8108,
+  "env": { "LINGOT": "{env:LINGOT}" },
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/login",
+  "froid": [
+    { "id": "seul", "titre": "Démarrage à froid (un seul processus, pas de base à part)", "avant": [] }
+  ],
+  "processus": {
+    "application": { "arbre": true }
+  },
+  "disque": [
+    { "nom": "data/ (base redb : comptes, carnets, notes, versions, sessions, jetons ; fichiers joints)", "commande": ["du", "-sb", "data"] }
+  ],
+  "arreter_base": [],
+  "liberer": [],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [".gitignore", "app/ext/txt.wasm"],
+    "dependances": [
+      { "nom": "binaire lingot", "fichier": "{env:LINGOT}" }
+    ],
+    "prerequis": "bash, python3 (bibliothèque standard, pour préparer les CSV à l'import) ; Rust et la cible wasm32 seulement pour reconstruire le module txt"
+  }
+}

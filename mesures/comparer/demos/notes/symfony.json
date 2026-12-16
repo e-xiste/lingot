@@ -1,0 +1,40 @@
+{
+  "nom": "symfony",
+  "titre": "Symfony",
+  "pile": "Symfony 8.2 + Doctrine DBAL (sans ORM), FrankenPHP 1.14 en mode worker (16 workers) en conteneur Docker, PostgreSQL 18 (pg_trgm) en conteneur Docker (réseau hôte)",
+  "dossier": "jumeaux/notes-symfony",
+  "port": 8109,
+  "env": { "NOTES_DB_PORT": "5440" },
+  "preparer": [["bash", "-c", "set -euo pipefail; HERE=$PWD; IMAGE=jumeau-notes-app:latest; log() { echo \"$*\" >&2; }; eval \"$(sed -n '/^build() {/,/^}/p' run.sh)\"; build"]],
+  "avant_import": [["./run.sh", "stop"]],
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/login",
+  "froid": [
+    { "id": "base_arretee", "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)", "avant": [["docker", "stop", "jumeau-notes-db"]] },
+    { "id": "base_lancee", "titre": "Démarrage à froid, base déjà lancée", "avant": [] }
+  ],
+  "processus": {
+    "application": { "motifs": ["^frankenphp run"] },
+    "base": { "motifs": ["^postgres .*port=5440"] }
+  },
+  "disque": [
+    { "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)", "commande": ["sh", "-c", "docker exec jumeau-notes-db du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"] },
+    { "nom": "dont base notes (pg_database_size)", "compte": false, "commande": ["sh", "-c", "docker exec jumeau-notes-db psql -U notes -d notes -p 5440 -Atc 'select pg_database_size(current_database())'"] }
+  ],
+  "arreter_base": [["docker", "stop", "jumeau-notes-db"]],
+  "liberer": [["./run.sh", "stop"], ["docker", "volume", "rm", "jumeau-notes-pgdata", "jumeau-notes-files"]],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [
+      ".gitignore", ".dockerignore", "app/.gitignore", "app/.editorconfig", "app/AGENTS.md", "app/composer.json", "app/composer.lock", "app/symfony.lock",
+      "app/src/Kernel.php", "app/public/index.php", "app/bin/console", "app/config/preload.php",
+      "app/config/bundles.php", "app/config/routes.yaml", "app/config/routes/framework.yaml", "app/config/reference.php", "app/config/schema.json"
+    ],
+    "dependances": [
+      { "nom": "image Docker de l'application (FrankenPHP, PHP 8.5, extensions, vendor/ Composer)", "image": "jumeau-notes-app:latest", "paquets": "app/composer.lock" },
+      { "nom": "image Docker postgres:18-alpine", "image": "postgres:18-alpine" }
+    ],
+    "prerequis": "Docker, bash (PHP, Composer et les extensions sont dans l'image)"
+  }
+}
