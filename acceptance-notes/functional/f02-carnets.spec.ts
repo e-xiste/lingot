@@ -3,7 +3,7 @@ import {
   createNotebookByPage, expectFormError, expectHidden, expectPath, idIn, open, readNotebooks, setField, submit, tid,
 } from '../lib/app';
 import { expectError, idsOf } from '../lib/api';
-import { INSTANT, cmpCodePoints } from '../lib/env';
+import { INSTANT, cmpCodePoints, uid } from '../lib/env';
 
 test('F2-01 Créer un carnet par la page mène au carnet, où je suis owner', async ({ account }) => {
   const a = await account();
@@ -94,7 +94,8 @@ test("F2-06 L'owner renomme le carnet par la page ; un nom refusé ne change rie
 
 test("F2-07 Supprimer un carnet mène à l'accueil et efface ses notes, pour tous ses membres", async ({ team }) => {
   const { nb, owner, editor } = await team();
-  const note = await editor.api.createNote(nb.id, { title: 'Disparaîtra', body: 'texte', keywords: ['un'] });
+  const word = `qz${uid()}`;
+  const note = await editor.api.createNote(nb.id, { title: `Disparaîtra ${word}`, body: 'texte', keywords: ['un'], remind_on: '2031-05-05' });
   await owner.api.restore(note.id, 1);
   await open(owner.page, `/notebooks/${nb.id}`);
   await submit(owner.page, tid(owner.page, 'delete-notebook'));
@@ -107,6 +108,8 @@ test("F2-07 Supprimer un carnet mène à l'accueil et efface ses notes, pour tou
     expectError(await who.api.call('GET', `/api/notebooks/${nb.id}`), 404, 'not_found');
     expectError(await who.api.call('GET', `/api/notes/${note.id}`), 404, 'not_found');
     expect(await who.api.notebooks()).toEqual([]);
+    expect(await who.api.search(word), 'la recherche ne la trouve plus').toEqual([]);
+    expect(await who.api.reminders(), 'ses rappels ont disparu').toEqual([]);
   }
 });
 
