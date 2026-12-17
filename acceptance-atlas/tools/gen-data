@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Générateur déterministe des jeux de données de l'application Atlas
+ * (annexe C de docs/13-atlas-cahier-des-charges.md).
+ *
+ *   tools/gen-data --out data/petit --small     # 249 pays, 3 000 villes
+ *   tools/gen-data --out data/grand             # 249 pays, 1 000 000 de villes, dont 200 000 en Inde
+ *
+ * --reduction 20 (1, 2, 4, 5, 10 ou 20) divise le nombre de villes du grand jeu, pour essayer le groupe
+ * « volume » sans lui (le pays principal garde un cinquième des villes).
+ *
+ * Mêmes graine et taille : fichiers identiques octet pour octet. Aucune dépendance, aucun Math.random,
+ * aucune lecture de l'horloge. Les pays reprennent les codes ISO et les noms de examples/ui/seed/countries.csv
+ * (copiés ci-dessous : le générateur ne lit aucun fichier).
+ *
+ * À côté du dossier, <dossier>.cas.json nomme les lignes et les attentes dont les tests ont besoin (il n'est
+ * pas dans le dossier : l'import ne voit que les deux fichiers CSV).
+ */
+const fs = require('fs');
+const path = require('path');
+
+function usage(code) {
+  process.stderr.write('Usage : gen-data --out <dossier> [--seed 42] [--small | --reduction <n>]\n');
+  process.exit(code);
+}
+const args = { seed: 42, out: null, small: false, reduction: 1 };
+for (let i = 2; i < process.argv.length; i++) {
+  const k = process.argv[i];
+  if (k === '--small') args.small = true;
+  else if (k === '--reduction') args.reduction = Number(process.argv[++i]);
+  else if (k === '--seed') args.seed = Number(process.argv[++i]);
+  else if (k === '--out') args.out = process.argv[++i];
+  else usage(k === '-h' || k === '--help' ? 0 : 2);
+}
+if (!args.out || !Number.isInteger(args.seed) || ![1, 2, 4, 5, 10, 20].includes(args.reduction)) usage(2);
+
+/* ---------- Hasard à graine (mulberry32) ---------- */
+let state = args.seed >>> 0;
+function rnd() {
+  state = (state + 0x6d2b79f5) >>> 0;
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const int = (a, b) => a + Math.floor(rnd() * (b - a + 1)); // bornes comprises
+const pick = (list) => list[Math.floor(rnd() * list.length)];
+
+/* ---------- Règles de la section 3.1 ---------- */
+/** Minuscules simples, caractère par caractère. */
+const lowerCache = new Map();
+function lower(s) {
+  let out = '';
+  for (const c of s) {
+    let l = lowerCache.get(c);
+    if (l === undefined) {
+      l = c.toLowerCase();
+      if (Array.from(l).length !== 1) l = c;
+      lowerCache.set(c, l);
+    }
+    out += l;
+  }
+  return out;
+}
+/** Ordre des points de code, rapide : les unités UTF-16 suffisent hors des substituts. */
+function cmpName(a, b) {
+  if (a === b) return 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    let x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) {
+      if (x >= 0xd800 && y >= 0xd800) {
+        x = x >= 0xe000 ? x - 0x800 : x + 0x2000;
+        y = y >= 0xe000 ? y - 0x800 : y + 0x2000;
+      }
+      return x - y;
+    }
+  }
+  return a.length - b.length;
+}
+
+/* ---------- CSV ---------- */
+const cell = (v) => {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+fs.mkdirSync(args.out, { recursive: true });
+function writeCsv(name, header, count, rowAt) {
+  const fd = fs.openSync(path.join(args.out, name), 'w');
+  let buf = header.join(',') + '\n';
+  for (let i = 0; i < count; i++) {
+    buf += rowAt(i).map(cell).join(',') + '\n';
+    if (buf.length > 1 << 20) {
+      fs.writeSync(fd, buf);
+      buf = '';
+    }
+  }
+  fs.writeSync(fd, buf);
+  fs.closeSync(fd);
+  process.stderr.write(`${name} : ${count} lignes\n`);
+}
+
+/* ---------- Pays (codes ISO réels) ---------- */
+const COUNTRIES = `AF|Afghanistan|asia;AL|Albania|europe;DZ|Algeria|africa;AS|American Samoa|pacific;AD|Andorra|europe;AO|Angola|africa;AI|Anguilla|america;AQ|Antarctica|antarctica;AG|Antigua and Barbuda|america;AR|Argentina|america;AM|Armenia|asia;AW|Aruba|america;AU|Australia|australia;AT|Austria|europe;AZ|Azerbaijan|asia;BS|Bahamas|america;BH|Bahrain|asia;BD|Bangladesh|asia;BB|Barbados|america;BY|Belarus|europe;BE|Belgium|europe;BZ|Belize|america;BJ|Benin|africa;BM|Bermuda|atlantic;BT|Bhutan|asia;BO|Bolivia, Plurinational State of|america;BQ|Bonaire, Sint Eustatius and Saba|america;BA|Bosnia and Herzegovina|europe;BW|Botswana|africa;BV|Bouvet Island|;BR|Brazil|america;IO|British Indian Ocean Territory|indian;BN|Brunei Darussalam|asia;BG|Bulgaria|europe;BF|Burkina Faso|africa;BI|Burundi|africa;CV|Cabo Verde|atlantic;KH|Cambodia|asia;CM|Cameroon|africa;CA|Canada|america;KY|Cayman Islands|america;CF|Central African Republic|africa;TD|Chad|africa;CL|Chile|america;CN|China|asia;CX|Christmas Island|indian;CC|Cocos (Keeling) Islands|indian;CO|Colombia|america;KM|Comoros|indian;CG|Congo|africa;CD|Congo, The Democratic Republic of the|africa;CK|Cook Islands|pacific;CR|Costa Rica|america;HR|Croatia|europe;CU|Cuba|america;CW|Curaçao|america;CY|Cyprus|asia;CZ|Czechia|europe;CI|Côte d'Ivoire|africa;DK|Denmark|europe;DJ|Djibouti|africa;DM|Dominica|america;DO|Dominican Republic|america;EC|Ecuador|america;EG|Egypt|africa;SV|El Salvador|america;GQ|Equatorial Guinea|africa;ER|Eritrea|africa;EE|Estonia|europe;SZ|Eswatini|africa;ET|Ethiopia|africa;FK|Falkland Islands (Malvinas)|atlantic;FO|Faroe Islands|atlantic;FJ|Fiji|pacific;FI|Finland|europe;FR|France|europe;GF|French Guiana|america;PF|French Polynesia|pacific;TF|French Southern Territories|indian;GA|Gabon|africa;GM|Gambia|africa;GE|Georgia|asia;DE|Germany|europe;GH|Ghana|africa;GI|Gibraltar|europe;GR|Greece|europe;GL|Greenland|america;GD|Grenada|america;GP|Guadeloupe|america;GU|Guam|pacific;GT|Guatemala|america;GG|Guernsey|europe;GN|Guinea|africa;GW|Guinea-Bissau|africa;GY|Guyana|america;HT|Haiti|america;HM|Heard Island and McDonald Islands|;VA|Holy See (Vatican City State)|europe;HN|Honduras|america;HK|Hong Kong|asia;HU|Hungary|europe;IS|Iceland|atlantic;IN|India|asia;ID|Indonesia|asia;IR|Iran, Islamic Republic of|asia;IQ|Iraq|asia;IE|Ireland|europe;IM|Isle of Man|europe;IL|Israel|asia;IT|Italy|europe;JM|Jamaica|america;JP|Japan|asia;JE|Jersey|europe;JO|Jordan|asia;KZ|Kazakhstan|asia;KE|Kenya|africa;KI|Kiribati|pacific;KP|Korea, Democratic People's Republic of|asia;KR|Korea, Republic of|asia;KW|Kuwait|asia;KG|Kyrgyzstan|asia;LA|Lao People's Democratic Republic|asia;LV|Latvia|europe;LB|Lebanon|asia;LS|Lesotho|africa;LR|Liberia|africa;LY|Libya|africa;LI|Liechtenstein|europe;LT|Lithuania|europe;LU|Luxembourg|europe;MO|Macao|asia;MG|Madagascar|indian;MW|Malawi|africa;MY|Malaysia|asia;MV|Maldives|indian;ML|Mali|africa;MT|Malta|europe;MH|Marshall Islands|pacific;MQ|Martinique|america;MR|Mauritania|africa;MU|Mauritius|indian;YT|Mayotte|indian;MX|Mexico|america;FM|Micronesia, Federated States of|pacific;MD|Moldova, Republic of|europe;MC|Monaco|europe;MN|Mongolia|asia;ME|Montenegro|europe;MS|Montserrat|america;MA|Morocco|africa;MZ|Mozambique|africa;MM|Myanmar|asia;NA|Namibia|africa;NR|Nauru|pacific;NP|Nepal|asia;NL|Netherlands|europe;NC|New Caledonia|pacific;NZ|New Zealand|pacific;NI|Nicaragua|america;NE|Niger|africa;NG|Nigeria|africa;NU|Niue|pacific;NF|Norfolk Island|pacific;MK|North Macedonia|europe;MP|Northern Mariana Islands|pacific;NO|Norway|europe;OM|Oman|asia;PK|Pakistan|asia;PW|Palau|pacific;PS|Palestine, State of|asia;PA|Panama|america;PG|Papua New Guinea|pacific;PY|Paraguay|america;PE|Peru|america;PH|Philippines|asia;PN|Pitcairn|pacific;PL|Poland|europe;PT|Portugal|europe;PR|Puerto Rico|america;QA|Qatar|asia;RO|Romania|europe;RU|Russian Federation|europe;RW|Rwanda|africa;RE|Réunion|indian;BL|Saint Barthélemy|america;SH|Saint Helena, Ascension and Tristan da Cunha|atlantic;KN|Saint Kitts and Nevis|america;LC|Saint Lucia|america;MF|Saint Martin (French part)|america;PM|Saint Pierre and Miquelon|america;VC|Saint Vincent and the Grenadines|america;WS|Samoa|pacific;SM|San Marino|europe;ST|Sao Tome and Principe|africa;SA|Saudi Arabia|asia;SN|Senegal|africa;RS|Serbia|europe;SC|Seychelles|indian;SL|Sierra Leone|africa;SG|Singapore|asia;SX|Sint Maarten (Dutch part)|america;SK|Slovakia|europe;SI|Slovenia|europe;SB|Solomon Islands|pacific;SO|Somalia|africa;ZA|South Africa|africa;GS|South Georgia and the South Sandwich Islands|atlantic;SS|South Sudan|africa;ES|Spain|europe;LK|Sri Lanka|asia;SD|Sudan|africa;SR|Suriname|america;SJ|Svalbard and Jan Mayen|arctic;SE|Sweden|europe;CH|Switzerland|europe;SY|Syrian Arab Republic|asia;TW|Taiwan, Province of China|asia;TJ|Tajikistan|asia;TZ|Tanzania, United Republic of|africa;TH|Thailand|asia;TL|Timor-Leste|asia;TG|Togo|africa;TK|Tokelau|pacific;TO|Tonga|pacific;TT|Trinidad and Tobago|america;TN|Tunisia|africa;TM|Turkmenistan|asia;TC|Turks and Caicos Islands|america;TV|Tuvalu|pacific;TR|Türkiye|europe;UG|Uganda|africa;UA|Ukraine|europe;AE|United Arab Emirates|asia;GB|United Kingdom|europe;US|United States|america;UM|United States Minor Outlying Islands|pacific;UY|Uruguay|america;UZ|Uzbekistan|asia;VU|Vanuatu|pacific;VE|Venezuela, Bolivarian Republic of|america;VN|Viet Nam|asia;VG|Virgin Islands, British|america;VI|Virgin Islands, U.S.|america;WF|Wallis and Futuna|pacific;EH|Western Sahara|africa;YE|Yemen|asia;ZM|Zambia|africa;ZW|Zimbabwe|africa;AX|Åland Islands|europe`
+  .split(';').map((s) => s.split('|'));
+const REGION = {
+  asia: 'Asie', europe: 'Europe', africa: 'Afrique', america: 'Amériques', pacific: 'Océanie', australia: 'Océanie',
+  atlantic: 'Atlantique', indian: 'Océan Indien', antarctica: 'Antarctique', arctic: 'Arctique', '': 'Antarctique',
+};
+if (COUNTRIES.length !== 249) throw new Error(`249 pays attendus, ${COUNTRIES.length} trouvés`);
+
+/** Pays sans aucune ville, et pays à quelques villes (le graphique en a moins de dix). */
+const EMPTY = ['AQ', 'BV', 'HM'];
+const FEW = { MC: 3, VA: 1, PN: 2, NU: 4, TK: 6 };
+/** Les cinq pays les plus peuplés, distincts et dans cet ordre. */
+const TOP_COUNTRIES = { IN: 1438069596, CN: 1410710000, US: 334914895, ID: 277534122, PK: 240485658 };
+const countries = COUNTRIES.map(([code, name, region]) => ({ code, name, region: REGION[region] }));
+{
+  const used = new Set(Object.values(TOP_COUNTRIES));
+  for (const c of countries) {
+    if (TOP_COUNTRIES[c.code]) c.population = TOP_COUNTRIES[c.code];
+    else {
+      let p;
+      do p = Math.round(Math.exp(Math.log(800) + rnd() * (Math.log(230e6) - Math.log(800)))); while (used.has(p));
+      used.add(p);
+      c.population = p;
+    }
+    c.area = Math.round(Math.exp(Math.log(0.4) + rnd() * (Math.log(17e6) - Math.log(0.4)))) + 1;
+  }
+}
+const COUNTRY = Object.fromEntries(countries.map((c) => [c.code, c]));
+writeCsv('countries.csv', ['code', 'name', 'region', 'population', 'area'], countries.length, (i) => {
+  const c = countries[i];
+  return [c.code, c.name, c.region, c.population, c.area];
+});
+
+/* ---------- Villes nommées (les deux jeux) ---------- */
+// [clé, nom, pays, population, identifiant imposé ou 0]
+const NAMED = [
+  ['tokyo', '東京', 'JP', 37400068, 0],
+  ['delhi', 'Delhi', 'IN', 32941308, 0],
+  ['saopaulo', 'São Paulo', 'BR', 22619736, 0],
+  ['mexico', 'Ciudad de México', 'MX', 21804515, 0],
+  // Égalité au cinquième rang : l'identifiant le plus petit passe.
+  ['shanghai', 'Shànghǎi', 'CN', 12600000, 30],
+  ['moscou', 'Москва', 'RU', 12600000, 9000],
+  ['paris', 'Paris', 'FR', 2102650, 0],
+  ['paris_us', 'Paris', 'US', 24171, 0],
+  ['paris_ca', 'Paris', 'CA', 12310, 0],
+  ['lyon', 'Lyon', 'FR', 522250, 120],
+  ['evreux', 'Évreux', 'FR', 46707, 0],
+  ['etampes_acc', 'Étampes', 'FR', 25212, 0],
+  ['etampes', 'Etampes', 'BE', 3120, 0],
+  ['saint_etienne', 'Saint-Étienne', 'FR', 173089, 0],
+  ['strasbourg', 'Strasbourg', 'FR', 291313, 0],
+  ['bourg_bresse', 'Bourg-en-Bresse', 'FR', 41365, 0],
+  ['balise', '<b>Bourg</b>', 'FR', 4321, 0],
+  ['xss', '<img src=x onerror="window.__xss=1">', 'FR', 1234, 0],
+  ['script', '<script>window.__xss=1</script>', 'FR', 1235, 0],
+  ['guillemets', 'Le "Petit" Bourg', 'FR', 2468, 0],
+  ['virgule', 'Bourg, la Ville', 'FR', 3579, 0],
+  ['souligne', 'Ville_Haute', 'FR', 5100, 0],
+  ['souligne_x', 'VilleXHaute', 'FR', 5200, 0],
+  ['pourcent', '100% Ville', 'FR', 5300, 0],
+  ['pourcent_x', '1000 Ville', 'FR', 5400, 0],
+  ['emoji', 'Cité 🏙🏙 Neuve', 'FR', 7300, 0],
+  ['pleine_chasse', 'Ｚénith', 'FR', 7400, 0],
+  ['minuscule', 'zèbre-sur-Mer', 'FR', 7500, 0],
+  ['chiffre', '1er Arrondissement', 'FR', 7600, 0],
+  ['apostrophe', "'s-Hertogenbosch", 'NL', 155111, 0],
+  ['tiret_bas', '_Base Polaire', 'GL', 40, 0],
+  ['washington', 'Washington, D.C.', 'US', 689545, 0],
+  ['springfield_us', 'Springfield', 'US', 169176, 0],
+  ['springfield_gb', 'Springfield', 'GB', 2500, 0],
+  ['springfield_au', 'Springfield', 'AU', 22000, 0],
+  ['springfield_ca', 'Springfield', 'CA', 3600, 0],
+  ['saint_pierre_re', 'SAINT-PIERRE', 'RE', 84961, 0],
+  ['monaco', 'Monaco', 'MC', 8378, 0],
+  ['montecarlo', 'Monte-Carlo', 'MC', 15200, 0],
+  ['condamine', 'La Condamine', 'MC', 3800, 0],
+  ['vatican', 'Città del Vaticano', 'VA', 764, 0],
+  // Trois villes françaises à égalité de population, aux identifiants dans le désordre.
+  ['egal_a', 'Égalité-Haute', 'FR', 77777, 8500],
+  ['egal_b', 'Égalité-Basse', 'FR', 77777, 12],
+  ['egal_c', 'Égalité-Moyenne', 'FR', 77777, 4321],
+];
+const SAINTS = ['Saint-Malo', 'Saint-Brieuc', 'Saint-Denis', 'Saint-Nazaire', 'Saint-Quentin', 'Saint-Dizier', 'Saint-Lô',
+  'Saint-Omer', 'Saint-Priest', 'Saint-Raphaël', 'Saint-Tropez', 'Saint-Gilles', 'Saint-Hyacinthe', 'Saint-Jérôme'];
+const SAINT_COUNTRY = ['FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'FR', 'BE', 'CA', 'CA'];
+SAINTS.forEach((n, i) => NAMED.push([`saint_${i}`, n, SAINT_COUNTRY[i], 0, 0]));
+const SANS = ['San José', 'San Diego', 'San Juan', 'San Pedro', 'San Remo', 'Sankt Gallen', 'Santander', 'Santiago'];
+SANS.forEach((n, i) => NAMED.push([`san_${i}`, n, pick(['ES', 'US', 'MX', 'CL', 'IT', 'CH']), 0, 0]));
+/** Villes réservées aux tests qui écrivent des propositions (elles ne sont lues par aucun autre test). */
+const PROPO = 40;
+for (let i = 0; i < PROPO; i++) NAMED.push([`propo_${i}`, `Proposville ${i + 1}`, 'DE', 10000 + i * 7, 0]);
+
+/* ---------- Noms générés ---------- */
+const SYL = ['ka', 'lo', 'mi', 'ra', 'ne', 'to', 'vi', 'sa', 'ber', 'gan', 'dor', 'lin', 'mar', 'té', 'né', 'ré', 'zu', 'ö',
+  'ay', 'ul', 'bo', 'chi', 'ta', 'pe', 'qui', 'ho', 'fa', 'du', 'li', 'mon', 'sel', 'tra', 'ves', 'gor', 'ål', 'ña'];
+const SUFFIX = ['', '', '', '', 'ville', 'bourg', 'burg', 'stadt', 'polis', 'abad', 'pur', 'ton', 'ford', 'heim', 'ovo', 'ia'];
+const PREFIX = ['', '', '', '', '', '', '', '', 'Saint-', 'San ', 'Port-', 'Le ', 'La ', 'Bad ', 'Nova ', 'El '];
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+function genName() {
+  let s = '';
+  for (let i = int(2, 3); i > 0; i--) s += pick(SYL);
+  s = cap(s + pick(SUFFIX));
+  const p = pick(PREFIX);
+  return p + s;
+}
+/** Population : loi log-uniforme ; arrondie au millier sous 100 000 (beaucoup d'égalités). */
+function genPopulation(max) {
+  const p = Math.exp(Math.log(200) + rnd() * (Math.log(max) - Math.log(200)));
+  return p < 100000 ? Math.round(p / 1000) * 1000 : Math.round(p / 10) * 10;
+}
+const coord = (a, b) => Math.round((a + rnd() * (b - a)) * 10000) / 10000 || 0.0001;
+
+/* ---------- Construction ---------- */
+const total = args.small ? 3000 : 1000000 / args.reduction;
+const bigCode = args.small ? 'FR' : 'IN';
+const bigCount = args.small ? 487 : total / 5;
+const named = NAMED.map(([key, name, country, population, id]) => ({ key, name, country, population: population || genPopulation(400000), id }));
+const N = named.length;
+
+// Identifiants : tirés sans remise dans [1, 1,3 × total], sans rapport avec l'ordre des lignes.
+const fixedIds = new Set(named.filter((c) => c.id).map((c) => c.id));
+const span = Math.round(total * 1.3);
+const pool = new Int32Array(span);
+for (let i = 0; i < span; i++) pool[i] = i + 1;
+for (let i = span - 1; i > 0; i--) {
+  const j = Math.floor(rnd() * (i + 1));
+  const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+}
+let poolAt = 0;
+const nextId = () => { let v; do v = pool[poolAt++]; while (fixedIds.has(v)); return v; };
+for (const c of named) if (!c.id) c.id = nextId();
+
+// Pays de chaque ville générée : le pays principal en a `bigCount` au total, les pays « FEW » leur nombre exact,
+// les pays vides aucune ; le reste est tiré selon des poids fixes.
+const namedBy = {};
+for (const c of named) namedBy[c.country] = (namedBy[c.country] || 0) + 1;
+const quota = [];
+for (const [code, n] of Object.entries(FEW)) for (let i = (namedBy[code] || 0); i < n; i++) quota.push(code);
+for (let i = namedBy[bigCode] || 0; i < bigCount; i++) quota.push(bigCode);
+const others = countries.map((c) => c.code).filter((c) => !EMPTY.includes(c) && !(c in FEW) && c !== bigCode);
+const weights = others.map(() => 0.2 + rnd() * rnd() * 10);
+const wsum = weights.reduce((a, b) => a + b, 0);
+const cumul = [];
+{ let acc = 0; weights.forEach((w, i) => { acc += w; cumul[i] = acc / wsum; }); cumul[cumul.length - 1] = 1; }
+const drawCountry = () => {
+  const r = rnd();
+  let lo = 0, hi = cumul.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cumul[m] < r) lo = m + 1; else hi = m; }
+  return others[lo];
+};
+
+// Les noms du grand jeu viennent d'un vivier fini : un même nom revient dans plusieurs pays.
+const vivier = [];
+const vivierSize = args.small ? 0 : Math.max(2000, total / 8);
+for (let i = 0; i < vivierSize; i++) vivier.push(genName());
+
+const M = total - N;
+const ids = new Int32Array(M), pops = new Int32Array(M), cc = new Array(M), names = new Array(M), lats = new Float64Array(M), lons = new Float64Array(M);
+for (let i = 0; i < M; i++) {
+  ids[i] = nextId();
+  cc[i] = i < quota.length ? quota[i] : drawCountry();
+  names[i] = args.small ? genName() : pick(vivier);
+  pops[i] = genPopulation(args.small ? 3000000 : 9000000);
+  lats[i] = coord(-60, 72);
+  lons[i] = coord(-180, 180);
+}
+// Les lignes sont mélangées : l'ordre du fichier ne suit ni l'identifiant, ni le pays.
+const order = new Int32Array(total);
+for (let i = 0; i < total; i++) order[i] = i;
+for (let i = total - 1; i > 0; i--) {
+  const j = Math.floor(rnd() * (i + 1));
+  const t = order[i]; order[i] = order[j]; order[j] = t;
+}
+for (const c of named) { c.lat = coord(-60, 72); c.lon = coord(-180, 180); }
+named.find((c) => c.key === 'lyon').lat = 45.7578;
+named.find((c) => c.key === 'lyon').lon = 4.832;
+const cityAt = (k) => k < N
+  ? named[k]
+  : { id: ids[k - N], name: names[k - N], country: cc[k - N], population: pops[k - N], lat: lats[k - N], lon: lons[k - N] };
+writeCsv('cities.csv', ['id', 'country', 'name', 'population', 'lat', 'lon'], total, (i) => {
+  const c = cityAt(order[i]);
+  return [c.id, c.country, c.name, c.population, c.lat, c.lon];
+});
+
+/* ---------- Cas nommés ---------- */
+const cases = {
+  taille: args.small ? 'petit' : `grand${args.reduction > 1 ? `/${args.reduction}` : ''}`,
+  total,
+  big: bigCode,
+  few: Object.keys(FEW),
+  empty: EMPTY,
+  cities: Object.fromEntries(named.map((c) => [c.key, c.id])),
+  propo: named.filter((c) => c.key.startsWith('propo_')).map((c) => c.id),
+};
+if (!args.small) Object.assign(cases, expectations());
+fs.writeFileSync(args.out.replace(/\/+$/, '') + '.cas.json', JSON.stringify(cases, null, 1) + '\n');
+process.stderr.write(`cas : ${args.out.replace(/\/+$/, '')}.cas.json\n`);
+
+/* ---------- Attentes du grand jeu (le groupe volume ne relit pas un million de lignes) ---------- */
+function expectations() {
+  const all = new Array(total);
+  for (let k = 0; k < total; k++) {
+    const c = cityAt(k);
+    all[k] = { id: c.id, name: c.name, country: c.country, population: c.population, low: lower(c.name) };
+  }
+  const byPop = (a, b) => b.population - a.population || a.id - b.id;
+  const SORTS = {
+    name: (a, b) => cmpName(a.name, b.name) || a.id - b.id,
+    '-name': (a, b) => cmpName(b.name, a.name) || a.id - b.id,
+    population: (a, b) => a.population - b.population || a.id - b.id,
+    '-population': byPop,
+  };
+  const sorted = {};
+  for (const [k, f] of Object.entries(SORTS)) sorted[k] = all.slice().sort(f);
+  const out = { pages: [], counts: [], suggest: [], exports: [] };
+  const filt = (list, q, country) => list.filter((c) => (!country || c.country === country) && (!q || c.low.includes(lower(q))));
+  // Pages : premières, milieu, dernière, au-delà, pour chaque tri, sur tout le jeu et sur le pays principal.
+  for (const sort of Object.keys(SORTS)) {
+    for (const country of ['', bigCode]) {
+      const list = country ? filt(sorted[sort], '', country) : sorted[sort];
+      const last = Math.ceil(list.length / 100);
+      for (const page of [1, 2, Math.floor(last / 2), last - 1, last, last + 1]) {
+        out.pages.push({ params: { sort, size: '100', page: String(page), ...(country ? { country } : {}) }, count: list.length, ids: list.slice((page - 1) * 100, page * 100).map((c) => c.id) });
+      }
+    }
+  }
+  // Filtre par nom : un terme fréquent, un terme rare, avec et sans pays ; une page lointaine du terme fréquent.
+  const freq = 'sa', rare = lower(vivier.find((n) => n.length > 10 && !n.includes(' ')).slice(1, 8));
+  for (const [q, country] of [[freq, ''], [freq, bigCode], [rare, ''], [rare, bigCode], ['bourg', ''], ['zzzz', '']]) {
+    const list = filt(sorted['-population'], q, country);
+    out.counts.push({ params: { q, ...(country ? { country } : {}) }, count: list.length });
+    if (q === freq && !country) {
+      const last = Math.ceil(list.length / 50);
+      for (const page of [last - 3, last]) out.pages.push({ params: { q, sort: 'name', size: '50', page: String(page) }, count: list.length, ids: filt(sorted.name, q, '').slice((page - 1) * 50, page * 50).map((c) => c.id) });
+    }
+  }
+  // Export : plafonné à 10 000 lignes, dans l'ordre du tri.
+  out.exports.push({ params: {}, count: 10000, ids: sorted['-population'].slice(0, 10000).map((c) => c.id) });
+  out.exports.push({ params: { sort: 'name', country: bigCode }, count: 10000, head: sorted.name.filter((c) => c.country === bigCode).slice(0, 10000).map((c) => c.id) });
+  const rareList = filt(sorted.population, rare, '');
+  out.exports.push({ params: { q: rare, sort: 'population' }, count: Math.min(10000, rareList.length), ids: rareList.slice(0, 10000).map((c) => c.id) });
+  // Suggestions : préfixe, population décroissante, au plus dix.
+  for (const q of ['sa', 'saint-', 'ka', 'é', 'port-', 'zzzz']) {
+    out.suggest.push({ q, ids: sorted['-population'].filter((c) => c.low.startsWith(lower(q))).slice(0, 10).map((c) => c.id) });
+  }
+  // Pays principal : nombre, somme, dix premières ; une ville au rang lointain.
+  const big = sorted['-population'].filter((c) => c.country === bigCode);
+  const sum = big.reduce((a, c) => a + c.population, 0);
+  const sample = (rank) => ({ id: big[rank - 1].id, rank, share: (big[rank - 1].population / sum) * 100 });
+  out.bigCountry = {
+    code: bigCode, count: big.length, sum, top10: big.slice(0, 10).map((c) => c.id),
+    samples: [sample(1), sample(Math.floor(big.length * 0.75) + 1), sample(big.length)],
+  };
+  out.countryCounts = {};
+  for (const c of all) out.countryCounts[c.country] = (out.countryCounts[c.country] || 0) + 1;
+  out.topCities = sorted['-population'].slice(0, 5).map((c) => c.id);
+  out.topCountries = countries.slice().sort((a, b) => b.population - a.population).slice(0, 5).map((c) => c.code);
+  out.rare = rare;
+  return out;
+}

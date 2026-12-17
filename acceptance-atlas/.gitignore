@@ -1,0 +1,6 @@
+# Jeux de données générés (le grand jeu pèse des dizaines de Mo).
+/data/
+/node_modules
+/axe_modules/
+/test-results/
+/report*.json

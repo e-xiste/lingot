@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Contrôle d'un jeu de données Atlas, indépendant du générateur : tools/check-data <dossier>
+ * Relit les CSV par flux avec son propre analyseur ; vérifie volumes, unicité, références, bornes et
+ * règles de l'annexe C ; recalcule par d'autres moyens (ordre par octets UTF-8, filtres naïfs) les
+ * attentes de <dossier>.cas.json. Code de sortie 1 au moindre écart.
+ */
+const fs = require('fs');
+const path = require('path');
+const dir = (process.argv[2] || '').replace(/\/+$/, '');
+if (!dir) {
+  process.stderr.write('Usage : check-data <dossier>\n');
+  process.exit(2);
+}
+const errors = [];
+const check = (ok, message) => { if (!ok && errors.length < 50) errors.push(message); return ok; };
+
+/** Lit un CSV par flux et appelle `onRow(champs, numéro)` pour chaque ligne après l'en-tête. */
+async function readCsv(name, header, onRow) {
+  let row = [], field = '', quoted = false, wasQuoted = false, pendingQuote = false, n = -1;
+  const endField = () => { row.push(field); field = ''; wasQuoted = false; };
+  const endRow = () => {
+    endField();
+    if (n === -1) check(row.join() === header.join(), `${name} : en-tête ${row.join()}`);
+    else if (check(row.length === header.length, `${name} ligne ${n + 2} : ${row.length} champs`)) onRow(row, n);
+    n++;
+    row = [];
+  };
+  for await (const chunk of fs.createReadStream(path.join(dir, name), { encoding: 'utf8', highWaterMark: 1 << 20 })) {
+    for (let i = 0; i < chunk.length; i++) {
+      const c = chunk[i];
+      if (pendingQuote) {
+        pendingQuote = false;
+        if (c === '"') { field += '"'; continue; }
+        quoted = false;
+      }
+      if (quoted) { if (c === '"') pendingQuote = true; else field += c; }
+      else if (c === '"') { check(field === '' && !wasQuoted, `${name} : guillemet inattendu`); quoted = true; wasQuoted = true; }
+      else if (c === ',') endField();
+      else if (c === '\n') endRow();
+      else if (c === '\r') check(false, `${name} : retour chariot`);
+      else field += c;
+    }
+  }
+  check(!quoted && field === '' && row.length === 0, `${name} : fin de fichier au milieu d'une ligne`);
+  return n;
+}
+
+/** Minuscules simples, par point de code (écrites autrement que dans le générateur). */
+function lower(s) {
+  return Array.from(s, (c) => { const l = c.toLowerCase(); return [...l].length === 1 ? l : c; }).join('');
+}
+
+(async () => {
+  const casPath = `${dir}.cas.json`;
+  const cas = JSON.parse(fs.readFileSync(casPath, 'utf8'));
+  const small = cas.taille === 'petit';
+  const countries = new Map();
+  const nc = await readCsv('countries.csv', ['code', 'name', 'region', 'population', 'area'], ([code, name, region, population, area], i) => {
+    check(/^[A-Z]{2}$/.test(code), `pays ${i + 1} : code ${code}`);
+    check(!countries.has(code), `pays en double : ${code}`);
+    check(name.trim() !== '' && region.trim() !== '', `pays ${code} : nom ou région vide`);
+    check(/^[1-9]\d*$/.test(population) && /^[1-9]\d*$/.test(area), `pays ${code} : population ${population}, superficie ${area}`);
+    countries.set(code, { code, name, population: Number(population) });
+  });
+  check(nc === 249, `249 pays attendus, ${nc} lus`);
+
+  const ids = new Set();
+  const cities = [];
+  const perCountry = new Map();
+  const nv = await readCsv('cities.csv', ['id', 'country', 'name', 'population', 'lat', 'lon'], ([id, country, name, population, lat, lon], i) => {
+    check(/^[1-9]\d*$/.test(id), `ville ligne ${i + 2} : identifiant ${id}`);
+    const n = Number(id);
+    check(!ids.has(n), `identifiant de ville en double : ${id}`);
+    ids.add(n);
+    check(countries.has(country), `ville ${id} : pays inconnu ${country}`);
+    check(name.trim() === name && name !== '', `ville ${id} : nom vide ou entouré de blancs`);
+    check([...name].length <= 100, `ville ${id} : nom de plus de 100 caractères`);
+    check(/^(0|[1-9]\d{0,7})$/.test(population), `ville ${id} : population ${population}`);
+    const la = Number(lat), lo = Number(lon);
+    check(/^-?\d+(\.\d+)?$/.test(lat) && la >= -90 && la <= 90, `ville ${id} : latitude ${lat}`);
+    check(/^-?\d+(\.\d+)?$/.test(lon) && lo >= -180 && lo <= 180, `ville ${id} : longitude ${lon}`);
+    perCountry.set(country, (perCountry.get(country) || 0) + 1);
+    cities.push({ id: n, country, name, population: Number(population), key: Buffer.from(name, 'utf8'), low: lower(name) });
+  });
+  check(nv === cas.total, `${cas.total} villes attendues, ${nv} lues`);
+  if (small) check(nv === 3000, `petit jeu : 3 000 villes attendues, ${nv} lues`);
+  else if (cas.taille === 'grand') {
+    check(nv === 1000000, `grand jeu : 1 000 000 de villes attendues, ${nv} lues`);
+    check(perCountry.get(cas.big) === 200000, `grand jeu : 200 000 villes attendues dans ${cas.big}, ${perCountry.get(cas.big)}`);
+  }
+  for (const c of cas.empty) check(!perCountry.has(c), `le pays ${c} devrait n'avoir aucune ville`);
+  for (const c of cas.few) check(perCountry.get(c) > 0 && perCountry.get(c) < 10, `le pays ${c} devrait avoir de 1 à 9 villes`);
+  for (const [k, id] of Object.entries(cas.cities)) check(ids.has(id), `cas ${k} : ville ${id} absente`);
+  for (const id of cas.propo) check(ids.has(id), `ville de proposition ${id} absente`);
+
+  // Noms répétés d'un pays à l'autre.
+  const homonyms = new Map();
+  for (const c of cities) { let s = homonyms.get(c.name); if (!s) homonyms.set(c.name, (s = new Set())); s.add(c.country); }
+  check([...homonyms.values()].some((s) => s.size >= 3), 'aucun nom répété dans trois pays');
+  const byId = new Map(cities.map((c) => [c.id, c]));
+  const name = (k) => byId.get(cas.cities[k])?.name;
+  check(name('balise') === '<b>Bourg</b>' && name('guillemets') === 'Le "Petit" Bourg' && name('virgule') === 'Bourg, la Ville', 'noms à balisage, guillemets ou virgule absents');
+  check(byId.get(cas.cities.egal_a).population === byId.get(cas.cities.egal_b).population, 'égalité de population absente');
+
+  if (!small) {
+    // Recalcul des attentes du grand jeu : ordre par les octets UTF-8 (égal à l'ordre des points de code).
+    const SORTS = {
+      name: (a, b) => Buffer.compare(a.key, b.key) || a.id - b.id,
+      '-name': (a, b) => Buffer.compare(b.key, a.key) || a.id - b.id,
+      population: (a, b) => a.population - b.population || a.id - b.id,
+      '-population': (a, b) => b.population - a.population || a.id - b.id,
+    };
+    const sorted = {};
+    for (const [k, f] of Object.entries(SORTS)) sorted[k] = cities.slice().sort(f);
+    const run = (p) => {
+      let list = sorted[p.sort || '-population'];
+      if (p.country) list = list.filter((c) => c.country === p.country);
+      if (p.q) { const q = lower(p.q); list = list.filter((c) => c.low.indexOf(q) !== -1); }
+      return list;
+    };
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    for (const pg of cas.pages) {
+      const list = run(pg.params);
+      const size = Number(pg.params.size), page = Number(pg.params.page);
+      check(list.length === pg.count, `page ${JSON.stringify(pg.params)} : ${list.length} résultats, cas ${pg.count}`);
+      check(same(list.slice((page - 1) * size, page * size).map((c) => c.id), pg.ids), `page ${JSON.stringify(pg.params)} : lignes différentes`);
+    }
+    for (const ct of cas.counts) check(run(ct.params).length === ct.count, `compte ${JSON.stringify(ct.params)} : ${run(ct.params).length}, cas ${ct.count}`);
+    for (const ex of cas.exports) {
+      const list = run(ex.params).slice(0, 10000).map((c) => c.id);
+      check(list.length === ex.count, `export ${JSON.stringify(ex.params)} : ${list.length} lignes, cas ${ex.count}`);
+      if (ex.ids) check(same(list, ex.ids), `export ${JSON.stringify(ex.params)} : lignes différentes`);
+      if (ex.head) check(same(list, ex.head), `export ${JSON.stringify(ex.params)} : lignes différentes`);
+    }
+    for (const sg of cas.suggest) {
+      const q = lower(sg.q);
+      const list = sorted['-population'].filter((c) => c.low.slice(0, q.length) === q).slice(0, 10).map((c) => c.id);
+      check(same(list, sg.ids), `suggestion ${sg.q} : différente`);
+    }
+    const big = sorted['-population'].filter((c) => c.country === cas.bigCountry.code);
+    let sum = 0;
+    for (const c of big) sum += c.population;
+    check(big.length === cas.bigCountry.count && sum === cas.bigCountry.sum, 'pays principal : nombre ou somme');
+    check(same(big.slice(0, 10).map((c) => c.id), cas.bigCountry.top10), 'pays principal : dix premières villes');
+    for (const s of cas.bigCountry.samples) {
+      const r = big.findIndex((c) => c.id === s.id) + 1;
+      check(r === s.rank, `rang de ${s.id} : ${r}, cas ${s.rank}`);
+      check(Math.abs((byId.get(s.id).population / sum) * 100 - s.share) < 1e-9, `part de ${s.id}`);
+    }
+    for (const [code, n] of Object.entries(cas.countryCounts)) check(perCountry.get(code) === n, `nombre de villes de ${code}`);
+    check(same(sorted['-population'].slice(0, 5).map((c) => c.id), cas.topCities), 'cinq plus grandes villes');
+    const topC = [...countries.values()].sort((a, b) => b.population - a.population).slice(0, 5).map((c) => c.code);
+    check(same(topC, cas.topCountries), 'cinq pays les plus peuplés');
+  }
+
+  if (errors.length) {
+    process.stderr.write(`${errors.length} écart(s) :\n${errors.map((e) => `  - ${e}`).join('\n')}\n`);
+    process.exit(1);
+  }
+  process.stderr.write(`${dir} : ${nc} pays, ${nv} villes, cas conformes\n`);
+})().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
