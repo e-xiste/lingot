@@ -33,6 +33,8 @@ Les pages sont rendues côté serveur. Le JavaScript est permis pour les composa
 - **Nombres affichés** en français : espace insécable fine (U+202F) ou insécable (U+00A0) entre les milliers (`1 234 567`), virgule décimale. Les attributs `data-*` portent la valeur brute, sans séparateur.
 - Le texte saisi est du texte brut. Le balisage qu'il contient s'affiche tel quel.
 - Un instant s'écrit `AAAA-MM-JJTHH:MM:SSZ` (UTC).
+- Un **paramètre d'URL vide** (`page=`, `size=`, `sort=`) vaut absent. Un nombre attendu entier et écrit autrement (`25.0`, `2e1`, ` 3`) est refusé.
+- Un **code de pays** s'écrit en majuscules : `fr` est un code inconnu (`form-error` pour un filtre, 404 pour une adresse).
 
 ### 3.2 Villes : filtre, tri, pagination
 
@@ -42,13 +44,13 @@ Les pages sont rendues côté serveur. Le JavaScript est permis pour les composa
 - `size` : 25, 50 ou 100 lignes par page ; défaut 25. Autre valeur : `form-error`.
 - `page` : numéro de page à partir de 1 ; défaut 1. Une page au-delà de la dernière montre zéro ligne, sans erreur. Non entier ou inférieur à 1 : `form-error`.
 - Le **nombre de résultats** est exact pour le filtre courant. L'état (filtre, tri, taille, page) est entièrement dans l'URL : recharger ou partager l'adresse rend la même vue.
-- Changer le filtre, le tri ou la taille ramène à la page 1.
+- Changer le filtre, le tri ou la taille ramène à la page 1. Le formulaire de filtre garde le tri en cours.
 
 ### 3.3 Propositions
 
 - Une proposition porte sur une ville : un **champ** parmi `name`, `population`, `country` ; une **valeur** (1 à 100 caractères ; pour `population`, un entier de 0 à 99 999 999 écrit en chiffres ; pour `country`, un code connu) ; un **commentaire** facultatif (0 à 500 caractères) ; une **date de constat** facultative (`AAAA-MM-JJ`, pas dans le futur).
 - À l'envoi, l'application la date (instant), lui donne un identifiant entier et l'attache au navigateur qui l'envoie, par un cookie `HttpOnly` que le navigateur garde au moins un an. Une proposition ne change jamais la ville elle-même.
-- Seul le navigateur qui a fait une proposition peut la retirer (cookie). Tout autre navigateur, ou une requête forgée, est refusé et rien n'est modifié.
+- Seul le navigateur qui a fait une proposition peut la retirer (cookie). Tout autre navigateur, ou une requête forgée, est refusé (403 ou 404, page de confirmation comprise) et rien n'est modifié.
 - Les propositions d'une ville s'affichent de la plus récente à la plus ancienne, toutes sur la page.
 
 ### 3.4 Composants
@@ -57,12 +59,12 @@ Chaque composant suit le motif APG du même nom, en particulier pour le clavier 
 
 | Composant | Motif APG | Exigences vérifiées |
 |---|---|---|
-| Onglets de la ville | Tabs | `role="tablist"`, `tab`, `tabpanel` ; `aria-selected` ; flèches gauche et droite, `Home`, `End` déplacent le focus et activent l'onglet (activation automatique) ; un seul panneau visible |
-| Menu d'export | Menu Button | Bouton `aria-haspopup`, `aria-expanded` ; `Enter`, `Espace` ou flèche bas ouvrent et placent le focus sur le premier élément ; flèches haut et bas ; `Échap` ferme et rend le focus au bouton ; éléments `role="menuitem"` |
-| Confirmation du retrait | Dialog (Modal) | `role="dialog"` (ou élément `dialog`) et `aria-modal="true"`, nommé ; à l'ouverture le focus va dans le dialogue ; `Tab` et `Maj+Tab` restent dans le dialogue ; `Échap` ferme sans retirer et rend le focus au bouton qui l'a ouvert |
+| Onglets de la ville | Tabs | `role="tablist"`, `tab`, `tabpanel` ; `aria-selected` ; flèches gauche et droite (qui bouclent d'un bout à l'autre), `Home`, `End` déplacent le focus et activent l'onglet (activation automatique) ; un seul panneau visible |
+| Menu d'export | Menu Button | Bouton `aria-haspopup`, `aria-expanded` ; `Enter`, `Espace` ou flèche bas ouvrent et placent le focus sur le premier élément ; flèches haut et bas, qui bouclent ; `Échap` ferme et rend le focus au bouton ; éléments `role="menuitem"` |
+| Confirmation du retrait | Dialog (Modal) | `role="dialog"` et `aria-modal="true"`, ou un élément `dialog` ouvert par `showModal()` (sans `aria-modal` alors) ; nommé ; à l'ouverture le focus va dans le dialogue ; `Tab` et `Maj+Tab` restent dans le dialogue ; `Échap` ferme sans retirer et rend le focus au bouton qui l'a ouvert |
 | Tiroir de navigation | Dialog (Modal) | Même comportement que le dialogue, sous 768 px de large |
-| Questions fréquentes | Accordion | Bouton par question avec `aria-expanded` et `aria-controls`, ou `details`/`summary` ; `Enter` et `Espace` ouvrent et ferment |
-| Chiffre abrégé | Tooltip | Le chiffre abrégé (`1,2 M`) montre la valeur exacte au survol et au focus ; `role="tooltip"` relié par `aria-describedby` ; `Échap` le masque |
+| Questions fréquentes | Accordion | Bouton par question avec `aria-expanded` et `aria-controls`, ou `details`/`summary` ; `Enter` et `Espace` ouvrent et ferment ; sans JavaScript, les réponses s'ouvrent aussi (`details`/`summary` le permet sans script) |
+| Chiffre abrégé | Tooltip | Le chiffre abrégé (`1,2 M`) montre la valeur exacte au survol et au focus ; il paraît au moins sur la page d'accueil (population des pays) ; `role="tooltip"` relié par `aria-describedby` ; `Échap` le masque |
 | Aller à | Combobox (liste) | `role="combobox"`, `aria-expanded`, `aria-controls` vers un `listbox` ; suggestions dès 2 caractères ; flèches haut et bas parcourent (`aria-activedescendant` ou focus) ; `Enter` sur une suggestion ouvre sa ville ; `Échap` ferme la liste |
 | Notification | Status | Après une proposition, un message dans une zone `role="status"` (ou `aria-live="polite"`) ; un bouton de fermeture |
 | Graphique | — | Barres en SVG rendues côté serveur, avec un titre accessible, et le même contenu en tableau de données |
@@ -72,7 +74,7 @@ Sans JavaScript, chaque fonction reste accessible : les onglets sont des liens v
 ### 3.5 Thème
 
 - Trois choix : `light`, `dark`, `system` (défaut). Le choix est retenu par un cookie et appliqué **dès le HTML rendu par le serveur** : l'élément `html` porte `data-theme="light"`, `"dark"` ou `"system"`. Aucun éclair d'un autre thème au chargement.
-- Sans JavaScript, le choix se fait par un formulaire et revient à la page d'origine.
+- Sans JavaScript, le choix se fait par un formulaire et revient à la page d'origine. Ce formulaire n'écrit qu'un cookie de préférence : il n'exige pas de protection CSRF.
 
 ## 4. Exigences non fonctionnelles
 
@@ -133,7 +135,7 @@ Règles communes :
 - `city-name`, `city-country` (lien vers le pays, `data-code`), `city-population` (`data-value`).
 - Onglets : `tab-overview`, `tab-figures`, `tab-corrections` ; panneaux `panel-overview`, `panel-figures`, `panel-corrections`. Sans paramètre, l'aperçu est actif ; `?tab=figures` ou `?tab=corrections` rend l'onglet demandé actif.
 - Aperçu : nom, pays, coordonnées (`city-lat`, `city-lon`, `data-value` en degrés décimaux).
-- Chiffres : population, rang de la ville dans son pays par population (`city-rank`, `data-value`, 1 pour la plus peuplée, à égalité l'identifiant le plus petit d'abord), part de la population urbaine du pays (`city-share`, `data-value` en pour cent, deux décimales : population de la ville ÷ somme des populations des villes du pays).
+- Chiffres : population, rang de la ville dans son pays par population (`city-rank`, `data-value`, 1 pour la plus peuplée, à égalité l'identifiant le plus petit d'abord), part de la population urbaine du pays (`city-share`, `data-value` en pour cent, deux décimales arrondies au plus proche : population de la ville ÷ somme des populations des villes du pays).
 - Propositions : formulaire `correction-form` (champs `correction-field` en `select`, `correction-value`, `correction-comment`, `correction-date` de type `date` ; bouton `correction-submit`). Succès : redirection vers `/cities/{id}?tab=corrections`, qui affiche la notification `toast` (`role="status"`, avec le bouton `toast-close`) et la nouvelle proposition. Liste : une ligne `correction-row` par proposition, avec `data-correction-id`, `data-field`, `data-created-at` ; texte de la valeur et du commentaire ; pour les propositions de ce navigateur seulement, un bouton `withdraw` qui ouvre le dialogue `withdraw-dialog` (boutons `withdraw-confirm` et `withdraw-cancel`) ou, sans JavaScript, mène à la page de confirmation. Retrait réussi : la ligne disparaît.
 
 ---
