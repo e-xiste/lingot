@@ -142,3 +142,23 @@ copie aussi dans `report.json`) : `failed_tests` donne les noms à transmettre. 
 Un témoin jetable (Node sans framework, hors du dépôt : `essais/atlas-temoin/`) passe toute la suite et le groupe
 `volume`. Sa campagne `fautes.sh` y glisse une faute à la fois (variable `FAUTE`) et relance les tests concernés : voir
 « Fautes glissées » ci-dessous.
+
+### Fautes glissées
+
+`essais/atlas-temoin/fautes.sh` (liste dans `fautes.list`) démarre le témoin avec `FAUTE=<nom>`, sur le port 8102
+(8103 pour le grand jeu), et lance les fichiers de tests qui la concernent. Résultat du 17 décembre 2026 :
+**81 fautes attrapées sur 81** (100 %), chacune par au moins un test nommé.
+
+| Domaine | Fautes | Exemples (tests qui échouent) |
+|---|---|---|
+| Sécurité | 11 | CSRF absent ou jeton global (S2-01, S2-02), échappement d'un nom, d'une proposition, de `q`, d'une suggestion (S1-01 à S1-04), `'unsafe-inline'` (S4), retrait de n'importe quelle proposition ou par GET (S3-01, F6-12), cookie lisible par script ou de session (F6-10) |
+| Liste des villes | 19 | égalités en ordre décroissant, tri selon la langue, tri par défaut, compte de la page seule, accents et casse, contient au lieu de commence par, UTF-16, jokers `%` `_`, taille quelconque, page 0, page au-delà en erreur, « Suivant » sur la dernière page ou sans le filtre, en-tête sans bascule ni `aria-sort`, pays inconnu ignoré, nombres à l'anglaise, `data-value` formaté |
+| Export, « Aller à », API | 11 | export paginé, plafond à 1 000, guillemets CSV, pas de pièce jointe, suggestions par contenu, par nom, au nombre de 11, jokers, 200 sur paramètre refusé |
+| Pays, ville, propositions | 18 | rang sans départage, part du monde, compte plafonné, graphique croissant, 404 en 200, onglets et export et tiroir qui exigent JavaScript, bornes de population, date future, longueur UTF-16, retour chariot, ordre des propositions, ville modifiée, notification sans `status`, accordéon ouvert, identifiants en double, propositions perdues |
+| Thème | 3 | thème appliqué par script seulement, cookie de session, pas de retour à la page |
+| Composants | 13 | flèches des onglets, ARIA des onglets, Échap du menu et retour du focus, flèches du menu, piège du focus, `aria-modal`, Échap qui retire, Échap du tiroir et de l'infobulle, infobulle au focus, Entrée et `aria-expanded` de la combobox, focus invisible |
+| Accessibilité, poids | 6 | contraste sombre, champ sans étiquette, `lang="en"`, défilement horizontal à 375 px, page trop lourde, domaine externe |
+| Volume | 1 | export non plafonné (V1-05, grand jeu seulement) |
+
+Une faute s'est d'abord révélée sans effet observable (`export-paginated` ne changeait que le lien, que l'export ignore
+déjà) : elle a été rendue réelle (l'export applique la pagination) avant d'être comptée.
