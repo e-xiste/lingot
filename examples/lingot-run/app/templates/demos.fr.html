@@ -1,8 +1,8 @@
-{{#head}}<title>Démos en ligne : des applications écrites en Lingot</title><meta name="description" content="Quatre applications écrites en Lingot par des agents IA et servies en ligne, chacune comparée à sa jumelle Symfony à mesure des essais. Créez un compte et essayez."><meta property="og:title" content="Démos en ligne : des applications écrites en Lingot"><meta property="og:description" content="Quatre applications écrites en Lingot par des agents IA et servies en ligne, chacune comparée à sa jumelle Symfony à mesure des essais. Créez un compte et essayez."><meta property="og:url" content="{{request.url}}">{{/head}}
+{{#head}}<title>Démos en ligne : des applications écrites en Lingot</title><meta name="description" content="Cinq applications écrites en Lingot par des agents IA et servies en ligne, chacune comparée à sa jumelle Symfony à mesure des essais. Créez un compte et essayez."><meta property="og:title" content="Démos en ligne : des applications écrites en Lingot"><meta property="og:description" content="Cinq applications écrites en Lingot par des agents IA et servies en ligne, chacune comparée à sa jumelle Symfony à mesure des essais. Créez un compte et essayez."><meta property="og:url" content="{{request.url}}">{{/head}}
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Démos en ligne</h1>
-<p class="lede">Quatre applications écrites en Lingot par des agents IA, servies telles quelles par le binaire courant. Chacune est comparée à sa jumelle Symfony, écrite à l'aveugle sur le même cahier des charges, à mesure des essais. Créez un compte et essayez-les : tout est remis à zéro chaque nuit.</p>
+<p class="lede">Cinq applications écrites en Lingot par des agents IA, servies telles quelles par le binaire courant. Chacune est comparée à sa jumelle Symfony, écrite à l'aveugle sur le même cahier des charges, à mesure des essais. Créez un compte et essayez-les : tout est remis à zéro chaque nuit.</p>
 </div>
 </section>
 
@@ -82,7 +82,28 @@
 
 <section class="band band-mist">
 <div class="wrap text">
-<h2 class="bar-purple">La Todo du POC</h2>
+<h2 class="bar-purple">Atlas</h2>
+<p>Un atlas public de pays et de villes : tableau trié, filtré et paginé, page d'une ville en onglets, export, suggestions, propositions de correction, thème clair ou sombre. Chaque fonction marche au clavier et sans JavaScript. C'est la livraison Lingot de l'essai, écrite à l'aveugle par un agent, servie telle quelle avec 50 000 villes.</p>
+<p class="actions"><a class="button" href="https://atlas.lingot.run/" target="_blank" rel="noopener">Ouvrir Atlas</a><a class="button button-ghost" href="https://github.com/e-xiste/lingot/tree/main/jumeaux/atlas-lingot">Lire la source</a></p>
+<p>Aucun compte : proposez une correction sur une ville, puis retirez-la depuis le même navigateur.</p>
+<aside class="versus">
+<h3>Face à Symfony</h3>
+<p>Essai du 18 décembre 2026 : le même cahier, centré sur l'interface, écrit à l'aveugle en Lingot et en Symfony, mesuré sur un million de villes.</p>
+<ul>
+<li><span>Suite cachée de 144 tests</span><p class="vs-a"><i>Lingot</i>135</p><p class="vs-b"><i>Symfony</i><b>144</b></p></li>
+<li><span>Durée d'écriture</span><p class="vs-a"><i>Lingot</i>48 min</p><p class="vs-b"><i>Symfony</i><b>33 min</b></p></li>
+<li><span>Page d'une ville, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>13 491 req/s</b></p><p class="vs-b"><i>Symfony</i>2 315 req/s</p></li>
+<li><span>Filtre par un terme fréquent, à 64 connexions</span><p class="vs-a"><i>Lingot</i>12 req/s</p><p class="vs-b"><i>Symfony</i><b>1 978 req/s</b></p></li>
+<li><span>Envoyer une proposition, à 64 connexions</span><p class="vs-a"><i>Lingot</i><b>1 353 req/s</b></p><p class="vs-b"><i>Symfony</i>775 req/s</p></li>
+</ul>
+<p><a href="/demos/atlas/">Lire la comparaison complète</a> ou <a href="https://atlas-symfony.lingot.run/" target="_blank" rel="noopener">ouvrir la jumelle Symfony</a></p>
+</aside>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">La Todo du POC</h2>
 <p>Les deux livraisons de l'essai du 5 décembre, celle en Lingot et celle en Symfony, tournent aussi en ligne. Le code Lingot est celui rendu ce jour-là, servi par le binaire courant comme les autres démos. Elles sont présentées <a href="/poc/#essayer">sur la page du POC</a>, avec un compte de démonstration.</p>
 <aside class="versus">
 <h3>Face à Symfony</h3>
@@ -100,9 +121,9 @@
 </div>
 </section>
 
-<section class="band">
+<section class="band band-mist">
 <div class="wrap text">
-<h2 class="bar-green">À savoir</h2>
+<h2 class="bar-purple">À savoir</h2>
 <ul>
 <li><strong>Remise à zéro chaque nuit</strong>, à 3 h 15 (heure de Paris) : tout ce que les visiteurs créent est effacé. N'y mettez rien de personnel.</li>
 <li><strong>Les comptes de démonstration sont publics</strong> : n'importe quel visiteur peut s'y connecter et tout modifier, jusqu'à la remise à zéro. Les autres comptes du jeu de départ sont fermés. Vous pouvez aussi créer le vôtre, avec une adresse inventée ; aucun e-mail n'est envoyé.</li>

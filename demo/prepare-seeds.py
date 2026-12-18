@@ -232,6 +232,23 @@ def notes_symfony():
     return len(users)
 
 
+def atlas():
+    """Atlas : le grand jeu de la suite au vingtième (50 000 villes, mêmes cas nommés), généré par
+    acceptance-atlas/tools/gen-data ; atlas-symfony reçoit les CSV de l'annexe C tels quels, atlas
+    (livraison Lingot) les CSV préparés par son tools/prep.py."""
+    raw = fresh('atlas-symfony')
+    subprocess.run(['node', os.path.join(ROOT, 'acceptance-atlas', 'tools', 'gen-data'), '--out', raw,
+                    '--reduction', '20'], check=True, stdout=subprocess.DEVNULL)
+    cas = raw.rstrip('/') + '.cas.json'
+    if os.path.exists(cas):
+        os.remove(cas)
+    out = fresh('atlas')
+    subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'jumeaux', 'atlas-lingot', 'tools', 'prep.py'), raw, out],
+                   check=True, stdout=subprocess.DEVNULL)
+    with open(os.path.join(raw, 'cities.csv'), encoding='utf-8') as f:
+        return sum(1 for _ in f) - 1
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -241,3 +258,4 @@ if __name__ == '__main__':
     print('fil-symfony :', fil_symfony(), 'comptes')
     print('notes :', notes(), 'comptes')
     print('notes-symfony :', notes_symfony(), 'comptes')
+    print('atlas :', atlas(), 'villes')

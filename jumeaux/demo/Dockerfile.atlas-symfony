@@ -1,0 +1,28 @@
+# Jumelle Symfony d'Atlas (jumeaux/atlas-symfony), servie telle quelle : même construction que
+# jumeaux/atlas-symfony/docker/Dockerfile, plus le jeu de démonstration et un démarrage qui l'importe.
+# Contexte de construction : la racine du dépôt ; jeu préparé par demo/prepare-seeds.py.
+FROM dunglas/frankenphp:php8.5-bookworm
+RUN install-php-extensions pdo_pgsql apcu @composer \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+COPY jumeaux/atlas-symfony/docker/php.ini /usr/local/etc/php/conf.d/zz-atlas.ini
+COPY jumeaux/atlas-symfony/docker/Caddyfile /etc/frankenphp/Caddyfile
+ENV APP_ENV=prod APP_DEBUG=0 COMPOSER_ALLOW_SUPERUSER=1
+WORKDIR /app
+COPY jumeaux/atlas-symfony/app/composer.json jumeaux/atlas-symfony/app/composer.lock jumeaux/atlas-symfony/app/symfony.lock /app/
+RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --quiet
+COPY jumeaux/atlas-symfony/app /app
+COPY jumeaux/atlas-symfony/docker/dump-env.php /tmp/dump-env.php
+RUN rm -rf /app/var && composer dump-autoload --no-dev --classmap-authoritative --no-interaction --quiet \
+ && php /tmp/dump-env.php && php bin/console cache:warmup --env=prod --no-debug && chmod -R a+rwX /app/var
+# Le schéma lit les CSV côté serveur (COPY) ; ici ils sont envoyés par psql (\copy), sans superutilisateur.
+COPY jumeaux/atlas-symfony/sql/schema.sql /sql/schema.sql
+RUN sed -i -E "s#^COPY (raw_[a-z]+) FROM '/tmp/atlas-import/([a-z]+\.csv)' (WITH \(.*\));#\\\\copy \1 FROM '/seed/\2' \3#" /sql/schema.sql \
+ && grep -c '^\\copy' /sql/schema.sql | grep -qx 2
+COPY demo/seed/atlas-symfony /seed
+COPY jumeaux/demo/start-atlas-symfony.sh /start.sh
+USER 33:33
+# Système de fichiers en lecture seule : Caddy écrit sa configuration dans /tmp.
+ENV XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy PORT=8080
+EXPOSE 8080
+CMD ["/start.sh"]

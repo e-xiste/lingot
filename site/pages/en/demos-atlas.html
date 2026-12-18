@@ -1,0 +1,240 @@
+path: /demos/atlas/
+section: demos
+title: Atlas: Lingot versus Symfony
+description: A rich-interface atlas of countries and cities, written twice blind, in Lingot and in Symfony, against the same specification and the same 152-test suite. Development, load, and what Symfony does better.
+source: site/compare/atlas.en.html, written here by site/compare.py (edit the source, not this file)
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Atlas: Lingot versus Symfony</h1>
+<p class="lede">Two AI agents wrote the same atlas of countries and cities, one in Lingot, the other in Symfony, without seeing the tests that judged them. The stake is the interface: a sorted, paginated table over a million cities, tabs, menu, dialog, drawer, tooltip, suggestions, dark theme, all usable from the keyboard and without JavaScript. This is the trial of December 18, 2026.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="try">
+<div class="wrap text">
+<h2 class="bar-purple">What is compared</h2>
+<p>The figures on this page come from two deliveries written blind for this trial: <a href="{{github}}/tree/main/jumeaux/atlas-lingot">the Lingot delivery</a> and <a href="{{github}}/tree/main/jumeaux/atlas-symfony">the Symfony delivery</a>. Both are online as delivered, loaded with the same set of 50,000 cities; the measurements use a million.</p>
+<p class="actions"><a class="button" href="https://atlas.lingot.run/" target="_blank" rel="noopener">Open the Lingot version</a><a class="button button-ghost" href="https://atlas-symfony.lingot.run/" target="_blank" rel="noopener">Open the Symfony version</a></p>
+<p>No account: anyone can propose a correction and withdraw it from the same browser. Everything starts afresh at each restart.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">The protocol</h2>
+<ul>
+<li><strong>The same specification</strong> for both agents: <a href="{{github}}/blob/main/docs/13-atlas-cahier-des-charges.md">a public atlas</a> (in French) whose components follow the W3C ARIA patterns, with accessibility checked by axe-core in light and dark themes, under 100 KiB per page, no inline script, and every feature available without JavaScript.</li>
+<li><strong>Blind, from the same commit.</strong> Each agent receives only the specification. That commit predates the ten clarifications made after the suite was written: both agents worked on the same version, without them.</li>
+<li><strong>The Lingot agent</strong> has one source: the documentation served by Lingot's MCP server, 123 KB read.</li>
+<li><strong>The Symfony agent</strong> picks its stack and reads public documentation. It chose Symfony 8.2, Doctrine DBAL 4.6 without ORM, PostgreSQL 18, FrankenPHP in worker mode, PHP 8.5, and hand-written JavaScript with no library.</li>
+<li><strong>The same hidden suite</strong> judges each delivery: 144 tests (83 functional, 30 on component keyboard and ARIA, 8 accessibility, 3 weight, 16 security, 4 concurrency) and 8 on the large set of a million cities. It was first proven on a witness application, where it catches the 81 faults planted in it.</li>
+<li><strong>One correction round.</strong> After the first pass, each agent receives only the names of the failing tests, and corrects once.</li>
+<li><strong>The same machine and the same tool</strong> then measure each delivery, one after the other, with the same data set and the same scenarios.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Development</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th></th><th class="n">Lingot</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Writing time</th><td class="n">48 min</td><td class="n">33 min</td></tr>
+<tr><th>Hidden suite, first pass</th><td class="n">134 of 144, large set 5 of 8</td><td class="n">143 of 144, large set 8 of 8</td></tr>
+<tr><th>Correction round</th><td class="n">9 min</td><td class="n">2 min</td></tr>
+<tr><th>Hidden suite, after correction</th><td class="n">135 of 144, large set 6 of 8</td><td class="n">144 of 144, large set 8 of 8</td></tr>
+<tr><th>Lines written</th><td class="n">1,420 in 32 files</td><td class="n">2,092 in 34 files</td></tr>
+<tr><th>Documentation</th><td class="n">123 KB through MCP, sole source</td><td class="n">the stack's public documentation</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Symfony wins on correctness and on time.</strong> Its delivery passes the whole suite after a two-minute round; Lingot's misses 11. Both meet every interface requirement: keyboard components, accessibility, weight, security, working without JavaScript.</p>
+<p>Lingot's lines include 439 lines of Lingot source, 351 of templates, 165 of declared client JavaScript, a 95-line Rust extension module for exports, and 145 lines of Python that prepare the import.</p>
+<p><strong>What the Lingot agent could not write.</strong> Lingot has neither row offset nor window functions: without a filter, the agent precomputed at import the position of each city in each sort; with a text filter, an address asking for page N returns an empty list. Add: no session for a visitor without an account (the agent creates an anonymous account at the first correction), a 30-day session cookie with no setting (the specification wants a year), an export file typed <code>application/octet-stream</code>, and a download error rendered as HTML rather than JSON. A conditional access rule that excludes the anonymous visitor, accepted without warning by <code>lingot check</code>, cost it a rewrite.</p>
+</div>
+</section>
+
+<section class="band" id="runtime">
+<div class="wrap text">
+<h2 class="bar-purple">Runtime</h2>
+<p>Data set: 249 countries, 1,000,000 cities including 200,000 in India. Machine: AMD EPYC 7543, 4 cores, 15,988 MB, Ubuntu 24.04. Tool: k6, 15 seconds of warm-up then 30 seconds of measurement, three repetitions at 1, 16 and 64 connections, median kept. To send a correction, each client has its own browser: it reads the city page, then posts the form with its token.</p>
+<p>The Lingot delivery is a single binary. The Symfony delivery runs under FrankenPHP with 16 workers in one Docker container, and its PostgreSQL database in another.</p>
+<p><strong>Two Lingot measurements are invalid.</strong> The CSV export, at 16 and 64 connections, is refused by the extension modules' rate limit (429 response), although the specification forbids limiting requests. They are removed from the tables.</p>
+
+<h3>Import, start-up, memory</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Measurement</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Import of the large dataset</th><td class="n">73.2 s</td><td class="n">23.1 s</td><td class="n">×3.2 Symfony</td></tr>
+<tr><th>Data on disk after the import</th><td class="n">908.1 MB</td><td class="n">520.8 MB</td><td class="n">×1.74 Symfony</td></tr>
+<tr><th>Cold start, Symfony's database stopped</th><td class="n">29 ms</td><td class="n">1,616 ms</td><td class="n">×56 Lingot</td></tr>
+<tr><th>Cold start, Symfony's database already running</th><td class="n">29 ms</td><td class="n">843 ms</td><td class="n">×29 Lingot</td></tr>
+<tr><th>Memory at rest</th><td class="n">252.7 MB</td><td class="n">145.3 MB</td><td class="n">×1.74 Symfony</td></tr>
+<tr><th>Memory under read load, maximum at 64 connections</th><td class="n">258.8 MB</td><td class="n">392.7 MB</td><td class="n">×1.52 Lingot</td></tr>
+<tr><th>Memory under load, maximum over all scenarios</th><td class="n">392.6 MB</td><td class="n">559.3 MB</td><td class="n">×1.42 Lingot</td></tr>
+<tr><th>Memory after the load, at rest</th><td class="n">357.5 MB</td><td class="n">559.4 MB</td><td class="n">×1.56 Lingot</td></tr>
+<tr><th>Processes at rest</th><td class="n">1</td><td class="n">11</td><td class="n">×11 Lingot</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">The “Ratio” column gives the larger value divided by the smaller and names the delivery that does better; “≈” below a 5% gap. Memory is given without double counting.</p>
+
+<h3>Throughput at 64 connections, in requests per second</h3>
+<ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>
+<div class="bars">
+<div class="bars-row"><span>Home<small>GET /</small></span><div class="bar bar-a" style="--v:100%">14,193</div><div class="bar" style="--v:14.2%">2,015</div></div>
+<div class="bars-row"><span>Cities, default view<small>GET /cities</small></span><div class="bar bar-a" style="--v:100%">5,202</div><div class="bar" style="--v:43.6%">2,268</div></div>
+<div class="bars-row"><span>Cities, population descending, middle page<small>GET /cities?sort=-population&page=…</small></span><div class="bar bar-a" style="--v:100%">4,992</div><div class="bar" style="--v:42.1%">2,100</div></div>
+<div class="bars-row"><span>Cities, population ascending, middle page<small>GET /cities?sort=population&page=…</small></span><div class="bar bar-a" style="--v:85.6%">1,911</div><div class="bar" style="--v:100%">2,232</div></div>
+<div class="bars-row"><span>Cities, name ascending, middle page<small>GET /cities?sort=name&page=…</small></span><div class="bar bar-a" style="--v:100%">5,496</div><div class="bar" style="--v:40.5%">2,224</div></div>
+<div class="bars-row"><span>Cities, name descending, middle page<small>GET /cities?sort=-name&page=…</small></span><div class="bar bar-a" style="--v:100%">5,551</div><div class="bar" style="--v:40.2%">2,231</div></div>
+<div class="bars-row"><span>Cities of India (200,000), page 1<small>GET /cities?country=IN</small></span><div class="bar bar-a" style="--v:100%">5,592</div><div class="bar" style="--v:15.9%">887</div></div>
+<div class="bars-row"><span>Cities of India, middle page<small>GET /cities?country=IN&page=…</small></span><div class="bar bar-a" style="--v:100%">5,685</div><div class="bar" style="--v:38.4%">2,185</div></div>
+<div class="bars-row"><span>Filter by a rare term<small>GET /cities?q=estravi</small></span><div class="bar bar-a" style="--v:79.1%">2,077</div><div class="bar" style="--v:100%">2,624</div></div>
+<div class="bars-row"><span>Filter by a frequent term<small>GET /cities?q=sa</small></span><div class="bar bar-a" style="--v:0.6%">12</div><div class="bar" style="--v:100%">1,978</div></div>
+<div class="bars-row"><span>City page<small>GET /cities/{id}</small></span><div class="bar bar-a" style="--v:100%">13,491</div><div class="bar" style="--v:17.2%">2,315</div></div>
+<div class="bars-row"><span>City, figures tab<small>GET /cities/{id}?tab=figures</small></span><div class="bar bar-a" style="--v:100%">14,833</div><div class="bar" style="--v:15.7%">2,322</div></div>
+<div class="bars-row"><span>Large country page<small>GET /countries/IN</small></span><div class="bar bar-a" style="--v:100%">13,784</div><div class="bar" style="--v:19.2%">2,646</div></div>
+<div class="bars-row"><span>Small country page<small>GET /countries/{code}</small></span><div class="bar bar-a" style="--v:100%">4,157</div><div class="bar" style="--v:54.5%">2,266</div></div>
+<div class="bars-row"><span>Suggestions, common prefix<small>GET /api/cities/suggest?q=sa</small></span><div class="bar bar-a" style="--v:0.1%">6</div><div class="bar" style="--v:100%">4,208</div></div>
+<div class="bars-row"><span>Suggestions, rare prefix<small>GET /api/cities/suggest?q=vestrav</small></span><div class="bar bar-a" style="--v:100%">4,504</div><div class="bar" style="--v:91.2%">4,106</div></div>
+<div class="bars-row"><span>Cities API<small>GET /api/cities</small></span><div class="bar bar-a" style="--v:100%">6,697</div><div class="bar" style="--v:48.1%">3,219</div></div>
+<div class="bars-row"><span>Send a correction<small>POST /cities/{id}/corrections</small></span><div class="bar bar-a" style="--v:100%">1,353</div><div class="bar" style="--v:57.3%">775</div></div>
+</div>
+<p class="note">Each row has its own scale: bars compare within a row, not across rows.</p><p class="note">Left out of this table (invalid measurement or different results, see the text): CSV export, 10,000 rows.</p>
+
+<h3>Response time at 64 connections</h3>
+<p>Median (p50) and 99th percentile (p99). The specification aims at under 20 ms at the 99th percentile for pages and suggestions, under 50 ms for a correction.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Scenario</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th><th class="n">p99 Lingot</th><th class="n">p99 Symfony</th></tr></thead>
+<tbody>
+<tr><th>Home</th><td class="n">3.79 ms</td><td class="n">31.1 ms</td><td class="n">14.1 ms</td><td class="n">54.1 ms</td></tr>
+<tr><th>Cities, default view</th><td class="n">11.6 ms</td><td class="n">27.2 ms</td><td class="n">30.3 ms</td><td class="n">54.0 ms</td></tr>
+<tr><th>Cities, population descending, middle page</th><td class="n">11.8 ms</td><td class="n">28.6 ms</td><td class="n">35.7 ms</td><td class="n">73.5 ms</td></tr>
+<tr><th>City page</th><td class="n">3.76 ms</td><td class="n">26.1 ms</td><td class="n">17.9 ms</td><td class="n">62.6 ms</td></tr>
+<tr><th>Large country page</th><td class="n">3.93 ms</td><td class="n">23.6 ms</td><td class="n">14.3 ms</td><td class="n">44.0 ms</td></tr>
+<tr><th>Filter by a frequent term</th><td class="n">5,698 ms</td><td class="n">28.4 ms</td><td class="n">11,376 ms</td><td class="n">88.1 ms</td></tr>
+<tr><th>Suggestions, common prefix</th><td class="n">9,662 ms</td><td class="n">14.9 ms</td><td class="n">18,723 ms</td><td class="n">30.9 ms</td></tr>
+<tr><th>Send a correction</th><td class="n">33.5 ms</td><td class="n">39.3 ms</td><td class="n">78.6 ms</td><td class="n">78.8 ms</td></tr>
+</tbody>
+</table>
+</div>
+<p>Lingot meets the target for a city page (17.9 ms) and the large country page; Symfony meets it for no page. Neither meets it for the correction, at 79 ms each.</p>
+
+<h3>Sending a correction, at three levels</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Connections</th><th class="n">Throughput Lingot</th><th class="n">Throughput Symfony</th><th class="n">Ratio</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th></tr></thead>
+<tbody>
+<tr><th>1</th><td class="n">274 req/s</td><td class="n">112 req/s</td><td class="n">×2.4 Lingot</td><td class="n">2.32 ms</td><td class="n">2.93 ms</td></tr>
+<tr><th>16</th><td class="n">907 req/s</td><td class="n">393 req/s</td><td class="n">×2.3 Lingot</td><td class="n">9.03 ms</td><td class="n">18.2 ms</td></tr>
+<tr><th>64</th><td class="n">1,353 req/s</td><td class="n">775 req/s</td><td class="n">×1.74 Lingot</td><td class="n">33.5 ms</td><td class="n">39.3 ms</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Page weight</h3>
+<p>Measured in Chromium, empty cache, with everything the page loads.</p>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Page (bytes)</th><th class="n">Raw Lingot</th><th class="n">Raw Symfony</th><th class="n">Ratio</th><th class="n">Transferred Lingot</th><th class="n">Transferred Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Home</th><td class="n">24,739</td><td class="n">26,676</td><td class="n">×1.08 Lingot</td><td class="n">13,523</td><td class="n">8,334</td><td class="n">×1.62 Symfony</td></tr>
+<tr><th>Countries</th><td class="n">62,564</td><td class="n">126,471</td><td class="n">×2.0 Lingot</td><td class="n">19,139</td><td class="n">18,984</td><td class="n">≈</td></tr>
+<tr><th>Large country</th><td class="n">25,727</td><td class="n">27,806</td><td class="n">×1.08 Lingot</td><td class="n">13,897</td><td class="n">8,698</td><td class="n">×1.60 Symfony</td></tr>
+<tr><th>Small country</th><td class="n">25,692</td><td class="n">27,789</td><td class="n">×1.08 Lingot</td><td class="n">13,967</td><td class="n">8,796</td><td class="n">×1.59 Symfony</td></tr>
+<tr><th>Cities</th><td class="n">38,454</td><td class="n">40,034</td><td class="n">≈</td><td class="n">16,967</td><td class="n">11,823</td><td class="n">×1.44 Symfony</td></tr>
+<tr><th>City</th><td class="n">25,530</td><td class="n">25,711</td><td class="n">≈</td><td class="n">13,911</td><td class="n">8,417</td><td class="n">×1.65 Symfony</td></tr>
+<tr><th>City, figures</th><td class="n">25,566</td><td class="n">25,723</td><td class="n">≈</td><td class="n">13,909</td><td class="n">8,422</td><td class="n">×1.65 Symfony</td></tr>
+<tr><th>Withdrawal confirmation</th><td class="n">21,294</td><td class="n">23,040</td><td class="n">×1.08 Lingot</td><td class="n">12,902</td><td class="n">7,760</td><td class="n">×1.66 Symfony</td></tr>
+<tr><th>About</th><td class="n">22,203</td><td class="n">24,792</td><td class="n">×1.12 Lingot</td><td class="n">13,222</td><td class="n">8,181</td><td class="n">×1.62 Symfony</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>Deliverable size and dependencies</h3>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Measurement</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Ratio</th></tr></thead>
+<tbody>
+<tr><th>Lines written</th><td class="n">1,420 (32 files)</td><td class="n">2,092 (34 files)</td><td class="n">×1.47 Lingot</td></tr>
+<tr><th>of which Lingot (.lingot)</th><td class="n">439 (7 files)</td><td class="n">0</td><td class="n"></td></tr>
+<tr><th>of which JavaScript</th><td class="n">165 (1 file)</td><td class="n">227 (1 file)</td><td class="n"></td></tr>
+<tr><th>of which Other</th><td class="n">301 (4 files)</td><td class="n">70 (3 files)</td><td class="n"></td></tr>
+<tr><th>of which Configuration (YAML, TOML, Caddyfile)</th><td class="n">29 (2 files)</td><td class="n">104 (6 files)</td><td class="n"></td></tr>
+<tr><th>of which CSS</th><td class="n">109 (1 file)</td><td class="n">119 (1 file)</td><td class="n"></td></tr>
+<tr><th>of which Templates (HTML)</th><td class="n">351 (16 files)</td><td class="n">0</td><td class="n"></td></tr>
+<tr><th>of which Shell (run.sh)</th><td class="n">26 (1 file)</td><td class="n">75 (1 file)</td><td class="n"></td></tr>
+<tr><th>of which PHP</th><td class="n">0</td><td class="n">1,086 (10 files)</td><td class="n"></td></tr>
+<tr><th>of which Templates (Twig)</th><td class="n">0</td><td class="n">327 (11 files)</td><td class="n"></td></tr>
+<tr><th>of which SQL</th><td class="n">0</td><td class="n">84 (1 file)</td><td class="n"></td></tr>
+<tr><th>Files generated by a tool, counted apart</th><td class="n">1,270 lines (10 files)</td><td class="n">6,065 lines (21 files)</td><td class="n"></td></tr>
+<tr><th>Dependencies: packages, binaries, images</th><td class="n">1</td><td class="n">39</td><td class="n">×39 Lingot</td></tr>
+<tr><th>Dependencies: size</th><td class="n">15.6 MB</td><td class="n">327.5 MB</td><td class="n">×21 Lingot</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band band-mist" id="symfony-better">
+<div class="wrap text">
+<h2 class="bar-red">Where Symfony does better</h2>
+<ul>
+<li><strong>Correctness and writing time.</strong> 144 tests of 144 against 135, and 8 of 8 against 6 on the large set; 33 minutes against 48.</li>
+<li><strong>Searching a frequent term, by 166 to 700 times.</strong> The filter <code>q=sa</code>: 1,978 requests per second against 12, p50 of 28 ms against 5.7 s. Suggesting a common prefix: 4,208 against 6. Symfony relies on a trigram index and a cache; outside the cache, its first call stays at 56 ms against 1.4 s for Lingot. The filtered API answers in 12 ms against 3.3 s.</li>
+<li><strong>Export</strong>: 23 ms against 252 ms at one connection, and no refusal under load.</li>
+<li><strong>Import</strong>: 23 s against 73 s. <strong>Disk</strong>: 521 MB against 908 MB, inflated by Lingot's precomputed positions.</li>
+<li><strong>Idle memory</strong>: 145 MB against 253 MB.</li>
+<li><strong>Bytes on the wire</strong>: Lingot's stylesheet is sent uncompressed.</li>
+</ul>
+<h3>What Lingot does about it</h3>
+<p>Each gap is an issue of <a href="{{github}}/milestone/1">release v0.1</a>: page N with a filter, the anonymous session, the cookie lifetime, the type and errors of produced files, the <code>lingot check</code> warning, and the frequent search, which joins the gravest defect found by Notes: a slow request must no longer hold the others back.</p>
+</div>
+</section>
+
+<section class="band" id="lingot-better">
+<div class="wrap text">
+<h2 class="bar-green">Where Lingot does better</h2>
+<ul>
+<li><strong>All other reads</strong>, 1.8 to 7 times Symfony's throughput at 64 connections: the home page serves 14,193 requests per second against 2,015, a city page 13,491 against 2,315 (p99 of 17.9 ms against 63), the default list 5,202 against 2,268.</li>
+<li><strong>Sending a correction</strong>: 1,353 per second against 775, at equal p99.</li>
+<li><strong>Memory under load</strong>: 393 MB at most against 559 MB.</li>
+<li><strong>Cold start</strong>: 29 ms, against 843 ms for Symfony when its database is already running and 1,616 ms when it must be restarted.</li>
+<li><strong>Code</strong>: 1,420 lines against 2,092, one process against two containers and 38 Composer packages.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-ink" id="limits">
+<div class="wrap text">
+<h2>What limits the result</h2>
+<ul>
+<li><strong>One trial per stack.</strong> No idea of the variance.</li>
+<li><strong>The two deliveries do not do quite the same thing.</strong> Lingot's cannot jump to page N with a text filter: only the first filtered page is measured, on both sides.</li>
+<li><strong>The load generator runs on the measured machine</strong>, which has 4 cores: ratios are compressed for the fastest pages.</li>
+<li><strong>Gaps above 20% between repetitions</strong>, for both: the full report lists them.</li>
+<li><strong>Symfony's cache is not put to the test</strong>: the scenarios repeat the same terms, which it keeps in memory; a never-seen term costs 40 to 60 ms.</li>
+<li><strong>The specification and the test suite come from the Lingot project.</strong> Writing times come from the agents' logs; both sessions were cut once by a stop of the driving machine, pause removed.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="sources">
+<div class="wrap text">
+<h2 class="bar-purple">Code and raw measurements</h2>
+<ul>
+<li><strong>Lingot delivery</strong>: <a href="{{github}}/tree/main/jumeaux/atlas-lingot">the code</a>, <a href="{{github}}/blob/main/jumeaux/atlas-lingot/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/atlas-lingot/journal.md">the agent's log</a> (in French).</li>
+<li><strong>Symfony delivery</strong>: <a href="{{github}}/tree/main/jumeaux/atlas-symfony">the code</a>, <a href="{{github}}/blob/main/jumeaux/atlas-symfony/LIVRAISON.md">the delivery note</a> and <a href="{{github}}/blob/main/jumeaux/atlas-symfony/journal.md">the agent's log</a> (in French).</li>
+<li><strong>Hidden suite</strong>: <a href="{{github}}/tree/main/acceptance-atlas"><code>acceptance-atlas/</code></a>, published now that the trial is over.</li>
+<li><strong>Measurements</strong>: <a href="{{github}}/blob/main/mesures/2026-12-18-atlas.md">the full report</a>, <a href="{{github}}/blob/main/mesures/2026-12-18-atlas-lingot.json">Lingot's campaign</a> and <a href="{{github}}/blob/main/mesures/2026-12-18-atlas-symfony.json">Symfony's</a>.</li>
+<li><strong>Measurement tool</strong>: <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, to rerun the campaign.</li>
+</ul>
+<p>The other comparisons: <a href="/demos/reservations/">Bookings</a>, <a href="/demos/fil/">Fil</a>, <a href="/demos/notes/">Notes</a> and <a href="/poc/">the POC's task list</a>.</p>
+</div>
+</section>

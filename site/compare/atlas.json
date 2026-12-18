@@ -1,0 +1,47 @@
+{
+  "mesures": "2026-12-18-atlas",
+  "page": "demos-atlas",
+  "en_ligne": {
+    "lingot": "https://atlas.lingot.run/",
+    "symfony": "https://atlas-symfony.lingot.run/"
+  },
+  "ecriture": ["W1"],
+  "invalides": { "lingot": ["E1@16", "E1@64"] },
+  "scenarios": {
+    "H1": { "fr": ["Accueil", "GET /"], "en": ["Home", "GET /"] },
+    "C1": { "fr": ["Villes, vue par défaut", "GET /cities"], "en": ["Cities, default view", "GET /cities"] },
+    "C2": { "fr": ["Villes, population décroissante, page du milieu", "GET /cities?sort=-population&page=…"], "en": ["Cities, population descending, middle page", "GET /cities?sort=-population&page=…"] },
+    "C3": { "fr": ["Villes, population croissante, page du milieu", "GET /cities?sort=population&page=…"], "en": ["Cities, population ascending, middle page", "GET /cities?sort=population&page=…"] },
+    "C4": { "fr": ["Villes, nom croissant, page du milieu", "GET /cities?sort=name&page=…"], "en": ["Cities, name ascending, middle page", "GET /cities?sort=name&page=…"] },
+    "C5": { "fr": ["Villes, nom décroissant, page du milieu", "GET /cities?sort=-name&page=…"], "en": ["Cities, name descending, middle page", "GET /cities?sort=-name&page=…"] },
+    "C6": { "fr": ["Villes de l'Inde (200 000), page 1", "GET /cities?country=IN"], "en": ["Cities of India (200,000), page 1", "GET /cities?country=IN"] },
+    "C7": { "fr": ["Villes de l'Inde, page du milieu", "GET /cities?country=IN&page=…"], "en": ["Cities of India, middle page", "GET /cities?country=IN&page=…"] },
+    "Q1": { "fr": ["Filtre par un terme rare", "GET /cities?q=estravi"], "en": ["Filter by a rare term", "GET /cities?q=estravi"] },
+    "Q2": { "fr": ["Filtre par un terme fréquent", "GET /cities?q=sa"], "en": ["Filter by a frequent term", "GET /cities?q=sa"] },
+    "V1": { "fr": ["Page d'une ville", "GET /cities/{id}"], "en": ["City page", "GET /cities/{id}"] },
+    "V2": { "fr": ["Ville, onglet des chiffres", "GET /cities/{id}?tab=figures"], "en": ["City, figures tab", "GET /cities/{id}?tab=figures"] },
+    "P1": { "fr": ["Page du grand pays", "GET /countries/IN"], "en": ["Large country page", "GET /countries/IN"] },
+    "P2": { "fr": ["Page d'un petit pays", "GET /countries/{code}"], "en": ["Small country page", "GET /countries/{code}"] },
+    "S1": { "fr": ["Suggestions, préfixe courant", "GET /api/cities/suggest?q=sa"], "en": ["Suggestions, common prefix", "GET /api/cities/suggest?q=sa"] },
+    "S2": { "fr": ["Suggestions, préfixe rare", "GET /api/cities/suggest?q=vestrav"], "en": ["Suggestions, rare prefix", "GET /api/cities/suggest?q=vestrav"] },
+    "A1": { "fr": ["API des villes", "GET /api/cities"], "en": ["Cities API", "GET /api/cities"] },
+    "E1": { "fr": ["Export CSV de 10 000 lignes", "GET /cities/export.csv"], "en": ["CSV export, 10,000 rows", "GET /cities/export.csv"] },
+    "W1": { "fr": ["Envoyer une proposition", "POST /cities/{id}/corrections"], "en": ["Send a correction", "POST /cities/{id}/corrections"] }
+  },
+  "pages": {
+    "accueil": { "fr": "Accueil", "en": "Home" },
+    "pays": { "fr": "Pays", "en": "Countries" },
+    "grand_pays": { "fr": "Grand pays", "en": "Large country" },
+    "petit_pays": { "fr": "Petit pays", "en": "Small country" },
+    "villes": { "fr": "Villes", "en": "Cities" },
+    "ville": { "fr": "Ville", "en": "City" },
+    "ville_chiffres": { "fr": "Ville, chiffres", "en": "City, figures" },
+    "retrait": { "fr": "Confirmation du retrait", "en": "Withdrawal confirmation" },
+    "apropos": { "fr": "À propos", "en": "About" }
+  },
+  "froid": {
+    "seul": { "fr": "Démarrage à froid", "en": "Cold start" },
+    "base_arretee": { "fr": "Démarrage à froid, base de Symfony arrêtée", "en": "Cold start, Symfony's database stopped" },
+    "base_lancee": { "fr": "Démarrage à froid, base de Symfony déjà lancée", "en": "Cold start, Symfony's database already running" }
+  }
+}

@@ -1,9 +1,9 @@
 # /var/www/lingot-poc/compose.prod.yml — démonstrations de Lingot sur la VM mutualisée mutu-1 :
 # les deux livraisons du POC, puis les applications servies par le binaire courant (image demos).
-# Plage de ports du site : 88xx (POC Lingot 8800, POC Symfony 8801, Réservations 8802, Fil 8803, Notes 8804, Vitrine des composants 8805, lingot.run en Lingot 8806, jumelle Symfony de Réservations 8807, jumelle Symfony du Fil 8808, jumelle Symfony de Notes 8809). Aucune donnée durable : les bases
+# Plage de ports du site : 88xx (POC Lingot 8800, POC Symfony 8801, Réservations 8802, Fil 8803, Notes 8804, Vitrine des composants 8805, lingot.run en Lingot 8806, jumelle Symfony de Réservations 8807, jumelle Symfony du Fil 8808, jumelle Symfony de Notes 8809, Atlas 8810, jumelle Symfony d'Atlas 8811). Aucune donnée durable : les bases
 # sont en mémoire et chaque démarrage recharge le jeu de démonstration.
 # Secret dans /var/www/lingot-poc/shared/app.env (APP_SECRET).
-# Supervision d'une démo (APP = reservations, fil, notes, ui, site ou todo) : l'application est dans /apps/$APP, pas dans le dossier de départ.
+# Supervision d'une démo (APP = reservations, fil, notes, ui, site, todo ou atlas) : l'application est dans /apps/$APP, pas dans le dossier de départ.
 #   docker exec -w /apps/fil lingot-poc-fil lingot monitor app     puis ouvrir l'adresse avec https://fil.lingot.run à la place de http://localhost:8080 (60 s, une fois)
 #   docker exec -w /apps/fil lingot-poc-fil lingot logs app --follow
 services:
@@ -163,6 +163,36 @@ services:
           cpus: "0.5"
     logging: *logging
 
+  # Jumelle Symfony d'Atlas (jumeaux/atlas-symfony), écrite à l'aveugle, servie telle quelle.
+  # Sa base `atlas` est créée au démarrage dans le service `db`, puis chargée du jeu de démonstration.
+  atlas-symfony:
+    image: lingot-poc/atlas-symfony:${ATLAS_SYMFONY_VERSION:?ATLAS_SYMFONY_VERSION non définie — voir /var/www/lingot-poc/.env}
+    container_name: lingot-poc-atlas-symfony
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      DB_HOST: db
+      ATLAS_WORKERS: "2"
+      ATLAS_THREADS: "4"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/about"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+    ports:
+      - "127.0.0.1:8811:8080"
+    tmpfs:
+      - /app/var:uid=33,gid=33,size=64m
+      - /tmp:uid=33,gid=33,size=32m
+    read_only: true
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.5"
+    logging: *logging
+
   reservations: &demo
     image: lingot-poc/demos:${DEMOS_VERSION:?DEMOS_VERSION non définie — voir /var/www/lingot-poc/.env}
     container_name: lingot-poc-reservations
@@ -200,6 +230,15 @@ services:
       - "127.0.0.1:8804:8080"
     tmpfs:
       - /apps/notes/data:uid=65534,gid=65534,size=128m
+  atlas:
+    <<: *demo
+    container_name: lingot-poc-atlas
+    environment:
+      APP: atlas
+    ports:
+      - "127.0.0.1:8810:8080"
+    tmpfs:
+      - /apps/atlas/data:uid=65534,gid=65534,size=128m
 
   ui:
     <<: *demo
