@@ -7,8 +7,8 @@
 		worker {
 			file /app/public/index.php
 			num {$ATLAS_WORKERS:16}
-			env APP_RUNTIME_OPTIONS ""
 			env FRANKENPHP_LOOP_MAX 0
+			env FRANKENPHP_WORKER 1
 		}
 	}
 }

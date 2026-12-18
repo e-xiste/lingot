@@ -35,7 +35,7 @@ pg_up() {
 }
 
 build() {
-  (cd app && composer install --no-dev --classmap-authoritative --no-interaction --quiet)
+  (cd app && composer install --no-dev --no-interaction --quiet)
   docker build -q -t "$IMAGE" -f docker/Dockerfile . >/dev/null
 }
 
