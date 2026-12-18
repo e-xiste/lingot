@@ -21,6 +21,7 @@ invalid_param = "invalid"
 bad_query = "invalid"
 
 [extensions]
-fuel = 1000000000
-file_bytes = 67108864
+fuel = 10000000000
+file_bytes = 33554432
+memory_bytes = 134217728
 budgets_per_minute = 100000

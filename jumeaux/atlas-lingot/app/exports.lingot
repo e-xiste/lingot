@@ -18,7 +18,7 @@ view export_rows(q text = null, country text = null, sort text = null) as
   page 1000;
 policy export_rows: public;
 
-download "/cities/export.csv" (q text = null, country text = null, sort text = null)
+download "/cities/export.csv" (q text = null, country text = null, sort text = null, size text = null, page text = null)
   from export_rows(q => :q, country => :country, sort => :sort) through cities_csv;
-download "/cities/export.json" (q text = null, country text = null, sort text = null)
+download "/cities/export.json" (q text = null, country text = null, sort text = null, size text = null, page text = null)
   from export_rows(q => :q, country => :country, sort => :sort) through cities_json;

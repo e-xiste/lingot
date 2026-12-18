@@ -73,3 +73,27 @@ Fin : 2026-12-18 10:25 (temps de développement : 12:03-12:22 puis 09:56-10:25, 
 Fichiers écrits par moi (hors kit généré par `lingot ext new`) : 7 `.lingot` (435 lignes), 16 gabarits HTML (351), 1 CSS (109), 1 JavaScript (165), `lingot.toml` + `messages/fr.toml` (28), 2 Python (145 : préparation de l'import, jeu d'essai), 1 shell (26), 1 Rust (95).
 
 `unscoped` : 2, `unscoped (seq)` sur `propose_first` et `theme_first` : le compteur qui rend unique l'adresse du compte anonyme (repli sans JavaScript) n'appartient à aucun compte.
+
+## Tour de correction
+
+Début : 2026-12-18 11:33:52. Tests en échec reçus : F2-18, F2-19, F3-08, F4-02, F4-03, F4-04, F4-06, F4-07, F6-10, F10-02, V1-03, V1-04, V1-05.
+
+
+Lectures MCP du tour : `recettes/fichiers` (1 988 o), `ref/gabarits` (3 127, relue), `recettes/extensions-vues` (3 531, relue), `ref/expressions` (2 854, relue), `ref/pages` (1 424, relue), `recettes/extensions-fichiers` (3 312, relue), `recettes/exports` (1 930, relue). Total 18 166 o.
+
+Vérifications du tour :
+- E0130 `fuel` hors bornes (sonde à 10^12) : la correction proposée donne le plafond, 10^10 ; appliquée telle quelle, compile.
+- Note de `check` : `file_bytes` au-dessus de `memory_bytes` ; `memory_bytes = 134217728`, `file_bytes = 33554432` : compile.
+- E0404 : rang d'une correspondance par sous-requête comparée (pour `q` + page dans l'API). Correction proposée (`exists`, colonne seule) inapplicable à un rang : abandon.
+- E0401 puis E0406 : compte de l'API par l'index de trigrammes (sous-requête sur `cities`), `scan` refusé dans une sous-requête : abandon.
+- E0205 puis E0510/E0508 : `/cities/{id}` en 404 par un défaut `null` du paramètre de chemin, refusé (« a malformed path segment names no page (400) ») : abandon pour une colonne `sid` texte.
+- E0101 `unique` en colonne : correction proposée (`unique (sid)` au niveau table) appliquée telle quelle, compile.
+
+Corrections :
+- Exports sur le grand jeu : 400 `too_costly`, carburant du module (10^9) épuisé à 10 000 lignes par le parcours en arbre du kit. Module réécrit (lecteur à plat des objets de `rows`, échappements `\uXXXX` et paires de substitution compris, 3 tests), `fuel` au plafond. 10 000 lignes : 0,3 s ; avec `q=an` : 2,2 s. Recoupé avec l'API page à page (défaut, `population`, `name`+`FR`) : identique.
+- `page` et `size` acceptés (texte, ignorés) par les deux exports.
+- `/cities/abc` et `/cities/1.5` en 404 : colonne `cities.sid` (texte, unique), lecture par `sid` ; ré-import petit et grand (48 s).
+- Revérifié : oracle petit jeu (144 combinaisons, 0 écart, curseurs `q` sur les 4 tris), CDP 47/47 avec JavaScript et 14/14 sans.
+- V1-03/V1-04 sondés sur le grand jeu (API et page, 4 tris, première, milieu, dernière, au-delà, avec et sans pays) : justes, environ 1 ms. Cause de l'échec non trouvée.
+- Impossible : voir LIVRAISON.md (cookie d'un an, types des exports, erreur JSON d'un `download`, `q` avec numéro de page).
+Fin : 2026-12-18 11:41:23

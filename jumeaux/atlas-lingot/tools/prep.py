@@ -104,10 +104,10 @@ with open(os.path.join(dst, 'countries.csv'), 'w', newline='', encoding='utf-8')
 with open(os.path.join(dst, 'cities.csv'), 'w', newline='', encoding='utf-8') as f:
     w = csv.writer(f, lineterminator='\n')
     w.writerow(['id', 'country', 'name', 'name_lower', 'population', 'lat', 'lon', 'lat_fr', 'lon_fr',
-                'rank', 'share'])
+                'rank', 'share', 'sid'])
     for c in cities:
         w.writerow([c[0], c[1], c[2], simple_lower(c[2]), c[3], num(c[4]), num(c[5]),
-                    c[4].replace('.', ','), c[5].replace('.', ','), rank[c[0]], share[c[0]]])
+                    c[4].replace('.', ','), c[5].replace('.', ','), rank[c[0]], share[c[0]], c[0]])
 
 with open(os.path.join(dst, 'seq.csv'), 'w', newline='', encoding='utf-8') as f:
     f.write('id,n\n1,0\n')

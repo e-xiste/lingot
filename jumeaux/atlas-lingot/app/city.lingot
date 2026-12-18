@@ -1,6 +1,6 @@
 -- Ville, propositions, retrait.
 
-view city(city_id id) returns one as
+view city(city_id text) returns one as
   select c.id, c.name, c.country, c.population, c.lat, c.lon, c.lat_fr, c.lon_fr,
          c.rank, c.share, k.name as country_name, k.city_count,
          round(c.population / 1000000, 1) as pop_m,
@@ -8,24 +8,25 @@ view city(city_id id) returns one as
          'tip-city' as tip
   from cities c
   join countries k on k.code = c.country
-  where c.id = :city_id;
+  where c.sid = :city_id;
 policy city: public;
 
-view city_corrections(city_id id) as
+view city_corrections(city_id text) as
   select r.id, r.field, r.value, r.comment, r.seen_on, r.created_at,
          r.owner = session.user_id as mine
-  from corrections r
-  where r.city_id = :city_id
+  from cities c
+  join corrections r on r.city_id = c.id
+  where c.sid = :city_id
   order by r.created_at desc, r.id desc
   limit 1000;
 policy city_corrections: public;
 
 -- Page de confirmation du retrait : la proposition de ce navigateur seulement.
-view my_correction(city_id id, correction_id id) returns one as
+view my_correction(city_id text, correction_id id) returns one as
   select r.id, r.field, r.value, r.comment, c.id as city_id, c.name as city_name
   from corrections r
   join cities c on c.id = r.city_id
-  where r.id = :correction_id and r.city_id = :city_id and r.owner = session.user_id;
+  where r.id = :correction_id and c.sid = :city_id and r.owner = session.user_id;
 policy my_correction: public;
 
 action propose(city_id id, field field_kind, value text, comment text = null, seen_on date = null) as

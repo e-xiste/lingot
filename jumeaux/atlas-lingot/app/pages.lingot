@@ -27,12 +27,12 @@ page "/cities" (q text = null, country text = null, sort text = null,
   load qc = q_count(q => :q, country => :country, size => :size, page => :page)
   render "cities.html" layout "base.html";
 
-page "/cities/{city_id}" (city_id id, tab text = null)
+page "/cities/{city_id}" (city_id text, tab text = null)
   load city = city(city_id => :city_id)
   load corrections = city_corrections(city_id => :city_id)
   render "city.html" layout "base.html";
 
-page "/cities/{city_id}/corrections/{correction_id}/withdraw" (city_id id, correction_id id)
+page "/cities/{city_id}/corrections/{correction_id}/withdraw" (city_id text, correction_id id)
   load c = my_correction(city_id => :city_id, correction_id => :correction_id)
   render "withdraw.html" layout "base.html";
 

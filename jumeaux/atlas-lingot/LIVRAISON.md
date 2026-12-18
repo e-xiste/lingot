@@ -31,7 +31,7 @@ Les données vont dans `data/atlas.redb` (hors git). `tools/gen.py <dossier> <n>
 1. **Cookie de session : 30 jours** (`Max-Age=2592000`), fixé par Lingot, sans réglage ; le cahier demande au moins un an.
 2. **Exports servis en `application/octet-stream`** (Lingot type le fichier produit par un module d'après son contenu), pas `text/csv` / `application/json`. `Content-Disposition: attachment` est bien posé. (`download ... as csv` aurait donné un CSV à `;` et virgule décimale à cause de `[i18n] fr`.)
 3. **`q` et page lointaine** : la page HTML pagine avec `q` par les liens (curseur) ; une adresse `/cities?q=...&page=N` tapée directement (N > 1, sans curseur) montre zéro ligne. L'API `/api/cities?q=...` rend un `count` exact mais seulement les premières lignes (jusqu'à 100, page 1) : sans OFFSET ni curseur dans le contrat, pas de saut.
-4. `/cities/abc` (identifiant non entier) répond 400, pas 404 (typage du paramètre de chemin par Lingot).
+4. *(Corrigé au tour de correction : `/cities/abc` répond 404, par une colonne `sid` texte unique.)*
 5. `size` hors 1..100 avec `q` vide : la page de `form-error` est rendue ; `size=0` ou `size=1000` sur la page HTML passent par le paramètre implicite `limit` des vues paginées et peuvent répondre 400 au lieu de la page avec `form-error`.
 6. Un retrait forgé par un navigateur sans compte est renvoyé (303) vers `/` (page de connexion configurée) au lieu d'un 403 ; un navigateur qui a un compte reçoit 403. Rien n'est jamais retiré.
 7. Sans JavaScript, deux premiers envois simultanés depuis deux navigateurs neufs peuvent tirer la même adresse du compteur : le second reçoit `form-error` (« renvoyez le formulaire »). Limite d'inscriptions de Lingot : 1 000 par minute et par client (plafond de la configuration).
@@ -51,3 +51,16 @@ Les données vont dans `data/atlas.redb` (hors git). `tools/gen.py <dossier> <n>
 - `sort (...)` natif : le sens décroissant inverse aussi l'identifiant de départage.
 - `as csv` impose `;` et virgule décimale en français ; le fichier d'un module n'a pas de type déclarable.
 - `limit n` d'un `array` est littéral ; un partiel ne reçoit qu'une ligne, pas une valeur.
+
+## Tour de correction : ce qui reste impossible avec Lingot, et pourquoi
+
+Corrigé : exports sur le grand jeu (carburant du module épuisé à 10 000 lignes : module réécrit sans arbre JSON, `fuel` au plafond 10^10), paramètres `page` et `size` acceptés et sans effet sur les exports, `/cities/abc` en 404.
+
+Reste impossible :
+
+- **F6-10, cookie d'un an.** Le seul cookie est la session de Lingot (`lingot_session`, HttpOnly, 30 jours). Aucune clé de configuration ne règle sa durée (E0130 liste les clés de `[auth]`) et une application ne pose aucun cookie à elle.
+- **F4-02/F4-03, `text/csv` et `application/json`.** Un `download ... through` sert le fichier rendu par un module avec un type lu au contenu (`application/octet-stream` pour du texte), sans déclaration possible. `download ... as csv` aurait le bon type mais écrit `;` et la virgule décimale en `[i18n] fr` : contraire à l'annexe B.
+- **F4-07, erreur JSON des exports.** Un `download` répond comme une page (recette `exports` : « réponses d'une page ») : 400 avec en-tête `X-Lingot-Error: invalid` mais un corps HTML. Seul `expose` rend `{"error": {"code": ...}}`, et `expose` ne sert pas de fichier.
+- **F2-18/F2-19/F10-02, `q` avec un numéro de page.** Sans `OFFSET`, sans fonction de fenêtre, et sans sous-requête comparable (E0404 : « cannot be compared ... or used in a condition »), le rang d'une ville parmi les correspondances d'un `q` arbitraire ne se calcule pas ; les positions précalculées ne valent que sans `q`. La page HTML pagine `q` par curseur signé (liens `page-next`/`page-prev`, rechargeables), mais `/cities?q=...&page=N` tapé à la main et `/api/cities?q=...&page=N` (N > 1) rendent zéro ligne. Une fonction d'extension ne peut pas trancher non plus : ses arguments excluent les sous-requêtes.
+- **Lenteur de l'API avec `q`** sur 1 M de villes (~3 s) : une sous-requête ne peut pas déclarer `scan` (E0406), le compte passe donc par les 1 M positions de la liste et non par l'index de trigrammes.
+- **V1-03/V1-04** : sur mon grand jeu (1 M), tous les tris, première page, page du milieu, dernière page et au-delà, par l'API et par la page, rendent les bonnes lignes en 1 ms environ (vérifié contre l'ordre attendu). Je n'ai pas trouvé la cause de l'échec ; si ces tests passent par `q` avec un numéro de page, c'est la limite ci-dessus.

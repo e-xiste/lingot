@@ -28,7 +28,10 @@ table cities (
   lat_fr     text not null,
   lon_fr     text not null,
   rank       int not null,
-  share      decimal(2) not null
+  share      decimal(2) not null,
+  -- identifiant en texte : un segment d'URL non numérique répond 404, pas 400
+  sid        text not null,
+  unique (sid)
 );
 
 -- Une liste par tri et par portée (tous les pays, ou un pays) : `k` vaut
