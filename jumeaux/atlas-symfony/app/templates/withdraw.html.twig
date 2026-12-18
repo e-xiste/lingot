@@ -1,0 +1,13 @@
+{% extends 'base.html.twig' %}
+{% set section = 'cities' %}
+{% block title %}Retirer une proposition{% endblock %}
+{% block body %}
+<h1>Retirer cette proposition ?</h1>
+<p>Proposition sur <a href="/cities/{{ city.id }}">{{ city.name }}</a> : <strong>{{ fields[c.field] }}</strong> : {{ c.value }}</p>
+{% if c.comment %}<p class="comment">{{ c.comment }}</p>{% endif %}
+<p>Elle disparaîtra de la liste. Cette action est définitive.</p>
+<form method="post" action="/cities/{{ city.id }}/corrections/{{ c.id }}/withdraw">
+  <input type="hidden" name="_token" value="{{ token }}">
+  <div class="actions"><button type="submit" class="danger" data-testid="withdraw-confirm">Retirer</button> <a class="btn" data-testid="withdraw-cancel" href="/cities/{{ city.id }}?tab=corrections">Annuler</a></div>
+</form>
+{% endblock %}

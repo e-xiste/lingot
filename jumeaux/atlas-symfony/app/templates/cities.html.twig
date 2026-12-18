@@ -1,0 +1,57 @@
+{% extends 'base.html.twig' %}
+{% set section = 'cities' %}
+{% block title %}Villes{% endblock %}
+{% block body %}
+<h1>Villes</h1>
+<form class="filters" action="/cities" method="get" aria-label="Filtrer les villes">
+  <div class="field"><label for="f-q">Nom contient</label><input id="f-q" name="q" type="search" data-testid="filter-q" value="{{ cq.q }}"></div>
+  <div class="field"><label for="f-country">Pays</label>
+    <select id="f-country" name="country" data-testid="filter-country">
+      <option value="">Tous</option>
+      {% for c in countries %}<option value="{{ c.code }}"{% if c.code == cq.country %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-size">Par page</label>
+    <select id="f-size" name="size" data-testid="filter-size">
+      {% for s in [25, 50, 100] %}<option value="{{ s }}"{% if s == cq.size %} selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select></div>
+  {% if cq.sort != '-population' and cq.error is null %}<input type="hidden" name="sort" value="{{ cq.sort }}">{% endif %}
+  <div class="field"><button type="submit" data-testid="filter-submit">Filtrer</button></div>
+</form>
+{% if cq.error %}<p class="error" data-testid="form-error" role="alert">{{ cq.error }}</p>{% endif %}
+<div class="tablehead">
+  <p data-testid="result-count" data-count="{{ count }}" aria-live="polite"><strong>{{ count|n }}</strong> {{ count > 1 ? 'villes' : 'ville' }}</p>
+  {% set ep = cq.params({page: null, size: null})|url_encode %}
+  <div class="menu-wrap">
+    <button type="button" class="js-only" id="export-button" data-testid="export-button" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+    <ul class="menu" id="export-menu" role="menu" data-testid="export-menu" aria-label="Exporter la vue">
+      <li role="none"><a role="menuitem" data-testid="export-csv" href="/cities/export.csv{{ ep ? '?' ~ ep }}" download>Exporter en CSV</a></li>
+      <li role="none"><a role="menuitem" data-testid="export-json" href="/cities/export.json{{ ep ? '?' ~ ep }}" download>Exporter en JSON</a></li>
+    </ul>
+  </div>
+</div>
+{% macro sortlink(cq, col, label) %}
+  {%- set next = cq.sort == col ? '-' ~ col : col -%}
+  <a data-testid="sort-{{ col }}" href="/cities?{{ cq.params({sort: next == '-population' ? null : next, page: null})|url_encode }}">{{ label }}<span class="sortmark" aria-hidden="true">{{ cq.sort == col ? ' ▲' : (cq.sort == '-' ~ col ? ' ▼' : '') }}</span></a>
+{%- endmacro %}
+{% import _self as s %}
+<table class="data" data-testid="cities-table">
+  <caption class="sr-only">Villes, triées par {{ cq.sort ends with 'name' ? 'nom' : 'population' }} {{ cq.sort starts with '-' ? 'décroissant(e)' : 'croissant(e)' }}</caption>
+  <thead><tr>
+    <th scope="col"{% if cq.sort == 'name' %} aria-sort="ascending"{% elseif cq.sort == '-name' %} aria-sort="descending"{% endif %}>{{ s.sortlink(cq, 'name', 'Nom') }}</th>
+    <th scope="col">Pays</th>
+    <th scope="col" class="num"{% if cq.sort == 'population' %} aria-sort="ascending"{% elseif cq.sort == '-population' %} aria-sort="descending"{% endif %}>{{ s.sortlink(cq, 'population', 'Population') }}</th>
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr data-testid="city-row" data-city-id="{{ r.id }}" data-population="{{ r.population }}" data-country="{{ r.country }}"><td><a data-testid="city-link" href="/cities/{{ r.id }}">{{ r.name }}</a></td><td>{{ countries[r.country].name ?? r.country }}</td><td class="num">{{ r.population|n }}</td></tr>
+  {% else %}
+  <tr><td colspan="3" class="muted">Aucune ville.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<div class="pager">
+  {% if cq.page > 1 %}<a data-testid="page-prev" rel="prev" href="/cities?{{ cq.params({page: cq.page - 1 > 1 ? min(cq.page - 1, last) : null})|url_encode }}">← Précédente</a>{% endif %}
+  <span data-testid="page-current" data-page="{{ cq.page }}">Page {{ cq.page|n }} sur {{ last|n }}</span>
+  {% if cq.page < last %}<a data-testid="page-next" rel="next" href="/cities?{{ cq.params({page: cq.page + 1})|url_encode }}">Suivante →</a>{% endif %}
+</div>
+{% endblock %}

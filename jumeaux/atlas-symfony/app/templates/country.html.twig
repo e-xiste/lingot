@@ -1,0 +1,39 @@
+{% extends 'base.html.twig' %}
+{% import '_macros.html.twig' as m %}
+{% set section = 'countries' %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/countries">Pays</a> › {{ c.code }}</p>
+<h1 data-testid="country-name">{{ c.name }}</h1>
+<dl class="figures">
+  <div><dt>Région</dt><dd>{{ c.region }}</dd></div>
+  <div><dt>Population</dt><dd data-testid="country-population" data-value="{{ c.population }}">{{ c.population|n }}</dd></div>
+  <div><dt>Superficie</dt><dd data-testid="country-area" data-value="{{ c.area }}">{{ c.area|n }} km²</dd></div>
+  <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{ c.city_count }}">{{ c.city_count|n }}</dd></div>
+  <div><dt>Population urbaine</dt><dd>{{ m.abbr(c.city_pop, 'tt-urban') }}</dd></div>
+</dl>
+<p><a class="btn" data-testid="country-cities" href="/cities?country={{ c.code }}">Voir les villes de ce pays</a></p>
+<section aria-labelledby="h-chart">
+  <h2 id="h-chart">Les plus grandes villes</h2>
+  {% set h = top|length * 34 + 8 %}
+  <svg data-testid="city-chart" class="chart" viewBox="0 0 640 {{ max(h, 42) }}" role="img" aria-labelledby="chart-title" preserveAspectRatio="xMinYMin meet">
+    <title id="chart-title">Population des {{ top|length }} villes les plus peuplées : {{ c.name }}</title>
+    {% for r in top %}
+    {% set y = loop.index0 * 34 + 4 %}
+    {% set w = max(2, (r.population / max * 330)|round(1)) %}
+    <text class="chart-label" x="0" y="{{ y + 19 }}">{{ r.name|length > 24 ? r.name|slice(0, 23) ~ '…' : r.name }}</text>
+    <rect class="chart-bar" data-testid="chart-bar" data-city-id="{{ r.id }}" data-value="{{ r.population }}" x="200" y="{{ y + 4 }}" width="{{ w }}" height="22" rx="3"></rect>
+    <text class="chart-value" x="{{ 206 + w }}" y="{{ y + 19 }}">{{ r.population|abbr }}</text>
+    {% endfor %}
+  </svg>
+  <table class="data" data-testid="city-chart-table">
+    <caption>Les {{ top|length }} villes les plus peuplées</caption>
+    <thead><tr><th scope="col">Rang</th><th scope="col">Ville</th><th scope="col" class="num">Population</th></tr></thead>
+    <tbody>
+    {% for r in top %}
+    <tr><td>{{ loop.index }}</td><td><a href="/cities/{{ r.id }}">{{ r.name }}</a></td><td class="num">{{ r.population|n }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

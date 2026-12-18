@@ -1,0 +1,3 @@
+{% macro abbr(n, id) -%}
+<span class="tip"><span class="abbr" tabindex="0" data-testid="abbr-number" data-value="{{ n }}" aria-describedby="{{ id }}">{{ n|abbr }}</span><span class="tooltip" role="tooltip" id="{{ id }}" data-testid="abbr-tooltip">{{ n|n }}</span></span>
+{%- endmacro %}

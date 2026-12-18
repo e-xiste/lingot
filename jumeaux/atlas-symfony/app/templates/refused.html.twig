@@ -1,0 +1,7 @@
+{% extends 'base.html.twig' %}
+{% block title %}Action refusée{% endblock %}
+{% block body %}
+<h1>Action refusée</h1>
+<p class="error" data-testid="form-error" role="alert">Cette action n’est pas permise depuis ce navigateur, ou la demande ne vient pas de ce site.</p>
+<p><a href="/">Retour à l’accueil</a></p>
+{% endblock %}

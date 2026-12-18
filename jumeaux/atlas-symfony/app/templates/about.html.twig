@@ -1,0 +1,24 @@
+{% extends 'base.html.twig' %}
+{% set section = 'about' %}
+{% block title %}À propos{% endblock %}
+{% block body %}
+<h1>À propos</h1>
+<p>Atlas présente les pays et les villes du monde. Voici les questions qu’on nous pose le plus souvent.</p>
+{% set faq = [
+  ['D’où viennent les données ?', 'Les pays et les villes sont importés depuis des fichiers CSV. Ils ne sont pas modifiables depuis le site.'],
+  ['Comment chercher une ville ?', 'Tapez au moins deux lettres dans le champ « Aller à » de l’en-tête : des suggestions apparaissent. Sans JavaScript, le formulaire mène au tableau des villes filtré par ce terme.'],
+  ['Comment trier et filtrer le tableau ?', 'Cliquez sur l’en-tête « Nom » ou « Population » pour trier, une seconde fois pour inverser l’ordre. Le formulaire au-dessus du tableau filtre par nom et par pays.'],
+  ['Puis-je télécharger les données ?', 'Oui : le menu « Exporter » du tableau des villes télécharge la vue courante en CSV ou en JSON, jusqu’à 10 000 lignes.'],
+  ['À quoi sert une proposition ?', 'Elle signale une erreur sur une ville : nom, population ou pays. Elle ne modifie pas la ville ; elle reste visible de tous.'],
+  ['Puis-je retirer ma proposition ?', 'Oui, depuis le navigateur qui l’a envoyée : un cookie le reconnaît pendant plus d’un an. Personne d’autre ne peut la retirer.'],
+  ['Le thème sombre est-il retenu ?', 'Oui : le choix clair, sombre ou système est gardé dans un cookie et appliqué dès le chargement de la page.'],
+] %}
+<div class="faq">
+  {% for q in faq %}
+  <details data-testid="faq-item">
+    <summary data-testid="faq-question">{{ q[0] }}</summary>
+    <div class="answer" data-testid="faq-answer"><p>{{ q[1] }}</p></div>
+  </details>
+  {% endfor %}
+</div>
+{% endblock %}
