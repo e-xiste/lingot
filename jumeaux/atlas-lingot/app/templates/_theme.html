@@ -1,0 +1,7 @@
+<label for="theme-select">Thème</label>
+      <select id="theme-select" name="theme" data-testid="theme-select">
+        <option value="system" {{#if me.theme == 'system'}}selected{{/if}}>Système</option>
+        <option value="light" {{#if me.theme == 'light'}}selected{{/if}}>Clair</option>
+        <option value="dark" {{#if me.theme == 'dark'}}selected{{/if}}>Sombre</option>
+      </select>
+      <button type="submit" class="btn nojs" data-testid="theme-submit">Appliquer</button>

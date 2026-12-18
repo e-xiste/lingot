@@ -1,0 +1,74 @@
+-- Données importées (annexe C), complétées à l'import par tools/prep.py :
+-- positions de chaque tri, rang dans le pays, part urbaine, compteurs.
+
+enum field_kind ('name', 'population', 'country');
+enum theme_kind ('light', 'dark', 'system');
+
+table countries (
+  id         id primary key,
+  code       text not null,
+  name       text not null,
+  region     text not null,
+  population int not null,
+  area       int not null,
+  city_count int not null,
+  urban      int not null,
+  top_pop    int not null,
+  unique (code)
+);
+
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  name_lower text not null,
+  population int not null,
+  lat        json not null,
+  lon        json not null,
+  lat_fr     text not null,
+  lon_fr     text not null,
+  rank       int not null,
+  share      decimal(2) not null
+);
+
+-- Une liste par tri et par portée (tous les pays, ou un pays) : `k` vaut
+-- '-population:*', 'name:FR'... ; `n` est son nombre de villes.
+table lists (
+  id id primary key,
+  k  text not null,
+  n  int not null,
+  unique (k)
+);
+
+-- Position de chaque ville dans chaque liste : la page N se lit par intervalle.
+table ord (
+  id      id primary key,
+  list_id id not null,
+  pos     int not null,
+  city_id id not null
+);
+
+-- Compteur qui rend unique l'adresse du compte anonyme sans JavaScript.
+table seq (
+  id id primary key,
+  n  int not null
+);
+
+-- Un navigateur = un compte anonyme, créé à sa première écriture.
+table visitors (
+  id      id primary key,
+  user_id id not null references auth_user(id) on delete cascade,
+  theme   theme_kind not null default 'system',
+  unique (user_id)
+);
+
+table corrections (
+  id         id primary key,
+  city_id    id not null references cities(id) on delete cascade,
+  owner      id not null references auth_user(id) on delete cascade,
+  field      field_kind not null,
+  value      text not null,
+  comment    text not null default '',
+  seen_on    date,
+  created_at timestamp not null default now()
+);

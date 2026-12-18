@@ -1,0 +1,22 @@
+<input type="hidden" name="city_id" value="{{city.id}}">
+  <div class="field">
+    <label for="correction-field">Champ à corriger</label>
+    <select id="correction-field" name="field" data-testid="correction-field">
+      <option value="name">Nom</option>
+      <option value="population">Population</option>
+      <option value="country">Pays (code ISO)</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="correction-value">Valeur proposée</label>
+    <input id="correction-value" name="value" type="text" value="{{request.input.value}}" data-testid="correction-value">
+  </div>
+  <div class="field">
+    <label for="correction-comment">Commentaire (facultatif)</label>
+    <textarea id="correction-comment" name="comment" rows="3" data-testid="correction-comment">{{request.input.comment}}</textarea>
+  </div>
+  <div class="field">
+    <label for="correction-date">Date de constat (facultative)</label>
+    <input id="correction-date" name="seen_on" type="date" data-testid="correction-date">
+  </div>
+  <button type="submit" class="btn" data-testid="correction-submit">Envoyer la proposition</button>

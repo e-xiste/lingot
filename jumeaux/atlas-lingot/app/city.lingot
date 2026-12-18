@@ -1,0 +1,92 @@
+-- Ville, propositions, retrait.
+
+view city(city_id id) returns one as
+  select c.id, c.name, c.country, c.population, c.lat, c.lon, c.lat_fr, c.lon_fr,
+         c.rank, c.share, k.name as country_name, k.city_count,
+         round(c.population / 1000000, 1) as pop_m,
+         round(c.population / 1000, 1) as pop_k,
+         'tip-city' as tip
+  from cities c
+  join countries k on k.code = c.country
+  where c.id = :city_id;
+policy city: public;
+
+view city_corrections(city_id id) as
+  select r.id, r.field, r.value, r.comment, r.seen_on, r.created_at,
+         r.owner = session.user_id as mine
+  from corrections r
+  where r.city_id = :city_id
+  order by r.created_at desc, r.id desc
+  limit 1000;
+policy city_corrections: public;
+
+-- Page de confirmation du retrait : la proposition de ce navigateur seulement.
+view my_correction(city_id id, correction_id id) returns one as
+  select r.id, r.field, r.value, r.comment, c.id as city_id, c.name as city_name
+  from corrections r
+  join cities c on c.id = r.city_id
+  where r.id = :correction_id and r.city_id = :city_id and r.owner = session.user_id;
+policy my_correction: public;
+
+action propose(city_id id, field field_kind, value text, comment text = null, seen_on date = null) as
+begin
+  check exists (select 1 from cities c where c.id = :city_id) else 'not_found';
+  check length(trim(:value)) between 1 and 100 else 'value_length';
+  check :field <> 'population'
+     or (only(trim(:value), '0123456789') and length(trim(:value)) <= 8) else 'population_invalid';
+  check :field <> 'country'
+     or exists (select 1 from countries k where k.code = trim(:value)) else 'country_unknown';
+  check :comment is null or length(trim(:comment)) <= 500 else 'comment_length';
+  check :seen_on is null or :seen_on <= today() else 'date_future';
+  let id = insert into corrections (city_id, owner, field, value, comment, seen_on)
+    values (:city_id, session.user_id, :field, trim(:value), coalesce(trim(:comment), ''), :seen_on)
+    returning id;
+  return :id as id;
+end;
+policy propose: authenticated;
+
+-- Premier envoi d'un navigateur : crée son compte anonyme (cookie de session).
+action propose_first(email text, password text, city_id id, field field_kind, value text,
+                     comment text = null, seen_on date = null) as
+begin
+  check exists (select 1 from cities c where c.id = :city_id) else 'not_found';
+  check length(trim(:value)) between 1 and 100 else 'value_length';
+  check :field <> 'population'
+     or (only(trim(:value), '0123456789') and length(trim(:value)) <= 8) else 'population_invalid';
+  check :field <> 'country'
+     or exists (select 1 from countries k where k.code = trim(:value)) else 'country_unknown';
+  check :comment is null or length(trim(:comment)) <= 500 else 'comment_length';
+  check :seen_on is null or :seen_on <= today() else 'date_future';
+  let uid = auth_signup(:email, :password);
+  insert into visitors (user_id) values (:uid);
+  update seq set n = n + 1 where id = 1;
+  let id = insert into corrections (city_id, owner, field, value, comment, seen_on)
+    values (:city_id, :uid, :field, trim(:value), coalesce(trim(:comment), ''), :seen_on)
+    returning id;
+  return :id as id;
+end;
+policy propose_first: public unscoped (seq);
+
+action withdraw(correction_id id) as
+begin
+  let n = delete from corrections where id = :correction_id and owner = session.user_id;
+  check :n = 1 else 'not_found';
+end;
+policy withdraw: exists (select 1 from corrections r
+                         where r.id = :correction_id and r.owner = session.user_id);
+
+-- Thème
+action set_theme(theme theme_kind) as
+begin
+  insert into visitors (user_id, theme) values (session.user_id, :theme)
+    on conflict (user_id) do update set theme = excluded.theme;
+end;
+policy set_theme: authenticated;
+
+action theme_first(email text, password text, theme theme_kind) as
+begin
+  let uid = auth_signup(:email, :password);
+  insert into visitors (user_id, theme) values (:uid, :theme);
+  update seq set n = n + 1 where id = 1;
+end;
+policy theme_first: public unscoped (seq);

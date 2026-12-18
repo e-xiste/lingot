@@ -1,0 +1,21 @@
+<h1>Atlas des pays et des villes</h1>
+<p class="lead">Explorez les pays, leurs villes et proposez des corrections.</p>
+<div class="cols">
+<section aria-labelledby="h-countries" class="card">
+  <h2 id="h-countries">Les cinq pays les plus peuplés</h2>
+  <ol class="tops">
+    {{#each countries.rows as a}}
+    <li data-testid="top-country" data-code="{{a.code}}"><a href="/countries/{{a.code}}">{{a.name}}</a> {{> abbr}}</li>
+    {{/each}}
+  </ol>
+</section>
+<section aria-labelledby="h-cities" class="card">
+  <h2 id="h-cities">Les cinq villes les plus peuplées</h2>
+  <ol class="tops">
+    {{#each cities.rows as a}}
+    <li data-testid="top-city" data-city-id="{{a.id}}"><a href="/cities/{{a.id}}">{{a.name}}</a> <span class="muted">({{a.country}})</span> {{> abbr}}</li>
+    {{/each}}
+  </ol>
+</section>
+</div>
+<p><a class="btn" href="/cities">Parcourir toutes les villes</a> <a class="btn secondary" href="/countries">Tous les pays</a></p>

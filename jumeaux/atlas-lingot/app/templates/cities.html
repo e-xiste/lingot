@@ -1,0 +1,75 @@
+<h1>Villes</h1>
+<form method="get" action="/cities" class="filters" data-testid="filter-form">
+  <div class="field">
+    <label for="filter-q">Nom contient</label>
+    <input id="filter-q" name="q" type="search" value="{{params.q}}" data-testid="filter-q">
+  </div>
+  <div class="field">
+    <label for="filter-country">Pays</label>
+    <select id="filter-country" name="country" data-testid="filter-country">
+      <option value="">Tous</option>
+      {{#each countries.rows as k}}<option value="{{k.code}}" {{#if k.code == params.country}}selected{{/if}}>{{k.name}}</option>{{/each}}
+    </select>
+  </div>
+  <div class="field">
+    <label for="filter-size">Lignes par page</label>
+    <select id="filter-size" name="size" data-testid="filter-size">
+      <option value="25" {{#if params.size == 25}}selected{{/if}}>25</option>
+      <option value="50" {{#if params.size == 50}}selected{{/if}}>50</option>
+      <option value="100" {{#if params.size == 100}}selected{{/if}}>100</option>
+    </select>
+  </div>
+  <input type="hidden" name="sort" value="{{params.sort}}">
+  <button type="submit" class="btn" data-testid="filter-submit">Filtrer</button>
+</form>
+
+{{#if request.error}}
+<p class="error" role="alert" data-testid="form-error">Paramètre invalide : la taille ou le numéro de page doit être un nombre entier (taille 25, 50 ou 100 ; page 1 ou plus).</p>
+{{else if res.ok}}
+<div class="listhead">
+  {{#if res.has_q}}
+  <p data-testid="result-count" data-count="{{qc.n}}" class="count">{{t 'n' v=qc.n}} résultat(s)</p>
+  {{else}}
+  <p data-testid="result-count" data-count="{{res.count}}" class="count">{{t 'n' v=res.count}} résultat(s)</p>
+  {{/if}}
+  <div class="export">
+    <button type="button" class="btn secondary js-only" id="export-button" data-testid="export-button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+    <ul id="export-menu" class="menu" role="menu" aria-label="Exporter" data-testid="export-menu">
+      <li role="none"><a role="menuitem" data-testid="export-csv" href="/cities/export.csv?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}">Exporter en CSV</a></li>
+      <li role="none"><a role="menuitem" data-testid="export-json" href="/cities/export.json?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}">Exporter en JSON</a></li>
+    </ul>
+  </div>
+</div>
+<div class="scroll">
+<table class="grid" data-testid="cities-table">
+  <caption>Villes, page {{res.page}}</caption>
+  <thead><tr>
+    <th scope="col" aria-sort="{{res.name_aria}}"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{res.name_next}}">Nom</a></th>
+    <th scope="col">Pays</th>
+    <th scope="col" class="num" aria-sort="{{res.pop_aria}}"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{res.pop_next}}">Population</a></th>
+  </tr></thead>
+  <tbody>
+    {{#each res.rows as c}}{{> row}}{{/each}}
+    {{#if params.ca or params.cb or res.page == 1}}
+    {{#each qa.rows as c}}{{> row}}{{/each}}
+    {{#each qb.rows as c}}{{> row}}{{/each}}
+    {{/if}}
+  </tbody>
+</table>
+</div>
+<nav class="pager" aria-label="Pagination">
+  {{#if res.has_q}}
+  {{#if params.ca}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;ca={{params.pa}}">Page précédente</a>{{/if}}
+  {{#if params.cb}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;cb={{params.pb}}">Page précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{res.page}}" aria-current="page">Page {{res.page}}</span>
+  {{#if qa.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;ca={{qa.next_cursor}}&amp;pa={{params.ca}}">Page suivante</a>{{/if}}
+  {{#if qb.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;cb={{qb.next_cursor}}&amp;pb={{params.cb}}">Page suivante</a>{{/if}}
+  {{else}}
+  {{#if res.page > 1}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}">Page précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{res.page}}" aria-current="page">Page {{res.page}}</span>
+  {{#if res.has_next}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}">Page suivante</a>{{/if}}
+  {{/if}}
+</nav>
+{{else}}
+<p class="error" role="alert" data-testid="form-error">Filtre invalide : le nom doit compter de 2 à 50 caractères, le pays être un code connu en majuscules, le tri valoir name, -name, population ou -population, la taille 25, 50 ou 100, la page 1 ou plus.</p>
+{{/if}}

@@ -1,0 +1,106 @@
+-- Tableau des villes. Sans `q` : une liste précalculée (tri, portée) lue par
+-- intervalle de positions, toute page en un accès d'index. Avec `q` : une vue
+-- `page` par tri (curseur), et le compte exact par trigrammes.
+
+view cities_page(q text = null, country text = null, sort text = null,
+                 size int = null, page int = null) returns one as
+  select coalesce(l.n, 0) as count,
+         coalesce(:page, 1) as page,
+         coalesce(:page, 1) + 1 as next_page,
+         coalesce(:page, 1) - 1 as prev_page,
+         (l.id is not null
+          and (:size is null or :size = 25 or :size = 50 or :size = 100)
+          and (:page is null or :page >= 1)
+          and (:q is null or trim(:q) = '' or length(trim(:q)) between 2 and 50)) as ok,
+         (:q is not null and trim(:q) <> '') as has_q,
+         coalesce(:page, 1) * coalesce(:size, 25) < coalesce(l.n, 0) as has_next,
+         case when :sort = 'name' then '-name' else 'name' end as name_next,
+         case when :sort = 'population' then '-population' else 'population' end as pop_next,
+         case when :sort = 'name' then 'ascending'
+              when :sort = '-name' then 'descending' else 'none' end as name_aria,
+         case when :sort = 'population' then 'ascending'
+              when :sort = 'name' or :sort = '-name' then 'none' else 'descending' end as pop_aria,
+         array(select c.id, c.name, c.country, c.population, k.name as country_name
+               from ord o
+               join cities c on c.id = o.city_id
+               join countries k on k.code = c.country
+               where o.list_id = l.id
+                 and o.pos > (coalesce(:page, 1) - 1) * coalesce(:size, 25)
+                 and o.pos <= coalesce(:page, 1) * coalesce(:size, 25)
+                 and (:q is null or trim(:q) = '')
+               order by o.pos
+               limit 100) as rows
+  from lists b
+  left join lists l on l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*')
+  where b.k = '-population:*';
+policy cities_page: public;
+
+-- Avec q : une vue par tri, choisie par sa règle.
+predicate q_ok(q text, size int) as
+  :q is not null and trim(:q) <> '' and length(trim(:q)) between 2 and 50
+  and (:size is null or :size = 25 or :size = 50 or :size = 100);
+
+view q_name(q text = null, country text = null, sort text = null, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c
+  join countries k on k.code = c.country
+  where contains(c.name_lower, lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  order by c.name, c.id
+  page 25 max 100 scan (cities);
+policy q_name: anyone() and q_ok(:q, :size) and :sort = 'name';
+
+view q_name_desc(q text = null, country text = null, sort text = null, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c
+  join countries k on k.code = c.country
+  where contains(c.name_lower, lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  order by c.name desc, c.id
+  page 25 max 100 scan (cities);
+policy q_name_desc: anyone() and q_ok(:q, :size) and :sort = '-name';
+
+view q_pop(q text = null, country text = null, sort text = null, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c
+  join countries k on k.code = c.country
+  where contains(c.name_lower, lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  order by c.population, c.id
+  page 25 max 100 scan (cities);
+policy q_pop: anyone() and q_ok(:q, :size) and :sort = 'population';
+
+view q_pop_desc(q text = null, country text = null, sort text = null, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c
+  join countries k on k.code = c.country
+  where contains(c.name_lower, lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  order by c.population desc, c.id
+  page 25 max 100 scan (cities);
+policy q_pop_desc: anyone() and q_ok(:q, :size) and (:sort is null or :sort = '-population');
+
+-- Sans q valide : aucune ligne, sans rien lire.
+view q_none(none text = '~') as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c
+  join countries k on k.code = c.country
+  where c.country = :none
+  order by c.id
+  page 25 max 100;
+policy q_none: anyone();
+
+view q_count(q text = null, country text = null, size int = null, page int = null) returns one as
+  select count(*) as n,
+         count(*) > coalesce(:page, 1) * coalesce(:size, 25) as has_next
+  from cities c
+  where contains(c.name_lower, lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  scan (cities);
+policy q_count: anyone() and q_ok(:q, :size);
+
+view q_count_none() returns one as
+  select count(*) as n, count(*) > 0 as has_next
+  from lists l
+  where l.k = '~';
+policy q_count_none: anyone();
