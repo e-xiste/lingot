@@ -31,6 +31,17 @@ mesures/comparer/comparer rapport --demo notes
 
 Seize scénarios à 1, 16 et 64 connexions : six pages (mes carnets, carnet aux 200 000 notes, carnet ordinaire, note, historique, rappels), la liste des notes par l'API, six recherches par l'API (mot rare, mot fréquent, deux mots ; par un membre du grand carnet et par un compte ordinaire) et trois écritures (création dans un carnet ordinaire, modification avec la version courante, création dans le grand carnet). Avant les tirs, 1 600 modifications par l'API donnent 26 versions aux notes d'historique. `--liberer` supprime les conteneurs et les volumes `jumeau-notes-*`. `demos/notes/demo.js` dit quels comptes servent à quoi.
 
+## Relancer une campagne (Atlas)
+
+```sh
+node --max-old-space-size=6000 acceptance-atlas/tools/gen-data --out acceptance-atlas/data/grand   # 12 s, 43 Mo
+LINGOT=/chemin/vers/lingot mesures/comparer/comparer campagne --demo atlas --livraison lingot --data acceptance-atlas/data/grand --warmup 15 --duration 30
+mesures/comparer/comparer campagne --demo atlas --livraison symfony --data acceptance-atlas/data/grand --warmup 15 --duration 30 --liberer
+mesures/comparer/comparer rapport --demo atlas
+```
+
+Dix-neuf scénarios à 1, 16 et 64 connexions : accueil, `/cities` par défaut, page du milieu pour chacun des quatre tris, grand pays (page 1 et page du milieu), recherche `q` d'un terme rare et d'un terme fréquent (page 1 seulement), page d'une ville (aperçu, chiffres), page du grand pays et d'un petit pays, deux suggestions, `/api/cities`, export CSV plafonné, et l'envoi d'une proposition (chaque client virtuel a son navigateur : il lit la page de la ville, puis envoie le formulaire avec son jeton CSRF). Atlas n'a pas de comptes : pas de `connexion` dans `demo.js` ; `sessionsAnonymes` prépare le navigateur qui a fait une proposition, pour peser la page de confirmation du retrait. `--liberer` supprime les conteneurs et les volumes `jumeau-atlas-*`. `demos/atlas/demo.js` dit quelles villes servent à quoi.
+
 ## Relancer une campagne (Réservations)
 
 ```sh
@@ -67,7 +78,8 @@ Créer `demos/<démo>/` avec trois sortes de fichiers.
    - `jeu` : `fichiers` attendus dans le dossier du jeu, `description` ;
    - `env` : variables données à toutes les livraisons et à k6 (par exemple `TEST_TOKEN`) ;
    - `scenarios` : `[{ id, titre, ecriture?, niveaux?, iterations?, extras? }]` (les scénarios d'écriture passent en dernier) et `k6`, chemin du fichier de scénarios. `niveaux` restreint les niveaux de concurrence d'un scénario ; `iterations` remplace le tir à durée fixe par un nombre d'itérations par utilisateur virtuel, sans échauffement (le faire dans `setup()`), le débit étant rapporté à la durée réelle ; `extras` : `{ x_nom: libellé }`, tendances k6 propres au scénario (métriques nommées `x_*`), reprises dans le compte rendu (« Mesures propres à la démo ») ;
-   - `connexion` et `jeton` : `data-testid` du formulaire de connexion et de la page qui crée un jeton d'API ;
+   - `connexion` et `jeton` : `data-testid` du formulaire de connexion et de la page qui crée un jeton d'API ; sans `connexion`, aucune session n'est ouverte par formulaire (démo sans comptes) ;
+   - `sessionsAnonymes({ baseUrl, env, params })`, facultatif : rend des sessions de visiteur (`{ role, cookies, … }`) préparées par la démo ; un `{clé}` dans l'URL d'une page à peser est remplacé par le champ de la session de son rôle ;
    - `echantillon(dossierDuJeu)` : rend `{ comptes, params, pages }`, tirés du jeu sans hasard. `comptes` : `[{ email, password, role, … }]` ; `params` : paramètres passés aux scénarios ; `pages` : `[{ id, titre, url, role }]`, les pages à peser ;
    - `apresDemarrage({ baseUrl, env })`, facultatif (horloge de test, par exemple) ;
    - `apresSessions({ baseUrl, env, sessions, params })`, facultatif : écritures préalables, identiques pour toutes les livraisons, faites après l'ouverture des sessions et avant la pesée des pages (Fil : notifications à lire). Rend une liste de notes, reprises dans le compte rendu ;

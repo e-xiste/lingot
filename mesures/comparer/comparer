@@ -297,9 +297,16 @@ async function campagne(o) {
     const planFile = path.join(tmp, 'plan.json');
     const sessionsFile = path.join(tmp, 'sessions.json');
     fs.writeFileSync(planFile, JSON.stringify({ comptes: sample.comptes, connexion: demo.connexion, jeton: demo.jeton, params: sample.params }));
-    const s = spawnSync(process.execPath, [path.join(HERE, 'lib', 'sessions.mjs'), '--plan', planFile, '--out', sessionsFile, '--base-url', d.baseUrl], { stdio: ['ignore', 2, 2] });
-    if (s.status !== 0) throw new Error('préparation des sessions impossible');
-    const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')).sessions;
+    // Une démo sans comptes (pas de `connexion`) n'ouvre aucune session par formulaire ; `sessionsAnonymes`
+    // (facultatif) rend des sessions de visiteur (cookies d'un navigateur qui a déjà écrit, par exemple).
+    let sessions = [];
+    if (demo.connexion) {
+      const s = spawnSync(process.execPath, [path.join(HERE, 'lib', 'sessions.mjs'), '--plan', planFile, '--out', sessionsFile, '--base-url', d.baseUrl], { stdio: ['ignore', 2, 2] });
+      if (s.status !== 0) throw new Error('préparation des sessions impossible');
+      sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')).sessions;
+    }
+    if (demo.sessionsAnonymes) sessions.push(...(await demo.sessionsAnonymes({ baseUrl: d.baseUrl, env, params: sample.params })));
+    if (!demo.connexion || demo.sessionsAnonymes) fs.writeFileSync(sessionsFile, JSON.stringify({ base_url: d.baseUrl, params: sample.params, sessions }) + '\n');
     const byRole = {};
     for (const x of sessions) byRole[x.role] = (byRole[x.role] || 0) + 1;
     // Écritures préalables identiques pour toutes les livraisons (notifications à lire, par exemple).
@@ -311,6 +318,11 @@ async function campagne(o) {
     // 4. Poids des pages (avant la charge : la base est encore celle de l'import).
     let pageWeight = null;
     const pagesFile = path.join(tmp, 'pages.json');
+    // `{clé}` dans l'URL d'une page : champ de la session de son rôle (identifiant connu après les sessions).
+    for (const p of sample.pages) {
+      const sess = p.role ? sessions.find((x) => x.role === p.role) : null;
+      if (sess) p.url = p.url.replace(/\{(\w+)\}/g, (m, k) => (sess[k] === undefined ? m : String(sess[k])));
+    }
     fs.writeFileSync(pagesFile, JSON.stringify(sample.pages));
     const w = spawnSync(process.execPath, [path.join(HERE, 'lib', 'page-weight.mjs'), '--sessions', sessionsFile, '--pages', pagesFile, '--base-url', d.baseUrl], { encoding: 'utf8', stdio: ['ignore', 'pipe', 2] });
     if (w.status === 0) {
