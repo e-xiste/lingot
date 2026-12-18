@@ -1,0 +1,34 @@
+{
+  "nom": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus), module wasm `exports` de la livraison",
+  "dossier": "jumeaux/atlas-lingot",
+  "port": 8108,
+  "env": { "LINGOT": "{env:LINGOT}" },
+  "importer": ["./run.sh", "import", "{data}"],
+  "demarrer": ["./run.sh", "start"],
+  "url_froid": "/",
+  "froid": [
+    { "id": "seul", "titre": "Démarrage à froid (un seul processus, pas de base à part)", "avant": [] }
+  ],
+  "processus": {
+    "application": { "arbre": true }
+  },
+  "disque": [
+    { "nom": "data/ (base redb : pays, villes, positions précalculées de chaque tri, propositions, comptes anonymes)", "commande": ["du", "-sb", "data"] }
+  ],
+  "arreter_base": [],
+  "liberer": [],
+  "livrable": {
+    "exclure": ["LIVRAISON.md", "journal.md"],
+    "genere": [
+      ".gitignore", "app/ext/exports.wasm", "app/ext/modules.lock",
+      "app/ext-src/exports/.cargo/config.toml", "app/ext-src/exports/.gitignore", "app/ext-src/exports/Cargo.toml",
+      "app/ext-src/exports/kit/Cargo.toml", "app/ext-src/exports/kit/src/csv.rs", "app/ext-src/exports/kit/src/json.rs", "app/ext-src/exports/kit/src/lib.rs"
+    ],
+    "dependances": [
+      { "nom": "binaire lingot", "fichier": "{env:LINGOT}" }
+    ],
+    "prerequis": "sh, python3 (bibliothèque standard, pour préparer les CSV à l'import : positions de chaque tri) ; Rust et la cible wasm32 seulement pour reconstruire le module exports"
+  }
+}

@@ -178,15 +178,17 @@ function rapport(demo, results, files, notesMd = null) {
       if (!b) continue;
       const cr = cmp(a.total_bytes, b.total_bytes, true, `Poids brut de ${a.titre}`, 'octets', { fmt: int });
       const cw = cmp(a.total_wire_bytes, b.total_wire_bytes, true, `Poids transmis (compressé) de ${a.titre}`, 'octets', { fmt: int });
-      const parts = (x) => `${int(x.html_bytes)} + ${int(x.css_bytes)} + ${int(x.js_bytes)}`;
-      const wire = (x) => `${int(x.html_wire_bytes)} + ${int(x.css_wire_bytes)} + ${int(x.js_wire_bytes)}`;
+      // Autres ressources (images, icônes, polices) : ajoutées seulement si l'une des deux pages en charge.
+      const other = (a.other_bytes || 0) + (b.other_bytes || 0) > 0;
+      const parts = (x) => `${int(x.html_bytes)} + ${int(x.css_bytes)} + ${int(x.js_bytes)}${other ? ` + ${int(x.other_bytes || 0)}` : ''}`;
+      const wire = (x) => `${int(x.html_wire_bytes)} + ${int(x.css_wire_bytes)} + ${int(x.js_wire_bytes)}${other ? ` + ${int(x.other_wire_bytes || 0)}` : ''}`;
       sWeight.push([a.titre, parts(a), parts(b), `${cr.ratio} ${cr.better}`, wire(a), wire(b), `${cw.ratio} ${cw.better}`, `${a.requests} / ${b.requests}`]);
     }
     const first = Object.keys(A.page_weight)[0];
     const a = A.page_weight[first];
     const b = B.page_weight[first];
     const c = cmp(a.total_wire_bytes, b.total_wire_bytes, true, '', '', { fact: false });
-    summary.push([`Poids transmis de ${a.titre} (octets compressés, HTML + CSS)`, int(a.total_wire_bytes), int(b.total_wire_bytes), c.ratio, c.better]);
+    summary.push([`Poids transmis de ${a.titre} (octets transmis, tout ce qu'elle charge)`, int(a.total_wire_bytes), int(b.total_wire_bytes), c.ratio, c.better]);
   }
 
   // ---------- Livrable ----------
@@ -271,7 +273,7 @@ function rapport(demo, results, files, notesMd = null) {
     push(table(['Mesure', `p50 ${names[0]} (ms)`, `p50 ${names[1]} (ms)`, 'p50 : rapport, mieux', `max ${names[0]}`, `max ${names[1]}`, 'max : rapport, mieux', 'Points'], sExtra), '');
   }
 
-  push('## 5. Poids des pages', '', 'Chromium, cache vide, grand jeu. Corps seuls (en-têtes à part), en octets : HTML + CSS + JS. « Transmis » : tels que reçus, compressés quand le serveur compresse.', '');
+  push('## 5. Poids des pages', '', 'Chromium, cache vide, grand jeu. Corps seuls (en-têtes à part), en octets : HTML + CSS + JS, plus les autres ressources (images, icônes, polices) quand une page en charge. Rapport sur le total. « Transmis » : tels que reçus, compressés quand le serveur compresse.', '');
   if (sWeight.length) {
     push(table(['Page', `Brut ${names[0]}`, `Brut ${names[1]}`, 'Brut : rapport, mieux', `Transmis ${names[0]}`, `Transmis ${names[1]}`, 'Transmis : rapport, mieux', 'Requêtes'], sWeight), '');
     for (const x of [A, B]) {
