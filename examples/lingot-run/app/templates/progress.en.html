@@ -10,6 +10,7 @@
 <div class="wrap text">
 <h2 class="bar-green">Roadmap</h2>
 <p>Six workstreams, in the order they are tackled. The order may change: a real application will tell what is missing most. Since 7 December, the target is set by three large applications: a listings portal fed by partner feeds, an assessment workbench with a rich interface, and a social network. None can be written in Lingot yet; the “To do” lines below come from their inventory.</p>
+<p><strong>Towards a production v1.</strong> Three releases, each with exit criteria: v0.1 robustness and parity with Symfony on the five demos, v0.2 stable contract and deployment, v1.0 a target application in service, repeated trials and a security review. Details and the gaps found are on <a href="https://github.com/e-xiste/lingot/milestones">the GitHub milestones</a>.</p>
 
 <h3>1. Strengthen the evidence</h3>
 <ul class="road">
@@ -98,6 +99,8 @@
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 18, 2026</dt>
+<dd><p><strong>Roadmap to v1.</strong> Production criteria set and published as GitHub milestones, one issue per goal. Atlas, fifth comparison: Symfony passes 144 hidden tests of 144, Lingot 135, lacking filtered page N and anonymous sessions.</p></dd>
 <dt>December 16, 2026</dt>
 <dd><p><strong>Notes compared with its Symfony twin.</strong> Symfony passes 153 hidden tests of 155, Lingot 130: its gaps (<code>PATCH</code>, multi-word search) are upcoming work. Lingot reads 4 to 10 times faster, but a slow search blocks its server: see <a href="/demos/notes/">the comparison</a>.</p></dd>
 <dt>December 15, 2026</dt>

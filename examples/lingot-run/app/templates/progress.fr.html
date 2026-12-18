@@ -10,6 +10,7 @@
 <div class="wrap text">
 <h2 class="bar-green">Feuille de route</h2>
 <p>Six chantiers, dans l'ordre où ils sont menés. L'ordre peut changer : c'est une application réelle qui dira ce qui manque le plus. Depuis le 7 décembre, la cible est fixée par trois applications d'envergure : un portail d'annonces alimenté par des flux partenaires, un atelier d'évaluation à interface riche, et un réseau social. Aucune ne peut encore s'écrire en Lingot ; les lignes « À faire » ci-dessous viennent de leur inventaire.</p>
+<p><strong>Vers la v1 de production.</strong> Trois releases, chacune avec ses critères de sortie : v0.1 robustesse et parité avec Symfony sur les cinq démos, v0.2 contrat stable et déploiement, v1.0 une application cible en service, l'essai répété et une revue de sécurité. Le détail et les manques relevés sont sur <a href="https://github.com/e-xiste/lingot/milestones">les jalons GitHub</a>.</p>
 
 <h3>1. Consolider la preuve</h3>
 <ul class="road">
@@ -98,6 +99,8 @@
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>18 décembre 2026</dt>
+<dd><p><strong>Feuille de route de la v1.</strong> Critères de production fixés et publiés en jalons GitHub, une issue par objectif. Atlas, cinquième comparaison : Symfony passe 144 tests cachés sur 144, Lingot 135, faute de page N filtrée et de session anonyme.</p></dd>
 <dt>16 décembre 2026</dt>
 <dd><p><strong>Notes comparée à sa jumelle Symfony.</strong> Symfony passe 153 tests cachés sur 155, Lingot 130 : ses manques (<code>PATCH</code>, recherche à plusieurs mots) sont au travail à venir. Lingot lit 4 à 10 fois plus vite, mais une recherche lente bloque son serveur : voir <a href="/demos/notes/">la comparaison</a>.</p></dd>
 <dt>15 décembre 2026</dt>

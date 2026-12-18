@@ -5935,3 +5935,11 @@ Aucune nouvelle. `argon2` (déjà inscrite) est appelée par `hash_password_into
 ### Ressources MCP
 
 `ref/expressions` et `ref/gabarits` (une ligne chacune), recettes `listes` (forme de `contains` servie par l'index ; plafond relevé de 2 000 à 2 300), `gabarits` (`{{money}}` ; 2 300), `exploitation` (`--port`, `import_password_cost` ; 3 800 à 4 100). `lingot://spec` n'a pas changé (11 993 octets).
+
+## Définition de la v1 de production et feuille de route sur GitHub (18 décembre 2026)
+
+Le porteur du projet a validé six critères pour dire qu'une première version est prête pour la production, regroupés en trois releases : v0.1 « Robustesse et parité » (une requête lente ne bloque plus le serveur, la mémoire se rend, parité avec Symfony sur les cinq démos comparées), v0.2 « Contrat stable et déploiement » (langage versionné et outil de passage, tests dans la source, documentation MCP en anglais, chaîne de déploiement de référence), v1.0 « Production » (une application cible écrite par un agent neuf et en service, POC répété trois à cinq fois, revue de sécurité indépendante). Haute disponibilité, Rust spécialisé, vues maintenues et modules sont reportés après la v1.
+
+À sa demande, la feuille de route vit sur GitHub : un jalon par release, une issue par objectif (étiquettes `critere`, `manque`, `comparaison`). Les manques relevés en cours de route deviennent des issues rangées dans la release qui les traitera. `ROADMAP.md` donne les règles.
+
+**Face à l'objectif.** Rapidité et coût de développement : la parité exigée se mesure sur des agents neufs, à l'aveugle ; elle force à combler ce qui fait perdre du temps aux agents (page N, session anonyme, pièges muets de `check`). Performance : le premier critère est le défaut le plus grave relevé (une requête lente bloque tout). Capacité : la v1 exige une application cible réelle en service ; rien n'est retiré. Le coût : la haute disponibilité est reportée, une application qui l'exige doit encore la confier à son hébergement.
