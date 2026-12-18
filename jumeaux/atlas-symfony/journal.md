@@ -21,3 +21,35 @@ Heures en UTC, horloge du serveur (`date -u`).
   - version des données lue dans un fichier écrit par l'import (volume du socket partagé) au lieu d'une requête par page ; options du choix du pays échappées une fois par import ; page de ville en une requête (propositions en `json_agg`) ; résultats avec `q` et suggestions gardés en APCu, clé = version des données.
   - **erreur coûteuse (≈ 6 min)** : DBAL 4 force `ATTR_DISABLE_PREPARES` à vrai ; chaque requête était replanifiée par PostgreSQL (0,15 à 0,3 ms de planification, plus que l'exécution). Fausse piste en chemin : les marqueurs `$1` semblaient 4 fois plus rapides, mais PDO ne les lie pas (zéro ligne rendue). Correctif : `ATTR_DISABLE_PREPARES => false`, requêtes à forme fixe préparées une fois par worker et gardées, `plan_cache_mode = force_generic_plan` sur la connexion, plan sur mesure seulement pour les motifs LIKE.
   - arrivée : `/cities` 2 120 req/s (p50 29 ms, p99 58 ms), page lointaine pareil, `q` 2 380 req/s, ville 2 810 req/s, pays 2 880 req/s, suggestions 4 840 req/s (p99 26 ms). Plafond du serveur seul (`/about`, sans base) : 4 900 req/s. Le p99 < 20 ms à 64 connexions n'est pas atteignable sur cette machine avec Symfony : la latence suit 64 / débit.
+- **10:24** Thème : valeur invalide → 400 (au lieu de 403). Réimport du petit jeu, suite Playwright complète : tout passe. Vérifications `curl` des règles 3.2 (chaque paramètre invalide → 400 + `form-error` + zéro ligne ; `q` blanc = pas de filtre ; page au-delà = zéro ligne ; `%` et `_` pris littéralement ; `ÉVRY` = `évry`), de l'API (400/404 JSON), du CSRF (`Sec-Fetch-Site: cross-site`, `Origin` étranger, jeton faux → 403), du retour du thème (`back=//evil.test` → `/`), de la CSP sur la page 404.
+- **10:25** Suite Playwright sur le grand jeu, importé pendant que l'application tournait (rechargement par le fichier de version) : tout passe. Démarrage à froid (`run.sh start` → première réponse 200) : **1,0 s**. Mémoire au repos : application 69 Mio, PostgreSQL 280 Mio. Propositions sous charge (64 connexions) : 3 040 req/s, p99 41 ms.
+- **10:26** Composer déplacé dans l'image (plus besoin de PHP sur l'hôte), `LIVRAISON.md`. Essai depuis un clone propre : conteneurs, volumes et image supprimés, `run.sh import` (petit jeu) puis `PORT=8103 run.sh start` : suite Playwright entière verte. `HEALTHCHECK NONE` (celui de l'image de base visait l'API d'administration de Caddy, désactivée).
+- **10:28** Conteneurs arrêtés et supprimés (`run.sh stop`), serveur de développement `php -S` arrêté par PID. Restent : l'image `jumeau-atlas-app`, les volumes `jumeau-atlas-pgdata` et `jumeau-atlas-pgsock`.
+- **Fin : 10:28 UTC.** Durée : 09:22 → 10:28 = 66 min, moins la pause de 33 min = **33 min de travail**.
+
+## Ce que je n'ai pas pu vérifier
+
+- Lecteur d'écran réel (seulement axe-core et les attributs ARIA).
+- Navigateurs autres que Chrome (Firefox, Safari : `dialog`, `details`, `scripting` non utilisés, mais pas essayés).
+- La suite cachée elle-même : les codes de réponse non fixés par le cahier (400 pour `/cities` invalide, 422 pour une proposition refusée, 403) sont des choix.
+- Le p99 < 20 ms à 64 connexions : non atteint ici (30 à 60 ms ; machine de 4 cœurs partagée avec PostgreSQL et l'injecteur).
+
+## Comptes
+
+Écrit à la main (hors `vendor/`, hors fichiers générés par Symfony Flex) :
+
+| Langage | Fichiers | Lignes |
+|---|---|---|
+| PHP (`src/`, sans `Kernel.php` généré) | 9 | 1 064 |
+| Twig | 10 | 327 |
+| CSS | 1 | 119 |
+| JavaScript | 1 | 227 |
+| SQL | 1 | 84 |
+| Shell (`run.sh`) | 1 | 75 |
+| Docker, Caddyfile, php.ini, script d'env | 4 | 67 |
+| Configuration Symfony (ajouts à `services.yaml` et `.env`) | 2 | 11 |
+| Python (générateur de jeux d'essai, outil) | 1 | 39 |
+
+Généré par les outils, non compté : squelette Symfony (`Kernel.php`, `public/index.php`, `config/*`, `bin/console`, `.env`).
+
+Dépendances Composer : 8 directes (symfony/framework-bundle, twig-bundle, runtime, console, dotenv, yaml, flex 8.2.x ; doctrine/dbal 4.6.0), 38 au total. `vendor/` : 19 Mio. npm : aucune dans la livraison (Playwright et axe-core seulement pour mes essais, hors dépôt).
