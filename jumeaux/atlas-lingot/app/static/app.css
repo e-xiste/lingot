@@ -82,7 +82,7 @@ h2{font-size:1.25rem}
 .toast-close{border:0;font-size:1.25rem;padding:0 .4rem}
 .tipwrap{position:relative;display:inline-block}
 .tip{display:none;position:absolute;left:0;bottom:calc(100% + .35rem);z-index:25;background:var(--fg);color:var(--bg);padding:.3rem .5rem;border-radius:.25rem;font-size:.875rem;white-space:nowrap}
-.tipwrap:hover .tip,.abbr:focus+.tip{display:block}
+.tipwrap:hover .tip,.tipwrap:focus-within .tip,.tipwrap[data-show] .tip{display:block}
 .tipwrap[data-off] .tip{display:none}
 .chartbox{margin:0;max-width:100%}
 .chart{width:100%;height:auto;max-width:45rem;display:block}

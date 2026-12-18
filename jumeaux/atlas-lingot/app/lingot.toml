@@ -19,3 +19,8 @@ languages = "fr"
 [api.errors]
 invalid_param = "invalid"
 bad_query = "invalid"
+
+[extensions]
+fuel = 1000000000
+file_bytes = 67108864
+budgets_per_minute = 100000

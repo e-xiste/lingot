@@ -157,7 +157,8 @@ export default function (host) {
   });
   for (const w of $$('.tipwrap')) {
     w.addEventListener('mouseleave', () => w.removeAttribute('data-off'));
-    w.addEventListener('focusout', () => w.removeAttribute('data-off'));
+    w.addEventListener('focusin', () => w.setAttribute('data-show', ''));
+    w.addEventListener('focusout', () => { w.removeAttribute('data-off'); w.removeAttribute('data-show'); });
   }
 
   for (const b of $$('[data-testid=toast-close]')) b.addEventListener('click', () => b.closest('.toast').remove());

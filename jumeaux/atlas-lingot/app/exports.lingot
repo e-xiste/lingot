@@ -1,0 +1,24 @@
+-- Exports de la vue courante (filtres et tri, sans pagination), 10 000 lignes au plus.
+-- Le module `exports.wasm` écrit le CSV (sans BOM) et le JSON `{"rows": [...]}`.
+extern function cities_csv(doc json) returns file from "exports.wasm";
+extern function cities_json(doc json) returns file from "exports.wasm";
+
+view export_rows(q text = null, country text = null, sort text = null) as
+  check sort_ok(:sort) else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  check :q is null or trim(:q) = '' or length(trim(:q)) between 2 and 50 else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from lists l
+  join ord o on o.list_id = l.id
+  join cities c on c.id = o.city_id
+  where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*')
+    and o.pos <= case when :q is null or trim(:q) = '' then 10000 else 1000000000 end
+    and (:q is null or trim(:q) = '' or contains(c.name_lower, lower(trim(:q))))
+  order by o.pos, o.id
+  page 1000;
+policy export_rows: public;
+
+download "/cities/export.csv" (q text = null, country text = null, sort text = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through cities_csv;
+download "/cities/export.json" (q text = null, country text = null, sort text = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through cities_json;
