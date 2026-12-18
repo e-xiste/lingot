@@ -8,7 +8,7 @@
   <div class="field"><label for="f-country">Pays</label>
     <select id="f-country" name="country" data-testid="filter-country">
       <option value="">Tous</option>
-      {% for c in countries %}<option value="{{ c.code }}"{% if c.code == cq.country %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+      {{ options|raw }}
     </select></div>
   <div class="field"><label for="f-size">Par page</label>
     <select id="f-size" name="size" data-testid="filter-size">

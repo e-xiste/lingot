@@ -1,5 +1,4 @@
 {% extends 'base.html.twig' %}
-{% import '_macros.html.twig' as m %}
 {% set section = 'countries' %}
 {% block title %}Pays{% endblock %}
 {% block body %}
@@ -10,7 +9,7 @@
   <thead><tr><th scope="col">Pays</th><th scope="col" class="hide-s">Région</th><th scope="col" class="num">Population</th><th scope="col" class="num">Villes</th></tr></thead>
   <tbody>
   {% for c in countries %}
-  <tr data-testid="country-row" data-code="{{ c.code }}"><td><a href="/countries/{{ c.code }}">{{ c.name }}</a></td><td class="hide-s">{{ c.region }}</td><td class="num">{{ m.abbr(c.population, 'tt-' ~ c.code) }}</td><td class="num">{{ c.city_count|n }}</td></tr>
+  <tr data-testid="country-row" data-code="{{ c.code }}"><td><a href="/countries/{{ c.code }}">{{ c.name }}</a></td><td class="hide-s">{{ c.region }}</td><td class="num">{{ abbr_number(c.population, 'tt-' ~ c.code) }}</td><td class="num">{{ c.city_count|n }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

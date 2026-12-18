@@ -1,5 +1,5 @@
 FROM dunglas/frankenphp:php8.5-bookworm
-RUN install-php-extensions pdo_pgsql @composer
+RUN install-php-extensions pdo_pgsql apcu @composer
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-atlas.ini
 COPY docker/Caddyfile /etc/frankenphp/Caddyfile
 COPY app /app

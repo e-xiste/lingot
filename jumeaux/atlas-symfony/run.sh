@@ -50,6 +50,8 @@ case "${1:-}" in
     docker cp "$dir/cities.csv" "$PG:/tmp/atlas-import/cities.csv" >/dev/null
     docker exec -i "$PG" psql -q -U atlas -p "$PGPORT" -h /var/run/postgresql -d atlas -f - < "$HERE/sql/schema.sql"
     docker exec "$PG" rm -rf /tmp/atlas-import
+    # Version des données, lue par l'application à chaque requête (volume du socket partagé).
+    docker exec "$PG" sh -c "psql -U atlas -p $PGPORT -h /var/run/postgresql -d atlas -tAc \"SELECT v FROM meta WHERE k = 'version'\" > /var/run/postgresql/atlas-version.tmp && chmod 644 /var/run/postgresql/atlas-version.tmp && mv /var/run/postgresql/atlas-version.tmp /var/run/postgresql/atlas-version"
     if [ -z "$(docker images -q "$IMAGE")" ]; then build; fi
     echo "import terminé"
     ;;
@@ -58,6 +60,7 @@ case "${1:-}" in
     if [ -z "$(docker images -q "$IMAGE")" ]; then build; fi
     docker rm -f "$APP" >/dev/null 2>&1 || true
     exec docker run --rm --name "$APP" --network host -e PORT="${PORT:-8080}" \
+      -e ATLAS_VERSION_FILE=/var/run/postgresql/atlas-version \
       -e DATABASE_URL="pgsql://atlas:atlas@localhost:${PGPORT}/atlas?host=/var/run/postgresql" \
       -v jumeau-atlas-pgsock:/var/run/postgresql "$IMAGE"
     ;;

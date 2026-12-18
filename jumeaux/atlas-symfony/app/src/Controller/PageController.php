@@ -92,13 +92,18 @@ final class PageController
             'rows' => $rows,
             'last' => $last,
             'countries' => $countries,
+            'options' => $this->atlas->countryOptions($cq->country),
         ], null === $cq->error ? 200 : 400);
     }
 
     #[Route('/cities/{id}', requirements: ['id' => '[0-9]{1,10}'], methods: ['GET'])]
     public function city(Request $request, string $id): Response
     {
-        $city = $this->cityOr404($id);
+        $n = (int) $id;
+        $city = ($n > 0 && $n <= 2147483647) ? $this->atlas->cityPage($n, $this->csrf->ownerKey($this->csrf->ensureOwner($request))) : null;
+        if (null === $city) {
+            throw new NotFoundHttpException('Ville inconnue');
+        }
         $tab = $request->query->get('tab', 'overview');
         if (!\in_array($tab, self::TABS, true)) {
             $tab = 'overview';
@@ -119,7 +124,7 @@ final class PageController
             'city' => $city,
             'tab' => $tab,
             'share' => $city['city_pop'] > 0 ? $city['population'] * 100 / $city['city_pop'] : 0.0,
-            'corrections' => $this->atlas->corrections($city['id'], $this->csrf->ownerKey($owner)),
+            'corrections' => $city['corrections'] ?? $this->atlas->corrections($city['id'], $this->csrf->ownerKey($owner)),
             'fields' => self::FIELDS,
             'form' => $form + ['field' => 'name', 'value' => '', 'comment' => '', 'date' => ''],
             'error' => $error,

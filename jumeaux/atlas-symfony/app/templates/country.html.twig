@@ -1,5 +1,4 @@
 {% extends 'base.html.twig' %}
-{% import '_macros.html.twig' as m %}
 {% set section = 'countries' %}
 {% block title %}{{ c.name }}{% endblock %}
 {% block body %}
@@ -10,7 +9,7 @@
   <div><dt>Population</dt><dd data-testid="country-population" data-value="{{ c.population }}">{{ c.population|n }}</dd></div>
   <div><dt>Superficie</dt><dd data-testid="country-area" data-value="{{ c.area }}">{{ c.area|n }} km²</dd></div>
   <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{ c.city_count }}">{{ c.city_count|n }}</dd></div>
-  <div><dt>Population urbaine</dt><dd>{{ m.abbr(c.city_pop, 'tt-urban') }}</dd></div>
+  <div><dt>Population urbaine</dt><dd>{{ abbr_number(c.city_pop, 'tt-urban') }}</dd></div>
 </dl>
 <p><a class="btn" data-testid="country-cities" href="/cities?country={{ c.code }}">Voir les villes de ce pays</a></p>
 <section aria-labelledby="h-chart">
