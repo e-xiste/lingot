@@ -251,8 +251,11 @@ final class PageController
     public function theme(Request $request): Response
     {
         $theme = $request->request->get('theme');
-        if (!$this->csrf->sameOrigin($request) || !\in_array($theme, ['light', 'dark', 'system'], true)) {
+        if (!$this->csrf->sameOrigin($request)) {
             return $this->render('refused.html.twig', [], 403);
+        }
+        if (!\in_array($theme, ['light', 'dark', 'system'], true)) {
+            return $this->render('refused.html.twig', [], 400);
         }
         $back = $request->request->get('back');
         if (!\is_string($back) || !str_starts_with($back, '/') || str_starts_with($back, '//') || str_contains($back, '\\')) {
