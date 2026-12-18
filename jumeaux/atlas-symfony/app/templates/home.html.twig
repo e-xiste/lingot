@@ -1,0 +1,26 @@
+{% extends 'base.html.twig' %}
+{% set section = 'home' %}
+{% block title %}Accueil{% endblock %}
+{% block body %}
+<h1>Atlas des pays et des villes</h1>
+<p class="lead">Parcourez {{ names|length|n }} pays et leurs villes, triez, filtrez, exportez, et proposez des corrections.</p>
+<div class="grid2">
+  <section aria-labelledby="h-top-countries">
+    <h2 id="h-top-countries">Pays les plus peuplés</h2>
+    <ol class="toplist">
+      {% for c in countries %}
+      <li data-testid="top-country" data-code="{{ c.code }}"><a href="/countries/{{ c.code }}">{{ c.name }}</a> {{ abbr_number(c.population, 'tt-country-' ~ c.code) }}</li>
+      {% endfor %}
+    </ol>
+  </section>
+  <section aria-labelledby="h-top-cities">
+    <h2 id="h-top-cities">Villes les plus peuplées</h2>
+    <ol class="toplist">
+      {% for c in cities %}
+      <li data-testid="top-city" data-city-id="{{ c.id }}"><a href="/cities/{{ c.id }}">{{ c.name }}</a> <span class="muted">{{ names[c.country].name ?? c.country }}</span> {{ abbr_number(c.population, 'tt-city-' ~ c.id) }}</li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+<p><a class="btn" href="/cities">Toutes les villes</a> <a class="btn" href="/countries">Tous les pays</a></p>
+{% endblock %}

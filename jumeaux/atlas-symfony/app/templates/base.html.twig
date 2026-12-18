@@ -1,0 +1,62 @@
+{%- set t = app.request.cookies.get('theme') -%}
+{%- set theme = t in ['light', 'dark', 'system'] ? t : 'system' -%}
+{%- set section = section|default('') -%}
+<!DOCTYPE html>
+<html lang="fr" data-theme="{{ theme }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Atlas{% endblock %} · Atlas</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/app.css?v=1">
+<script src="/assets/app.js?v=1"></script>
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/">Atlas</a>
+    <nav class="mainnav" data-testid="nav" aria-label="Navigation principale">
+      {%- block navlinks %}
+      <ul>
+        <li><a href="/"{% if section == 'home' %} aria-current="page"{% endif %}>Accueil</a></li>
+        <li><a href="/cities"{% if section == 'cities' %} aria-current="page"{% endif %}>Villes</a></li>
+        <li><a href="/countries"{% if section == 'countries' %} aria-current="page"{% endif %}>Pays</a></li>
+        <li><a href="/about"{% if section == 'about' %} aria-current="page"{% endif %}>À propos</a></li>
+      </ul>
+      {%- endblock %}
+    </nav>
+    <button type="button" class="nav-toggle js-only" data-testid="nav-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-drawer">Menu</button>
+  </div>
+  <div class="tools">
+    <form class="goto" action="/cities" method="get" role="search" aria-label="Aller à une ville">
+      <label for="goto-input">Aller à</label>
+      <div class="combo">
+        <input id="goto-input" name="q" type="text" data-testid="goto-input" role="combobox" aria-expanded="false" aria-controls="goto-listbox" aria-autocomplete="list" autocomplete="off" maxlength="50" placeholder="Nom d’une ville">
+        <ul id="goto-listbox" role="listbox" data-testid="goto-listbox" aria-label="Villes suggérées" hidden></ul>
+      </div>
+      <button type="submit">Aller</button>
+    </form>
+    <form class="theme" action="/theme" method="post">
+      <input type="hidden" name="back" value="{{ app.request.requestUri }}">
+      <label for="theme-select">Thème</label>
+      <select id="theme-select" name="theme" data-testid="theme-select">
+        <option value="system"{% if theme == 'system' %} selected{% endif %}>Système</option>
+        <option value="light"{% if theme == 'light' %} selected{% endif %}>Clair</option>
+        <option value="dark"{% if theme == 'dark' %} selected{% endif %}>Sombre</option>
+      </select>
+      <button type="submit" class="nojs" data-testid="theme-submit">Appliquer</button>
+    </form>
+  </div>
+</header>
+<dialog id="nav-drawer" class="drawer" data-testid="nav-drawer" aria-modal="true" aria-label="Menu">
+  <div class="drawer-head"><span class="brand">Atlas</span><button type="button" class="drawer-close">Fermer</button></div>
+  {{ block('navlinks') }}
+</dialog>
+<main id="main">
+{% block body %}{% endblock %}
+</main>
+<footer class="foot"><p>Atlas · données importées, propositions des visiteurs.</p></footer>
+</body>
+</html>

@@ -1,0 +1,5 @@
+app/var
+app/.env.local
+app/.env.local.php
+**/node_modules
+app/vendor

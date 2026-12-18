@@ -1,0 +1,70 @@
+{% extends 'base.html.twig' %}
+{% set section = 'cities' %}
+{% block title %}{{ city.name }}{% endblock %}
+{% block body %}
+{% if toast %}
+<div class="toast" role="status" data-testid="toast">
+  <p>Merci ! Votre proposition est enregistrée.</p>
+  <form action="/cities/{{ city.id }}" method="get"><input type="hidden" name="tab" value="corrections"><button type="submit" class="toast-close" data-testid="toast-close" aria-label="Fermer la notification">×</button></form>
+</div>
+{% endif %}
+<p class="crumbs"><a href="/cities">Villes</a> › <a href="/cities?country={{ city.country }}">{{ city.country_name }}</a></p>
+<h1 data-testid="city-name">{{ city.name }}</h1>
+<p class="subtitle"><a data-testid="city-country" data-code="{{ city.country }}" href="/countries/{{ city.country }}">{{ city.country_name }}</a> · <span data-testid="city-population" data-value="{{ city.population }}">{{ city.population|n }}</span> habitants</p>
+{% set tabs = {overview: 'Aperçu', figures: 'Chiffres', corrections: 'Propositions (' ~ corrections|length ~ ')'} %}
+<div class="tabs" role="tablist" aria-label="Sections de la ville">
+  {% for k, label in tabs %}<a role="tab" id="tab-{{ k }}" data-testid="tab-{{ k }}" href="/cities/{{ city.id }}?tab={{ k }}" aria-controls="panel-{{ k }}" aria-selected="{{ tab == k ? 'true' : 'false' }}">{{ label }}</a>{% endfor %}
+</div>
+<section class="panel" role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0"{% if tab != 'overview' %} hidden{% endif %}>
+  <dl class="figures">
+    <div><dt>Nom</dt><dd>{{ city.name }}</dd></div>
+    <div><dt>Pays</dt><dd>{{ city.country_name }} ({{ city.country }})</dd></div>
+    <div><dt>Latitude</dt><dd data-testid="city-lat" data-value="{{ city.lat|rawnum }}">{{ city.lat|rawnum|replace({'.': ','}) }}°</dd></div>
+    <div><dt>Longitude</dt><dd data-testid="city-lon" data-value="{{ city.lon|rawnum }}">{{ city.lon|rawnum|replace({'.': ','}) }}°</dd></div>
+  </dl>
+</section>
+<section class="panel" role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0"{% if tab != 'figures' %} hidden{% endif %}>
+  <dl class="figures">
+    <div><dt>Population</dt><dd>{{ city.population|n }}</dd></div>
+    <div><dt>Rang dans le pays</dt><dd data-testid="city-rank" data-value="{{ city.rank }}">{{ city.rank|n }}<sup>{{ city.rank == 1 ? 're' : 'e' }}</sup></dd></div>
+    <div><dt>Part de la population urbaine du pays</dt><dd data-testid="city-share" data-value="{{ share|number_format(2, '.', '') }}">{{ share|dec(2) }} %</dd></div>
+  </dl>
+</section>
+<section class="panel" role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0"{% if tab != 'corrections' %} hidden{% endif %}>
+  <h2>Proposer une correction</h2>
+  {% if error %}<p class="error" data-testid="form-error" role="alert">{{ error }}</p>{% endif %}
+  <form class="correction" data-testid="correction-form" action="/cities/{{ city.id }}/corrections" method="post" novalidate>
+    <input type="hidden" name="_token" value="{{ token }}">
+    <div class="field"><label for="c-field">Champ</label>
+      <select id="c-field" name="field" data-testid="correction-field">
+        {% for k, label in fields %}<option value="{{ k }}"{% if form.field == k %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="c-value">Valeur proposée</label><input id="c-value" name="value" type="text" data-testid="correction-value" value="{{ form.value }}" aria-describedby="c-value-help"><small id="c-value-help">Population : un entier ; pays : un code à deux lettres.</small></div>
+    <div class="field"><label for="c-comment">Commentaire (facultatif)</label><textarea id="c-comment" name="comment" data-testid="correction-comment" rows="3">{{ form.comment }}</textarea></div>
+    <div class="field"><label for="c-date">Date de constat (facultative)</label><input id="c-date" name="date" type="date" data-testid="correction-date" value="{{ form.date }}"></div>
+    <div class="field"><button type="submit" data-testid="correction-submit">Envoyer la proposition</button></div>
+  </form>
+  <h2>Propositions</h2>
+  {% if corrections is empty %}<p class="muted">Aucune proposition pour cette ville.</p>{% endif %}
+  <ul class="corrections">
+    {% for c in corrections %}
+    <li data-testid="correction-row" data-correction-id="{{ c.id }}" data-field="{{ c.field }}" data-created-at="{{ c.created_at }}">
+      <p><strong>{{ fields[c.field] }}</strong> : <span class="value">{{ c.value }}</span></p>
+      {% if c.comment %}<p class="comment">{{ c.comment }}</p>{% endif %}
+      <p class="meta">Proposée le <time datetime="{{ c.created_at }}">{{ c.created_at|replace({'T': ' à ', 'Z': ' UTC'}) }}</time>{% if c.observed_on %} · constatée le {{ c.observed_on }}{% endif %}</p>
+      {% if c.mine %}<a class="btn small" data-testid="withdraw" href="/cities/{{ city.id }}/corrections/{{ c.id }}/withdraw" data-withdraw="/cities/{{ city.id }}/corrections/{{ c.id }}/withdraw">Retirer</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if corrections|filter(c => c.mine) is not empty %}
+  <dialog id="withdraw-dialog" class="modal" data-testid="withdraw-dialog" aria-modal="true" aria-labelledby="wd-title" aria-describedby="wd-desc">
+    <h2 id="wd-title">Retirer cette proposition ?</h2>
+    <p id="wd-desc">Elle disparaîtra de la liste. Cette action est définitive.</p>
+    <form method="post" action="">
+      <input type="hidden" name="_token" value="{{ token }}">
+      <div class="actions"><button type="submit" class="danger" data-testid="withdraw-confirm">Retirer</button><button type="button" data-testid="withdraw-cancel">Annuler</button></div>
+    </form>
+  </dialog>
+  {% endif %}
+</section>
+{% endblock %}
