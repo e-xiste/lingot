@@ -43,6 +43,9 @@ Début : 2026-12-17 12:03:27.
 | lingot://recettes/mot-de-passe | 1 973 |
 | lingot://recettes/traductions | 1 949 |
 | lingot://recettes/extensions-fichiers | 3 312 |
+| lingot://recettes/extensions-kit | 3 224 |
+| lingot://recettes/extensions | 2 867 |
+| **Total (37 lectures)** | **123 439** |
 
 ## Fil des événements
 
@@ -54,7 +57,19 @@ Début : 2026-12-17 12:03:27.
 - Propositions attachées au navigateur : Lingot n'a pas de session anonyme lisible. `auth_signup` exige l'adresse et le mot de passe en paramètres (E0217, fix compris : impossible de les tirer au hasard côté serveur). Contournement : compte anonyme créé à la première écriture, adresse unique fournie par le formulaire (aléatoire en JavaScript, compteur sans JavaScript), mot de passe constant. Vérifié : sans formulaire `auth_login` dans l'application, `/_action/auth_login` répond 404 `no_route` : personne ne peut se connecter à ce compte.
 - Cookie de session de Lingot : `HttpOnly; SameSite=Lax; Max-Age=2592000` (30 jours), aucune clé de configuration pour l'allonger (E0130 liste les clés) : écart au cahier (un an).
 - 12:22 : **coupure** de la session (arrêt du processus parent, pas de mon fait). Reprise le 2026-12-18 à 09:56:26. La pause (12:22 → 09:56) est retirée de la durée de développement. Le dernier fichier en cours (`client/atlas.js`) n'avait pas été écrit : réécrit à la reprise.
-- 10:10 premier `run.sh import` + `serve` : `/cities` répond 303 vers `/`. Cause : une règle écrite comme condition implique `authenticated` (E0101 le dit : « a boolean expression (which already implies authenticated) ») ; l'aiguillage `load ... or ...` par paramètre ne marche donc que pour un visiteur connecté. **Blocage** (~10 min) ; check l'avait acceptée sans note. Contournement : une vue par cas, toutes chargées, gardées par des conditions sur les seuls paramètres (vérifier qu'elles ne lisent rien quand elles ne s'appliquent pas).
-- 10:40 exports : `download ... as csv` exige, l'application étant en `[i18n] fr`, des messages d'en-tête et écrit le CSV avec `;` et virgule décimale (Excel) : contraire à l'annexe B. Choix : module d'extension Rust (`lingot ext new/build`, kit fourni) par `download ... through` pour le CSV (virgule, sans BOM, `\n`) et le JSON. Revers : Lingot type le fichier produit d'après son contenu et sert ces deux exports en `application/octet-stream`, pas `text/csv` ni `application/json` (aucun réglage) : écart connu.
-- 10:30 check : E0403 (`order by` d'une vue `page` doit finir par une colonne unique), fix appliqué tel quel, compile. E0607 et E0212 (curseurs de deux listes paginées d'une page) : fixes appliqués tels quels, compilent.
+- Après la reprise, premier `run.sh import` + `serve` : `/cities` répond 303 vers `/`. Cause : une règle écrite comme condition implique `authenticated` (E0101 le dit : « a boolean expression (which already implies authenticated) ») ; l'aiguillage `load ... or ...` par paramètre ne marche donc que pour un visiteur connecté. **Blocage** (~10 min) ; check l'avait acceptée sans note. Contournement : une vue par cas, toutes chargées, gardées par des conditions sur les seuls paramètres (vérifier qu'elles ne lisent rien quand elles ne s'appliquent pas).
+- Exports : `download ... as csv` exige, l'application étant en `[i18n] fr`, des messages d'en-tête et écrit le CSV avec `;` et virgule décimale (Excel) : contraire à l'annexe B. Choix : module d'extension Rust (`lingot ext new/build`, kit fourni) par `download ... through` pour le CSV (virgule, sans BOM, `\n`) et le JSON. Revers : Lingot type le fichier produit d'après son contenu et sert ces deux exports en `application/octet-stream`, pas `text/csv` ni `application/json` (aucun réglage) : écart connu.
+- check : E0403 (`order by` d'une vue `page` doit finir par une colonne unique), fix appliqué tel quel, compile. E0607 et E0212 (curseurs de deux listes paginées d'une page) : fixes appliqués tels quels, compilent.
 - Vérifié sur le grand jeu : les conditions qui ne lisent que des paramètres sont jugées une fois avant la lecture (`Filter (once)` dans `lingot explain`) : une vue gardée qui ne s'applique pas ne lit rien.
+- check (reprise) : E0607 `limit`/forme `page ... max` différente entre vues d'un `or` (fixes appliqués tels quels). E0404 : un `(select count(*) ...)` ne se combine pas dans un `case` ; contourné par un seul sous-agrégat `case when ... then max(pos) else count(*) end`. E0605 (en-têtes CSV en i18n) : voie abandonnée, voir exports.
+- Suggestions : `order by c.population desc` parcourait l'index de population en filtrant le préfixe (préfixe rare : 1 M de lignes). Tri écrit `0 - c.population` : lecture par l'index du préfixe puis tri en mémoire (rapide pour un préfixe rare, ~70-250 ms pour un préfixe très courant du jeu synthétique).
+- Vérifications : oracle Python (144 combinaisons filtre × tri × taille × page sur le petit jeu, API et page : 0 écart ; suggestions ; navigation par curseur avec q ; pays, villes, rang, part, graphique, ordre des listes, échappement), Chrome headless piloté par CDP (47 contrôles avec JavaScript, 14 sans), curl (CSRF : jeton absent 403 `csrf`, origine étrangère 403 `origin` ; retrait par un autre navigateur : 403 `policy`, anonyme renvoyé à `/`, rien n'est retiré).
+- Mesures (grand jeu, 1 M de villes, machine 4 cœurs partagée avec le client de charge en Node, 64 connexions, 4 s) : `/cities` ~1 800 req/s p99 76 ms ; page 20 000 triée ~2 300 req/s p99 41 ms ; pays FR page 7 000 tri -name ~2 300 req/s p99 41 ms ; `q=lyon` ~1 800 req/s ; `q=sant` (sous-chaîne fréquente : compte exact par balayage) 26 req/s ; ville ~3 600 req/s p99 28 ms ; pays ~3 600 req/s ; suggestion `ly` ~5 500 req/s p99 21 ms, `ka` (préfixe très fréquent) 52 req/s. Proposition : 2 ms (première, avec création du compte et hachage : 32 ms). Import du grand jeu : 67 s (préparation Python 25 s + `lingot import` 42 s, 9 M de lignes). Démarrage à froid : ~1 s. Mémoire après charge : 244 Mio RSS. Base : 823 Mio.
+
+## Fin
+
+Fin : 2026-12-18 10:25 (temps de développement : 12:03-12:22 puis 09:56-10:25, soit environ 50 min hors pause).
+
+Fichiers écrits par moi (hors kit généré par `lingot ext new`) : 7 `.lingot` (435 lignes), 16 gabarits HTML (351), 1 CSS (109), 1 JavaScript (165), `lingot.toml` + `messages/fr.toml` (28), 2 Python (145 : préparation de l'import, jeu d'essai), 1 shell (26), 1 Rust (95).
+
+`unscoped` : 2, `unscoped (seq)` sur `propose_first` et `theme_first` : le compteur qui rend unique l'adresse du compte anonyme (repli sans JavaScript) n'appartient à aucun compte.
