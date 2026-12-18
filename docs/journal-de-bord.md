@@ -1578,3 +1578,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 
 - La vitrine des composants quitte la page Démos (demande du porteur du projet : elle n'y a rien à faire) ; elle reste liée depuis le catalogue `/components/`. La page annonce quatre démos.
 - La comparaison « interface » ne porte donc pas sur la vitrine, qui n'est pas une application, mais sur **Atlas** (`docs/13-atlas-cahier-des-charges.md`) : un atlas public de pays et de villes dont l'intérêt est l'interface (tableau trié, filtré et paginé sur un million de villes, onglets, menu, dialogue, tiroir, accordéon, infobulle, liste de suggestions, notification, graphique SVG, thème), selon les motifs APG, avec amélioration progressive, axe-core sans violation grave, moins de 100 Kio par page et une CSP sans script en ligne. Même protocole que Notes : suite cachée, puis deux agents à l'aveugle partis du même commit.
+
+## Atlas : les deux livraisons à l'aveugle et leur tour de correction (18 décembre 2026)
+
+- Suite cachée `acceptance-atlas/` : 144 tests `all` et 8 `volume` ; le témoin `essais/atlas-temoin/` les passe et attrape 81 fautes glissées sur 81. Dix ambiguïtés relevées par son auteur, tranchées dans le cahier (`7397a0a`).
+- Les deux agents sont partis du même commit, mais c'était `ce4fd47` (dernier commit poussé) : les worktrees partent de `origin/main`. Aucun n'avait donc les dix précisions ; égalité gardée. À l'avenir, pousser avant de lancer les agents.
+- Lingot : environ 50 min (session coupée une fois, pause retirée), 1er passage 134/144 et 5/8, après un tour (9 min) 135/144 et 6/8. Symfony : 33 min, 1er passage 143/144 et 8/8, après un tour (2 min) 144/144 et 8/8.
+- Manques de Lingot qui restent : pas de saut à la page N quand un filtre `q` est posé (ni `OFFSET` ni fonctions de fenêtre), durée du cookie de session non réglable (30 jours, le cahier veut un an), type MIME d'un fichier produit par une extension, erreur JSON d'un `download`, règle d'accès conditionnelle qui exclut sans avertir le visiteur anonyme, pas de session anonyme, tri décroissant qui inverse aussi l'identifiant à égalité, export CSV natif en `;` en français.
