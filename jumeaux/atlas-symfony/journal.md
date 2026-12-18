@@ -53,3 +53,11 @@ Heures en UTC, horloge du serveur (`date -u`).
 Généré par les outils, non compté : squelette Symfony (`Kernel.php`, `public/index.php`, `config/*`, `bin/console`, `.env`).
 
 Dépendances Composer : 8 directes (symfony/framework-bundle, twig-bundle, runtime, console, dotenv, yaml, flex 8.2.x ; doctrine/dbal 4.6.0), 38 au total. `vendor/` : 19 Mio. npm : aucune dans la livraison (Playwright et axe-core seulement pour mes essais, hors dépôt).
+
+## Tour de correction (suite cachée : 143/144 petit jeu, 8/8 volume)
+
+- **10:42:03** Début. Test en échec : « S5-01 Filtre q hostile : lu comme du texte littéral ».
+- Essai de motifs hostiles (`%%`, `\\`, `' OR '1'='1`, `<script>`, `.*`, `[]`, octet nul) sur `/cities` et `/api/cities`. Cause trouvée : l'**octet nul** (`q=a%00b`). PDO tronque le paramètre au premier octet nul : `a%00b` cherchait `a` (406 villes au lieu de 0), `%00a` ne filtrait plus rien (3 000). Les jokers `%`, `_`, `\\` étaient déjà échappés.
+- Correctif : un `q` qui contient l'octet nul est un texte qu'aucun nom ne contient → 0 résultat, sans requête (compte, lignes, exports, suggestions). Les champs d'une proposition qui en contiennent sont refusés (`form-error`) au lieu d'être enregistrés tronqués.
+- Vérifié : `curl` sur les 4 points d'entrée, suite Playwright complète (verte, hormis le 422 attendu dans la console). Conteneurs arrêtés et supprimés.
+- **10:43** Fin du tour.

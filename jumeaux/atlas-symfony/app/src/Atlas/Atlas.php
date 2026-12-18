@@ -167,6 +167,9 @@ final class Atlas
         if ('' === $cq->q) {
             return '' === $cq->country ? $this->cityCount : $this->countries[$cq->country]['city_count'];
         }
+        if (str_contains($cq->q, "\0")) {
+            return 0; // texte littéral : aucun nom ne contient l'octet nul (que PDO tronquerait)
+        }
         $key = $this->cacheKey('n', $cq->q, $cq->country);
         if (null !== $key && false !== ($n = apcu_fetch($key))) {
             return $n;
@@ -207,6 +210,9 @@ final class Atlas
             }
         } else {
             // Avec `q`, la requête parcourt l'index trigrammes : résultat gardé en mémoire partagée jusqu'au prochain import.
+            if (str_contains($cq->q, "\0")) {
+                return [];
+            }
             $this->sync();
             $key = $this->cacheKey('r', $cq->q, $cq->country, $cq->sort, $offset, $limit);
             if (null !== $key && false !== ($rows = apcu_fetch($key))) {
@@ -240,6 +246,9 @@ final class Atlas
     /** @return list<array<string, mixed>> au plus 10 villes dont le nom commence par $q */
     public function suggest(string $q): array
     {
+        if (str_contains($q, "\0")) {
+            return [];
+        }
         $this->sync();
         $key = $this->cacheKey('s', $q);
         if (null !== $key && false !== ($rows = apcu_fetch($key))) {

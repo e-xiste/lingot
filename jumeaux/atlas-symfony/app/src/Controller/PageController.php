@@ -164,6 +164,11 @@ final class PageController
     /** Règles 3.3 ; rend le message d'erreur, ou null et les valeurs nettoyées. */
     private function validate(array $in, ?array &$clean): ?string
     {
+        foreach (['value', 'comment', 'date'] as $k) {
+            if (\is_string($in[$k] ?? null) && str_contains($in[$k], "\0")) {
+                return 'Le texte saisi contient un caractère interdit (octet nul).';
+            }
+        }
         $field = $in['field'] ?? null;
         if (!\is_string($field) || !isset(self::FIELDS[$field])) {
             return 'Choisissez le champ à corriger : nom, population ou pays.';
