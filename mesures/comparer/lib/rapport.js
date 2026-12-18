@@ -230,7 +230,9 @@ function rapport(demo, results, files, notesMd = null) {
   push(`- **Machine** : ${m.cpu}, ${m.logical_cores} cœurs, ${int(m.memory_mb)} Mo, ${m.os}, noyau ${m.kernel}. Le générateur de charge (${A.tool.version.split(' (')[0]}) tourne sur cette même machine.`);
   push(`- **Jeu** : ${A.conditions.dataset_description}.`);
   push(`- **Tirs** : ${A.conditions.warmup_s} s d'échauffement, ${A.conditions.duration_s} s de mesure, ${A.conditions.repetitions} répétitions par niveau (${levels.join(', ')} connexions). Valeur donnée : médiane des répétitions. Écart : (max − min) / médiane. Une mesure à plus de ${fr(A.conditions.error_threshold_pct)} % d'erreurs est invalide.`);
-  push(`- **Sessions** : ${Object.entries(A.conditions.sessions).map(([r, n]) => `${n} ${r}`).join(', ')}, ouvertes par le formulaire réel de connexion dans Chromium ; jetons d'API créés par la page des réglages.`);
+  const sess = Object.entries(A.conditions.sessions).map(([r, n]) => `${n} ${r}`).join(', ');
+  if (demo.connexion) push(`- **Sessions** : ${sess}, ouvertes par le formulaire réel de connexion dans Chromium ; jetons d'API créés par la page des réglages.`);
+  else push(`- **Sessions** : démo sans comptes${sess ? ` ; sessions de visiteur préparées par la démo : ${sess}` : ''}.`);
   for (const x of [A, B]) {
     const l = x.machine_load;
     push(`- **Charge de la machine, ${x.titre}** : ${fr(l.before_campaign.cpu_busy_pct)} % de processeur occupé avant la campagne (moyenne de charge ${l.before_campaign.loadavg.map((v) => fr(v, 2)).join(' ; ')}), ${fr(l.before_runs.cpu_busy_pct)} % avant les tirs. Durée de la campagne : ${int(x.durations.campaign_s / 60)} min, dont ${int(x.durations.load_s / 60)} min de tirs.`);
