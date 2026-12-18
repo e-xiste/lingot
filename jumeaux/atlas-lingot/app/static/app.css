@@ -104,3 +104,6 @@ dialog::backdrop{background:#0008}
 .tools{flex-direction:column;align-items:stretch}
 .grid th,.grid td{padding:.35rem .4rem}
 }
+.drawer-close{margin-top:1rem}
+.withdraw-open{margin:.4rem 0 0}
+.val{font-weight:600}

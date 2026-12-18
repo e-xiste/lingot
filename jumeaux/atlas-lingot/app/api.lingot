@@ -11,79 +11,32 @@ view api_cities(q text = null, country text = null, sort text = null,
   check :page is null or :page >= 1 else 'invalid'
   check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
   check :q is null or trim(:q) = '' or length(trim(:q)) between 2 and 50 else 'invalid'
-  select l.n as count, coalesce(:page, 1) as page,
+  select (select case when :q is null or trim(:q) = '' then coalesce(max(x.pos), 0) else count(*) end
+          from ord x join cities y on y.id = x.city_id
+          where x.list_id = l.id
+            and x.pos >= case when :q is null or trim(:q) = '' then l.n else 1 end
+            and (:q is null or trim(:q) = '' or contains(y.name_lower, lower(trim(:q))))) as count,
+         coalesce(:page, 1) as page,
+         -- avec q : les premières lignes seulement (pas de saut sans OFFSET), voir LIVRAISON.md
          array(select c.id, c.name, c.country, c.population, c.lat, c.lon
                from ord o
                join cities c on c.id = o.city_id
                where o.list_id = l.id
-                 and o.pos > (coalesce(:page, 1) - 1) * coalesce(:size, 25)
-                 and o.pos <= coalesce(:page, 1) * coalesce(:size, 25)
+                 and o.pos > case when :q is null or trim(:q) = '' then (coalesce(:page, 1) - 1) * coalesce(:size, 25) else 0 end
+                 and o.pos <= case when :q is null or trim(:q) = '' then coalesce(:page, 1) * coalesce(:size, 25) else 1000000000 end
+                 and (:q is null or trim(:q) = '' or (coalesce(:page, 1) = 1 and contains(c.name_lower, lower(trim(:q)))))
                order by o.pos
                limit 100) as rows
   from lists l
   where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*');
 policy api_cities: public;
 
--- Avec q : une vue par taille ; lignes de la première page seulement (voir LIVRAISON.md).
-predicate api_q(q text, sort text, page int, country text) as
-  :q is not null and trim(:q) <> '' and length(trim(:q)) between 2 and 50
-  and sort_ok(:sort) and (:page is null or :page >= 1)
-  and (:country is null or exists (select 1 from countries k where k.code = :country));
-
-view api_cities_q25(q text = null, country text = null, sort text = null,
-                    size int = null, page int = null) returns one as
-  select (select count(*) from ord x join cities y on y.id = x.city_id
-          where x.list_id = l.id and contains(y.name_lower, lower(trim(:q)))) as count,
-         coalesce(:page, 1) as page,
-         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
-               from ord o
-               join cities c on c.id = o.city_id
-               where o.list_id = l.id and coalesce(:page, 1) = 1
-                 and contains(c.name_lower, lower(trim(:q)))
-               order by o.pos
-               limit 25) as rows
-  from lists l
-  where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*');
-policy api_cities_q25: anyone() and api_q(:q, :sort, :page, :country) and (:size is null or :size = 25);
-
-view api_cities_q50(q text = null, country text = null, sort text = null,
-                    size int = null, page int = null) returns one as
-  select (select count(*) from ord x join cities y on y.id = x.city_id
-          where x.list_id = l.id and contains(y.name_lower, lower(trim(:q)))) as count,
-         coalesce(:page, 1) as page,
-         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
-               from ord o
-               join cities c on c.id = o.city_id
-               where o.list_id = l.id and coalesce(:page, 1) = 1
-                 and contains(c.name_lower, lower(trim(:q)))
-               order by o.pos
-               limit 50) as rows
-  from lists l
-  where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*');
-policy api_cities_q50: anyone() and api_q(:q, :sort, :page, :country) and :size = 50;
-
-view api_cities_q100(q text = null, country text = null, sort text = null,
-                     size int = null, page int = null) returns one as
-  select (select count(*) from ord x join cities y on y.id = x.city_id
-          where x.list_id = l.id and contains(y.name_lower, lower(trim(:q)))) as count,
-         coalesce(:page, 1) as page,
-         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
-               from ord o
-               join cities c on c.id = o.city_id
-               where o.list_id = l.id and coalesce(:page, 1) = 1
-                 and contains(c.name_lower, lower(trim(:q)))
-               order by o.pos
-               limit 100) as rows
-  from lists l
-  where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*');
-policy api_cities_q100: anyone() and api_q(:q, :sort, :page, :country) and :size = 100;
-
 view suggest(q text) as
   check length(trim(:q)) between 1 and 50 else 'invalid'
   select c.id, c.name, c.country, c.population, c.lat, c.lon
   from cities c
   where starts_with(c.name_lower, lower(trim(:q)))
-  order by c.population desc, c.id
+  order by 0 - c.population, c.id
   limit 10 scan (cities);
 policy suggest: public;
 
@@ -93,6 +46,6 @@ view api_country(code text) returns one as
   where k.code = :code;
 policy api_country: public;
 
-expose view api_cities_q25 or api_cities_q50 or api_cities_q100 or api_cities as get "/api/cities";
+expose view api_cities as get "/api/cities";
 expose view suggest as get "/api/cities/suggest" rows only;
 expose view api_country as get "/api/countries/{code}";

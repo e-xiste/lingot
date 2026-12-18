@@ -50,20 +50,26 @@
   </tr></thead>
   <tbody>
     {{#each res.rows as c}}{{> row}}{{/each}}
-    {{#if params.ca or params.cb or res.page == 1}}
-    {{#each qa.rows as c}}{{> row}}{{/each}}
-    {{#each qb.rows as c}}{{> row}}{{/each}}
+    {{#if params.cursor or params.qnd_cursor or params.qp_cursor or params.qpd_cursor or res.page == 1}}
+    {{#each qn.rows as c}}{{> row}}{{/each}}
+    {{#each qnd.rows as c}}{{> row}}{{/each}}
+    {{#each qp.rows as c}}{{> row}}{{/each}}
+    {{#each qpd.rows as c}}{{> row}}{{/each}}
     {{/if}}
   </tbody>
 </table>
 </div>
 <nav class="pager" aria-label="Pagination">
   {{#if res.has_q}}
-  {{#if params.ca}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;ca={{params.pa}}">Page précédente</a>{{/if}}
-  {{#if params.cb}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;cb={{params.pb}}">Page précédente</a>{{/if}}
+  {{#if params.cursor}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;cursor={{params.pa}}">Page précédente</a>{{/if}}
+  {{#if params.qnd_cursor}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;qnd_cursor={{params.pa}}">Page précédente</a>{{/if}}
+  {{#if params.qp_cursor}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;qp_cursor={{params.pa}}">Page précédente</a>{{/if}}
+  {{#if params.qpd_cursor}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}&amp;qpd_cursor={{params.pa}}">Page précédente</a>{{/if}}
   <span data-testid="page-current" data-page="{{res.page}}" aria-current="page">Page {{res.page}}</span>
-  {{#if qa.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;ca={{qa.next_cursor}}&amp;pa={{params.ca}}">Page suivante</a>{{/if}}
-  {{#if qb.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;cb={{qb.next_cursor}}&amp;pb={{params.cb}}">Page suivante</a>{{/if}}
+  {{#if qn.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;cursor={{qn.next_cursor}}&amp;pa={{params.cursor}}">Page suivante</a>{{/if}}
+  {{#if qnd.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;qnd_cursor={{qnd.next_cursor}}&amp;pa={{params.qnd_cursor}}">Page suivante</a>{{/if}}
+  {{#if qp.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;qp_cursor={{qp.next_cursor}}&amp;pa={{params.qp_cursor}}">Page suivante</a>{{/if}}
+  {{#if qpd.next_cursor}}<a class="btn secondary" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.next_page}}&amp;qpd_cursor={{qpd.next_cursor}}&amp;pa={{params.qpd_cursor}}">Page suivante</a>{{/if}}
   {{else}}
   {{#if res.page > 1}}<a class="btn secondary" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{res.prev_page}}">Page précédente</a>{{/if}}
   <span data-testid="page-current" data-page="{{res.page}}" aria-current="page">Page {{res.page}}</span>

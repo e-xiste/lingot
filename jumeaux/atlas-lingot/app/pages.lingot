@@ -16,16 +16,15 @@ page "/countries/{code}" (code text)
 
 page "/cities" (q text = null, country text = null, sort text = null,
                 size int = null else 'bad_size', page int = null else 'bad_page',
-                ca text = null, cb text = null, pa text = null, pb text = null)
+                cursor text = null, qnd_cursor text = null, qp_cursor text = null, qpd_cursor text = null,
+                pa text = null)
   load countries = all_countries()
   load res = cities_page(q => :q, country => :country, sort => :sort, size => :size, page => :page)
-  load qa = q_name(q => :q, country => :country, sort => :sort, size => :size, cursor => :ca, limit => :size)
-         or q_name_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :ca, limit => :size)
-         or q_none(cursor => :ca)
-  load qb = q_pop(q => :q, country => :country, sort => :sort, size => :size, cursor => :cb, limit => :size)
-         or q_pop_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :cb, limit => :size)
-         or q_none(cursor => :cb)
-  load qc = q_count(q => :q, country => :country, size => :size, page => :page) or q_count_none()
+  load qn = q_name(q => :q, country => :country, sort => :sort, size => :size, cursor => :cursor, limit => :size)
+  load qnd = q_name_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :qnd_cursor, limit => :size)
+  load qp = q_pop(q => :q, country => :country, sort => :sort, size => :size, cursor => :qp_cursor, limit => :size)
+  load qpd = q_pop_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :qpd_cursor, limit => :size)
+  load qc = q_count(q => :q, country => :country, size => :size, page => :page)
   render "cities.html" layout "base.html";
 
 page "/cities/{city_id}" (city_id id, tab text = null)

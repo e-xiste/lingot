@@ -1,7 +1,3 @@
--- Toute règle de ce fichier admet tout le monde ; celles qui lisent un
--- paramètre choisissent, dans un `load ... or ...`, la vue qui répond.
-predicate anyone() as session.user_id is null or session.user_id is not null;
-
 -- Gabarit commun : thème retenu et compteur des comptes anonymes.
 view me() returns one as
   select s.n as seq, coalesce(v.theme, 'system') as theme

@@ -2,7 +2,7 @@ name = "atlas"
 
 [server]
 port = 8080
-max_rows_read = 3000000
+max_rows_read = 5000000
 max_export_rows = 1000000
 
 [auth]
