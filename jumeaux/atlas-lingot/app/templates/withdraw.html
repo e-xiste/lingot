@@ -1,0 +1,8 @@
+<p class="crumbs"><a href="/cities/{{c.city_id}}?tab=corrections">{{c.city_name}}</a></p>
+<h1>Retirer une proposition</h1>
+<p>Retirer la proposition « {{c.value}} » sur {{c.city_name}} ? Elle disparaîtra de la liste.</p>
+<form lingot-action="withdraw" lingot-then="/cities/{{c.city_id}}?tab=corrections" class="row">
+  <input type="hidden" name="correction_id" value="{{c.id}}">
+  <button type="submit" class="btn danger" data-testid="withdraw-confirm">Retirer</button>
+  <a class="btn secondary" data-testid="withdraw-cancel" href="/cities/{{c.city_id}}?tab=corrections">Annuler</a>
+</form>

@@ -1,0 +1,32 @@
+<h2>Proposer une correction</h2>
+{{#if request.error}}
+<p class="error" role="alert" data-testid="form-error">{{#if request.error == 'value_length'}}La valeur doit compter de 1 à 100 caractères.{{else if request.error == 'population_invalid'}}La population doit être un entier de 0 à 99 999 999 écrit en chiffres.{{else if request.error == 'country_unknown'}}Le pays doit être un code connu, en majuscules (FR, DE…).{{else if request.error == 'comment_length'}}Le commentaire ne doit pas dépasser 500 caractères.{{else if request.error == 'date_future'}}La date de constat ne peut pas être dans le futur.{{else if request.error == 'email_taken'}}Envoi simultané : renvoyez le formulaire.{{else}}Proposition refusée : vérifiez les champs ({{request.error}}).{{/if}}</p>
+{{/if}}
+{{#if session.user_id}}
+<form lingot-action="propose" lingot-then="/cities/{{city.id}}?tab=corrections" class="stack" data-testid="correction-form">
+  {{> cfields}}
+</form>
+{{else}}
+<form lingot-action="propose_first" lingot-then="/cities/{{city.id}}?tab=corrections" class="stack" data-testid="correction-form">
+  <input type="hidden" name="email" value="v{{me.seq}}@anon.invalid" data-anon="1">
+  <input type="hidden" name="password" value="atlas-visiteur-anonyme">
+  {{> cfields}}
+</form>
+{{/if}}
+<h2>Propositions</h2>
+<ul class="corrections">
+  {{#each corrections.rows as r}}
+  <li data-testid="correction-row" data-correction-id="{{r.id}}" data-field="{{r.field}}" data-created-at="{{r.created_at}}">
+    <p><strong>{{#if r.field == 'name'}}Nom{{else if r.field == 'population'}}Population{{else}}Pays{{/if}}</strong> : <span class="val">{{r.value}}</span></p>
+    {{#if r.comment}}<p class="comment">{{r.comment}}</p>{{/if}}
+    <p class="muted">Proposée le <time datetime="{{r.created_at}}">{{date r.created_at 'fr'}}</time>{{#if r.seen_on}}, constatée le <time datetime="{{r.seen_on}}">{{date r.seen_on 'fr'}}</time>{{/if}}</p>
+    {{#if r.mine}}
+    <form method="get" action="/cities/{{city.id}}/corrections/{{r.id}}/withdraw" class="withdraw-open">
+      <button type="submit" class="btn secondary small" data-testid="withdraw" data-correction-id="{{r.id}}">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune proposition pour cette ville.</li>
+  {{/each}}
+</ul>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="{{request.lang}}" data-theme="{{me.theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+<div lingot-module="atlas" class="app">
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/">Atlas</a>
+    <nav class="mainnav" aria-label="Navigation principale" data-testid="nav">
+      <a href="/">Accueil</a>
+      <a href="/cities">Villes</a>
+      <a href="/countries">Pays</a>
+      <a href="/about">À propos</a>
+    </nav>
+    <button type="button" class="nav-toggle" data-testid="nav-toggle" aria-haspopup="dialog" aria-controls="nav-drawer" aria-expanded="false">Menu</button>
+  </div>
+  <div class="tools">
+    <form class="goto" role="search" method="get" action="/cities">
+      <label for="goto-input">Aller à une ville</label>
+      <div class="combo">
+        <input id="goto-input" name="q" type="text" data-testid="goto-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="goto-listbox" autocomplete="off" spellcheck="false">
+        <ul id="goto-listbox" role="listbox" data-testid="goto-listbox" aria-label="Villes suggérées" hidden></ul>
+      </div>
+      <button type="submit" class="btn">Aller</button>
+    </form>
+    {{#if session.user_id}}
+    <form lingot-action="set_theme" class="theme">
+      {{> theme}}
+    </form>
+    {{else}}
+    <form lingot-action="theme_first" class="theme">
+      <input type="hidden" name="email" value="v{{me.seq}}@anon.invalid" data-anon="1">
+      <input type="hidden" name="password" value="atlas-visiteur-anonyme">
+      {{> theme}}
+    </form>
+    {{/if}}
+  </div>
+</header>
+<dialog id="nav-drawer" data-testid="nav-drawer" class="drawer" aria-labelledby="drawer-title" aria-modal="true">
+  <p id="drawer-title" class="drawer-title">Menu</p>
+  <ul class="drawer-links">
+    <li><a href="/">Accueil</a></li>
+    <li><a href="/cities">Villes</a></li>
+    <li><a href="/countries">Pays</a></li>
+    <li><a href="/about">À propos</a></li>
+  </ul>
+  <button type="button" class="btn drawer-close">Fermer</button>
+</dialog>
+<main id="main">
+{{> content}}
+</main>
+<footer class="foot"><p>Atlas, données de démonstration.</p></footer>
+</div>
+</body>
+</html>

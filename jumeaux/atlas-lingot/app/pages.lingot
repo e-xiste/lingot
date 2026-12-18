@@ -1,0 +1,39 @@
+layout "base.html" load me = me();
+
+page "/" ()
+  load countries = top_countries()
+  load cities = top_cities()
+  render "home.html" layout "base.html";
+
+page "/countries" ()
+  load countries = all_countries()
+  render "countries.html" layout "base.html";
+
+page "/countries/{code}" (code text)
+  load country = country(code => :code)
+  load top = country_top(code => :code)
+  render "country.html" layout "base.html";
+
+page "/cities" (q text = null, country text = null, sort text = null,
+                size int = null else 'bad_size', page int = null else 'bad_page',
+                cursor text = null, qnd_cursor text = null, qp_cursor text = null, qpd_cursor text = null,
+                pa text = null)
+  load countries = all_countries()
+  load res = cities_page(q => :q, country => :country, sort => :sort, size => :size, page => :page)
+  load qn = q_name(q => :q, country => :country, sort => :sort, size => :size, cursor => :cursor, limit => :size)
+  load qnd = q_name_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :qnd_cursor, limit => :size)
+  load qp = q_pop(q => :q, country => :country, sort => :sort, size => :size, cursor => :qp_cursor, limit => :size)
+  load qpd = q_pop_desc(q => :q, country => :country, sort => :sort, size => :size, cursor => :qpd_cursor, limit => :size)
+  load qc = q_count(q => :q, country => :country, size => :size, page => :page)
+  render "cities.html" layout "base.html";
+
+page "/cities/{city_id}" (city_id text, tab text = null)
+  load city = city(city_id => :city_id)
+  load corrections = city_corrections(city_id => :city_id)
+  render "city.html" layout "base.html";
+
+page "/cities/{city_id}/corrections/{correction_id}/withdraw" (city_id text, correction_id id)
+  load c = my_correction(city_id => :city_id, correction_id => :correction_id)
+  render "withdraw.html" layout "base.html";
+
+page "/about" () render "about.html" layout "base.html";

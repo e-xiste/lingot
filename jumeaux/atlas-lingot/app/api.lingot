@@ -1,0 +1,51 @@
+-- API JSON (annexe B). Erreurs : `invalid` (400), `not_found` (404).
+
+predicate sort_ok(sort text) as
+  :sort is null or :sort = 'name' or :sort = '-name' or :sort = 'population' or :sort = '-population';
+
+-- Sans q : liste précalculée, toute page par intervalle.
+view api_cities(q text = null, country text = null, sort text = null,
+                size int = null, page int = null) returns one as
+  check sort_ok(:sort) else 'invalid'
+  check :size is null or :size = 25 or :size = 50 or :size = 100 else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  check :q is null or trim(:q) = '' or length(trim(:q)) between 2 and 50 else 'invalid'
+  select (select case when :q is null or trim(:q) = '' then coalesce(max(x.pos), 0) else count(*) end
+          from ord x join cities y on y.id = x.city_id
+          where x.list_id = l.id
+            and x.pos >= case when :q is null or trim(:q) = '' then l.n else 1 end
+            and (:q is null or trim(:q) = '' or contains(y.name_lower, lower(trim(:q))))) as count,
+         coalesce(:page, 1) as page,
+         -- avec q : les premières lignes seulement (pas de saut sans OFFSET), voir LIVRAISON.md
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from ord o
+               join cities c on c.id = o.city_id
+               where o.list_id = l.id
+                 and o.pos > case when :q is null or trim(:q) = '' then (coalesce(:page, 1) - 1) * coalesce(:size, 25) else 0 end
+                 and o.pos <= case when :q is null or trim(:q) = '' then coalesce(:page, 1) * coalesce(:size, 25) else 1000000000 end
+                 and (:q is null or trim(:q) = '' or (coalesce(:page, 1) = 1 and contains(c.name_lower, lower(trim(:q)))))
+               order by o.pos
+               limit 100) as rows
+  from lists l
+  where l.k = coalesce(:sort, '-population') || ':' || coalesce(:country, '*');
+policy api_cities: public;
+
+view suggest(q text) as
+  check length(trim(:q)) between 1 and 50 else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from cities c
+  where starts_with(c.name_lower, lower(trim(:q)))
+  order by 0 - c.population, c.id
+  limit 10 scan (cities);
+policy suggest: public;
+
+view api_country(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count
+  from countries k
+  where k.code = :code;
+policy api_country: public;
+
+expose view api_cities as get "/api/cities";
+expose view suggest as get "/api/cities/suggest" rows only;
+expose view api_country as get "/api/countries/{code}";

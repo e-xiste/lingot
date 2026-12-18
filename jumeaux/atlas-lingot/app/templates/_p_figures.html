@@ -1,0 +1,6 @@
+<h2 class="sr">Chiffres</h2>
+<dl class="facts">
+  <div><dt>Population</dt><dd>{{> abbr a=city}}</dd></div>
+  <div><dt>Rang dans le pays</dt><dd data-testid="city-rank" data-value="{{city.rank}}">{{t 'n' v=city.rank}}<sup>{{#if city.rank == 1}}er{{else}}e{{/if}}</sup> sur {{t 'n' v=city.city_count}}</dd></div>
+  <div><dt>Part de la population urbaine du pays</dt><dd data-testid="city-share" data-value="{{city.share}}">{{t 'd' v=city.share}} %</dd></div>
+</dl>

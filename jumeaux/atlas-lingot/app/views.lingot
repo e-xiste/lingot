@@ -1,0 +1,60 @@
+-- Gabarit commun : thème retenu et compteur des comptes anonymes.
+view me() returns one as
+  select s.n as seq, coalesce(v.theme, 'system') as theme
+  from seq s
+  left join visitors v on v.user_id = session.user_id
+  where s.id = 1;
+policy me: public;
+
+-- Accueil
+view top_countries() as
+  select k.code, k.name, k.population,
+         round(k.population / 1000000, 1) as pop_m,
+         round(k.population / 1000, 1) as pop_k,
+         'tip-' || k.code as tip
+  from countries k
+  order by k.population desc, k.code
+  limit 5 scan (countries);
+policy top_countries: public;
+
+view top_cities() as
+  select c.id, c.name, c.country, c.population,
+         round(c.population / 1000000, 1) as pop_m,
+         round(c.population / 1000, 1) as pop_k,
+         'tip-c' || o.pos as tip
+  from lists l
+  join ord o on o.list_id = l.id
+  join cities c on c.id = o.city_id
+  where l.k = '-population:*' and o.pos <= 5
+  order by o.pos
+  limit 5;
+policy top_cities: public;
+
+-- Pays
+view all_countries() as
+  select k.code, k.name, k.region, k.population, k.city_count
+  from countries k
+  order by k.name, k.code
+  limit 1000 scan (countries);
+policy all_countries: public;
+
+view country(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count,
+         round(k.population / 1000000, 1) as pop_m
+  from countries k
+  where k.code = :code;
+policy country: public;
+
+-- Les dix plus grandes villes d'un pays, avec la géométrie du graphique.
+view country_top(code text) as
+  select c.id, c.name, c.population, c.rank,
+         (c.rank - 1) * 32 + 6 as y,
+         (c.rank - 1) * 32 + 22 as ty,
+         case when k.top_pop > 0 then (c.population * 420) / k.top_pop else 0 end as w,
+         case when k.top_pop > 0 then 186 + (c.population * 420) / k.top_pop else 186 end as tx
+  from countries k
+  join cities c on c.country = k.code
+  where k.code = :code and c.rank <= 10
+  order by c.rank
+  limit 10;
+policy country_top: public;

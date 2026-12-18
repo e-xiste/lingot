@@ -1,0 +1,34 @@
+<p class="crumbs"><a href="/countries">Pays</a></p>
+<h1 data-testid="country-name">{{country.name}}</h1>
+<dl class="facts">
+  <div><dt>Code</dt><dd>{{country.code}}</dd></div>
+  <div><dt>Région</dt><dd>{{country.region}}</dd></div>
+  <div><dt>Population</dt><dd data-testid="country-population" data-value="{{country.population}}">{{t 'n' v=country.population}}</dd></div>
+  <div><dt>Superficie</dt><dd data-testid="country-area" data-value="{{country.area}}">{{t 'n' v=country.area}} km²</dd></div>
+  <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{country.city_count}}">{{t 'n' v=country.city_count}}</dd></div>
+</dl>
+<p><a class="btn" data-testid="country-cities" href="/cities?country={{country.code}}">Voir les villes de ce pays</a></p>
+<h2 id="chart-h">Les dix villes les plus peuplées</h2>
+<figure class="chartbox">
+<svg data-testid="city-chart" class="chart" role="img" aria-labelledby="chart-title" viewBox="0 0 720 326" width="720" height="326">
+  <title id="chart-title">Population des dix plus grandes villes : {{country.name}}</title>
+  {{#each top.rows as b}}
+  <text x="178" y="{{b.ty}}" text-anchor="end" class="lbl">{{b.name}}</text>
+  <rect data-testid="chart-bar" data-city-id="{{b.id}}" data-value="{{b.population}}" x="186" y="{{b.y}}" width="{{b.w}}" height="22" class="bar"></rect>
+  <text x="{{b.tx}}" dx="6" y="{{b.ty}}" class="val">{{t 'n' v=b.population}}</text>
+  {{/each}}
+</svg>
+</figure>
+<div class="scroll">
+<table class="grid" data-testid="city-chart-table">
+  <caption>Données du graphique</caption>
+  <thead><tr><th scope="col">Rang</th><th scope="col">Ville</th><th scope="col" class="num">Population</th></tr></thead>
+  <tbody>
+    {{#each top.rows as b}}
+    <tr><td>{{b.rank}}</td><td><a href="/cities/{{b.id}}">{{b.name}}</a></td><td class="num">{{t 'n' v=b.population}}</td></tr>
+    {{else}}
+    <tr><td colspan="3">Aucune ville.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>
