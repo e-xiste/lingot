@@ -284,13 +284,18 @@ impl CpuBudget {
         }
     }
 
-    fn exhausted(&self, used_us: u64) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
-            || self
-                .spent
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .saturating_add(used_us)
-                > self.limit_us
+    /// Le code qui arrête l'exécution : `cancelled` si le client est parti
+    /// (au journal, pas une faute de coût), `too_costly` si le budget est
+    /// épuisé.
+    fn exhausted(&self, used_us: u64) -> Option<&'static str> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.cancelled.load(Relaxed) {
+            Some("cancelled")
+        } else if self.spent.load(Relaxed).saturating_add(used_us) > self.limit_us {
+            Some("too_costly")
+        } else {
+            None
+        }
     }
 }
 
@@ -823,9 +828,9 @@ impl<'a, R: Reader> Exec<'a, R> {
             .get_or_init(|| current_cpu_budget().map(|b| (b, thread_cpu_us())));
         if n.is_multiple_of(BUDGET_EVERY)
             && let Some((b, t0)) = meter
-            && b.exhausted(thread_cpu_us().saturating_sub(*t0))
+            && let Some(code) = b.exhausted(thread_cpu_us().saturating_sub(*t0))
         {
-            return Err(ExecError::Failed("too_costly".into()));
+            return Err(ExecError::Failed(code.into()));
         }
         if let Some(spent) = self.shared {
             let v = spent.get().wrapping_add(1);

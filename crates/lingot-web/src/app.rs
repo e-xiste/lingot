@@ -162,8 +162,9 @@ async fn metered<F: std::future::Future>(fut: F) -> (F::Output, u64) {
 /// basse (`LANE_NICE`) : le système sert d'abord les fils du serveur.
 const LANE_PLACES: usize = 64;
 /// Places d'un même client (une adresse IPv4, un /64 IPv6) : un client ne
-/// prend pas toute la voie (rapport n° 72, N1).
-const LANE_PER_CLIENT: u32 = 8;
+/// prend pas toute la voie (rapport n° 72, N1) ; un quart, pour qu'un NAT
+/// partagé ne prive pas ses voisins (rapport n° 73, A2).
+const LANE_PER_CLIENT: usize = 16;
 /// Attente au plus d'une place ; au-delà, 503 `busy`.
 const LANE_WAIT: Duration = Duration::from_secs(2);
 /// Priorité des fils de la voie (`nice`) : poids 110 contre 1 024 pour un
@@ -199,35 +200,55 @@ fn lane_client(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// Réponse 503 `busy` de la voie lente.
+fn lane_busy(why: &str) -> Resp {
+    let mut r = error_why(StatusCode::SERVICE_UNAVAILABLE, "busy", why);
+    r.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    r
+}
+
+/// Les parts de la voie d'un client : un sémaphore par client présent,
+/// retiré quand il rend sa dernière part.
+type LaneClients = Arc<Mutex<HashMap<IpAddr, Arc<tokio::sync::Semaphore>>>>;
+
 /// Une part de la voie tenue par un client, rendue à la fin du travail.
+/// Un client qui a toutes ses parts attend la suivante (rapport n° 73,
+/// A2), dans la même attente bornée que la place.
 struct LaneShare {
-    clients: Arc<Mutex<HashMap<IpAddr, u32>>>,
+    clients: LaneClients,
     client: IpAddr,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl LaneShare {
-    fn take(clients: &Arc<Mutex<HashMap<IpAddr, u32>>>, client: IpAddr) -> Option<LaneShare> {
-        let mut m = clients.lock().unwrap_or_else(|p| p.into_inner());
-        let n = m.entry(client).or_insert(0);
-        if *n >= LANE_PER_CLIENT {
-            return None;
-        }
-        *n += 1;
-        Some(LaneShare {
+    async fn take(clients: &LaneClients, client: IpAddr) -> LaneShare {
+        let sem = {
+            let mut m = clients.lock().unwrap_or_else(|p| p.into_inner());
+            m.entry(client)
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(LANE_PER_CLIENT)))
+                .clone()
+        };
+        let permit = sem.acquire_owned().await.ok();
+        LaneShare {
             clients: clients.clone(),
             client,
-        })
+            permit,
+        }
     }
 }
 
 impl Drop for LaneShare {
     fn drop(&mut self) {
         let mut m = self.clients.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(n) = m.get_mut(&self.client) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                m.remove(&self.client);
-            }
+        drop(self.permit.take());
+        // Toutes les parts rendues et personne n'attend : le client sort de
+        // la table (un attendant garde son propre `Arc`).
+        if let Some(sem) = m.get(&self.client)
+            && sem.available_permits() == LANE_PER_CLIENT
+            && Arc::strong_count(sem) == 1
+        {
+            m.remove(&self.client);
         }
     }
 }
@@ -273,17 +294,28 @@ impl LanePool {
         }
     }
 
-    /// Confie `job` à un fil libre, ou à un fil neuf s'il n'y en a pas.
+    /// Confie `job` à un fil libre qu'il réserve, ou à un fil neuf : chaque
+    /// travail en cours a son fil, aucun ne s'empile derrière un autre
+    /// (rapport n° 73, A3). Les places de la voie bornent les travaux, donc
+    /// les fils, à `LANE_PLACES`.
     fn run(&self, job: LaneJob) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
-        if self.idle.load(SeqCst) == 0 && self.threads.load(SeqCst) < LANE_PLACES {
+        let mut n = self.idle.load(SeqCst);
+        let reserved = loop {
+            if n == 0 {
+                break false;
+            }
+            match self.idle.compare_exchange(n, n - 1, SeqCst, SeqCst) {
+                Ok(_) => break true,
+                Err(now) => n = now,
+            }
+        };
+        if !reserved {
             let (rx, idle) = (self.rx.clone(), self.idle.clone());
             let spawned = std::thread::Builder::new().name("lingot-lane".into()).spawn(move || {
                 lower_this_thread();
                 loop {
-                    idle.fetch_add(1, SeqCst);
                     let job = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    idle.fetch_sub(1, SeqCst);
                     match job {
                         // Un travail qui panique ne tue pas le fil.
                         Ok(job) => {
@@ -291,12 +323,15 @@ impl LanePool {
                         }
                         Err(_) => break,
                     }
+                    idle.fetch_add(1, SeqCst);
                 }
             });
-            if spawned.is_ok() {
-                self.threads.fetch_add(1, SeqCst);
-            } else if self.threads.load(SeqCst) == 0 {
-                return false;
+            match spawned {
+                Ok(_) => {
+                    self.threads.fetch_add(1, SeqCst);
+                }
+                Err(_) if self.threads.load(SeqCst) == 0 => return false,
+                Err(_) => {}
             }
         }
         self.tx.send(job).is_ok()
@@ -636,7 +671,7 @@ pub struct App {
     /// attend sa place n'occupe aucun fil du serveur.
     lane: Arc<tokio::sync::Semaphore>,
     /// Parts de la voie tenues par client.
-    lane_clients: Arc<Mutex<HashMap<IpAddr, u32>>>,
+    lane_clients: LaneClients,
     /// Fils de la voie.
     lane_pool: LanePool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -3390,12 +3425,47 @@ impl App {
         resp
     }
 
-    /// Sert une requête d'une route marquée dans la voie lente (issue #1,
-    /// rapports n° 71 et 72) : une part de la voie par client
-    /// (`LANE_PER_CLIENT`), une place attendue au plus `LANE_WAIT`, puis un
-    /// fil de la voie, de priorité basse. Un client qui part annule la
-    /// lecture : elle s'arrête au contrôle de budget suivant et rend sa
-    /// place.
+    /// Exécute `job` dans la voie lente (issue #1, rapports n° 71 à 73) :
+    /// une part du client (`LANE_PER_CLIENT`) puis une place, attendues
+    /// ensemble au plus `LANE_WAIT`, puis un fil de la voie, de priorité
+    /// basse. Un client qui part lève le drapeau d'annulation du budget :
+    /// la lecture s'arrête au contrôle suivant et rend sa place. `Err` : la
+    /// raison d'un 503 `busy`.
+    async fn lane_run<T: Send + 'static>(
+        &self,
+        client: IpAddr,
+        budget: lingot_exec::CpuBudget,
+        job: impl FnOnce(lingot_exec::CpuBudget) -> T + Send + 'static,
+    ) -> Result<T, &'static str> {
+        let waited = tokio::time::timeout(LANE_WAIT, async {
+            let share = LaneShare::take(&self.lane_clients, client).await;
+            let place = self.lane.clone().acquire_owned().await.ok()?;
+            Some((share, place))
+        })
+        .await;
+        let Ok(Some(held)) = waited else {
+            return Err("too many slow requests are in progress for this client or the server: retry");
+        };
+        let cancel = CancelOnDrop(Some(budget.cancelled.clone()));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sent = self.lane_pool.run(Box::new(move || {
+            let _held = held;
+            // Parti avant d'être servi : rien à faire.
+            if budget.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let _ = tx.send(job(budget));
+        }));
+        let out = if sent {
+            rx.await.map_err(|_| "the server is busy or stopping: retry")
+        } else {
+            Err("the server is busy or stopping: retry")
+        };
+        cancel.done();
+        out
+    }
+
+    /// Sert une requête d'une route marquée dans la voie lente.
     async fn in_lane(
         self: &Arc<App>,
         start: Instant,
@@ -3404,40 +3474,44 @@ impl App {
         client: IpAddr,
         budget: lingot_exec::CpuBudget,
     ) -> (Resp, u64) {
-        let busy = |why: &str| {
-            let mut r = error_why(StatusCode::SERVICE_UNAVAILABLE, "busy", why);
-            r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
-            (r, 0)
-        };
-        let Some(share) = LaneShare::take(&self.lane_clients, client) else {
-            return busy("this client already has its share of slow requests in progress: retry");
-        };
-        let place = match tokio::time::timeout(LANE_WAIT, self.lane.clone().acquire_owned()).await {
-            Ok(Ok(place)) => place,
-            _ => return busy("too many slow requests are in progress: retry"),
-        };
-        let cancel = CancelOnDrop(Some(budget.cancelled.clone()));
         let app = self.clone();
         let rt = tokio::runtime::Handle::current();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let sent = self.lane_pool.run(Box::new(move || {
-            let _held = (place, share);
-            // Parti avant d'être servi : rien à lire.
-            if budget.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-            let done = rt.block_on(metered(DEADLINE.scope(Some(budget), app.handle_at(start, req, peer))));
-            let _ = tx.send(done);
-        }));
-        let out = if sent {
-            rx.await
-                .unwrap_or_else(|_| busy("the server is busy or stopping: retry"))
-        } else {
-            busy("the server is busy or stopping: retry")
-        };
-        cancel.done();
-        out
+        let done = self
+            .lane_run(client, budget, move |budget| {
+                rt.block_on(metered(DEADLINE.scope(Some(budget), app.handle_at(start, req, peer))))
+            })
+            .await;
+        done.unwrap_or_else(|why| (lane_busy(why), 0))
+    }
+
+    /// Ouvre un flux direct (`GET /_lingot/live`) dans la voie lente : son
+    /// ouverture juge la page, donc exécute ses vues (rapports n° 72, N2,
+    /// et 73, A1). `Err(req)` : ce n'est pas un flux de ce programme,
+    /// `handle` sert la requête.
+    pub(crate) async fn open_live(
+        self: &Arc<App>,
+        req: Request<Incoming>,
+        peer: IpAddr,
+    ) -> Result<hyper::Response<crate::live::Body>, Box<Request<Incoming>>> {
+        let live = self.live();
+        let budget = lingot_exec::CpuBudget::new(live.program.config.max_exec_ms.saturating_mul(1000));
+        let client = lane_client(client_addr(live.program.config.proxies, req.headers(), peer));
+        drop(live);
+        let app = self.clone();
+        let rt = tokio::runtime::Handle::current();
+        let done = self
+            .lane_run(client, budget, move |budget| {
+                let _rt = rt.enter();
+                match lingot_exec::with_cpu_budget(Some(budget), || crate::live::route(&app, &req, peer)) {
+                    Some(resp) => Ok(resp),
+                    None => Err(Box::new(req)),
+                }
+            })
+            .await;
+        match done {
+            Ok(r) => r,
+            Err(why) => Ok(crate::live::full(lane_busy(why))),
+        }
     }
 
     async fn handle_at(self: &Arc<App>, start: Instant, req: Request<Incoming>, peer: IpAddr) -> Resp {

@@ -1600,3 +1600,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - **#26.** Fichiers texte de `static/` et `public/` servis en gzip.
 - **Trouvé en chemin.** Le premier critère de la voie lente (temps écoulé) se contaminait sous charge : les pages rapides y entraient et attendaient derrière les lentes. Le temps de processeur du fil ne dépend pas de la charge.
 - **Second contre-essai (n° 72).** Deux graves nouveaux (salve de requêtes abandonnées qui tenait la voie 31 s ; ouverture du direct sur les fils du serveur), corrigés : annulation, part par client, attente bornée, `[server] max_action_ms`. Rejoué : 31 s → 2,2 s une fois puis 1 ms.
+- **Troisième contre-essai (n° 73).** Ouverture du direct passée dans la voie lente (annulée, basse priorité), part par client attendue au lieu de refusée, réservoir sans file d'attente. Rejoué : autres routes à 1 ms sous 512 ouvertures (1,4 s avant).

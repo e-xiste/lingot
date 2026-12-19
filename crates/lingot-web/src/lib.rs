@@ -1001,22 +1001,34 @@ where
                 );
             }
             let started = std::time::Instant::now();
-            // L'ouverture du direct juge la page (ses vues) : hors des fils
-            // du serveur, qui restent aux autres requêtes (rapport n° 72, N2).
-            let open_live = || app::with_request_deadline(&app, || live::route(&app, &req, peer.ip()));
-            let routed = if req.uri().path() == "/_lingot/live"
+            let method = req.method().clone();
+            // L'ouverture du direct juge la page (ses vues) : dans la voie
+            // lente, hors des fils du serveur (rapports n° 72, N2 ; 73, A1).
+            let (routed, req) = if req.uri().path() == "/_lingot/live"
+                && req.method() == hyper::Method::GET
                 && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
             {
-                tokio::task::block_in_place(open_live)
+                match app.open_live(req, peer.ip()).await {
+                    Ok(r) => (Some(r), None),
+                    Err(req) => (None, Some(*req)),
+                }
             } else {
-                open_live()
+                let r = app::with_request_deadline(&app, || live::route(&app, &req, peer.ip()));
+                (r, Some(req))
             };
             let mut resp = match routed {
                 Some(mut r) => {
-                    live::note(&app, &mut r, req.method(), started);
+                    live::note(&app, &mut r, &method, started);
                     r
                 }
-                None => live::full(app.handle(req, peer.ip()).await),
+                None => match req {
+                    Some(req) => live::full(app.handle(req, peer.ip()).await),
+                    None => live::full(crate::app::error_why(
+                        hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal",
+                        "",
+                    )),
+                },
             };
             if let Some(v) = hsts {
                 resp.headers_mut().insert(hyper::header::STRICT_TRANSPORT_SECURITY, v);
