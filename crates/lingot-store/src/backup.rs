@@ -513,8 +513,10 @@ fn copy_trees(
     builder.set_cache_size(COPY_CACHE);
     let mut db = builder.create(&tmp.0).map_err(storage)?;
     summary.trees.retain(|(name, _)| !skip.contains(&name.as_str()));
+    let mut skipped_wal = false;
     for (name, _) in &summary.trees {
         let from = src.open_table(def(name))?;
+        let is_meta = name == SYS_TREES[TREE_META];
         let mut after: Option<Vec<u8>> = None;
         loop {
             let mut txn = db.begin_write()?;
@@ -528,6 +530,13 @@ fn copy_trees(
                 };
                 for item in from.range((lo, Bound::<&[u8]>::Unbounded))? {
                     let (k, v) = item?;
+                    // La sauvegarde ne garde pas l'identifiant du journal
+                    // d'écriture de la base : copiée à la place d'une base,
+                    // elle ne rejouerait jamais le journal resté à côté.
+                    if is_meta && k.value() == crate::wal::KEY_WAL {
+                        skipped_wal = true;
+                        continue;
+                    }
                     to.insert(k.value(), v.value())?;
                     copied += 1;
                     if copied % CANCEL_EVERY == 0 && cancel() {
@@ -547,6 +556,9 @@ fn copy_trees(
                 break;
             }
         }
+    }
+    if skipped_wal && let Some(t) = summary.trees.iter_mut().find(|(n, _)| n == SYS_TREES[TREE_META]) {
+        t.1 -= 1;
     }
     if let Some(objects) = objects.filter(|o| o.local_root().is_some()) {
         let (n, bytes) = embed_objects(src, &db, objects, cancel, skip_damaged)?;
@@ -1073,6 +1085,9 @@ fn in_use(data: &Path) -> BackupError {
 /// Tient la base `data`, en lecture seule si redb l'admet. `IN_USE` si un
 /// autre processus l'a ouverte.
 pub(crate) fn hold(data: &Path) -> Result<Held, BackupError> {
+    // Après un arrêt brutal, les dernières écritures sont dans le journal :
+    // rejouées d'abord, la base lue ici est entière.
+    crate::db::recover_file(data).map_err(|e| storage(e.0))?;
     let mut builder = Database::builder();
     builder.set_cache_size(COPY_CACHE);
     match builder.open_read_only(data) {
@@ -1561,6 +1576,13 @@ fn restore_with(
     };
     std::fs::rename(&tmp.0, &target)?;
     placeholder.0 = None;
+    // Le journal d'écriture de l'ancienne base (déjà rejoué par `hold`) ne
+    // vaut rien pour la base restaurée.
+    match std::fs::remove_file(crate::wal::path_of(&target)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     sync_dir(&target)?;
     // L'ancienne base, fermée sous son nouveau nom ; ou la base vide qui
     // tenait la place, qui n'a plus de nom.
@@ -1643,10 +1665,12 @@ mod tests {
         let again = inspect(&d.join("copy.redb")).unwrap();
         assert_eq!(again.trees, s.trees);
         assert_eq!(again.bytes, s.bytes);
-        // Aucun fichier temporaire ne reste.
+        // Aucun fichier temporaire ne reste (le journal d'écriture de la
+        // base n'en est pas un, 19 décembre 2026).
         let names: Vec<String> = std::fs::read_dir(&d)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.ends_with(".wal"))
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
         // Une sauvegarde ne remplace jamais un fichier.

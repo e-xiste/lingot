@@ -5959,3 +5959,45 @@ Première version (28e288f) : échéance au temps écoulé, voie de quatre place
 - **Fichiers texte compressés (#26).** Les fichiers de `static/` et `public/` en `text/*`, SVG ou XML, de 256 octets et plus, ont leur forme gzip calculée une fois au chargement, servie au client qui l'accepte, sous un `ETag` suffixé `-gz` ; `Vary: Accept-Encoding`. Aucun constat en 23 essais de cache.
 
 **Face à l'objectif.** Rapidité et coût de développement : rien à déclarer ; une requête trop coûteuse répond le code que l'agent connaît. Performance : une requête lente ne coûte plus que sa part de processeur, à priorité basse ; les autres gardent leur latence ; les fichiers texte pèsent trois fois moins. Défavorable : une rafale de premières requêtes lentes sur une route non marquée passe encore dans les fils du serveur (M4) ; le fil d'écriture reste unique, une action lente le tient jusqu'à `max_action_ms` ; une route marquée paie la création d'un fil par requête ; un appel d'extension n'est borné que par son carburant ; la supervision ne montre pas encore les routes marquées. Capacité : une requête de plus de 10 s de calcul, une action de plus de 1 s, sont coupées par défaut ; `max_exec_ms` et `max_action_ms` les relèvent jusqu'à dix minutes.
+
+## Journal d'écriture en tête (issue #28, 19 décembre 2026)
+
+Mesure Todo du 19 décembre : Symfony créait plus vite que Lingot à 1 et 16 connexions (354 contre 242, 1 300 contre 730 req/s), et une création sur vingt attendait dix fois la médiane. Reproduit sur une copie de la base (un million de tâches) : 252 req/s, médiane 2,7 ms, p95 12 à 18 ms. Une trace par phase dans le fil d'écriture montre que tout le temps est dans la validation redb : corps de la transaction 60 µs, `commit` 2,4 ms en médiane (un `fdatasync` après 23 écritures de pages éparses), avec des pics de 7 à 86 ms. Sur le même disque, un ajout séquentiel de 300 octets suivi d'un `fdatasync` coûte 0,56 ms (p95 0,84 ms). Un prototype jetable sans `fsync` du tout donnait 0,3 ms et 2 420 req/s : le disque, pas le moteur.
+
+**Décision.** Un journal d'écriture en tête, écrit à la main dans `lingot-store` (`wal.rs`, 300 lignes), comme PostgreSQL le fait pour la même raison :
+
+- chaque transaction se valide dans redb sans `fsync`, puis ses écritures (clé, valeur, par arbre) s'ajoutent à `<base>.wal`, synchronisé avant la réponse ; une écriture confirmée dure donc comme avant ;
+- un point de reprise (validation redb avec `fsync`, identifiant de journal neuf rangé dans `meta` par la même validation) toutes les 20 000 entrées, 8 Mio ou 5 s, avant une compaction et avant la première entrée de chaque ouverture ; une transaction de plus de 4 Mio d'écritures (import, gros lot) se valide directement avec `fsync` ;
+- à l'ouverture, les entrées de l'identifiant rangé dans la base sont rejouées ; rejouer est sûr sur tout état intermédiaire, car chaque entrée pose ou retire des clés entières. Sans entrée à rejouer, l'ouverture n'écrit rien : une commande qui refuse ensuite la base la laisse intacte ;
+- à la fermeture propre, redb rend tout durable, puis la première entrée du journal est effacée : rien ne se rejouera, et la base fermée n'est pas touchée ;
+- fichier de 16 Mio rempli de zéros à sa création, pour que le `fdatasync` n'ait jamais de métadonnée à journaliser ;
+- format de données 6 : un binaire de format 5 ouvrirait une base arrêtée brutalement sans rejouer le journal, et perdrait des écritures confirmées sans le dire. Retour arrière impossible, comme à chaque relève de format ;
+- hors serveur, `backup::hold` rejoue le journal avant toute lecture ; une sauvegarde ne garde pas `wal:id` ; une restauration retire le journal de l'ancienne base.
+
+Alternatives écartées : valider sans `fsync` et perdre les dernières secondes après une panne (retire la garantie qu'une réponse rendue est durable) ; une base tierce (règle : redb seul) ; attendre davantage d'écritures pour les grouper (le fil les groupe déjà quand elles arrivent ensemble ; à une connexion il n'y a rien à grouper).
+
+**Mesures** (Todo du POC, un million de tâches, créations `POST /api/lists/{id}/tasks`, même base de départ, k6, 10 s par palier) :
+
+| Connexions | Avant | Après |
+|---|---|---|
+| 1 | 252 req/s, médiane 2,7 ms, p95 12,2 ms | 980 req/s, médiane 0,89 ms, p95 1,02 ms |
+| 16 | 1 277 req/s, p95 29,5 ms | 7 000 req/s, p95 3,2 ms |
+| 64 | 5 618 req/s, p99 23 ms, max 622 ms (30 s) | 10 775 req/s, p99 17 ms, max 34 ms |
+
+La taille du fichier ne bouge pas à cause du journal : les deux binaires grossissent de 408 Mio au même nombre de lignes (environ 200 000 de plus), c'est la croissance par paliers de redb. Points de reprise plus serrés essayés (1 000 entrées ou 1 s, 200 ou 250 ms) : même taille, p99 à 16 connexions moins bon (11,8 ms). Les seuils restent 20 000, 8 Mio, 5 s.
+
+**Essais.** `crates/lingot-store/tests/wal.rs` (10) : écritures confirmées retrouvées après un arrêt brutal simulé (copie de la base et du journal pendant que la base est ouverte), annulation dans une transaction partagée, vidage d'un arbre et écritures après un point de reprise, transaction trop grosse pour le journal, écritures sans `fsync` rendues durables par la suivante, journal d'une autre base jamais rejoué, fermeture, base sans `meta`, et un témoin : sans son journal, la copie n'a pas ces écritures (les essais mesurent bien le rejeu). Trois essais unitaires dans `wal.rs` (entrée abîmée, identifiant étranger, ancienne suite après un point de reprise, limite de taille). Une sauvegarde à froid d'une base arrêtée brutalement porte les écritures rejouées et pas d'identifiant de journal (dixième essai de `tests/wal.rs`). Trouvé par la suite complète : une première version posait un point de reprise à chaque ouverture et à chaque fermeture, ce qui changeait `meta` sous des commandes qui promettent de ne rien écrire (refus d'un format plus récent, d'un arbre système inconnu) ; l'ouverture n'écrit plus sans rejeu, la fermeture efface le journal au lieu d'écrire la base. La vérification hors serveur ouvrait la base en écriture même sans rien à rejouer, ce qui réécrivait son en-tête (une base gardée de côté par `restore` changeait d'octets) ; elle la lit d'abord en lecture seule. Et retirer `wal:id` de la sauvegarde par une validation de plus y laissait des pages libres : la clé est sautée pendant la copie. L'essai `kill -9` du vrai binaire (`stop.rs`) vérifie en plus que le démarrage dit avoir rejoué des écritures.
+
+Cinq essais existants changent, pour une règle changée à dessein :
+
+- `crates/lingot-cli/tests/backup.rs`, `restore_refuses_a_backup_of_another_schema_or_format_and_changes_nothing` : la liste des fichiers restés à côté de la base admet `bk.redb.wal`, comme elle admet déjà le verrou et la supervision.
+- `crates/lingot-store/tests/store.rs`, `failed_transaction_and_crash_leave_committed_state` : l'arrêt brutal simulé copiait le seul fichier de données ; le journal fait désormais partie des données, la copie l'emporte aussi.
+- `crates/lingot-store/src/backup.rs`, `a_backup_is_the_snapshot_of_its_read_transaction` : « aucun fichier temporaire ne reste » comptait les fichiers du dossier ; le journal de la base n'est pas un fichier temporaire.
+- `crates/lingot-web/tests/effects.rs`, `the_queue_is_shown_to_the_operator_only_and_hides_parameters_and_secrets` : la recherche d'un secret dans les octets du fichier de données fouille aussi le journal, où sont les dernières écritures (et où le secret ne doit pas être non plus).
+- `crates/lingot-exec/tests/history.rs` : la valeur du format de données, fixée à dessein dans l'essai, passe de 5 à 6.
+
+**Dépendances.** Aucune nouvelle : l'empreinte des entrées est un SHA-256 tronqué (`sha2`, déjà là pour le magasin d'objets), l'identifiant aussi.
+
+**Limites.** Pendant les 0,5 ms environ entre la validation et le `fsync` du journal, une lecture d'un autre client peut voir une écriture qu'un arrêt brutal effacerait (son auteur n'a pas encore sa réponse). Un échec d'écriture du journal suivi d'un échec du point de reprise ferme les écritures jusqu'au redémarrage (`BROKEN`). Chaque base pèse 16 Mio de plus. Le point de reprise prend quelques millisecondes dans le fil d'écriture, une fois par 5 s sous écriture continue.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien à apprendre ni à déclarer ; la garantie ne change pas (une réponse rendue est durable). Performance : les créations vont 3,9 fois plus vite à 1 connexion, 5,5 fois à 16, 1,9 fois à 64, et le p95 à 1 connexion passe de 12 ms à 1 ms ; Lingot dépasse maintenant Symfony sur toutes les créations de la Todo. Capacité : aucune retirée ; une application sociale, faite d'écritures courtes et nombreuses, en profite le plus. Coût défavorable : un format de données de plus (retour à un binaire de format 5 impossible), 16 Mio par base, 300 lignes de code de durabilité à tenir justes.

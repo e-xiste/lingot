@@ -736,7 +736,13 @@ async fn the_queue_is_shown_to_the_operator_only_and_hides_parameters_and_secret
     }
     // Le secret n'est écrit nulle part dans le fichier de données ; un
     // paramètre, lui, s'y trouve (la recherche voit donc bien les données).
-    let data = std::fs::read(s.dir.join("db.redb")).unwrap();
+    // Le journal d'écriture fait partie des données (19 décembre 2026) :
+    // les dernières écritures y sont, et le secret ne doit pas y être non
+    // plus.
+    let mut data = std::fs::read(s.dir.join("db.redb")).unwrap();
+    if let Ok(wal) = std::fs::read(s.dir.join("db.redb.wal")) {
+        data.extend_from_slice(&wal);
+    }
     let holds = |needle: &str| data.windows(needle.len()).any(|w| w == needle.as_bytes());
     assert!(holds("very-private@x.io"), "the search does not see the stored data");
     assert!(holds("send_mail"));

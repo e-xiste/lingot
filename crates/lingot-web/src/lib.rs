@@ -242,6 +242,10 @@ fn open_store_as(program: &Program, unkeyed: bool) -> Result<Store, String> {
         }
     })?;
     store.set_objects(objects, storage_quota(program));
+    let replayed = store.replayed();
+    if replayed > 0 {
+        eprintln!("lingot: replayed {replayed} acknowledged write(s) from the write-ahead log");
+    }
     // Restes d'un arrêt brutal pendant un envoi (rapport n° 59, m5).
     let swept = lingot_store::objects::sweep_spools_at_start(store.objects().spool_dir());
     if swept > 0 {

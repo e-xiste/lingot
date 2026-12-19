@@ -538,6 +538,13 @@ fn after_kill_9_the_next_start_says_it_checks_the_data_file_and_keeps_every_ackn
         "{}",
         server.err()
     );
+    // Les dernières écritures confirmées étaient dans le journal
+    // d'écriture, pas encore dans la base (19 décembre 2026).
+    assert!(
+        server.said("acknowledged write(s) from the write-ahead log"),
+        "{}",
+        server.err()
+    );
     assert_notes_present(server.port, &acked);
     server.stop_cleanly();
     // Réparé puis fermé proprement : plus rien à vérifier.

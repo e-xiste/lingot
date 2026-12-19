@@ -19,6 +19,7 @@ pub mod search;
 pub mod tz;
 mod unibase;
 pub mod value;
+pub mod wal;
 
 pub use codec::{KeyCol, RowLayout, encode_key_part, encode_text_prefix, prefix_end};
 pub use db::{Author, ReadTx, Reader, Store, StoreError, WriteTx};

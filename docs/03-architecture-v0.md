@@ -53,6 +53,19 @@ Les analyseurs sont écrits à la main, en descente récursive. C'est ce qui per
 
 **Cache (15 décembre 2026).** `lingot_web::cache_bytes` : `LINGOT_CACHE_MB`, sinon un huitième de `MemTotal`, entre 64 et 512 Mio. redb garde les pages jusqu'à ce plafond et ne les rend pas. `lingot import` compacte le fichier à la fin : la construction des index laisse des pages libres.
 
+### Journal d'écriture en tête (19 décembre 2026)
+
+Une validation redb durable écrit chaque page touchée, éparse dans le fichier, puis attend le `fsync` : 2,4 ms en médiane sur la machine de mesure, des pics de 7 à 86 ms, alors qu'un ajout séquentiel suivi d'un `fsync` coûte 0,56 ms (p95 0,84 ms). Le fil d'écriture passait l'essentiel de son temps là (issue #28). `crates/lingot-store/src/wal.rs` :
+
+- `Store::write` valide redb **sans** `fsync` (`Durability::None`), puis ajoute à `<base>.wal` les écritures de la transaction (pose, retrait, vidage d'un arbre, par nom d'arbre), relevées par `WriteTx` au moment où elles touchent redb (`note`), annulations comprises. C'est ce fichier qui reçoit le `fdatasync` avant que `write` rende la main. Un verrou tenu de l'ouverture de la transaction à l'ajout garde l'ordre du journal égal à celui des validations.
+- Le fichier fait 16 Mio, remplis de zéros à sa création : le `fdatasync` d'une place déjà écrite n'a aucune métadonnée à faire durer. Une entrée : longueur, empreinte (SHA-256 tronqué à 8 octets), identifiant du journal, rang, charge.
+- **Point de reprise** : une validation redb avec `fsync`, qui range dans `meta` (`wal:id`) un identifiant de journal neuf ; le fichier se réécrit alors depuis le début. Il a lieu après 20 000 entrées, 8 Mio, 5 s avec une entrée en attente, avant la première entrée de chaque ouverture, avant une compaction, quand une entrée ne tient plus dans le fichier, et pour une transaction dont les écritures passent 4 Mio (import, gros lot) : celle-ci se valide directement avec `fsync`.
+- **Ouverture** : les entrées qui portent l'identifiant rangé dans la base sont rejouées dans l'ordre, et la même validation range un identifiant neuf (`lingot: replayed N acknowledged write(s) from the write-ahead log`). Sans entrée à rejouer, l'ouverture n'écrit rien. **Fermeture** : redb rend tout durable, puis la première entrée du journal est effacée (`Wal::invalidate`). La lecture s'arrête à la première entrée de longueur nulle, d'empreinte fausse, d'un autre identifiant ou d'un autre rang. Rejouer est sûr même si la base porte déjà une partie des entrées : chaque entrée pose ou retire des clés entières, et après une suite d'écritures la valeur d'une clé est la dernière écrite, quel que soit l'état intermédiaire de départ.
+- **Hors serveur** : `backup::hold` (sauvegarde, export, restauration d'une base fermée) rejoue d'abord le journal (`db::recover_file`). Une sauvegarde ne garde pas `wal:id` : copiée à la place d'une base, elle ne rejouerait jamais un journal resté à côté. La restauration retire le journal de l'ancienne base.
+- Une base sans arbre `meta` s'écrit sans journal, comme avant. Le format de données passe à 6 : un binaire de format 5 ouvrirait une base arrêtée brutalement sans rejouer son journal.
+
+Mesure (Todo du POC, un million de tâches, créations par l'API, même base de départ) : à 1 connexion, 252 → 980 req/s, p95 12,2 → 1,0 ms ; à 16, 1 277 → 7 000 req/s ; à 64, 5 618 → 10 775 req/s.
+
 ### Encodage des clés
 
 Les clés d'index sont comparables octet par octet, pour que l'ordre de redb soit l'ordre voulu.

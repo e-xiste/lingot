@@ -425,6 +425,12 @@ fn failed_transaction_and_crash_leave_committed_state() {
                 user(w, &s, &format!("u{n}@x.io"))?;
             }
             std::fs::copy(dir.join("db.redb"), &copy).unwrap();
+            // Le journal d'écriture fait partie des données (19 décembre
+            // 2026) : l'arrêt brutal le laisse aussi.
+            let wal = lingot_store::wal::path_of(&dir.join("db.redb"));
+            if wal.exists() {
+                std::fs::copy(&wal, lingot_store::wal::path_of(&copy)).unwrap();
+            }
             Ok(())
         })
         .unwrap();

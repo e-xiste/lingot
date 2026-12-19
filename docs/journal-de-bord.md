@@ -1602,3 +1602,11 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - **Second contre-essai (n° 72).** Deux graves nouveaux (salve de requêtes abandonnées qui tenait la voie 31 s ; ouverture du direct sur les fils du serveur), corrigés : annulation, part par client, attente bornée, `[server] max_action_ms`. Rejoué : 31 s → 2,2 s une fois puis 1 ms.
 - **Troisième contre-essai (n° 73).** Ouverture du direct passée dans la voie lente (annulée, basse priorité), part par client attendue au lieu de refusée, réservoir sans file d'attente. Rejoué : autres routes à 1 ms sous 512 ouvertures (1,4 s avant).
 - **Todo mesurée à nouveau (#13).** Campagne refaite sur une machine au repos (`mesures/2026-12-19-todo.md`) : lectures ×2,2 à ×13 à 64 connexions, mémoire 53 Mo contre 400 au repos ; créations plus rapides côté Symfony à 1 et 16 connexions (354 contre 242, 1 300 contre 730), égales à 64. Page `/demos/todo/` liée depuis les démos.
+
+## Journal d'écriture en tête (#28, 19 décembre 2026)
+
+- Reproduit sur une copie de la base Todo : 252 créations par seconde à 1 connexion, p95 12 à 18 ms. Une trace par phase met tout le temps dans le `fsync` de la validation redb (2,4 ms en médiane, pics à 86 ms) ; le corps de la transaction prend 60 µs. Un ajout séquentiel suivi d'un `fsync` coûte 0,56 ms sur le même disque.
+- Journal d'écriture en tête dans `lingot-store` (`wal.rs`) : redb sans `fsync`, journal séquentiel synchronisé avant la réponse, point de reprise toutes les 5 s au plus, rejeu à l'ouverture. Format de données 6.
+- Créations (même base de départ) : 1 connexion 252 → 980 req/s (p95 12,2 → 1,0 ms), 16 connexions 1 277 → 7 000, 64 connexions 5 618 → 10 775 req/s.
+- Fausse piste écartée : le fichier double (+408 Mio) après environ 200 000 créations, avec ou sans journal ; c'est la croissance par paliers de redb.
+- Quatre essais existants ajustés pour la règle changée (arrêt brutal simulé qui copie aussi le journal, fichier `.wal` dans le dossier, identifiant de journal neuf à chaque ouverture, valeur du format), inscrits dans `docs/08`.

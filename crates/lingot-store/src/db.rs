@@ -11,8 +11,8 @@ use redb::{
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Bound;
-use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::objects::{Inflight, LocalObjects, ObjectStore, Quota};
 
@@ -97,6 +97,144 @@ pub struct Store {
     objects: RwLock<(Arc<dyn ObjectStore>, Quota)>,
     /// Envois en cours et pause du ramasse-miettes (`crate::objects`).
     inflight: Arc<Inflight>,
+    /// Journal d'écriture en tête (`crate::wal`). `None` : chaque écriture
+    /// durable attend le `fsync` de redb (base sans arbre `meta`, ou d'un
+    /// format d'avant 5 jusqu'à sa migration). Tenu pendant toute écriture :
+    /// l'ordre du journal est celui des validations.
+    wal: Mutex<Option<crate::wal::Wal>>,
+    /// Chemin du fichier de données, pour le journal.
+    path: PathBuf,
+    /// Entrées du journal rejouées à l'ouverture (arrêt brutal).
+    replayed: std::sync::atomic::AtomicUsize,
+}
+
+/// Erreur rendue par toute écriture après un échec du journal suivi d'un
+/// échec du point de reprise : le disque refuse d'écrire.
+pub const BROKEN: &str = "the write-ahead log and the data file both failed to write; no write is accepted until the server restarts on a working disk";
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+/// Rejoue dans `txn` les écritures des entrées `payloads`, dans l'ordre.
+fn replay_into(txn: &WriteTransaction, payloads: &[Vec<u8>]) -> Result<(), StoreError> {
+    for p in payloads {
+        let ops = crate::wal::ops(p).ok_or_else(|| StoreError("the write-ahead log holds a malformed entry".into()))?;
+        for op in ops {
+            match op {
+                crate::wal::Op::Put(tree, k, v) => {
+                    txn.open_table(def(tree))?.insert(k, v)?;
+                }
+                crate::wal::Op::Del(tree, k) => {
+                    txn.open_table(def(tree))?.remove(k)?;
+                }
+                crate::wal::Op::Clear(tree) => {
+                    txn.open_table(def(tree))?.retain(|_, _| false)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// L'identifiant de journal rangé dans `meta`, lu dans une transaction
+/// d'écriture. `None` : aucun.
+fn wal_id_in(txn: &WriteTransaction) -> Result<Option<u64>, StoreError> {
+    let t = txn.open_table(def(crate::schema::SYS_TREES[crate::schema::TREE_META]))?;
+    let v = t.get(crate::wal::KEY_WAL)?;
+    Ok(v.and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
+        .map(u64::from_le_bytes)
+        .filter(|&id| id != 0))
+}
+
+/// Relève à `DATA_FORMAT` une base de format 5 (le journal d'écriture est
+/// la seule différence avec le format 6). Les formats plus anciens passent
+/// par leur migration, qui relève elle-même le format.
+fn raise_format(txn: &WriteTransaction) -> Result<(), StoreError> {
+    let mut t = txn.open_table(def(crate::schema::SYS_TREES[crate::schema::TREE_META]))?;
+    let recorded = match t.get(crate::format::KEY_FORMAT)? {
+        Some(v) => crate::format::decode(v.value()).unwrap_or(0),
+        None => 0,
+    };
+    if (5..crate::format::DATA_FORMAT).contains(&recorded) {
+        t.insert(
+            crate::format::KEY_FORMAT,
+            crate::format::DATA_FORMAT.to_le_bytes().as_slice(),
+        )?;
+    }
+    Ok(())
+}
+
+fn set_wal_id(txn: &WriteTransaction, id: u64) -> Result<(), StoreError> {
+    let mut t = txn.open_table(def(crate::schema::SYS_TREES[crate::schema::TREE_META]))?;
+    t.insert(crate::wal::KEY_WAL, id.to_le_bytes().as_slice())?;
+    Ok(())
+}
+
+/// Rejoue le journal d'une base qu'aucun serveur ne tient (sauvegarde,
+/// export ou restauration hors serveur) : après un arrêt brutal, la base
+/// seule ne porte pas les dernières écritures. Ne fait rien sans journal,
+/// sans entrée à rejouer, ou si un autre processus tient la base.
+pub(crate) fn recover_file(data: &Path) -> Result<usize, StoreError> {
+    let log = crate::wal::path_of(data);
+    if !log.exists() || !data.exists() {
+        return Ok(0);
+    }
+    // En lecture seule d'abord : sans entrée à rejouer (le cas d'une base
+    // fermée proprement), le fichier n'est pas touché, pas même son en-tête.
+    {
+        let db = match Database::builder().open_read_only(data) {
+            Ok(db) => db,
+            Err(redb::DatabaseError::DatabaseAlreadyOpen) => return Ok(0),
+            // Illisible en lecture seule (base à réparer) : l'ouverture en
+            // écriture ci-dessous tranche.
+            Err(_) => return recover_writable(data, &log),
+        };
+        let txn = db.begin_read()?;
+        let id = match txn.open_table(def(crate::schema::SYS_TREES[crate::schema::TREE_META])) {
+            Ok(t) => t
+                .get(crate::wal::KEY_WAL)?
+                .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
+                .map(u64::from_le_bytes)
+                .filter(|&id| id != 0),
+            Err(_) => None,
+        };
+        let Some(id) = id else { return Ok(0) };
+        if crate::wal::read(&log, id)?.is_empty() {
+            return Ok(0);
+        }
+    }
+    recover_writable(data, &log)
+}
+
+fn recover_writable(data: &Path, log: &Path) -> Result<usize, StoreError> {
+    let db = match Database::builder().open(data) {
+        Ok(db) => db,
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let txn = db.begin_write()?;
+    let n = match wal_id_in(&txn) {
+        Ok(Some(id)) => {
+            let payloads = crate::wal::read(log, id)?;
+            if !payloads.is_empty() {
+                replay_into(&txn, &payloads)?;
+                set_wal_id(&txn, crate::wal::fresh_id(id))?;
+            }
+            payloads.len()
+        }
+        _ => 0,
+    };
+    if n > 0 {
+        txn.commit()?;
+    } else {
+        txn.abort()?;
+    }
+    db.close()?;
+    Ok(n)
 }
 
 /// Erreur rendue par toute ouverture de transaction après `Store::close`.
@@ -156,6 +294,9 @@ impl Store {
             }),
             objects: RwLock::new((Arc::new(LocalObjects::beside(path)), Quota::default())),
             inflight: Inflight::new(),
+            wal: Mutex::new(None),
+            path: path.to_path_buf(),
+            replayed: std::sync::atomic::AtomicUsize::new(0),
         };
         store.set_trees(trees)?;
         // Base neuve : elle naît au format de ce binaire.
@@ -163,7 +304,98 @@ impl Store {
         if fresh && trees.get(crate::schema::TREE_META).is_some_and(|t| t == meta) {
             store.write(true, |w| crate::format::raise(w).map(|_| ()))?;
         }
+        if trees.get(crate::schema::TREE_META).is_some_and(|t| t == meta) {
+            store.attach_wal()?;
+        }
         Ok(store)
+    }
+
+    /// Rejoue le journal d'écriture laissé par un arrêt brutal et ouvre le
+    /// journal. Sans entrée à rejouer, l'ouverture n'écrit rien : une
+    /// commande qui refuse ensuite la base (schéma, arbre inconnu) la laisse
+    /// telle quelle ; le premier point de reprise est posé par la première
+    /// écriture. Une base d'un format d'avant 5 attend sa migration : elle
+    /// s'écrit sans journal jusqu'à la prochaine ouverture. Une base de
+    /// format 5 passe au format 6 par le premier point de reprise : un
+    /// binaire plus ancien ne lirait pas le journal.
+    fn attach_wal(&self) -> Result<(), StoreError> {
+        let mut g = lock(&self.wal);
+        let (recorded, old) = {
+            let r = self.read()?;
+            let mut buf = Vec::new();
+            let old = if r.get(crate::schema::TREE_META, crate::wal::KEY_WAL, &mut buf)? {
+                <[u8; 8]>::try_from(buf.as_slice())
+                    .ok()
+                    .map(u64::from_le_bytes)
+                    .filter(|&id| id != 0)
+            } else {
+                None
+            };
+            (crate::format::recorded(&r)?, old)
+        };
+        let payloads = match old {
+            Some(id) => crate::wal::read(&crate::wal::path_of(&self.path), id)?,
+            None => Vec::new(),
+        };
+        let enable = recorded >= 5;
+        let mut fresh = None;
+        if !payloads.is_empty() {
+            let (txn, _) = self.begin_write()?;
+            replay_into(&txn, &payloads)?;
+            let id = crate::wal::fresh_id(old.unwrap_or(0));
+            set_wal_id(&txn, id)?;
+            if enable {
+                raise_format(&txn)?;
+            }
+            txn.commit()?;
+            self.replayed
+                .store(payloads.len(), std::sync::atomic::Ordering::Relaxed);
+            fresh = Some(id);
+        }
+        if !enable {
+            return Ok(());
+        }
+        let mut wal = crate::wal::Wal::open(&self.path, fresh.unwrap_or(0))?;
+        wal.pending = fresh.is_none();
+        *g = Some(wal);
+        Ok(())
+    }
+
+    /// Point de reprise : valide redb avec `fsync` (ce qui rend durables les
+    /// validations d'avant) et tire un nouvel identifiant de journal ; une
+    /// base de format 5 passe au format 6 par la même validation. En échec,
+    /// le journal est marqué cassé.
+    fn checkpoint(&self, wal: &mut crate::wal::Wal) -> Result<(), StoreError> {
+        let run = || -> Result<u64, StoreError> {
+            let (txn, _) = self.begin_write()?;
+            let id = crate::wal::fresh_id(wal.id);
+            set_wal_id(&txn, id)?;
+            raise_format(&txn)?;
+            txn.commit()?;
+            Ok(id)
+        };
+        match run() {
+            Ok(id) => {
+                wal.reset(id);
+                Ok(())
+            }
+            Err(e) => {
+                wal.broken = true;
+                Err(e)
+            }
+        }
+    }
+
+    /// Écritures validées que l'ouverture a rejouées depuis le journal (un
+    /// arrêt brutal les avait laissées hors de la base).
+    pub fn replayed(&self) -> usize {
+        self.replayed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Entrées du journal depuis le dernier point de reprise (supervision,
+    /// essais). `None` : pas de journal.
+    pub fn wal_records(&self) -> Option<u64> {
+        lock(&self.wal).as_ref().map(|w| w.records())
     }
 
     /// Remplace le magasin d'objets et les quotas (`[storage]`).
@@ -199,6 +431,12 @@ impl Store {
     /// l'arbre des contenus) : redb rend au système la place libre de la
     /// fin du fichier. Aucune transaction ne doit être ouverte.
     pub fn compact(&self) -> Result<bool, StoreError> {
+        let mut g = lock(&self.wal);
+        if let Some(w) = g.as_mut()
+            && w.records() > 0
+        {
+            self.checkpoint(w)?;
+        }
         let mut s = match self.shared.write() {
             Ok(s) => s,
             Err(p) => p.into_inner(),
@@ -273,25 +511,47 @@ impl Store {
     /// (`Database::close`, redb 5). L'appelant arrête donc d'abord le fil
     /// d'écriture.
     pub fn close(&self) -> Result<(), StoreError> {
+        // Le journal sort des mains du magasin : plus aucune écriture.
+        let wal = lock(&self.wal).take();
         let db = match self.shared.write() {
             Ok(mut s) => s.db.take(),
             Err(p) => p.into_inner().db.take(),
         };
-        match db {
-            Some(db) => Ok(db.close()?),
-            None => Ok(()),
+        if let Some(db) = db {
+            // redb rend durables les validations sans `fsync` à sa fermeture.
+            db.close()?;
+            // La base fermée porte tout : le journal ne doit plus rien
+            // rejouer. Effacer sa première entrée suffit (la lecture exige
+            // une suite depuis le rang 0), sans toucher à la base.
+            if let Some(mut w) = wal.filter(|w| !w.broken && w.records() > 0) {
+                w.invalidate()?;
+            }
         }
+        Ok(())
     }
 
     /// Exécute `f` dans une transaction d'écriture, validée si `f` rend `Ok`.
-    /// `durable` : `fsync` à la validation.
+    /// `durable` : l'écriture dure avant que `write` rende la main (`fsync`
+    /// du journal d'écriture, ou de redb sans journal).
     pub fn write<R, E: From<StoreError>>(
         &self,
         durable: bool,
         f: impl FnOnce(&WriteTx) -> Result<R, E>,
     ) -> Result<R, E> {
+        let mut guard = lock(&self.wal);
+        if guard.as_ref().is_some_and(|w| w.broken) {
+            return Err(StoreError(BROKEN.into()).into());
+        }
+        let logging = guard.is_some();
+        // Premier point de reprise de cette ouverture : l'identifiant neuf
+        // avant la première entrée.
+        if let Some(wal) = guard.as_mut()
+            && wal.pending
+        {
+            self.checkpoint(wal)?;
+        }
         let (mut txn, trees) = self.begin_write()?;
-        if !durable {
+        if !durable || logging {
             txn.set_durability(Durability::None).map_err(StoreError::from)?;
         }
         let (objects, quota) = match self.objects.read() {
@@ -317,6 +577,7 @@ impl Store {
                 orphans: RefCell::new(Vec::new()),
                 inflight: self.inflight.clone(),
                 holds: RefCell::new(Vec::new()),
+                log: RefCell::new(logging.then(crate::wal::Log::default)),
             };
             // Les écritures différées entrent dans l'arbre avant la
             // validation.
@@ -326,21 +587,56 @@ impl Store {
             });
             let orphans = w.orphans.take();
             holds = w.holds.take();
+            let log = w.log.take();
             match out {
-                Ok(r) => Ok((r, orphans)),
+                Ok(r) => Ok((r, orphans, log)),
                 Err(e) => Err((e, orphans)),
             }
         };
         match result {
-            Ok((r, orphans)) => {
-                txn.commit().map_err(StoreError::from)?;
+            Ok((r, orphans, log)) => {
+                let mut lasting = durable;
+                match (guard.as_mut(), log) {
+                    // Trop d'écritures pour le journal : redb valide avec
+                    // `fsync`, et c'est un point de reprise.
+                    (Some(wal), Some(log)) if log.overflowed() => {
+                        let id = crate::wal::fresh_id(wal.id);
+                        set_wal_id(&txn, id)?;
+                        txn.set_durability(Durability::Immediate).map_err(StoreError::from)?;
+                        txn.commit().map_err(StoreError::from)?;
+                        wal.reset(id);
+                        lasting = true;
+                    }
+                    (Some(wal), Some(log)) => {
+                        txn.commit().map_err(StoreError::from)?;
+                        let logged = if log.is_empty() {
+                            if durable { wal.sync().map(|_| true) } else { Ok(true) }
+                        } else {
+                            wal.append(&log, durable)
+                        };
+                        if !matches!(logged, Ok(true)) {
+                            // Journal plein ou en échec : le point de reprise
+                            // rend la transaction durable.
+                            self.checkpoint(wal)?;
+                            lasting = true;
+                        } else if wal.due() {
+                            // Déjà durable par le journal : un échec ici ne
+                            // la défait pas, il ferme les écritures suivantes.
+                            lasting |= self.checkpoint(wal).is_ok();
+                        }
+                    }
+                    _ => {
+                        txn.commit().map_err(StoreError::from)?;
+                    }
+                }
+                drop(guard);
                 // Les objets rangés dans la transaction sont restés tenus
                 // jusqu'ici : leur référence est maintenant dans la base.
                 drop(holds);
                 // Une validation durable libère aussi ce qu'attendaient les
                 // validations sans `fsync` d'avant.
-                if durable || !orphans.is_empty() {
-                    self.inflight.orphaned(orphans, durable);
+                if lasting || !orphans.is_empty() {
+                    self.inflight.orphaned(orphans, lasting);
                 }
                 Ok(r)
             }
@@ -491,6 +787,9 @@ pub struct WriteTx<'t> {
     /// tenues jusqu'après sa validation.
     inflight: Arc<crate::objects::Inflight>,
     holds: RefCell<Vec<crate::objects::Hold>>,
+    /// Les écritures faites dans redb, pour le journal d'écriture. `None`
+    /// sans journal.
+    log: RefCell<Option<crate::wal::Log>>,
 }
 
 /// Écritures différées d'un arbre, rangées par clé.
@@ -554,6 +853,13 @@ impl<'t> WriteTx<'t> {
     /// L'auteur des écritures en cours.
     pub fn author(&self) -> std::cell::Ref<'_, Option<Author>> {
         self.author.borrow()
+    }
+
+    /// Inscrit une écriture faite dans redb au journal de la transaction.
+    fn note(&self, tree: usize, f: impl FnOnce(&mut crate::wal::Log, &str)) {
+        if let Some(l) = self.log.borrow_mut().as_mut() {
+            f(l, &self.trees[tree]);
+        }
     }
 
     fn ensure(&self, tree: usize) -> Result<(), StoreError> {
@@ -639,9 +945,12 @@ impl<'t> WriteTx<'t> {
             match v {
                 Some(v) => {
                     t.insert(k.as_slice(), v.as_slice())?;
+                    self.note(tree, |l, n| l.put(n, &k, &v));
                 }
                 None => {
-                    t.remove(k.as_slice())?;
+                    if t.remove(k.as_slice())?.is_some() {
+                        self.note(tree, |l, n| l.del(n, &k));
+                    }
                 }
             }
         }
@@ -669,6 +978,7 @@ impl<'t> WriteTx<'t> {
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
         let old = t.insert(key, val)?.map(|g| g.value().to_vec());
+        self.note(tree, |l, n| l.put(n, key, val));
         self.undo.borrow_mut().push(Undo {
             tree,
             key: key.to_vec(),
@@ -684,7 +994,9 @@ impl<'t> WriteTx<'t> {
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
         self.dirty.borrow_mut()[tree] = true;
-        Ok(t.insert(key, val)?.is_some())
+        let existed = t.insert(key, val)?.is_some();
+        self.note(tree, |l, n| l.put(n, key, val));
+        Ok(existed)
     }
 
     /// Supprime une clé. Rend `true` si elle existait.
@@ -696,6 +1008,7 @@ impl<'t> WriteTx<'t> {
         let old = t.remove(key)?.map(|g| g.value().to_vec());
         let existed = old.is_some();
         if existed {
+            self.note(tree, |l, n| l.del(n, key));
             self.undo.borrow_mut().push(Undo {
                 tree,
                 key: key.to_vec(),
@@ -733,9 +1046,11 @@ impl<'t> WriteTx<'t> {
             match u.old {
                 Some(v) => {
                     t.insert(u.key.as_slice(), v.as_slice())?;
+                    self.note(u.tree, |l, n| l.put(n, &u.key, &v));
                 }
                 None => {
                     t.remove(u.key.as_slice())?;
+                    self.note(u.tree, |l, n| l.del(n, &u.key));
                 }
             }
         }
@@ -785,6 +1100,7 @@ impl<'t> WriteTx<'t> {
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
         self.dirty.borrow_mut()[tree] = true;
         t.retain(|_, _| false)?;
+        self.note(tree, |l, n| l.clear(n));
         Ok(())
     }
 }

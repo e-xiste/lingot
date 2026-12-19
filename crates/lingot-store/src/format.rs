@@ -43,7 +43,13 @@ use crate::schema::TREE_META;
 /// `files/refs` : un binaire de format 4 ne le trouverait pas, et ne
 /// tiendrait pas le compte des références (`objects`). Même règle : toute
 /// base ouverte en écriture par ce binaire passe au format 5.
-pub const DATA_FORMAT: u64 = 5;
+///
+/// 6 : le journal d'écriture en tête (19 décembre 2026, `crate::wal`). Les
+/// dernières écritures d'une base arrêtée brutalement sont dans
+/// `<base>.wal`, pas encore dans la base : un binaire de format 5 ouvrirait
+/// la base sans les rejouer, et les perdrait sans le dire. Une base de
+/// format 5 passe au format 6 à sa première ouverture par ce binaire.
+pub const DATA_FORMAT: u64 = 6;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.
