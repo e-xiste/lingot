@@ -596,6 +596,7 @@ dependencies = [
  "lingot-ext",
  "lingot-store",
  "lingot-syntax",
+ "rustix",
  "sha2",
  "subtle",
 ]

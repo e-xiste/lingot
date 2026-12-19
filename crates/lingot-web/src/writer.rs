@@ -237,6 +237,9 @@ struct Job {
     reply: Reply,
     /// La réponse emporte la lecture qui suit la validation.
     pin: bool,
+    /// Échéance de la requête qui envoie l'écriture (issue #1, rapport
+    /// n° 71, G1) : l'action la lit sur le fil d'écriture.
+    deadline: Option<lingot_exec::CpuBudget>,
 }
 
 /// Ce que reçoit le fil d'écriture.
@@ -598,7 +601,8 @@ impl Writer {
                             continue;
                         }
                         let mark = w.mark();
-                        let res = apply(w, &job.program, &clock, job.write);
+                        let res =
+                            lingot_exec::with_cpu_budget(job.deadline, || apply(w, &job.program, &clock, job.write));
                         if res.is_err() {
                             // Les fonctions défont déjà leurs écritures ; ceci
                             // garantit l'invariant quoi qu'il arrive.
@@ -693,6 +697,7 @@ impl Writer {
                 write,
                 reply,
                 pin,
+                deadline: crate::app::current_deadline(),
             })))
             .map_err(|_| closed())?;
         rx.await.map_err(|_| closed())?

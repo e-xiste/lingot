@@ -123,8 +123,8 @@ impl AsRef<[u8]> for ThroughBody {
 }
 
 tokio::task_local! {
-    /// Échéance de lecture de la requête en cours (issue #1).
-    static DEADLINE: Option<Instant>;
+    /// Budget de calcul de la requête en cours (issue #1).
+    static DEADLINE: Option<lingot_exec::CpuBudget>;
 }
 
 /// Temps de processeur du fil courant, en microsecondes (0 hors Linux :
@@ -156,15 +156,34 @@ async fn metered<F: std::future::Future>(fut: F) -> (F::Output, u64) {
     .await
 }
 
-/// Places de la voie des requêtes lentes : autant que de cœurs (deux au
-/// moins). Le système partage alors le processeur à parts égales entre les
-/// fils du serveur et les requêtes lentes ; au-delà, elles attendent.
+/// Places de la voie des requêtes lentes (rapport n° 71, M1 et G3) : assez
+/// pour qu'une requête rapide d'une route marquée ne fasse pas la queue
+/// derrière les lentes. Chaque place est un fil de priorité basse
+/// (`LANE_NICE`) : le système sert d'abord les fils du serveur.
+const LANE_PLACES: usize = 64;
+/// Priorité des fils de la voie (`nice`) : poids 110 contre 1 024 pour un
+/// fil ordinaire, environ un dixième du processeur sous contention.
+const LANE_NICE: i32 = 10;
+
 fn lane_places() -> usize {
-    std::thread::available_parallelism().map_or(2, |n| n.get()).max(2)
+    LANE_PLACES
 }
 
-/// Le rang, dans la supervision, de la route qu'exécute une requête (page,
-/// formulaire, téléchargement, route `expose`) ; `None` pour le reste.
+/// Abaisse la priorité du fil courant (Linux ; sans effet ailleurs). Le
+/// fil est créé pour une seule requête : il ne la rend jamais à un autre
+/// travail.
+fn lower_this_thread() {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), LANE_NICE);
+    }
+}
+
+/// Le rang, dans la supervision, de la route qu'exécute une requête quand
+/// elle peut passer par la voie lente : une lecture (page, téléchargement,
+/// route `expose` d'une vue, recherche d'un champ `ui="reference"`) ;
+/// `None` pour le reste. Une action s'exécute dans le fil d'écriture, et
+/// le corps d'un envoi ne doit pas tenir une place (rapport n° 71, G3).
 /// Approché : le routage complet reste celui de `handle_at`.
 fn lane_slot(live: &Live, req: &Request<Incoming>) -> Option<usize> {
     let verb = match *req.method() {
@@ -179,18 +198,25 @@ fn lane_slot(live: &Live, req: &Request<Incoming>) -> Option<usize> {
         LangPath::At(_, p) => p,
         LangPath::Moved(_) => return None,
     };
-    match live.router.find(route_path, Some(verb)) {
-        Found::Hit(t @ (Target::Page(_) | Target::Api(_) | Target::Download(_) | Target::Form(_)), _) => {
-            Some(live.routes.slot(Some(t)))
-        }
-        _ => None,
-    }
+    let target = match live.router.find(route_path, Some(verb)) {
+        Found::Hit(t @ (Target::Page(_) | Target::Download(_) | Target::Reference(_)), _) => t,
+        Found::Hit(t @ Target::Api(i), _) if live.program.apis[i].is_view => t,
+        _ => return None,
+    };
+    Some(live.routes.slot(Some(target))).filter(|&s| s != crate::monitor::UNMATCHED)
+}
+
+/// Exécute `f`, travail synchrone d'une requête servie hors de
+/// `App::handle` (ouverture du direct, rapport n° 71, G2), sous
+/// l'échéance de cette requête.
+pub(crate) fn with_request_deadline<T>(app: &App, f: impl FnOnce() -> T) -> T {
+    DEADLINE.sync_scope(Some(app.request_budget()), f)
 }
 
 /// La source des échéances donnée à `lingot_exec` : celle de la tâche,
 /// aucune hors d'une requête.
-pub(crate) fn current_deadline() -> Option<Instant> {
-    DEADLINE.try_with(|d| *d).ok().flatten()
+pub(crate) fn current_deadline() -> Option<lingot_exec::CpuBudget> {
+    DEADLINE.try_with(|d| d.clone()).ok().flatten()
 }
 
 /// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
@@ -3200,6 +3226,12 @@ impl App {
 
     /// Traite une requête. Ne rend jamais d'erreur : tout échec devient une
     /// réponse HTTP.
+    /// Un budget de calcul neuf pour une requête : `[server] max_exec_ms`
+    /// de processeur.
+    pub(crate) fn request_budget(&self) -> lingot_exec::CpuBudget {
+        lingot_exec::CpuBudget::new(self.live().program.config.max_exec_ms.saturating_mul(1000))
+    }
+
     /// Sert une requête sous son échéance de lecture (issue #1, `[server]
     /// max_exec_ms`) : les vues et les actions qu'elle exécute la lisent
     /// dans la variable de la tâche, où qu'elle soit reprise.
@@ -3210,7 +3242,9 @@ impl App {
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
         let live = self.live();
-        let deadline = Some(start + Duration::from_millis(live.program.config.max_exec_ms));
+        let deadline = Some(lingot_exec::CpuBudget::new(
+            live.program.config.max_exec_ms.saturating_mul(1000),
+        ));
         let slot = lane_slot(&live, &req);
         let routes = live.routes.clone();
         drop(live);
@@ -3221,20 +3255,28 @@ impl App {
         {
             let app = self.clone();
             let rt = tokio::runtime::Handle::current();
-            let done = tokio::task::spawn_blocking(move || {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let spawned = std::thread::Builder::new().name("lingot-lane".into()).spawn(move || {
                 let _place = place;
-                rt.block_on(metered(DEADLINE.scope(deadline, app.handle_at(start, req, peer))))
-            })
-            .await;
-            match done {
-                Ok(done) => done,
-                Err(e) => {
-                    let resp = internal(
-                        error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
-                        &format!("request in the slow lane failed: {e}"),
-                    );
-                    (resp, 0)
-                }
+                lower_this_thread();
+                let done = rt.block_on(metered(DEADLINE.scope(deadline, app.handle_at(start, req, peer))));
+                let _ = tx.send(done);
+            });
+            // Fil refusé par le système, ou requête interrompue par l'arrêt
+            // du serveur : 503, pas une faute de l'application (m3).
+            let unavailable = || {
+                let mut r = error_why(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "busy",
+                    "the server is busy or stopping: retry",
+                );
+                r.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+                (r, 0)
+            };
+            match spawned {
+                Ok(_) => rx.await.unwrap_or_else(|_| unavailable()),
+                Err(_) => unavailable(),
             }
         } else {
             metered(DEADLINE.scope(deadline, self.handle_at(start, req, peer))).await
@@ -4710,25 +4752,29 @@ impl App {
         let done = {
             let (app, live, f) = (self.clone(), live.clone(), func.clone());
             let mut held = self.ext_memory.hold(func.file_bytes);
+            // L'échéance de la requête suit le travail sur le fil bloquant (rapport n° 71, m2).
+            let deadline = current_deadline();
             tokio::task::spawn_blocking(move || {
-                let program = &live.program;
-                let view = &program.views[program.downloads[idx].view];
-                let rows = program.config.max_export_rows;
-                let doc = app.through_doc(&live, view, &args, user, f.file_bytes, rows, &mut held)?;
-                let budget = f.limits.fuel;
-                let out = lingot_exec::ext::call_json(&f, &doc, budget);
-                pass.charge(out.as_ref().map_or(budget, |(_, used)| *used));
-                drop(doc);
-                // Le document est lâché ; le fichier rendu reste tenu
-                // jusqu'à ce que la réponse soit partie.
-                let size = match &out {
-                    Ok((Value::File(file), _)) => file.content.as_ref().map_or(0, |c| c.len() as u64),
-                    _ => 0,
-                };
-                if !held.resize(size) {
-                    return Err(ThroughStop::Busy);
-                }
-                Ok((out, held))
+                lingot_exec::with_cpu_budget(deadline, move || {
+                    let program = &live.program;
+                    let view = &program.views[program.downloads[idx].view];
+                    let rows = program.config.max_export_rows;
+                    let doc = app.through_doc(&live, view, &args, user, f.file_bytes, rows, &mut held)?;
+                    let budget = f.limits.fuel;
+                    let out = lingot_exec::ext::call_json(&f, &doc, budget);
+                    pass.charge(out.as_ref().map_or(budget, |(_, used)| *used));
+                    drop(doc);
+                    // Le document est lâché ; le fichier rendu reste tenu
+                    // jusqu'à ce que la réponse soit partie.
+                    let size = match &out {
+                        Ok((Value::File(file), _)) => file.content.as_ref().map_or(0, |c| c.len() as u64),
+                        _ => 0,
+                    };
+                    if !held.resize(size) {
+                        return Err(ThroughStop::Busy);
+                    }
+                    Ok((out, held))
+                })
             })
             .await
         };
@@ -5454,17 +5500,21 @@ impl App {
                 .map_err(|_| limited())?;
             let (program, params) = (program.clone(), params.clone());
             let objects = self.store.objects();
+            // L'échéance de la requête suit le travail sur le fil bloquant (rapport n° 71, m2).
+            let deadline = current_deadline();
             input.ext = tokio::task::spawn_blocking(move || {
-                let done = lingot_exec::ext::prepare_with(
-                    &program.schema,
-                    &program.actions[idx],
-                    &params,
-                    user,
-                    operator,
-                    Some(&*objects),
-                );
-                pass.charge(done.spent());
-                done
+                lingot_exec::with_cpu_budget(deadline, move || {
+                    let done = lingot_exec::ext::prepare_with(
+                        &program.schema,
+                        &program.actions[idx],
+                        &params,
+                        user,
+                        operator,
+                        Some(&*objects),
+                    );
+                    pass.charge(done.spent());
+                    done
+                })
             })
             .await
             .map_err(|_| internal())?;

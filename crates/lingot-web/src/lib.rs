@@ -114,7 +114,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
-            lingot_exec::set_deadline_source(app::current_deadline);
+            lingot_exec::set_budget_source(app::current_deadline);
             Ok(p)
         }
         None => Err(lingot_syntax::diag::errors_text(&res.errors)),
@@ -1001,7 +1001,7 @@ where
                 );
             }
             let started = std::time::Instant::now();
-            let mut resp = match live::route(&app, &req, peer.ip()) {
+            let mut resp = match app::with_request_deadline(&app, || live::route(&app, &req, peer.ip())) {
                 Some(mut r) => {
                     live::note(&app, &mut r, req.method(), started);
                     r

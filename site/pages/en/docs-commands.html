@@ -59,7 +59,7 @@ path = "data/notes.redb"
 <tr><th><code>[server] timezone</code></th><td>UTC</td><td>IANA time zone of <code>today()</code>, <code>extract</code> and <code>date(...)</code>.</td></tr>
 <tr><th><code>[server] proxies</code></th><td>0</td><td>Trusted proxies in front of Lingot (0 to 4): the client address is read from <code>X-Forwarded-For</code>.</td></tr>
 <tr><th><code>[server] max_rows_read</code></th><td>200,000</td><td>Rows a view or an action may read (1,000 to 100,000,000).</td></tr>
-<tr><th><code>[server] max_exec_ms</code></th><td>10,000</td><td>Milliseconds a request may spend reading since it arrived (100 to 600,000); beyond, <code>too_costly</code>.</td></tr>
+<tr><th><code>[server] max_exec_ms</code></th><td>10,000</td><td>Milliseconds of CPU a request may spend in its views, rules and action (100 to 600,000); beyond, <code>too_costly</code>.</td></tr>
 <tr><th><code>[server] tls_cert</code>, <code>tls_key</code></th><td>absent</td><td>Certificate (PEM chain) and key: Lingot serves HTTPS itself on <code>port</code> (<a href="#tls">native TLS</a>). Both or neither.</td></tr>
 <tr><th><code>[server] http_redirect_port</code></th><td>absent</td><td>With native TLS: plain HTTP port that sends every request to HTTPS (308).</td></tr>
 <tr><th><code>[server] hsts_max_age</code></th><td>31,536,000</td><td>With native TLS: <code>Strict-Transport-Security: max-age=</code> in seconds (0 to two years); 0, no header.</td></tr>

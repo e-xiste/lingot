@@ -190,9 +190,11 @@ pub struct Exec<'a, R: Reader> {
     /// Carburant qu'il reste à cette lecture pour ses appels d'extension
     /// par ligne (`[extensions] view_fuel`) ; `None` : aucun appel encore.
     ext_left: Cell<Option<u64>>,
-    /// Échéance de la requête qui porte l'exécution (issue #1) : passée,
-    /// la lecture s'arrête avec `too_costly`. L'opérateur n'en a pas.
-    deadline: Option<std::time::Instant>,
+    /// Budget de calcul de la requête qui porte l'exécution (issue #1) et
+    /// temps de processeur du fil à sa prise, cherchés à la première
+    /// lecture d'horloge. Épuisé, la lecture s'arrête avec `too_costly`.
+    /// L'opérateur n'en a pas.
+    cpu: CpuMeter,
 }
 
 /// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
@@ -246,20 +248,94 @@ pub fn set_row_budget(rows: u64) {
     ROW_BUDGET.store(rows, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Où une exécution trouve l'échéance de la requête qui la porte (issue
-/// #1, `[server] max_exec_ms`) : le serveur la tient dans une variable de
-/// sa tâche, que ce crate ne connaît pas. Sans source (import, lots de
-/// travail, essais), pas d'échéance.
-static DEADLINE_SOURCE: std::sync::OnceLock<fn() -> Option<std::time::Instant>> = std::sync::OnceLock::new();
-
-/// Pose la source des échéances ; la première pose vaut.
-pub fn set_deadline_source(f: fn() -> Option<std::time::Instant>) {
-    let _ = DEADLINE_SOURCE.set(f);
+/// Budget de calcul d'une requête HTTP (issue #1, `[server] max_exec_ms`) :
+/// du temps de processeur, pas du temps écoulé. Une machine chargée, ou un
+/// attaquant qui la charge, n'use pas le budget des autres requêtes ; une
+/// lecture coupée a coûté elle-même ce qu'elle a coûté (rapport n° 71, M2).
+/// Les exécutions d'une même requête (vues d'une page, règles, action)
+/// partagent `spent`.
+#[derive(Clone, Debug)]
+pub struct CpuBudget {
+    pub limit_us: u64,
+    pub spent: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// L'horloge n'est lue qu'une ligne sur `DEADLINE_EVERY` : environ une
-/// lecture par 10 µs de parcours, un coût invisible.
-const DEADLINE_EVERY: u64 = 256;
+impl CpuBudget {
+    pub fn new(limit_us: u64) -> CpuBudget {
+        CpuBudget {
+            limit_us,
+            spent: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+}
+
+/// Temps de processeur du fil courant, en microsecondes. Hors de Linux,
+/// le temps écoulé depuis le premier appel en tient lieu.
+pub fn thread_cpu_us() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        (t.tv_sec as u64).saturating_mul(1_000_000) + (t.tv_nsec as u64) / 1_000
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        T0.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+    }
+}
+
+/// Où une exécution trouve le budget de la requête qui la porte : le
+/// serveur le tient dans une variable de sa tâche, que ce crate ne connaît
+/// pas. Sans source (import, lots de travail, essais), pas de budget.
+static BUDGET_SOURCE: std::sync::OnceLock<fn() -> Option<CpuBudget>> = std::sync::OnceLock::new();
+
+/// Pose la source des budgets ; la première pose vaut.
+pub fn set_budget_source(f: fn() -> Option<CpuBudget>) {
+    let _ = BUDGET_SOURCE.set(f);
+}
+
+thread_local! {
+    /// Budget posé sur ce fil par `with_cpu_budget` : il passe devant la
+    /// source. Le fil d'écriture et les fils bloquants n'ont pas la
+    /// variable de tâche de la requête qu'ils servent.
+    static BUDGET_HERE: RefCell<Option<Option<CpuBudget>>> = const { RefCell::new(None) };
+}
+
+/// Exécute `f` sous le budget `budget` (`None` : sans budget), sur ce fil,
+/// quelle que soit la source.
+pub fn with_cpu_budget<T>(budget: Option<CpuBudget>, f: impl FnOnce() -> T) -> T {
+    let before = BUDGET_HERE.with(|d| d.replace(Some(budget)));
+    let out = f();
+    BUDGET_HERE.with(|d| *d.borrow_mut() = before);
+    out
+}
+
+/// Le budget que verra une exécution ouverte maintenant sur ce fil.
+pub fn current_cpu_budget() -> Option<CpuBudget> {
+    BUDGET_HERE
+        .with(|d| d.borrow().clone())
+        .unwrap_or_else(|| BUDGET_SOURCE.get().and_then(|f| f()))
+}
+
+/// L'horloge du processeur n'est lue qu'une ligne sur `BUDGET_EVERY`
+/// (environ 40 µs de parcours) ; le budget n'est cherché qu'à la première
+/// lecture : une exécution courte ne paie rien.
+const BUDGET_EVERY: u64 = 1024;
+
+/// Le budget d'une exécution et le temps de processeur du fil à sa prise.
+/// À la fin de l'exécution, le temps pris est rendu au budget de la
+/// requête : la suivante (autre vue de la page, action) part de ce qui
+/// reste. Un champ sans durée de vie : sa fin n'allonge aucun emprunt.
+struct CpuMeter(std::cell::OnceCell<Option<(CpuBudget, u64)>>);
+
+impl Drop for CpuMeter {
+    fn drop(&mut self) {
+        if let Some(Some((b, t0))) = self.0.get() {
+            let used = thread_cpu_us().saturating_sub(*t0);
+            b.spent.fetch_add(used, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 
 fn truthy(v: &Value) -> bool {
     matches!(v, Value::Bool(true))
@@ -655,7 +731,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             json_memo: RefCell::new(Vec::new()),
             backward: Cell::new(false),
             ext_left: Cell::new(None),
-            deadline: DEADLINE_SOURCE.get().and_then(|f| f()),
+            cpu: CpuMeter(std::cell::OnceCell::new()),
         }
     }
 
@@ -689,7 +765,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         if operator {
             self.budget = u64::MAX;
             self.json_budget = u64::MAX;
-            self.deadline = None;
+            let _ = self.cpu.0.set(None);
         }
         self
     }
@@ -714,11 +790,16 @@ impl<'a, R: Reader> Exec<'a, R> {
         self.rows_read.set(n);
         // Le temps, en plus du nombre : un budget de lignes relevé pour une
         // grande table (`max_rows_read`) ne borne plus la durée.
-        if n.is_multiple_of(DEADLINE_EVERY)
-            && let Some(d) = self.deadline
-            && std::time::Instant::now() >= d
+        if n.is_multiple_of(BUDGET_EVERY)
+            && let Some((b, t0)) = self
+                .cpu
+                .0
+                .get_or_init(|| current_cpu_budget().map(|b| (b, thread_cpu_us())))
         {
-            return Err(ExecError::Failed("too_costly".into()));
+            let used = thread_cpu_us().saturating_sub(*t0);
+            if b.spent.load(std::sync::atomic::Ordering::Relaxed).saturating_add(used) > b.limit_us {
+                return Err(ExecError::Failed("too_costly".into()));
+            }
         }
         if let Some(spent) = self.shared {
             let v = spent.get().wrapping_add(1);
