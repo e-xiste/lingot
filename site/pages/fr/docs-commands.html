@@ -125,7 +125,7 @@ lingot serve app
 
 <h2 id="arret">Arrêter</h2>
 <p><code>serve</code> et <code>dev</code> s'arrêtent sur SIGTERM ou SIGINT : plus de nouvelle connexion, les requêtes en cours finissent (10 s au plus), la base est fermée, <code>lingot: stopped</code>, code 0. Un second signal sort aussitôt (code 1). Après un arrêt brutal, le démarrage vérifie le fichier de données et l'annonce.</p>
-<p>Une écriture qui a reçu sa réponse dure : elle est dans le journal d'écriture <code>&lt;base&gt;.wal</code>, à côté du fichier de données, synchronisé sur le disque avant la réponse. Après un arrêt brutal, le démarrage le rejoue et le dit (<code>replayed N acknowledged write(s)</code>). Une copie à froid emporte les deux fichiers ; <code>backup</code>, <code>export</code> et <code>restore</code> sur une base fermée rejouent le journal d'abord. Il pèse 16 Mio.</p>
+<p>Une écriture qui a reçu sa réponse dure : elle est dans le journal d'écriture <code>&lt;base&gt;.wal</code>, à côté du fichier de données, synchronisé sur le disque avant la réponse. Après un arrêt brutal, le démarrage le rejoue et le dit (<code>replayed N acknowledged write(s)</code>). Une copie à froid emporte les deux fichiers ; <code>backup</code>, <code>export</code> et <code>restore</code> sur une base fermée rejouent le journal d'abord. Il pèse 1 Mio et grandit jusqu'à 16 Mio sous écriture soutenue ; sur un volume trop plein pour le créer, la base démarre sans lui, plus lente à écrire, et le dit.</p>
 
 <h2 id="production">Mettre en production</h2>
 <h3 id="caddy">Derrière Caddy (recommandé)</h3>

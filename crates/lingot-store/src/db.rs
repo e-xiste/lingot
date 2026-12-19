@@ -355,9 +355,20 @@ impl Store {
         if !enable {
             return Ok(());
         }
-        let mut wal = crate::wal::Wal::open(&self.path, fresh.unwrap_or(0))?;
-        wal.pending = fresh.is_none();
-        *g = Some(wal);
+        // Un journal qu'on ne peut pas créer (volume plein, dossier en lecture
+        // seule pour ce fichier) ne bloque pas l'ouverture : la base écrit
+        // alors comme avant le journal, chaque validation synchronisée.
+        match crate::wal::Wal::open(&self.path, fresh.unwrap_or(0)) {
+            Ok(mut wal) => {
+                wal.pending = fresh.is_none();
+                *g = Some(wal);
+            }
+            Err(e) => eprintln!(
+                "lingot: warning: cannot create the write-ahead log `{}` ({e}): writes are made durable one by one, about four times slower; free {} KiB beside the data file to get it back",
+                crate::wal::path_of(&self.path).display(),
+                crate::wal::INITIAL >> 10
+            ),
+        }
         Ok(())
     }
 

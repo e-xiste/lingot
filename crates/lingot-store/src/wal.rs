@@ -42,8 +42,16 @@ use sha2::{Digest, Sha256};
 /// Clé de l'identifiant du journal dans l'arbre `meta`.
 pub const KEY_WAL: &[u8] = b"wal:id";
 
-/// Taille du fichier, remplie de zéros à sa création.
+/// Taille maximale du fichier.
 pub const CAPACITY: u64 = 16 << 20;
+
+/// Taille à la création, remplie de zéros. Le fichier grandit ensuite par
+/// doublement jusqu'à `CAPACITY`, chaque pas rempli de zéros et synchronisé
+/// avec ses métadonnées : une entrée écrite dans l'espace déjà alloué ne
+/// paie que `fdatasync`. Une petite application n'occupe que 1 Mio, et un
+/// volume plein (tmpfs de quelques Mio) n'empêche pas le démarrage : un pas
+/// refusé renvoie l'entrée au point de reprise, qui la rend durable.
+pub const INITIAL: u64 = 1 << 20;
 
 /// Au-delà, les écritures d'une transaction ne vont pas au journal : elle se
 /// valide avec `fsync` et pose un point de reprise (import, gros lot).
@@ -243,6 +251,8 @@ pub struct Wal {
     pub id: u64,
     seq: u64,
     at: u64,
+    /// Octets alloués (remplis de zéros ou d'entrées).
+    size: u64,
     since: std::time::Instant,
     /// Une écriture du journal a échoué et le point de reprise aussi : plus
     /// aucune écriture n'est acceptée.
@@ -267,15 +277,10 @@ impl Wal {
             o.mode(0o600);
         }
         let mut file = o.open(&path)?;
-        if file.metadata()?.len() < CAPACITY {
+        let len = file.metadata()?.len();
+        if len < INITIAL {
             file.seek(SeekFrom::Start(0))?;
-            let zeros = vec![0u8; 1 << 20];
-            let mut left = CAPACITY;
-            while left > 0 {
-                let n = left.min(zeros.len() as u64) as usize;
-                file.write_all(&zeros[..n])?;
-                left -= n as u64;
-            }
+            file.write_all(&vec![0u8; INITIAL as usize])?;
             file.sync_all()?;
             sync_parent(&path);
         }
@@ -284,6 +289,7 @@ impl Wal {
             id,
             seq: 0,
             at: 0,
+            size: len.clamp(INITIAL, CAPACITY),
             since: std::time::Instant::now(),
             broken: false,
             unsynced: false,
@@ -296,7 +302,11 @@ impl Wal {
     /// poser, qui la rend durable).
     pub fn append(&mut self, log: &Log, sync: bool) -> std::io::Result<bool> {
         let len = log.buf.len();
-        if self.at + (HEADER + len) as u64 > CAPACITY {
+        let end = self.at + (HEADER + len) as u64;
+        if end > CAPACITY {
+            return Ok(false);
+        }
+        if end > self.size && !self.grow(end) {
             return Ok(false);
         }
         let mut rec = Vec::with_capacity(HEADER + len);
@@ -315,6 +325,35 @@ impl Wal {
         self.at += rec.len() as u64;
         self.seq += 1;
         Ok(true)
+    }
+
+    /// Agrandit le fichier jusqu'à couvrir `end` (doublement, borné à
+    /// `CAPACITY`), zéros synchronisés avec les métadonnées. `false` si le
+    /// volume refuse : l'appelant pose un point de reprise.
+    fn grow(&mut self, end: u64) -> bool {
+        let mut size = self.size.max(INITIAL);
+        while size < end {
+            size = (size * 2).min(CAPACITY);
+        }
+        let zeros = vec![0u8; 1 << 20];
+        let mut at = self.size;
+        while at < size {
+            let n = (size - at).min(zeros.len() as u64) as usize;
+            if write_at(&self.file, &zeros[..n], at).is_err() {
+                return false;
+            }
+            at += n as u64;
+        }
+        if self.file.sync_all().is_err() {
+            return false;
+        }
+        self.size = size;
+        true
+    }
+
+    /// Octets alloués au fichier.
+    pub fn allocated(&self) -> u64 {
+        self.size
     }
 
     /// Rend durable ce qui a été ajouté sans `fsync`.
@@ -405,7 +444,7 @@ mod tests {
         let d = dir();
         let data = d.join("x.redb");
         let mut w = Wal::open(&data, 7).unwrap();
-        assert_eq!(std::fs::metadata(path_of(&data)).unwrap().len(), CAPACITY);
+        assert_eq!(std::fs::metadata(path_of(&data)).unwrap().len(), INITIAL);
         let mut a = Log::default();
         a.put("t", b"k1", b"v1");
         a.del("t", b"k0");
@@ -459,5 +498,25 @@ mod tests {
         let b = fresh_id(a);
         assert_ne!(a, b);
         assert_ne!(a, 0);
+    }
+
+    #[test]
+    fn the_file_grows_by_doubling_and_entries_beyond_the_first_mebibyte_round_trip() {
+        let d = dir();
+        let data = d.join("g.redb");
+        let mut w = Wal::open(&data, 9).unwrap();
+        let mut big = Log::default();
+        big.put("t", b"k", &vec![7u8; 300 << 10]);
+        for _ in 0..5 {
+            assert!(w.append(&big, true).unwrap());
+        }
+        // 5 × 300 Kio : deux doublements, 1 → 2 Mio.
+        assert_eq!(w.allocated(), 2 << 20);
+        assert_eq!(std::fs::metadata(path_of(&data)).unwrap().len(), 2 << 20);
+        assert_eq!(read(&path_of(&data), 9).unwrap().len(), 5);
+        // Rouvert, le fichier garde sa taille et repart de l'espace alloué.
+        drop(w);
+        let w = Wal::open(&data, 10).unwrap();
+        assert_eq!(w.allocated(), 2 << 20);
     }
 }

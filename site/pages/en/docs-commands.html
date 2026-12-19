@@ -125,7 +125,7 @@ lingot serve app
 
 <h2 id="stop">Stopping</h2>
 <p><code>serve</code> and <code>dev</code> stop on SIGTERM or SIGINT: no new connection, in-flight requests finish (10 s at most), the database is closed, <code>lingot: stopped</code>, exit code 0. A second signal exits at once (code 1). After a hard stop, startup checks the data file and says so.</p>
-<p>A write that got its response lasts: it is in the write-ahead log <code>&lt;data&gt;.wal</code>, next to the data file, synced to disk before the response. After a hard stop, startup replays it and says so (<code>replayed N acknowledged write(s)</code>). A cold copy takes both files; <code>backup</code>, <code>export</code> and <code>restore</code> on a closed database replay the log first. It weighs 16 MiB.</p>
+<p>A write that got its response lasts: it is in the write-ahead log <code>&lt;data&gt;.wal</code>, next to the data file, synced to disk before the response. After a hard stop, startup replays it and says so (<code>replayed N acknowledged write(s)</code>). A cold copy takes both files; <code>backup</code>, <code>export</code> and <code>restore</code> on a closed database replay the log first. It weighs 1 MiB and grows up to 16 MiB under sustained writes; on a volume too full to create it, the database starts without it, slower to write, and says so.</p>
 
 <h2 id="production">Going to production</h2>
 <h3 id="caddy">Behind Caddy (recommended)</h3>

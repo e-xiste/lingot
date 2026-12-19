@@ -78,7 +78,7 @@
 </table>
 </div>
 <p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. Le démarrage à froid va du lancement à la première réponse 200. La mémoire est donnée sans double compte : la mémoire partagée entre les processus de PostgreSQL n'est comptée qu'une fois. La somme des mémoires résidentes, qui la compte plusieurs fois, donne pour Symfony 691,9 Mo au repos et 3 791,4 Mo au maximum.</p>
-<p>Le disque de Symfony est le volume de PostgreSQL, journaux de transactions compris ; la base elle-même pèse 460,3 Mo. Celui de Lingot compte son journal d'écriture, 16 Mo réservés d'avance. Lingot hache les 1 000 mots de passe au coût plein pendant l'import : 7 s de ses 17,6 s.</p>
+<p>Le disque de Symfony est le volume de PostgreSQL, journaux de transactions compris ; la base elle-même pèse 460,3 Mo. Celui de Lingot compte son journal d'écriture, 16 Mo réservés d'avance par le binaire mesuré (1 Mio depuis). Lingot hache les 1 000 mots de passe au coût plein pendant l'import : 7 s de ses 17,6 s.</p>
 
 <h3>Débit à 64 connexions, en requêtes par seconde</h3>
 <ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>

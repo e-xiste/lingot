@@ -258,4 +258,4 @@ services:
     ports:
       - "127.0.0.1:8806:8080"
     tmpfs:
-      - /apps/site/data:uid=65534,gid=65534,size=16m
+      - /apps/site/data:uid=65534,gid=65534,size=64m

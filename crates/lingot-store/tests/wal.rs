@@ -215,6 +215,25 @@ fn a_base_without_meta_writes_without_the_log() {
     assert!(!lingot_store::wal::path_of(&path).exists());
 }
 
+/// Un journal impossible à créer (ici, un dossier occupe son nom ; en
+/// production, un volume plein) n'empêche pas d'ouvrir la base : elle écrit
+/// sans journal, chaque validation synchronisée, et rien ne se perd.
+#[test]
+fn a_log_that_cannot_be_created_leaves_durable_writes_without_it() {
+    let dir = tmp("nolog");
+    let path = dir.join("db.redb");
+    std::fs::create_dir_all(lingot_store::wal::path_of(&path)).unwrap();
+    let store = open(&path);
+    assert_eq!(store.wal_records(), None);
+    for k in 0..50u32 {
+        store.write(true, |w| w.put(t(), &key(k), b"v")).unwrap();
+    }
+    let copy = path.with_file_name("copy.redb");
+    std::fs::copy(&path, &copy).unwrap();
+    let reopened = open(&copy);
+    assert!((0..50u32).all(|k| get(&reopened, k).is_some()));
+}
+
 /// Témoin : sans son journal, la copie n'a pas ces écritures. Les essais
 /// ci-dessus mesurent donc bien le rejeu.
 #[test]

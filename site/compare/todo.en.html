@@ -67,7 +67,7 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <h3>Import, start-up, memory</h3>
 {{cmp measures}}
 <p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Cold start runs from launch to the first 200 response. Memory is given without double counting: memory shared between PostgreSQL processes is counted once. The sum of resident memories, which counts it several times, gives Symfony 691.9 MB at rest and 3,791.4 MB at peak.</p>
-<p>Symfony's disk is the PostgreSQL volume, transaction logs included; the database itself weighs 460.3 MB. Lingot's includes its write-ahead log, 16 MB reserved up front. Lingot hashes the 1,000 passwords at full cost during the import: 7 s of its 17.6 s.</p>
+<p>Symfony's disk is the PostgreSQL volume, transaction logs included; the database itself weighs 460.3 MB. Lingot's includes its write-ahead log, 16 MB reserved up front by the measured binary (1 MiB since). Lingot hashes the 1,000 passwords at full cost during the import: 7 s of its 17.6 s.</p>
 
 <h3>Throughput at 64 connections, in requests per second</h3>
 {{cmp throughput 64}}
