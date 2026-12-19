@@ -53,6 +53,17 @@ pub const CAPACITY: u64 = 16 << 20;
 /// refusé renvoie l'entrée au point de reprise, qui la rend durable.
 pub const INITIAL: u64 = 1 << 20;
 
+/// Sous cette place libre à côté de la base, le journal s'efface : chaque
+/// validation redevient durable, comme avant lui. Une base validée sans
+/// `fsync` doit être réparée par redb après un arrêt brutal, et cette
+/// réparation écrit : sur un volume qui se remplit, le serveur arrêté
+/// brutalement ne redémarrait plus (rapport n° 75). Validée durablement, la
+/// base reste propre et redémarre même sur un volume plein.
+pub const LOW_SPACE: u64 = 64 << 20;
+
+/// La place libre n'est relue qu'à cet intervalle.
+const SPACE_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Au-delà, les écritures d'une transaction ne vont pas au journal : elle se
 /// valide avec `fsync` et pose un point de reprise (import, gros lot).
 pub const MAX_RECORD: usize = 4 << 20;
@@ -262,6 +273,11 @@ pub struct Wal {
     /// Aucun point de reprise depuis l'ouverture : `id` n'est pas encore
     /// celui de la base ; le premier en pose un avant toute entrée.
     pub pending: bool,
+    /// Dossier de la base, pour la place libre.
+    dir: PathBuf,
+    /// Dernier relevé de la place libre : sous `LOW_SPACE` ?
+    low: bool,
+    checked: Option<std::time::Instant>,
 }
 
 impl Wal {
@@ -294,7 +310,35 @@ impl Wal {
             broken: false,
             unsynced: false,
             pending: false,
+            dir: path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            low: false,
+            checked: None,
         })
+    }
+
+    /// La place libre du volume est sous `LOW_SPACE` (relue au plus toutes
+    /// les 500 ms). Annonce chaque passage d'un état à l'autre.
+    pub fn low_space(&mut self) -> bool {
+        if self.checked.is_some_and(|t| t.elapsed() < SPACE_CHECK) {
+            return self.low;
+        }
+        self.checked = Some(std::time::Instant::now());
+        let low = free_bytes(&self.dir).is_some_and(|free| free < LOW_SPACE);
+        if low != self.low {
+            if low {
+                eprintln!(
+                    "lingot: warning: less than {} MiB free beside the data file: the write-ahead log is set aside, each write is made durable on its own (about four times slower) until space is freed",
+                    LOW_SPACE >> 20
+                );
+            } else {
+                eprintln!("lingot: space is back beside the data file: writes go through the write-ahead log again");
+            }
+            self.low = low;
+        }
+        low
     }
 
     /// Ajoute une entrée ; `sync` : `fdatasync` avant de rendre la main.
@@ -394,6 +438,19 @@ impl Wal {
         self.seq > 0
             && (self.at >= CHECKPOINT_BYTES || self.seq >= CHECKPOINT_RECORDS || self.since.elapsed() >= CHECKPOINT_AGE)
     }
+}
+
+/// Octets libres pour ce processus sur le volume de `dir` ; `None` si
+/// illisible (le journal reste alors en service).
+#[cfg(unix)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    let s = rustix::fs::statvfs(dir).ok()?;
+    Some(s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(unix)]

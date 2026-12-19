@@ -553,10 +553,23 @@ impl Store {
         if guard.as_ref().is_some_and(|w| w.broken) {
             return Err(StoreError(BROKEN.into()).into());
         }
-        let logging = guard.is_some();
+        // Volume presque plein : le journal s'efface, la base redevient
+        // propre (point de reprise s'il reste des entrées) et chaque
+        // validation est durable.
+        let mut low = false;
+        if let Some(wal) = guard.as_mut()
+            && wal.low_space()
+        {
+            if wal.records() > 0 {
+                self.checkpoint(wal)?;
+            }
+            low = true;
+        }
+        let logging = guard.is_some() && !low;
         // Premier point de reprise de cette ouverture : l'identifiant neuf
         // avant la première entrée.
         if let Some(wal) = guard.as_mut()
+            && logging
             && wal.pending
         {
             self.checkpoint(wal)?;
@@ -607,7 +620,7 @@ impl Store {
         match result {
             Ok((r, orphans, log)) => {
                 let mut lasting = durable;
-                match (guard.as_mut(), log) {
+                match (guard.as_mut().filter(|_| logging), log) {
                     // Trop d'écritures pour le journal : redb valide avec
                     // `fsync`, et c'est un point de reprise.
                     (Some(wal), Some(log)) if log.overflowed() => {

@@ -15,3 +15,10 @@ redb = "5.0.1"
 # Empreinte SHA-256 des objets du magasin de fichiers (10 décembre 2026).
 # Déjà compilée par `lingot-exec`, même version : aucune crate nouvelle.
 sha2 = "0.11"
+
+# Place libre du volume (`statvfs`) : sous `LOW_SPACE`, le journal d'écriture
+# s'efface et chaque validation redevient durable (rapport n° 75, 20 décembre
+# 2026). Déjà compilée par `lingot-exec` et `lingot-web`, même version :
+# aucune crate nouvelle, seulement sa fonction `fs`.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }

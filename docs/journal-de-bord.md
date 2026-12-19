@@ -1610,3 +1610,11 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Créations (même base de départ) : 1 connexion 252 → 980 req/s (p95 12,2 → 1,0 ms), 16 connexions 1 277 → 7 000, 64 connexions 5 618 → 10 775 req/s.
 - Fausse piste écartée : le fichier double (+408 Mio) après environ 200 000 créations, avec ou sans journal ; c'est la croissance par paliers de redb.
 - Quatre essais existants ajustés pour la règle changée (arrêt brutal simulé qui copie aussi le journal, fichier `.wal` dans le dossier, identifiant de journal neuf à chaque ouverture, valeur du format), inscrits dans `docs/08`.
+
+## Contre-essai du journal d'écriture (#28, 20 décembre 2026)
+
+- Rapport n° 75 (`essais/rapport-testeur-75.md`) : aucune écriture confirmée perdue sur 334 arrêts brutaux et pannes injectées, près de deux millions d'écritures vérifiées ; créations 962 req/s à 1 connexion contre 277, lectures inchangées.
+- B1 corrigé : sur un volume plein, un serveur arrêté brutalement ne redémarrait plus (réparation de redb). Sous 64 Mio libres, le journal s'efface et les validations redeviennent durables ; reprise sur tmpfs de 16 et 64 Mio : redémarrage normal, aucune perte.
+- Incident du 19 décembre : 16 Mio réservés d'un coup ne tenaient pas dans le tmpfs du site (502 quelques minutes) ; journal à 1 Mio et croissance à la demande (0d5e65d).
+- Mesure officielle Todo : créations 909 / 5 380 / 8 812 req/s contre 354 / 1 300 / 1 270 pour Symfony ; M1 désormais mesuré sur un jeu réimporté.
+- Ouvert : l'agent testeur s'est arrêté sans écrire son rapport (rédigé à partir de ses relevés) ; outil de comparaison à faire évoluer (réimport avant M1).
