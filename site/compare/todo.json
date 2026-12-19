@@ -1,0 +1,34 @@
+{
+  "mesures": "2026-12-18-todo",
+  "page": "demos-todo",
+  "en_ligne": {
+    "lingot": "https://todo-lingot.lingot.run/",
+    "symfony": "https://todo-symfony.lingot.run/"
+  },
+  "ecriture": ["A3", "M1"],
+  "scenarios": {
+    "P1": { "fr": ["Tableau de bord", "GET /"], "en": ["Dashboard", "GET /"] },
+    "P2": { "fr": ["Page d'une liste", "GET /lists/{id}"], "en": ["List page", "GET /lists/{id}"] },
+    "P3": { "fr": ["Liste filtrée : ouvertes, par étiquette", "GET /lists/{id}?done=false&tag_id="], "en": ["Filtered list: open, by tag", "GET /lists/{id}?done=false&tag_id="] },
+    "P4": { "fr": ["Aujourd'hui", "GET /today"], "en": ["Today", "GET /today"] },
+    "P5": { "fr": ["Page d'une tâche", "GET /tasks/{id}"], "en": ["Task page", "GET /tasks/{id}"] },
+    "A1": { "fr": ["API : listes", "GET /api/lists"], "en": ["API: lists", "GET /api/lists"] },
+    "A2": { "fr": ["API : tâches d'une liste", "GET /api/lists/{id}/tasks"], "en": ["API: tasks of a list", "GET /api/lists/{id}/tasks"] },
+    "A3": { "fr": ["API : création", "POST /api/lists/{id}/tasks"], "en": ["API: creation", "POST /api/lists/{id}/tasks"] },
+    "M1": { "fr": ["Mélange : 80 % de lectures, 20 % de créations", "P1 à P5, A3"], "en": ["Mix: 80% reads, 20% creations", "P1 to P5, A3"] }
+  },
+  "pages": {
+    "connexion": { "fr": "Connexion", "en": "Login" },
+    "tableau": { "fr": "Tableau de bord", "en": "Dashboard" },
+    "liste": { "fr": "Page d'une liste (200 tâches)", "en": "List page (200 tasks)" },
+    "liste_filtree": { "fr": "Liste filtrée", "en": "Filtered list" },
+    "aujourdhui": { "fr": "Aujourd'hui", "en": "Today" },
+    "tache": { "fr": "Page d'une tâche", "en": "Task page" },
+    "partage": { "fr": "Partage", "en": "Sharing" },
+    "reglages": { "fr": "Réglages (jeton d'API)", "en": "Settings (API token)" }
+  },
+  "froid": {
+    "base_arretee": { "fr": "Démarrage à froid, base de Symfony arrêtée", "en": "Cold start, Symfony's database stopped" },
+    "base_lancee": { "fr": "Démarrage à froid, base de Symfony déjà lancée", "en": "Cold start, Symfony's database already running" }
+  }
+}
