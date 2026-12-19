@@ -352,7 +352,11 @@ fn lane_slot(live: &Live, req: &Request<Incoming>) -> Option<usize> {
         Method::DELETE => Verb::Delete,
         _ => return None,
     };
-    let path = req.uri().path();
+    lane_slot_at(live, verb, req.uri().path())
+}
+
+/// Le rang de la route lisible servie par `verb` sur `path`, s'il y en a une.
+fn lane_slot_at(live: &Live, verb: Verb, path: &str) -> Option<usize> {
     let route_path = match lang_path(&live.program, path) {
         LangPath::At(_, p) => p,
         LangPath::Moved(_) => return None,
@@ -3484,34 +3488,57 @@ impl App {
         done.unwrap_or_else(|why| (lane_busy(why), 0))
     }
 
-    /// Ouvre un flux direct (`GET /_lingot/live`) dans la voie lente : son
-    /// ouverture juge la page, donc exécute ses vues (rapports n° 72, N2,
-    /// et 73, A1). `Err(req)` : ce n'est pas un flux de ce programme,
-    /// `handle` sert la requête.
+    /// Ouvre un flux direct (`GET /_lingot/live`). Son ouverture juge la
+    /// page demandée, donc exécute ses vues : elle passe par la voie lente
+    /// quand la route de cette page est marquée (rapports n° 72, N2 ; 73,
+    /// A1), et marque la route quand elle coûte. Une page rapide ouvre
+    /// son flux sans attendre la voie, même pleine (rapport n° 74, B1).
+    /// `Err(req)` : ce n'est pas un flux de ce programme, `handle` sert la
+    /// requête.
     pub(crate) async fn open_live(
         self: &Arc<App>,
         req: Request<Incoming>,
         peer: IpAddr,
     ) -> Result<hyper::Response<crate::live::Body>, Box<Request<Incoming>>> {
+        let start = Instant::now();
         let live = self.live();
         let budget = lingot_exec::CpuBudget::new(live.program.config.max_exec_ms.saturating_mul(1000));
         let client = lane_client(client_addr(live.program.config.proxies, req.headers(), peer));
+        let slot = crate::live::asked_page(req.uri().query())
+            .and_then(|page| lane_slot_at(&live, Verb::Get, page.split('?').next().unwrap_or("")));
+        let routes = live.routes.clone();
         drop(live);
-        let app = self.clone();
-        let rt = tokio::runtime::Handle::current();
-        let done = self
-            .lane_run(client, budget, move |budget| {
-                let _rt = rt.enter();
-                match lingot_exec::with_cpu_budget(Some(budget), || crate::live::route(&app, &req, peer)) {
+        let slow = slot.is_some_and(|slot| routes.list[slot].slow(self.monitor.wall(start)));
+        let open = {
+            let app = self.clone();
+            move |budget: lingot_exec::CpuBudget| {
+                let t0 = thread_cpu_us();
+                let r = match lingot_exec::with_cpu_budget(Some(budget), || crate::live::route(&app, &req, peer)) {
                     Some(resp) => Ok(resp),
                     None => Err(Box::new(req)),
-                }
-            })
-            .await;
-        match done {
-            Ok(r) => r,
-            Err(why) => Ok(crate::live::full(lane_busy(why))),
+                };
+                (r, thread_cpu_us().saturating_sub(t0))
+            }
+        };
+        let (out, cpu_us) = if slow {
+            let rt = tokio::runtime::Handle::current();
+            match self
+                .lane_run(client, budget, move |budget| {
+                    let _rt = rt.enter();
+                    open(budget)
+                })
+                .await
+            {
+                Ok(done) => done,
+                Err(why) => (Ok(crate::live::full(lane_busy(why))), 0),
+            }
+        } else {
+            open(budget)
+        };
+        if let Some(slot) = slot {
+            routes.list[slot].note_cpu(cpu_us, self.monitor.wall(Instant::now()));
         }
+        out
     }
 
     async fn handle_at(self: &Arc<App>, start: Instant, req: Request<Incoming>, peer: IpAddr) -> Resp {

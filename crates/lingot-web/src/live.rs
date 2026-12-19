@@ -231,6 +231,11 @@ impl Drop for Account {
 /// L'adresse de page d'une requête `GET /_lingot/live?page=<adresse>` : le
 /// chemin, suivi de `?` et de la chaîne de requête si la page en a une.
 /// `Err` : plus longue que `MAX_PAGE_PATH`.
+/// La page dont un flux est demandé (`?page=`), sans la juger.
+pub(crate) fn asked_page(query: Option<&str>) -> Option<String> {
+    page_param(query).ok().flatten()
+}
+
 fn page_param(query: Option<&str>) -> Result<Option<String>, ()> {
     let page = query
         .and_then(crate::text::parse_pairs)
