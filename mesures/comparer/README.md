@@ -42,6 +42,21 @@ mesures/comparer/comparer rapport --demo atlas
 
 Dix-neuf scénarios à 1, 16 et 64 connexions : accueil, `/cities` par défaut, page du milieu pour chacun des quatre tris, grand pays (page 1 et page du milieu), recherche `q` d'un terme rare et d'un terme fréquent (page 1 seulement), page d'une ville (aperçu, chiffres), page du grand pays et d'un petit pays, deux suggestions, `/api/cities`, export CSV plafonné, et l'envoi d'une proposition (chaque client virtuel a son navigateur : il lit la page de la ville, puis envoie le formulaire avec son jeton CSRF). Atlas n'a pas de comptes : pas de `connexion` dans `demo.js` ; `sessionsAnonymes` prépare le navigateur qui a fait une proposition, pour peser la page de confirmation du retrait. `--liberer` supprime les conteneurs et les volumes `jumeau-atlas-*`. `demos/atlas/demo.js` dit quelles villes servent à quoi.
 
+## Relancer une campagne (Todo)
+
+La Todo du POC du 5 décembre 2026 : livraisons `poc/a` (Lingot) et `poc/b` (Symfony), gelées.
+
+```sh
+acceptance/tools/gen-data --seed 42 --date "$(date -u +%F)" --out jeux/todo-grand   # 2 s, 106 Mo
+LINGOT=/chemin/vers/lingot mesures/comparer/comparer campagne --demo todo --livraison lingot --data jeux/todo-grand --warmup 15 --duration 30
+mesures/comparer/comparer campagne --demo todo --livraison symfony --data jeux/todo-grand --warmup 15 --duration 30 --liberer
+mesures/comparer/comparer rapport --demo todo
+```
+
+Les scénarios du POC (`acceptance/tools/load/scenarios.js`) à 1, 16 et 64 connexions : cinq pages (tableau de bord, page d'une liste, liste filtrée, aujourd'hui, tâche), deux lectures et une création par l'API, et le mélange M1 (80 % de lectures, 20 % de créations). L'échantillon est celui du POC (64 comptes, `acceptance/tools/load/prepare`, graine 1). « Aujourd'hui » et « en retard » se rapportent à la date de génération du jeu : générer le jeu le jour de la campagne (`--date`).
+
+`poc/` étant gelé, les deux livraisons passent par un emballage, `demos/todo/emballage-{lingot,symfony}.sh`, qui en sert une copie dans `.travail/livraison-todo-*` avec le `run.sh` de la livraison : côté Lingot, seul le port de `lingot.toml` change (8108) et `LINGOT` est mis dans le `PATH` sous le nom `lingot` ; côté Symfony, rien ne change dans la copie : conteneur `jumeau-todo-pg`, volume `jumeau-todo-pgdata`, port 5440 et `DATABASE_URL` passent par l'environnement, FrankenPHP 1.14.1 (statique, PHP 8.6) et `vendor/` sont installés par `preparer`, l'image `postgres:18` est celle du POC. Avant l'import, `base-neuve` supprime la base puis la relance vide, hors chronométrage. `--liberer` supprime le conteneur et le volume.
+
 ## Relancer une campagne (Réservations)
 
 ```sh

@@ -1,0 +1,129 @@
+{
+  "nom": "symfony",
+  "titre": "Symfony",
+  "pile": "Symfony 8.2 + Doctrine (ORM et DBAL), FrankenPHP 1.14.1 en mode worker (32 workers), PostgreSQL 18 en conteneur Docker ; livraison du POC (poc/b), servie par une copie",
+  "dossier": "poc/b",
+  "port": 8109,
+  "env": {},
+  "preparer": [
+    [
+      "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+      "preparer"
+    ]
+  ],
+  "avant_import": [
+    [
+      "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+      "base-neuve"
+    ]
+  ],
+  "importer": [
+    "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+    "import",
+    "{data}"
+  ],
+  "demarrer": [
+    "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+    "start"
+  ],
+  "url_froid": "/login",
+  "froid": [
+    {
+      "id": "base_arretee",
+      "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)",
+      "avant": [
+        [
+          "docker",
+          "stop",
+          "jumeau-todo-pg"
+        ]
+      ]
+    },
+    {
+      "id": "base_lancee",
+      "titre": "Démarrage à froid, base déjà lancée",
+      "avant": []
+    }
+  ],
+  "processus": {
+    "application": {
+      "arbre": true
+    },
+    "base": {
+      "motifs": [
+        "^postgres .*port=5440"
+      ]
+    }
+  },
+  "disque": [
+    {
+      "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)",
+      "commande": [
+        "sh",
+        "-c",
+        "docker exec jumeau-todo-pg du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"
+      ]
+    },
+    {
+      "nom": "dont base app (pg_database_size)",
+      "compte": false,
+      "commande": [
+        "sh",
+        "-c",
+        "docker exec jumeau-todo-pg psql -X -p 5440 -U app -d app -Atc 'select pg_database_size(current_database())'"
+      ]
+    }
+  ],
+  "arreter_base": [
+    [
+      "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+      "arreter-base"
+    ]
+  ],
+  "liberer": [
+    [
+      "../../mesures/comparer/demos/todo/emballage-symfony.sh",
+      "liberer"
+    ]
+  ],
+  "livrable": {
+    "exclure": [
+      "LIVRAISON.md",
+      "app/AGENTS.md"
+    ],
+    "genere": [
+      "app/.gitignore",
+      "app/.editorconfig",
+      "app/composer.json",
+      "app/composer.lock",
+      "app/symfony.lock",
+      "app/src/Kernel.php",
+      "app/public/index.php",
+      "app/bin/console",
+      "app/config/bundles.php",
+      "app/config/preload.php",
+      "app/config/routes.yaml",
+      "app/config/reference.php",
+      "app/config/schema.json",
+      "app/src/Controller/.gitignore",
+      "app/src/Entity/.gitignore",
+      "app/src/Repository/.gitignore"
+    ],
+    "dependances": [
+      {
+        "nom": "vendor/ (Composer)",
+        "dossier": "../../mesures/comparer/.travail/livraison-todo-symfony/app/vendor",
+        "paquets": "../../mesures/comparer/.travail/livraison-todo-symfony/app/vendor/composer/installed.json"
+      },
+      {
+        "nom": "binaire FrankenPHP (PHP 8.6 et Caddy embarqués)",
+        "fichier": "../../mesures/comparer/.travail/livraison-todo-symfony/bin/frankenphp"
+      },
+      {
+        "nom": "image Docker postgres:18",
+        "image": "postgres:18"
+      }
+    ],
+    "prerequis": "Docker, bash ; PHP en ligne de commande et Composer 2 seulement pour installer vendor/ (absent du dépôt)"
+  }
+}
