@@ -1,0 +1,30 @@
+{
+  "nom": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus) ; livraison du POC (poc/a), servie par une copie sur le port de la mesure",
+  "dossier": "poc/a",
+  "port": 8108,
+  "env": { "LINGOT": "{env:LINGOT}" },
+  "importer": ["../../mesures/comparer/demos/todo/emballage-lingot.sh", "import", "{data}"],
+  "demarrer": ["../../mesures/comparer/demos/todo/emballage-lingot.sh", "start"],
+  "url_froid": "/login",
+  "froid": [
+    { "id": "seul", "titre": "Démarrage à froid (un seul processus, pas de base à part)", "avant": [] }
+  ],
+  "processus": {
+    "application": { "arbre": true }
+  },
+  "disque": [
+    { "nom": "data/ (base redb todo.redb)", "chemin": "../../mesures/comparer/.travail/livraison-todo-lingot/data" }
+  ],
+  "arreter_base": [],
+  "liberer": [],
+  "livrable": {
+    "exclure": ["LIVRAISON.md"],
+    "genere": [],
+    "dependances": [
+      { "nom": "binaire lingot", "fichier": "{env:LINGOT}" }
+    ],
+    "prerequis": "bash (run.sh)"
+  }
+}
