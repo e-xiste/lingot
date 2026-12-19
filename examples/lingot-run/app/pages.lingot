@@ -9,6 +9,7 @@ page "/demos/atlas/" () cache interval '1 hour' render "demos-atlas.html" layout
 page "/demos/fil/" () cache interval '1 hour' render "demos-fil.html" layout "base.html";
 page "/demos/notes/" () cache interval '1 hour' render "demos-notes.html" layout "base.html";
 page "/demos/reservations/" () cache interval '1 hour' render "demos-reservations.html" layout "base.html";
+page "/demos/todo/" () cache interval '1 hour' render "demos-todo.html" layout "base.html";
 page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 page "/docs/access/" () cache interval '1 hour' render "docs-access.html" layout "base.html";
 page "/docs/agents/" () cache interval '1 hour' render "docs-agents.html" layout "base.html";

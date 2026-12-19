@@ -382,6 +382,7 @@ signed_url_seconds = 60         # life of a signed address (10 to 604800)
 <p>Compile-time rules say how a query reads; these bounds say how much. Going over stops the view or the action with 400 <code>too_costly</code>, and an action is rolled back.</p>
 <ul>
 <li><strong>Rows read</strong>: 200,000 per view or action (<code>[server] max_rows_read</code>, from 1,000 to 100,000,000). The rules and views of an <code>or</code> share the request's budget. An in-memory sort only keeps its <code>limit</code> best rows.</li>
+<li><strong>Compute</strong>: 10 seconds of CPU per request (<code>[server] max_exec_ms</code>, from 100 to 600,000 ms), action included, same <code>too_costly</code> code; an action has its own cap in the writer thread, 1 second (<code>[server] max_action_ms</code>). A loaded machine does not use up this budget; a client that leaves cancels its read. A read route whose request took more than 10 ms of CPU is served on separate low-priority threads for five minutes: a slow read no longer blocks other requests.</li>
 <li><strong>JSON bytes walked</strong>: 64 MiB per request, not configurable.</li>
 <li><strong>Deletion</strong>: at most 100,000 dependent rows (<code>cascade</code> and <code>set null</code>).</li>
 <li><strong>Series</strong>: 1,000 values; <strong>feeds</strong>: 10,000 elements; <strong>computations</strong>: <code>overflow</code> beyond 64 bits, and for a produced text over 64 KiB.</li>

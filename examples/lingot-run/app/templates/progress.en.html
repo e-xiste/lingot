@@ -99,6 +99,8 @@
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 19, 2026</dt>
+<dd><p><strong>A slow request no longer blocks the server.</strong> A CPU-hungry route moves to separate threads: sixteen slow searches in parallel leave Atlas's home page at 1.6 ms. A request also has a CPU budget, <code>[server] max_exec_ms</code>, and text files are sent compressed.</p></dd>
 <dt>December 18, 2026</dt>
 <dd><p><strong>Roadmap to v1.</strong> Production criteria set and published as GitHub milestones, one issue per goal. Atlas, fifth comparison: Symfony passes 144 hidden tests of 144, Lingot 135, lacking filtered page N and anonymous sessions.</p></dd>
 <dt>December 16, 2026</dt>

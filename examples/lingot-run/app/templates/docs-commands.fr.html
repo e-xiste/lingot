@@ -54,6 +54,8 @@ path = "data/notes.redb"
 <tr><th><code>[server] timezone</code></th><td>UTC</td><td>Fuseau IANA de <code>today()</code>, <code>extract</code> et <code>date(...)</code>.</td></tr>
 <tr><th><code>[server] proxies</code></th><td>0</td><td>Mandataires de confiance devant Lingot (0 à 4) : l'adresse du client est lue dans <code>X-Forwarded-For</code>.</td></tr>
 <tr><th><code>[server] max_rows_read</code></th><td>200 000</td><td>Lignes qu'une vue ou une action peut lire (1 000 à 100 000 000).</td></tr>
+<tr><th><code>[server] max_action_ms</code></th><td>1 000</td><td>Millisecondes de processeur qu'une action peut prendre dans le fil d'écriture (10 à 600 000) ; au-delà, <code>too_costly</code>, rien n'est écrit.</td></tr>
+<tr><th><code>[server] max_exec_ms</code></th><td>10 000</td><td>Millisecondes de processeur qu'une requête peut dépenser dans ses vues, règles et action (100 à 600 000) ; au-delà, <code>too_costly</code>.</td></tr>
 <tr><th><code>[server] tls_cert</code>, <code>tls_key</code></th><td>absents</td><td>Certificat (chaîne PEM) et clé : Lingot sert lui-même HTTPS sur <code>port</code> (<a href="#tls">TLS natif</a>). Les deux ou aucun.</td></tr>
 <tr><th><code>[server] http_redirect_port</code></th><td>absent</td><td>Avec TLS natif : port HTTP en clair qui renvoie chaque requête vers HTTPS (308).</td></tr>
 <tr><th><code>[server] hsts_max_age</code></th><td>31 536 000</td><td>Avec TLS natif : <code>Strict-Transport-Security: max-age=</code> en secondes (0 à deux ans) ; 0, pas d'en-tête.</td></tr>

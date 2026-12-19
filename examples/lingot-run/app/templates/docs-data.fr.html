@@ -382,6 +382,7 @@ signed_url_seconds = 60         # durée d'une adresse signée (10 à 604800)
 <p>Les règles de compilation disent comment une requête lit ; ces bornes disent combien. Un dépassement arrête la vue ou l'action avec 400 <code>too_costly</code>, et une action est annulée.</p>
 <ul>
 <li><strong>Lignes lues</strong> : 200 000 par vue ou par action (<code>[server] max_rows_read</code>, de 1 000 à 100 000 000). Les règles et les vues d'un <code>or</code> partagent le budget de la requête. Un tri en mémoire ne garde que ses <code>limit</code> meilleures lignes.</li>
+<li><strong>Calcul</strong> : 10 secondes de processeur par requête (<code>[server] max_exec_ms</code>, de 100 à 600 000 ms), action comprise, même code <code>too_costly</code> ; une action a son propre plafond dans le fil d'écriture, 1 seconde (<code>[server] max_action_ms</code>). Une machine chargée n'use pas ce budget ; un client qui part annule sa lecture. Une route de lecture dont une requête a pris plus de 10 ms de processeur est servie cinq minutes dans des fils à part, de priorité basse : une lecture lente ne bloque plus les autres requêtes.</li>
 <li><strong>Octets JSON parcourus</strong> : 64 Mio par requête, non réglable.</li>
 <li><strong>Suppression</strong> : 100 000 lignes dépendantes au plus (<code>cascade</code> et <code>set null</code>).</li>
 <li><strong>Suites</strong> : 1 000 valeurs ; <strong>flux</strong> : 10 000 éléments ; <strong>calculs</strong> : <code>overflow</code> au-delà de 64 bits, et pour un texte produit de plus de 64 Kio.</li>
