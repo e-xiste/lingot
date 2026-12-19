@@ -1322,6 +1322,11 @@ pub fn settings(p: &Program) -> Vec<Setting> {
     };
     num("[server] max_rows_read", c.max_rows_read, DEFAULT_MAX_ROWS_READ);
     num("[server] max_exec_ms", c.max_exec_ms, crate::ir::DEFAULT_MAX_EXEC_MS);
+    num(
+        "[server] max_action_ms",
+        c.max_action_ms,
+        crate::ir::DEFAULT_MAX_ACTION_MS,
+    );
     num("[server] max_export_rows", c.max_export_rows, DEFAULT_MAX_EXPORT_ROWS);
     num("[server] proxies", c.proxies as u64, 0);
     // TLS natif (9 décembre 2026) : HSTS raccourci ou coupé.

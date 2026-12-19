@@ -601,8 +601,11 @@ impl Writer {
                             continue;
                         }
                         let mark = w.mark();
-                        let res =
-                            lingot_exec::with_cpu_budget(job.deadline, || apply(w, &job.program, &clock, job.write));
+                        // Plafond propre à l'action (rapport n° 72, N4) : toutes
+                        // les écritures attendent ce fil.
+                        let cap = job.program.config.max_action_ms.saturating_mul(1000);
+                        let budget = job.deadline.as_ref().map(|b| b.capped(cap));
+                        let res = lingot_exec::with_cpu_budget(budget, || apply(w, &job.program, &clock, job.write));
                         if res.is_err() {
                             // Les fonctions défont déjà leurs écritures ; ceci
                             // garantit l'invariant quoi qu'il arrive.

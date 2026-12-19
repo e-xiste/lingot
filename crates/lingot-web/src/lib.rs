@@ -1001,7 +1001,17 @@ where
                 );
             }
             let started = std::time::Instant::now();
-            let mut resp = match app::with_request_deadline(&app, || live::route(&app, &req, peer.ip())) {
+            // L'ouverture du direct juge la page (ses vues) : hors des fils
+            // du serveur, qui restent aux autres requêtes (rapport n° 72, N2).
+            let open_live = || app::with_request_deadline(&app, || live::route(&app, &req, peer.ip()));
+            let routed = if req.uri().path() == "/_lingot/live"
+                && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+            {
+                tokio::task::block_in_place(open_live)
+            } else {
+                open_live()
+            };
+            let mut resp = match routed {
                 Some(mut r) => {
                     live::note(&app, &mut r, req.method(), started);
                     r

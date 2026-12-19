@@ -156,11 +156,16 @@ async fn metered<F: std::future::Future>(fut: F) -> (F::Output, u64) {
     .await
 }
 
-/// Places de la voie des requêtes lentes (rapport n° 71, M1 et G3) : assez
+/// Places de la voie des requêtes lentes (rapports n° 71 et 72) : assez
 /// pour qu'une requête rapide d'une route marquée ne fasse pas la queue
-/// derrière les lentes. Chaque place est un fil de priorité basse
-/// (`LANE_NICE`) : le système sert d'abord les fils du serveur.
+/// derrière les lentes. Chaque place est servie par un fil de priorité
+/// basse (`LANE_NICE`) : le système sert d'abord les fils du serveur.
 const LANE_PLACES: usize = 64;
+/// Places d'un même client (une adresse IPv4, un /64 IPv6) : un client ne
+/// prend pas toute la voie (rapport n° 72, N1).
+const LANE_PER_CLIENT: u32 = 8;
+/// Attente au plus d'une place ; au-delà, 503 `busy`.
+const LANE_WAIT: Duration = Duration::from_secs(2);
 /// Priorité des fils de la voie (`nice`) : poids 110 contre 1 024 pour un
 /// fil ordinaire, environ un dixième du processeur sous contention.
 const LANE_NICE: i32 = 10;
@@ -169,13 +174,132 @@ fn lane_places() -> usize {
     LANE_PLACES
 }
 
-/// Abaisse la priorité du fil courant (Linux ; sans effet ailleurs). Le
-/// fil est créé pour une seule requête : il ne la rend jamais à un autre
-/// travail.
+/// Abaisse la priorité du fil courant (Linux ; sans effet ailleurs). Les
+/// fils de la voie ne servent qu'elle.
 fn lower_this_thread() {
     #[cfg(target_os = "linux")]
     {
         let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), LANE_NICE);
+    }
+}
+
+/// Le client d'une part de la voie : l'adresse IPv4, ou le /64 d'une
+/// adresse IPv6 (un abonné en a au moins un).
+fn lane_client(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let mut o = v6.octets();
+                o[8..].fill(0);
+                IpAddr::V6(std::net::Ipv6Addr::from(o))
+            }
+        },
+        v4 => v4,
+    }
+}
+
+/// Une part de la voie tenue par un client, rendue à la fin du travail.
+struct LaneShare {
+    clients: Arc<Mutex<HashMap<IpAddr, u32>>>,
+    client: IpAddr,
+}
+
+impl LaneShare {
+    fn take(clients: &Arc<Mutex<HashMap<IpAddr, u32>>>, client: IpAddr) -> Option<LaneShare> {
+        let mut m = clients.lock().unwrap_or_else(|p| p.into_inner());
+        let n = m.entry(client).or_insert(0);
+        if *n >= LANE_PER_CLIENT {
+            return None;
+        }
+        *n += 1;
+        Some(LaneShare {
+            clients: clients.clone(),
+            client,
+        })
+    }
+}
+
+impl Drop for LaneShare {
+    fn drop(&mut self) {
+        let mut m = self.clients.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.client) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.client);
+            }
+        }
+    }
+}
+
+/// Lève le drapeau d'annulation si la requête est abandonnée avant sa
+/// réponse (le futur de `handle` est lâché par hyper).
+struct CancelOnDrop(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl CancelOnDrop {
+    fn done(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.0 {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+type LaneJob = Box<dyn FnOnce() + Send>;
+
+/// Fils de la voie lente, créés à la demande (au plus `LANE_PLACES`) et
+/// gardés : une requête d'une route marquée ne paie pas la création d'un
+/// fil (rapport n° 72, m5).
+pub(crate) struct LanePool {
+    tx: std::sync::mpsc::Sender<LaneJob>,
+    rx: Arc<Mutex<std::sync::mpsc::Receiver<LaneJob>>>,
+    idle: Arc<std::sync::atomic::AtomicUsize>,
+    threads: std::sync::atomic::AtomicUsize,
+}
+
+impl LanePool {
+    fn new() -> LanePool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        LanePool {
+            tx,
+            rx: Arc::new(Mutex::new(rx)),
+            idle: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            threads: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// Confie `job` à un fil libre, ou à un fil neuf s'il n'y en a pas.
+    fn run(&self, job: LaneJob) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.idle.load(SeqCst) == 0 && self.threads.load(SeqCst) < LANE_PLACES {
+            let (rx, idle) = (self.rx.clone(), self.idle.clone());
+            let spawned = std::thread::Builder::new().name("lingot-lane".into()).spawn(move || {
+                lower_this_thread();
+                loop {
+                    idle.fetch_add(1, SeqCst);
+                    let job = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
+                    idle.fetch_sub(1, SeqCst);
+                    match job {
+                        // Un travail qui panique ne tue pas le fil.
+                        Ok(job) => {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            if spawned.is_ok() {
+                self.threads.fetch_add(1, SeqCst);
+            } else if self.threads.load(SeqCst) == 0 {
+                return false;
+            }
+        }
+        self.tx.send(job).is_ok()
     }
 }
 
@@ -511,6 +635,10 @@ pub struct App {
     /// passent les routes dont une exécution a été longue. Une requête qui
     /// attend sa place n'occupe aucun fil du serveur.
     lane: Arc<tokio::sync::Semaphore>,
+    /// Parts de la voie tenues par client.
+    lane_clients: Arc<Mutex<HashMap<IpAddr, u32>>>,
+    /// Fils de la voie.
+    lane_pool: LanePool,
     /// Nombre de rechargements appliqués (mode `dev`).
     reloads: std::sync::atomic::AtomicU64,
     /// Mode `dev`.
@@ -2762,6 +2890,8 @@ impl App {
             pending: crate::direct::Pending::new(),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             lane: Arc::new(tokio::sync::Semaphore::new(lane_places())),
+            lane_clients: Arc::new(Mutex::new(HashMap::new())),
+            lane_pool: LanePool::new(),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
             dev_error: RwLock::new(None),
@@ -3242,49 +3372,72 @@ impl App {
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
         let live = self.live();
-        let deadline = Some(lingot_exec::CpuBudget::new(
-            live.program.config.max_exec_ms.saturating_mul(1000),
-        ));
+        let budget = lingot_exec::CpuBudget::new(live.program.config.max_exec_ms.saturating_mul(1000));
         let slot = lane_slot(&live, &req);
+        let client = lane_client(client_addr(live.program.config.proxies, req.headers(), peer));
         let routes = live.routes.clone();
         drop(live);
-        let slow = slot.is_some_and(|slot| routes.list[slot].slow(self.monitor.wall(start)));
-        let (resp, cpu_us) = if slow
-            && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
-            && let Ok(place) = self.lane.clone().acquire_owned().await
-        {
-            let app = self.clone();
-            let rt = tokio::runtime::Handle::current();
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let spawned = std::thread::Builder::new().name("lingot-lane".into()).spawn(move || {
-                let _place = place;
-                lower_this_thread();
-                let done = rt.block_on(metered(DEADLINE.scope(deadline, app.handle_at(start, req, peer))));
-                let _ = tx.send(done);
-            });
-            // Fil refusé par le système, ou requête interrompue par l'arrêt
-            // du serveur : 503, pas une faute de l'application (m3).
-            let unavailable = || {
-                let mut r = error_why(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "busy",
-                    "the server is busy or stopping: retry",
-                );
-                r.headers_mut()
-                    .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
-                (r, 0)
-            };
-            match spawned {
-                Ok(_) => rx.await.unwrap_or_else(|_| unavailable()),
-                Err(_) => unavailable(),
-            }
+        let slow = slot.is_some_and(|slot| routes.list[slot].slow(self.monitor.wall(start)))
+            && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread;
+        let (resp, cpu_us) = if slow {
+            self.in_lane(start, req, peer, client, budget).await
         } else {
-            metered(DEADLINE.scope(deadline, self.handle_at(start, req, peer))).await
+            metered(DEADLINE.scope(Some(budget), self.handle_at(start, req, peer))).await
         };
         if let Some(slot) = slot {
             routes.list[slot].note_cpu(cpu_us, self.monitor.wall(Instant::now()));
         }
         resp
+    }
+
+    /// Sert une requête d'une route marquée dans la voie lente (issue #1,
+    /// rapports n° 71 et 72) : une part de la voie par client
+    /// (`LANE_PER_CLIENT`), une place attendue au plus `LANE_WAIT`, puis un
+    /// fil de la voie, de priorité basse. Un client qui part annule la
+    /// lecture : elle s'arrête au contrôle de budget suivant et rend sa
+    /// place.
+    async fn in_lane(
+        self: &Arc<App>,
+        start: Instant,
+        req: Request<Incoming>,
+        peer: IpAddr,
+        client: IpAddr,
+        budget: lingot_exec::CpuBudget,
+    ) -> (Resp, u64) {
+        let busy = |why: &str| {
+            let mut r = error_why(StatusCode::SERVICE_UNAVAILABLE, "busy", why);
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+            (r, 0)
+        };
+        let Some(share) = LaneShare::take(&self.lane_clients, client) else {
+            return busy("this client already has its share of slow requests in progress: retry");
+        };
+        let place = match tokio::time::timeout(LANE_WAIT, self.lane.clone().acquire_owned()).await {
+            Ok(Ok(place)) => place,
+            _ => return busy("too many slow requests are in progress: retry"),
+        };
+        let cancel = CancelOnDrop(Some(budget.cancelled.clone()));
+        let app = self.clone();
+        let rt = tokio::runtime::Handle::current();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sent = self.lane_pool.run(Box::new(move || {
+            let _held = (place, share);
+            // Parti avant d'être servi : rien à lire.
+            if budget.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let done = rt.block_on(metered(DEADLINE.scope(Some(budget), app.handle_at(start, req, peer))));
+            let _ = tx.send(done);
+        }));
+        let out = if sent {
+            rx.await
+                .unwrap_or_else(|_| busy("the server is busy or stopping: retry"))
+        } else {
+            busy("the server is busy or stopping: retry")
+        };
+        cancel.done();
+        out
     }
 
     async fn handle_at(self: &Arc<App>, start: Instant, req: Request<Incoming>, peer: IpAddr) -> Resp {
@@ -3672,6 +3825,14 @@ impl App {
             );
         }
         never_public_with_cookie(&mut resp);
+        // Arrêt du serveur : une requête qui échoue parce que la base se
+        // ferme sous elle n'est pas une faute de l'application (rapport
+        // n° 72, m3, n7) : 503 `busy`, pas 500 au journal.
+        if resp.status() == StatusCode::INTERNAL_SERVER_ERROR && self.stopping() {
+            resp = error_why(StatusCode::SERVICE_UNAVAILABLE, "busy", "the server is stopping: retry");
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        }
         let status = resp.status().as_u16();
         // Rapport n° 68 (m6) : `Retry-After` dit le délai réel. Le compte
         // d'un appelant repart à la bascule de la minute ; une lecture

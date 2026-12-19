@@ -254,10 +254,13 @@ pub fn set_row_budget(rows: u64) {
 /// lecture coupée a coûté elle-même ce qu'elle a coûté (rapport n° 71, M2).
 /// Les exécutions d'une même requête (vues d'une page, règles, action)
 /// partagent `spent`.
+/// `cancelled` : le client est parti (rapport n° 72, N1) ; la lecture
+/// s'arrête au contrôle suivant, comme un budget épuisé.
 #[derive(Clone, Debug)]
 pub struct CpuBudget {
     pub limit_us: u64,
     pub spent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl CpuBudget {
@@ -265,7 +268,29 @@ impl CpuBudget {
         CpuBudget {
             limit_us,
             spent: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    /// Le même budget, borné à `cap_us` de plus que ce qui est déjà
+    /// dépensé : une action (fil d'écriture) a son propre plafond, plus
+    /// court que celui de la requête (rapport n° 72, N4).
+    pub fn capped(&self, cap_us: u64) -> CpuBudget {
+        let spent = self.spent.load(std::sync::atomic::Ordering::Relaxed);
+        CpuBudget {
+            limit_us: self.limit_us.min(spent.saturating_add(cap_us)),
+            spent: self.spent.clone(),
+            cancelled: self.cancelled.clone(),
+        }
+    }
+
+    fn exhausted(&self, used_us: u64) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+            || self
+                .spent
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .saturating_add(used_us)
+                > self.limit_us
     }
 }
 
@@ -317,9 +342,9 @@ pub fn current_cpu_budget() -> Option<CpuBudget> {
         .unwrap_or_else(|| BUDGET_SOURCE.get().and_then(|f| f()))
 }
 
-/// L'horloge du processeur n'est lue qu'une ligne sur `BUDGET_EVERY`
-/// (environ 40 µs de parcours) ; le budget n'est cherché qu'à la première
-/// lecture : une exécution courte ne paie rien.
+/// L'horloge du processeur est lue à la première ligne (le départ), puis
+/// une ligne sur `BUDGET_EVERY` (environ 40 µs de parcours) ; une
+/// exécution qui ne lit aucune ligne ne paie rien.
 const BUDGET_EVERY: u64 = 1024;
 
 /// Le budget d'une exécution et le temps de processeur du fil à sa prise.
@@ -790,16 +815,17 @@ impl<'a, R: Reader> Exec<'a, R> {
         self.rows_read.set(n);
         // Le temps, en plus du nombre : un budget de lignes relevé pour une
         // grande table (`max_rows_read`) ne borne plus la durée.
+        // Départ à la première ligne (rapport n° 72, N3) : le contrôle de la
+        // ligne `BUDGET_EVERY` compte déjà tout ce qui précède.
+        let meter = self
+            .cpu
+            .0
+            .get_or_init(|| current_cpu_budget().map(|b| (b, thread_cpu_us())));
         if n.is_multiple_of(BUDGET_EVERY)
-            && let Some((b, t0)) = self
-                .cpu
-                .0
-                .get_or_init(|| current_cpu_budget().map(|b| (b, thread_cpu_us())))
+            && let Some((b, t0)) = meter
+            && b.exhausted(thread_cpu_us().saturating_sub(*t0))
         {
-            let used = thread_cpu_us().saturating_sub(*t0);
-            if b.spent.load(std::sync::atomic::Ordering::Relaxed).saturating_add(used) > b.limit_us {
-                return Err(ExecError::Failed("too_costly".into()));
-            }
+            return Err(ExecError::Failed("too_costly".into()));
         }
         if let Some(spent) = self.shared {
             let v = spent.get().wrapping_add(1);
