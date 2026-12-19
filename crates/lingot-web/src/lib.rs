@@ -114,6 +114,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
+            lingot_exec::set_deadline_source(app::current_deadline);
             Ok(p)
         }
         None => Err(lingot_syntax::diag::errors_text(&res.errors)),

@@ -103,6 +103,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>19 décembre 2026</dt>
+<dd><p><strong>Une requête lente ne bloque plus le serveur.</strong> Une route gourmande en processeur passe dans des fils à part : seize recherches lentes en parallèle laissent l'accueil d'Atlas à 2,7 ms. Une lecture a aussi une échéance, <code>[server] max_exec_ms</code>, et les fichiers texte partent compressés.</p></dd>
 <dt>18 décembre 2026</dt>
 <dd><p><strong>Feuille de route de la v1.</strong> Critères de production fixés et publiés en jalons GitHub, une issue par objectif. Atlas, cinquième comparaison : Symfony passe 144 tests cachés sur 144, Lingot 135, faute de page N filtrée et de session anonyme.</p></dd>
 <dt>16 décembre 2026</dt>

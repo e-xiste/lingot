@@ -37,7 +37,7 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time"
 # passer les ports d'écoute au processus qui prend la main (`SCM_RIGHTS`,
 # mise à jour sans coupure) ; aucune crate de plus.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["process", "thread", "net", "std"] }
+rustix = { version = "1.1.6", default-features = false, features = ["process", "thread", "net", "std", "time"] }
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["io-util"] }

@@ -580,6 +580,12 @@ async fn static_files_are_served_and_revalidated() {
     assert_eq!((again.status, again.body.as_str()), (304, ""));
     let stale = send(port, "GET", "/static/app.css", &[("if-none-match", "\"0\"")], "").await;
     assert_eq!(stale.status, 200);
+    // Issue #26 : un fichier texte de moins de 256 octets part tel quel,
+    // même au client qui accepte gzip ; il dit qu'il pourrait varier.
+    assert_eq!(css.header("vary"), Some("Accept-Encoding"));
+    let small = send(port, "GET", "/static/app.css", &[("accept-encoding", "gzip")], "").await;
+    assert_eq!((small.status, small.header("content-encoding")), (200, None));
+    assert_eq!(small.header("etag"), Some(etag.as_str()));
     // Rien d'autre sous `/static/`, et pas d'écriture.
     assert_eq!(send(port, "GET", "/static/nope.css", &[], "").await.status, 404);
     assert_eq!(send(port, "GET", "/static/../lingot.toml", &[], "").await.status, 404);

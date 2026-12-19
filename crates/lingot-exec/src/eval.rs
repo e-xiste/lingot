@@ -190,6 +190,9 @@ pub struct Exec<'a, R: Reader> {
     /// Carburant qu'il reste à cette lecture pour ses appels d'extension
     /// par ligne (`[extensions] view_fuel`) ; `None` : aucun appel encore.
     ext_left: Cell<Option<u64>>,
+    /// Échéance de la requête qui porte l'exécution (issue #1) : passée,
+    /// la lecture s'arrête avec `too_costly`. L'opérateur n'en a pas.
+    deadline: Option<std::time::Instant>,
 }
 
 /// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
@@ -242,6 +245,21 @@ static ROW_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 pub fn set_row_budget(rows: u64) {
     ROW_BUDGET.store(rows, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// Où une exécution trouve l'échéance de la requête qui la porte (issue
+/// #1, `[server] max_exec_ms`) : le serveur la tient dans une variable de
+/// sa tâche, que ce crate ne connaît pas. Sans source (import, lots de
+/// travail, essais), pas d'échéance.
+static DEADLINE_SOURCE: std::sync::OnceLock<fn() -> Option<std::time::Instant>> = std::sync::OnceLock::new();
+
+/// Pose la source des échéances ; la première pose vaut.
+pub fn set_deadline_source(f: fn() -> Option<std::time::Instant>) {
+    let _ = DEADLINE_SOURCE.set(f);
+}
+
+/// L'horloge n'est lue qu'une ligne sur `DEADLINE_EVERY` : environ une
+/// lecture par 10 µs de parcours, un coût invisible.
+const DEADLINE_EVERY: u64 = 256;
 
 fn truthy(v: &Value) -> bool {
     matches!(v, Value::Bool(true))
@@ -637,6 +655,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             json_memo: RefCell::new(Vec::new()),
             backward: Cell::new(false),
             ext_left: Cell::new(None),
+            deadline: DEADLINE_SOURCE.get().and_then(|f| f()),
         }
     }
 
@@ -670,6 +689,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         if operator {
             self.budget = u64::MAX;
             self.json_budget = u64::MAX;
+            self.deadline = None;
         }
         self
     }
@@ -692,6 +712,14 @@ impl<'a, R: Reader> Exec<'a, R> {
     pub(crate) fn read_one(&self) -> Result<(), ExecError> {
         let mut n = self.rows_read.get() + 1;
         self.rows_read.set(n);
+        // Le temps, en plus du nombre : un budget de lignes relevé pour une
+        // grande table (`max_rows_read`) ne borne plus la durée.
+        if n.is_multiple_of(DEADLINE_EVERY)
+            && let Some(d) = self.deadline
+            && std::time::Instant::now() >= d
+        {
+            return Err(ExecError::Failed("too_costly".into()));
+        }
         if let Some(spent) = self.shared {
             let v = spent.get().wrapping_add(1);
             spent.set(v);

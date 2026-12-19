@@ -37,6 +37,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
         max_image_input_bytes: crate::ir::IMAGE_INPUT_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
+        max_exec_ms: crate::ir::DEFAULT_MAX_EXEC_MS,
         max_export_rows: crate::ir::DEFAULT_MAX_EXPORT_ROWS,
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
@@ -510,6 +511,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         ln,
                         "`max_rows_read` must be a number of rows between 1000 and 100000000".into(),
                         "write `max_rows_read = 200000` (the default): a view or an action that reads more rows stops with the code `too_costly`",
+                    );
+                    ok = false;
+                }
+            },
+            "server.max_exec_ms" => match val.parse::<u64>() {
+                Ok(n) if (100..=600_000).contains(&n) => cfg.max_exec_ms = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`max_exec_ms` must be a number of milliseconds between 100 and 600000".into(),
+                        "write `max_exec_ms = 10000` (the default): a request whose views and actions read for longer stops with the code `too_costly`",
                     );
                     ok = false;
                 }
@@ -1022,7 +1034,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] import_password_cost`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `view_share_percent`, `address_budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_exec_ms`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] import_password_cost`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `view_share_percent`, `address_budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1395,6 +1407,7 @@ const KEYS: &[&str] = &[
     "server.timezone",
     "server.proxies",
     "server.max_rows_read",
+    "server.max_exec_ms",
     "server.max_export_rows",
     "server.tls_cert",
     "server.tls_key",

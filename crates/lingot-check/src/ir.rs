@@ -53,6 +53,9 @@ pub struct Config {
     pub max_image_input_bytes: usize,
     /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
     pub max_rows_read: u64,
+    /// `[server] max_exec_ms` (issue #1) : temps qu'une requête HTTP peut
+    /// passer à lire, depuis son arrivée ; au-delà, `too_costly`.
+    pub max_exec_ms: u64,
     /// `[server] max_export_rows` : lignes qu'un export `download ... as csv`
     /// envoie au plus ; au-delà, la réponse est interrompue.
     pub max_export_rows: u64,
@@ -703,6 +706,8 @@ impl Default for ExtBounds {
 }
 
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
+/// Temps de lecture d'une requête quand la configuration n'en dit rien.
+pub const DEFAULT_MAX_EXEC_MS: u64 = 10_000;
 /// Lignes d'un export CSV au plus, par défaut (`[server] max_export_rows`).
 pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;
 

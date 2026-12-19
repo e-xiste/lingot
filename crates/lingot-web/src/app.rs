@@ -122,6 +122,77 @@ impl AsRef<[u8]> for ThroughBody {
     }
 }
 
+tokio::task_local! {
+    /// Échéance de lecture de la requête en cours (issue #1).
+    static DEADLINE: Option<Instant>;
+}
+
+/// Temps de processeur du fil courant, en microsecondes (0 hors Linux :
+/// aucune route n'y passe alors par la voie lente).
+fn thread_cpu_us() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        (t.tv_sec as u64).saturating_mul(1_000_000) + (t.tv_nsec as u64) / 1_000
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
+}
+
+/// Exécute `fut` en comptant le temps de processeur de ses reprises : la
+/// somme, sur chaque fil où elle a été reprise, de ce qu'elles ont pris
+/// (issue #1). Deux lectures d'horloge par reprise.
+async fn metered<F: std::future::Future>(fut: F) -> (F::Output, u64) {
+    let mut fut = std::pin::pin!(fut);
+    let mut spent = 0u64;
+    std::future::poll_fn(|cx| {
+        let t0 = thread_cpu_us();
+        let r = fut.as_mut().poll(cx);
+        spent += thread_cpu_us().saturating_sub(t0);
+        r.map(|out| (out, spent))
+    })
+    .await
+}
+
+/// Places de la voie des requêtes lentes : autant que de cœurs (deux au
+/// moins). Le système partage alors le processeur à parts égales entre les
+/// fils du serveur et les requêtes lentes ; au-delà, elles attendent.
+fn lane_places() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).max(2)
+}
+
+/// Le rang, dans la supervision, de la route qu'exécute une requête (page,
+/// formulaire, téléchargement, route `expose`) ; `None` pour le reste.
+/// Approché : le routage complet reste celui de `handle_at`.
+fn lane_slot(live: &Live, req: &Request<Incoming>) -> Option<usize> {
+    let verb = match *req.method() {
+        Method::GET | Method::HEAD => Verb::Get,
+        Method::POST => Verb::Post,
+        Method::PUT => Verb::Put,
+        Method::DELETE => Verb::Delete,
+        _ => return None,
+    };
+    let path = req.uri().path();
+    let route_path = match lang_path(&live.program, path) {
+        LangPath::At(_, p) => p,
+        LangPath::Moved(_) => return None,
+    };
+    match live.router.find(route_path, Some(verb)) {
+        Found::Hit(t @ (Target::Page(_) | Target::Api(_) | Target::Download(_) | Target::Form(_)), _) => {
+            Some(live.routes.slot(Some(t)))
+        }
+        _ => None,
+    }
+}
+
+/// La source des échéances donnée à `lingot_exec` : celle de la tâche,
+/// aucune hors d'une requête.
+pub(crate) fn current_deadline() -> Option<Instant> {
+    DEADLINE.try_with(|d| *d).ok().flatten()
+}
+
 /// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
 /// Ce que dit un corps refusé pour sa taille ou sa lenteur : la borne, et
 /// la déclaration qui la relève.
@@ -179,10 +250,12 @@ pub struct Live {
     /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
     /// connexion avant toute validation de ses paramètres.
     pub(crate) page_session: Vec<bool>,
-    /// Corps des fichiers statiques, partagés sans copie entre les réponses.
-    statics: Vec<Bytes>,
-    /// Corps des fichiers de `public/` et du sitemap (9 décembre 2026).
-    publics: Vec<Bytes>,
+    /// Corps des fichiers statiques, partagés sans copie entre les réponses,
+    /// et leur forme gzip quand le type est du texte (issue #26).
+    statics: Vec<(Bytes, Option<Bytes>)>,
+    /// Corps des fichiers de `public/` et du sitemap (9 décembre 2026),
+    /// avec leur forme gzip comme ceux de `static/`.
+    publics: Vec<(Bytes, Option<Bytes>)>,
     /// Feuille de style `[ui]`, brute et compressée (vides sans `[ui]`).
     stylesheet: Bytes,
     stylesheet_gzip: Bytes,
@@ -298,12 +371,12 @@ impl Live {
         let statics = program
             .statics
             .iter()
-            .map(|f| Bytes::copy_from_slice(&f.body))
+            .map(|f| file_bodies(f.content_type, &f.body))
             .collect();
         let publics = program
             .publics
             .iter()
-            .map(|f| Bytes::copy_from_slice(&f.body))
+            .map(|f| file_bodies(f.content_type, &f.body))
             .collect();
         let (stylesheet, stylesheet_gzip) = match &program.stylesheet {
             Some(s) => (Bytes::copy_from_slice(&s.css), Bytes::copy_from_slice(&s.gzip)),
@@ -408,6 +481,10 @@ pub struct App {
     pub(crate) pending: crate::direct::Pending,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
+    /// Voie des requêtes lentes (issue #1) : places des fils à part où
+    /// passent les routes dont une exécution a été longue. Une requête qui
+    /// attend sa place n'occupe aucun fil du serveur.
+    lane: Arc<tokio::sync::Semaphore>,
     /// Nombre de rechargements appliqués (mode `dev`).
     reloads: std::sync::atomic::AtomicU64,
     /// Mode `dev`.
@@ -1015,16 +1092,65 @@ fn html_negotiated(headers: &HeaderMap, status: StatusCode, body: String) -> Res
 /// script, et une politique de contenu fermée pour un SVG ouvert seul).
 fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     let file = &live.program.statics[i];
-    let fresh = etag_matches(headers, &file.etag);
+    let (raw, gz) = &live.statics[i];
+    revalidated(headers, file.content_type, &file.etag, raw, gz.as_ref(), "no-cache")
+}
+
+/// Un fichier de `static/` ou de `public/` est-il du texte, que gzip
+/// réduit ? Les images matricielles, les polices `woff2` et les icônes
+/// sont déjà compressées.
+fn compressible(ctype: &str) -> bool {
+    ctype.starts_with("text/") || ctype.starts_with("image/svg") || ctype.starts_with("application/xml")
+}
+
+/// Taille en deçà de laquelle un fichier part tel quel : l'en-tête gzip
+/// (une vingtaine d'octets) et le travail du client ne valent pas le gain.
+const FILE_GZIP_MIN: usize = 256;
+
+/// Le corps d'un fichier servi et, s'il est du texte assez long, sa forme
+/// gzip, calculée une fois au chargement du programme (issue #26) et
+/// gardée seulement si elle est plus courte.
+fn file_bodies(ctype: &str, body: &[u8]) -> (Bytes, Option<Bytes>) {
+    let gz = (compressible(ctype) && body.len() >= FILE_GZIP_MIN)
+        .then(|| lingot_ui::gzip::gzip(body))
+        .filter(|gz| gz.len() < body.len())
+        .map(Bytes::from);
+    (Bytes::copy_from_slice(body), gz)
+}
+
+/// Réponse d'un fichier revalidé par `ETag` (`static/`, `public/`) : la
+/// forme gzip pour le client qui l'accepte, avec son propre validateur
+/// (`-gz`, comme `immutable`), jamais exécutable (pas de script, et une
+/// politique de contenu fermée pour un SVG ouvert seul).
+fn revalidated(
+    headers: &HeaderMap,
+    ctype: &'static str,
+    etag: &str,
+    raw: &Bytes,
+    gz: Option<&Bytes>,
+    cache: &'static str,
+) -> Resp {
+    let gz = gz.filter(|_| accepts_gzip(headers));
+    let etag = match gz {
+        Some(_) => format!("{}-gz\"", etag.trim_end_matches('"')),
+        None => etag.to_string(),
+    };
+    let fresh = etag_matches(headers, &etag);
     let mut r = if fresh {
-        base(StatusCode::NOT_MODIFIED, file.content_type, Bytes::new())
+        base(StatusCode::NOT_MODIFIED, ctype, Bytes::new())
     } else {
-        base(StatusCode::OK, file.content_type, live.statics[i].clone())
+        base(StatusCode::OK, ctype, gz.unwrap_or(raw).clone())
     };
     let h = r.headers_mut();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    if let Ok(v) = HeaderValue::from_str(&file.etag) {
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
+    }
+    if gz.is_some() && !fresh {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    if gz.is_some() || compressible(ctype) {
+        h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     }
     h.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -1051,22 +1177,15 @@ fn no_favicon() -> Resp {
 
 fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     let file = &live.program.publics[i];
-    let fresh = etag_matches(headers, &file.etag);
-    let mut r = if fresh {
-        base(StatusCode::NOT_MODIFIED, file.content_type, Bytes::new())
-    } else {
-        base(StatusCode::OK, file.content_type, live.publics[i].clone())
-    };
-    let h = r.headers_mut();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, no-cache"));
-    if let Ok(v) = HeaderValue::from_str(&file.etag) {
-        h.insert(header::ETAG, v);
-    }
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
-    );
-    r
+    let (raw, gz) = &live.publics[i];
+    revalidated(
+        headers,
+        file.content_type,
+        &file.etag,
+        raw,
+        gz.as_ref(),
+        "public, no-cache",
+    )
 }
 
 /// Une page `cache` (9 décembre 2026), servie depuis sa réponse gardée
@@ -2616,6 +2735,7 @@ impl App {
             downloads: crate::serve::Downloads::new(),
             pending: crate::direct::Pending::new(),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
+            lane: Arc::new(tokio::sync::Semaphore::new(lane_places())),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
             dev_error: RwLock::new(None),
@@ -3080,8 +3200,52 @@ impl App {
 
     /// Traite une requête. Ne rend jamais d'erreur : tout échec devient une
     /// réponse HTTP.
+    /// Sert une requête sous son échéance de lecture (issue #1, `[server]
+    /// max_exec_ms`) : les vues et les actions qu'elle exécute la lisent
+    /// dans la variable de la tâche, où qu'elle soit reprise.
+    ///
+    /// Une route dont une exécution récente a été longue (issue #1,
+    /// `LANE_EXEC_US`) est servie dans un fil à part, une place de la voie
+    /// lente prise : les fils du serveur restent aux autres requêtes.
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
+        let live = self.live();
+        let deadline = Some(start + Duration::from_millis(live.program.config.max_exec_ms));
+        let slot = lane_slot(&live, &req);
+        let routes = live.routes.clone();
+        drop(live);
+        let slow = slot.is_some_and(|slot| routes.list[slot].slow(self.monitor.wall(start)));
+        let (resp, cpu_us) = if slow
+            && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+            && let Ok(place) = self.lane.clone().acquire_owned().await
+        {
+            let app = self.clone();
+            let rt = tokio::runtime::Handle::current();
+            let done = tokio::task::spawn_blocking(move || {
+                let _place = place;
+                rt.block_on(metered(DEADLINE.scope(deadline, app.handle_at(start, req, peer))))
+            })
+            .await;
+            match done {
+                Ok(done) => done,
+                Err(e) => {
+                    let resp = internal(
+                        error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                        &format!("request in the slow lane failed: {e}"),
+                    );
+                    (resp, 0)
+                }
+            }
+        } else {
+            metered(DEADLINE.scope(deadline, self.handle_at(start, req, peer))).await
+        };
+        if let Some(slot) = slot {
+            routes.list[slot].note_cpu(cpu_us, self.monitor.wall(Instant::now()));
+        }
+        resp
+    }
+
+    async fn handle_at(self: &Arc<App>, start: Instant, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let live = self.live();
         // L'adresse de la connexion elle-même (mandataire, tunnel ou client
         // direct), avant `X-Forwarded-For`.
@@ -7778,6 +7942,75 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #26 : un fichier texte assez long est servi en gzip au client
+    /// qui l'accepte, sous son propre validateur ; une image, un fichier
+    /// court ou un client sans gzip reçoivent la forme brute.
+    #[test]
+    fn text_files_are_gzipped_once() {
+        let css = "body { margin: 0; padding: 0; color: #222; }\n".repeat(40);
+        let (raw, gz) = file_bodies("text/css; charset=utf-8", css.as_bytes());
+        let gz = gz.expect("gzip form");
+        assert!(gz.len() < raw.len());
+        assert!(file_bodies("image/png", css.as_bytes()).1.is_none());
+        assert!(file_bodies("text/css; charset=utf-8", b"a{b:c}").1.is_none());
+        assert!(file_bodies("image/svg+xml", css.as_bytes()).1.is_some());
+        assert!(
+            file_bodies("application/xml; charset=utf-8", css.as_bytes())
+                .1
+                .is_some()
+        );
+
+        let mut accept = HeaderMap::new();
+        accept.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip, br"));
+        let r = revalidated(
+            &accept,
+            "text/css; charset=utf-8",
+            "\"abc\"",
+            &raw,
+            Some(&gz),
+            "no-cache",
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(r.headers()[header::ETAG], "\"abc-gz\"");
+        assert_eq!(r.headers()[header::VARY], "Accept-Encoding");
+
+        let r = revalidated(
+            &HeaderMap::new(),
+            "text/css; charset=utf-8",
+            "\"abc\"",
+            &raw,
+            Some(&gz),
+            "no-cache",
+        );
+        assert!(r.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(r.headers()[header::ETAG], "\"abc\"");
+
+        accept.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"abc-gz\""));
+        let r = revalidated(
+            &accept,
+            "text/css; charset=utf-8",
+            "\"abc\"",
+            &raw,
+            Some(&gz),
+            "no-cache",
+        );
+        assert_eq!(r.status(), StatusCode::NOT_MODIFIED);
+        assert!(r.headers().get(header::CONTENT_ENCODING).is_none());
+
+        // Le validateur de la forme brute ne vaut pas pour la forme gzip.
+        accept.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"abc\""));
+        let r = revalidated(
+            &accept,
+            "text/css; charset=utf-8",
+            "\"abc\"",
+            &raw,
+            Some(&gz),
+            "no-cache",
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+    }
 
     /// 10 décembre 2026 : un module d'extension qui piège est une faute du
     /// serveur (500) ; une borne dépassée reste une requête trop coûteuse.

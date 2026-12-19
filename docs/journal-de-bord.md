@@ -1592,3 +1592,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Points invalides de Lingot : l'export à 16 et 64 connexions, refusé (429) par la limite de fréquence des modules d'extension, déclarés dans `site/compare/atlas.json`.
 - Page `/demos/atlas/`, section Atlas sur la page Démos (« Cinq applications »), liens depuis Fil et Notes. En ligne : `atlas.lingot.run` (livraison Lingot servie par l'image des démos, port 8810) et `atlas-symfony.lingot.run` (jumelle, port 8811, base `atlas` dans le `db` partagé), chargées d'un jeu de 50 000 villes (`atlas()` de `demo/prepare-seeds.py`).
 - Nouveaux manques à ranger dans la v0.1 : limite de fréquence des extensions active par défaut, feuille de style servie sans compression.
+
+## Todo mesurée ; requête lente et fichiers texte compressés (19 décembre 2026)
+
+- **Todo (#13).** La Todo du POC est mesurée avec l'outil commun (`mesures/comparer/demos/todo/`, emballages qui servent une copie des livraisons gelées). Résultats dans `mesures/2026-12-18-todo.md`. Lingot devant partout en lecture (×3,4 à ×12,6 à 64 connexions), import 18 s contre 24 s, disque 273 Mo contre 1 011 Mo, démarrage 38 ms contre 1,2 s ; Symfony devant en création à 1 et 16 connexions. **Écart** : une autre session d'agent a chargé la machine pendant les deux campagnes (A2 à 16 connexions faussé côté Lingot) ; une campagne sur une machine au repos est à refaire avant de publier la page.
+- **#1.** Reproduit sur Atlas : quatre recherches lentes en parallèle et la page d'accueil tombait de 14 200 à 178 req/s. Échéance `[server] max_exec_ms` et voie à part au temps de processeur (`docs/08-decisions.md`). Après : 2,7 ms de médiane sur l'accueil avec 16 recherches lentes en parallèle.
+- **#26.** Fichiers texte de `static/` et `public/` servis en gzip.
+- **Trouvé en chemin.** Le premier critère de la voie lente (temps écoulé) se contaminait sous charge : les pages rapides y entraient et attendaient derrière les lentes. Le temps de processeur du fil ne dépend pas de la charge.

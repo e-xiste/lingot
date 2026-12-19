@@ -135,7 +135,20 @@ pub struct RouteStats {
     hists: Box<[Hist]>,
     /// (code, nombre) : codes d'échec vus, `CODES_PER_ROUTE` au plus.
     codes: Mutex<Vec<(String, u64)>>,
+    /// Issue #1 : jusqu'à quand (µs de `Monitor::wall`) la route passe par
+    /// la voie des requêtes lentes, depuis sa dernière exécution longue.
+    slow_until: std::sync::atomic::AtomicI64,
 }
+
+/// Une requête qui a pris plus que ce temps de processeur fait passer sa
+/// route par la voie des requêtes lentes (issue #1). Du temps de
+/// processeur, pas du temps écoulé : une page ordinaire en prend moins
+/// d'une milliseconde, et la charge de la machine n'allonge pas ce
+/// compte (sinon, sous charge, toutes les routes iraient dans la voie).
+pub const LANE_CPU_US: u64 = 10_000;
+/// Durée pendant laquelle une route reste dans la voie lente après sa
+/// dernière exécution longue : cinq minutes.
+pub const LANE_HOLD_US: i64 = 300_000_000;
 
 /// Copie des compteurs d'une route.
 #[derive(Clone, Debug, Default)]
@@ -166,6 +179,21 @@ impl RouteStats {
             bands: (0..STRIPES).map(|_| Band::default()).collect(),
             hists: (0..STRIPES).map(|_| Hist::default()).collect(),
             codes: Mutex::new(Vec::new()),
+            slow_until: std::sync::atomic::AtomicI64::new(i64::MIN),
+        }
+    }
+
+    /// La route passe-t-elle par la voie des requêtes lentes à l'instant
+    /// `now` (µs de `Monitor::wall`) ?
+    pub fn slow(&self, now: i64) -> bool {
+        now < self.slow_until.load(Ordering::Relaxed)
+    }
+
+    /// Note le temps de processeur d'une requête servie à l'instant `now`.
+    pub fn note_cpu(&self, cpu_us: u64, now: i64) {
+        if cpu_us >= LANE_CPU_US {
+            self.slow_until
+                .store(now.saturating_add(LANE_HOLD_US), Ordering::Relaxed);
         }
     }
 
