@@ -13,7 +13,7 @@ const path = require('path');
 const csv = require('../../lib/csv');
 
 /** Date de génération du jeu (gen-data --date) : « aujourd'hui » et « en retard » s'y rapportent. */
-const DATE_JEU = '2026-12-18';
+const DATE_JEU = '2026-12-19';
 
 /**
  * Tirage de l'échantillon : le même algorithme et la même graine que acceptance/tools/load/prepare

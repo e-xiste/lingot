@@ -1,13 +1,13 @@
 path: /demos/todo/
 section: demos
 title: Todo : Lingot face à Symfony
-description: La liste de tâches du POC, écrite à l'aveugle en Lingot et en Symfony, mesurée à nouveau le 18 décembre 2026 avec l'outil commun des démos. Développement, charge sur un million de tâches, et ce que Symfony fait mieux.
+description: La liste de tâches du POC, écrite à l'aveugle en Lingot et en Symfony, mesurée à nouveau le 19 décembre 2026 avec l'outil commun des démos. Développement, charge sur un million de tâches, et ce que Symfony fait mieux.
 source: site/compare/todo.fr.html, written here by site/compare.py (edit the source, not this file)
 ---
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Todo : Lingot face à Symfony</h1>
-<p class="lede">La première comparaison, celle du POC du 5 décembre 2026 : deux agents IA ont écrit la même liste de tâches partagées, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. Les deux livraisons ont été mesurées à nouveau le 18 décembre 2026, avec l'outil et la machine des autres démos. Voici le développement, la charge, ce que Symfony fait mieux, et les limites de la mesure.</p>
+<p class="lede">La première comparaison, celle du POC du 5 décembre 2026 : deux agents IA ont écrit la même liste de tâches partagées, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. Les deux livraisons ont été mesurées à nouveau le 19 décembre 2026, avec l'outil et la machine des autres démos. Voici le développement, la charge, ce que Symfony fait mieux, et les limites de la mesure.</p>
 </div>
 </section>
 
@@ -63,43 +63,43 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <h2 class="bar-purple">L'exécution</h2>
 <p>Jeu de données : 1 000 comptes, 10 000 listes, 30 000 droits d'accès (propriétaires compris), 1 000 000 de tâches, 50 000 étiquettes, 1 500 000 liens tâche-étiquette. Machine : AMD EPYC 7543, 4 cœurs, 15 988 Mo, Ubuntu 24.04. Outil : k6, 15 secondes d'échauffement puis 30 secondes de mesure, trois répétitions à 1, 16 et 64 connexions, médiane retenue. Aucune mesure n'est invalide : aucune répétition ne dépasse 0,1 % d'erreurs.</p>
 <p>La livraison Lingot est un binaire seul : serveur HTTP, moteur et stockage dans le même processus. La livraison Symfony tourne sous FrankenPHP avec 32 workers, et sa base PostgreSQL dans un conteneur Docker. Ses réglages sont ceux que l'agent a choisis pour la machine du POC, 8 cœurs et 64 Go.</p>
-<p><strong>La machine n'était pas au repos.</strong> Une autre session d'agent, sur un autre projet, y a lancé des compilations et des tests pendant les deux campagnes. Plusieurs répétitions en portent la trace, des deux côtés (voir <a href="#limits">les limites</a>).</p>
+<p><strong>La machine était au repos</strong> : moins de 2 % de processeur occupé avant chaque campagne, aucune autre session au travail. Seule exception, 19 % d'occupation juste avant les tirs de Symfony, au sortir de l'import de sa base (voir <a href="#limits">les limites</a>).</p>
 
 <h3>Import, démarrage, mémoire</h3>
 <div class="table-scroll">
 <table class="cmp">
 <thead><tr><th>Mesure</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Rapport</th></tr></thead>
 <tbody>
-<tr><th>Import du grand jeu</th><td class="n">18,0 s</td><td class="n">23,8 s</td><td class="n">×1,32 Lingot</td></tr>
-<tr><th>Données sur disque après l'import</th><td class="n">272,9 Mo</td><td class="n">1 011,2 Mo</td><td class="n">×3,7 Lingot</td></tr>
-<tr><th>Démarrage à froid, base de Symfony arrêtée</th><td class="n">38 ms</td><td class="n">1 938 ms</td><td class="n">×51 Lingot</td></tr>
-<tr><th>Démarrage à froid, base de Symfony déjà lancée</th><td class="n">38 ms</td><td class="n">1 187 ms</td><td class="n">×31 Lingot</td></tr>
-<tr><th>Mémoire au repos</th><td class="n">52,6 Mo</td><td class="n">395,6 Mo</td><td class="n">×7,5 Lingot</td></tr>
-<tr><th>Mémoire sous charge de lecture, maximum à 64 connexions</th><td class="n">210,6 Mo</td><td class="n">749,8 Mo</td><td class="n">×3,6 Lingot</td></tr>
-<tr><th>Mémoire sous charge, maximum de tous les scénarios</th><td class="n">307,2 Mo</td><td class="n">848,5 Mo</td><td class="n">×2,8 Lingot</td></tr>
-<tr><th>Mémoire après la charge, au repos</th><td class="n">306,8 Mo</td><td class="n">815,8 Mo</td><td class="n">×2,7 Lingot</td></tr>
+<tr><th>Import du grand jeu</th><td class="n">17,2 s</td><td class="n">23,1 s</td><td class="n">×1,35 Lingot</td></tr>
+<tr><th>Données sur disque après l'import</th><td class="n">272,5 Mo</td><td class="n">1 011,2 Mo</td><td class="n">×3,7 Lingot</td></tr>
+<tr><th>Démarrage à froid, base de Symfony arrêtée</th><td class="n">39 ms</td><td class="n">1 929 ms</td><td class="n">×49 Lingot</td></tr>
+<tr><th>Démarrage à froid, base de Symfony déjà lancée</th><td class="n">39 ms</td><td class="n">1 195 ms</td><td class="n">×31 Lingot</td></tr>
+<tr><th>Mémoire au repos</th><td class="n">53,4 Mo</td><td class="n">400,5 Mo</td><td class="n">×7,5 Lingot</td></tr>
+<tr><th>Mémoire sous charge de lecture, maximum à 64 connexions</th><td class="n">210,5 Mo</td><td class="n">750,9 Mo</td><td class="n">×3,6 Lingot</td></tr>
+<tr><th>Mémoire sous charge, maximum de tous les scénarios</th><td class="n">334,8 Mo</td><td class="n">967,4 Mo</td><td class="n">×2,9 Lingot</td></tr>
+<tr><th>Mémoire après la charge, au repos</th><td class="n">334,8 Mo</td><td class="n">967,4 Mo</td><td class="n">×2,9 Lingot</td></tr>
 <tr><th>Processus au repos</th><td class="n">1</td><td class="n">14</td><td class="n">×14 Lingot</td></tr>
 </tbody>
 </table>
 </div>
-<p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. Le démarrage à froid va du lancement à la première réponse 200. La mémoire est donnée sans double compte : la mémoire partagée entre les processus de PostgreSQL n'est comptée qu'une fois. La somme des mémoires résidentes, qui la compte plusieurs fois, donne pour Symfony 678,9 Mo au repos et 11 114,2 Mo au maximum.</p>
-<p>Le disque de Symfony est le volume de PostgreSQL, journaux de transactions compris ; la base elle-même pèse 460,3 Mo. Lingot hache les 1 000 mots de passe au coût plein pendant l'import : 7,0 s de ses 18,0 s.</p>
+<p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. Le démarrage à froid va du lancement à la première réponse 200. La mémoire est donnée sans double compte : la mémoire partagée entre les processus de PostgreSQL n'est comptée qu'une fois. La somme des mémoires résidentes, qui la compte plusieurs fois, donne pour Symfony 691,9 Mo au repos et 11 946,6 Mo au maximum.</p>
+<p>Le disque de Symfony est le volume de PostgreSQL, journaux de transactions compris ; la base elle-même pèse 460,3 Mo. Lingot hache les 1 000 mots de passe au coût plein pendant l'import : 6,6 s de ses 17,2 s.</p>
 
 <h3>Débit à 64 connexions, en requêtes par seconde</h3>
 <ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>
 <div class="bars">
-<div class="bars-row"><span>Tableau de bord<small>GET /</small></span><div class="bar bar-a" style="--v:100%">1 548</div><div class="bar" style="--v:29.2%">452</div></div>
-<div class="bars-row"><span>Page d'une liste<small>GET /lists/{id}</small></span><div class="bar bar-a" style="--v:100%">5 955</div><div class="bar" style="--v:8.3%">492</div></div>
-<div class="bars-row"><span>Liste filtrée : ouvertes, par étiquette<small>GET /lists/{id}?done=false&tag_id=</small></span><div class="bar bar-a" style="--v:100%">5 031</div><div class="bar" style="--v:11.9%">599</div></div>
-<div class="bars-row"><span>Aujourd'hui<small>GET /today</small></span><div class="bar bar-a" style="--v:100%">1 861</div><div class="bar" style="--v:22.9%">427</div></div>
-<div class="bars-row"><span>Page d'une tâche<small>GET /tasks/{id}</small></span><div class="bar bar-a" style="--v:100%">14 753</div><div class="bar" style="--v:7.9%">1 172</div></div>
-<div class="bars-row"><span>API : listes<small>GET /api/lists</small></span><div class="bar bar-a" style="--v:100%">11 616</div><div class="bar" style="--v:15.1%">1 755</div></div>
-<div class="bars-row"><span>API : tâches d'une liste<small>GET /api/lists/{id}/tasks</small></span><div class="bar bar-a" style="--v:100%">5 961</div><div class="bar" style="--v:17.8%">1 061</div></div>
-<div class="bars-row"><span>API : création<small>POST /api/lists/{id}/tasks</small></span><div class="bar bar-a" style="--v:100%">1 308</div><div class="bar" style="--v:80.3%">1 051</div></div>
-<div class="bars-row"><span>Mélange : 80 % de lectures, 20 % de créations<small>P1 à P5, A3</small></span><div class="bar bar-a" style="--v:100%">910</div><div class="bar" style="--v:55.4%">504</div></div>
+<div class="bars-row"><span>Tableau de bord<small>GET /</small></span><div class="bar bar-a" style="--v:100%">1 554</div><div class="bar" style="--v:46.3%">719</div></div>
+<div class="bars-row"><span>Page d'une liste<small>GET /lists/{id}</small></span><div class="bar bar-a" style="--v:100%">6 091</div><div class="bar" style="--v:11%">673</div></div>
+<div class="bars-row"><span>Liste filtrée : ouvertes, par étiquette<small>GET /lists/{id}?done=false&tag_id=</small></span><div class="bar bar-a" style="--v:100%">5 252</div><div class="bar" style="--v:13.2%">695</div></div>
+<div class="bars-row"><span>Aujourd'hui<small>GET /today</small></span><div class="bar bar-a" style="--v:100%">2 194</div><div class="bar" style="--v:25.9%">569</div></div>
+<div class="bars-row"><span>Page d'une tâche<small>GET /tasks/{id}</small></span><div class="bar bar-a" style="--v:100%">15 887</div><div class="bar" style="--v:7.6%">1 206</div></div>
+<div class="bars-row"><span>API : listes<small>GET /api/lists</small></span><div class="bar bar-a" style="--v:100%">14 192</div><div class="bar" style="--v:12.7%">1 800</div></div>
+<div class="bars-row"><span>API : tâches d'une liste<small>GET /api/lists/{id}/tasks</small></span><div class="bar bar-a" style="--v:100%">6 512</div><div class="bar" style="--v:14.4%">941</div></div>
+<div class="bars-row"><span>API : création<small>POST /api/lists/{id}/tasks</small></span><div class="bar bar-a" style="--v:100%">1 325</div><div class="bar" style="--v:95.9%">1 270</div></div>
+<div class="bars-row"><span>Mélange : 80 % de lectures, 20 % de créations<small>P1 à P5, A3</small></span><div class="bar bar-a" style="--v:100%">1 629</div><div class="bar" style="--v:42%">685</div></div>
 </div>
 <p class="note">Chaque ligne a sa propre échelle : les barres se comparent deux à deux, pas d'une ligne à l'autre.</p>
-<p class="note">Entre 16 et 64 connexions, le débit des lectures de Lingot gagne au plus 13 % : les quatre cœurs sont pris par Lingot et par k6, qui tourne sur la même machine. Celui de Symfony stagne ou recule : ses 32 workers et PostgreSQL se disputent les mêmes cœurs.</p>
+<p class="note">Entre 16 et 64 connexions, le débit des lectures de Lingot gagne au plus 9 % : les quatre cœurs sont pris par Lingot et par k6, qui tourne sur la même machine. Celui de Symfony stagne ou recule : ses 32 workers et PostgreSQL se disputent les mêmes cœurs.</p>
 
 <h3>Temps de réponse à 64 connexions</h3>
 <p>Temps médian (p50) et 99ᵉ centile (p99) des scénarios les plus marquants.</p>
@@ -107,12 +107,12 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <table class="cmp">
 <thead><tr><th>Scénario</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th><th class="n">p99 Lingot</th><th class="n">p99 Symfony</th></tr></thead>
 <tbody>
-<tr><th>Tableau de bord</th><td class="n">41,1 ms</td><td class="n">133 ms</td><td class="n">76,8 ms</td><td class="n">314 ms</td></tr>
-<tr><th>Page d'une liste</th><td class="n">10,1 ms</td><td class="n">126 ms</td><td class="n">25,1 ms</td><td class="n">232 ms</td></tr>
-<tr><th>Aujourd'hui</th><td class="n">32,7 ms</td><td class="n">144 ms</td><td class="n">79,6 ms</td><td class="n">280 ms</td></tr>
-<tr><th>Page d'une tâche</th><td class="n">3,60 ms</td><td class="n">53,7 ms</td><td class="n">13,5 ms</td><td class="n">94,3 ms</td></tr>
-<tr><th>API : création</th><td class="n">49,4 ms</td><td class="n">58,5 ms</td><td class="n">70,3 ms</td><td class="n">109 ms</td></tr>
-<tr><th>Mélange : 80 % de lectures, 20 % de créations</th><td class="n">66,7 ms</td><td class="n">119 ms</td><td class="n">164 ms</td><td class="n">279 ms</td></tr>
+<tr><th>Tableau de bord</th><td class="n">41,0 ms</td><td class="n">83,7 ms</td><td class="n">76,5 ms</td><td class="n">185 ms</td></tr>
+<tr><th>Page d'une liste</th><td class="n">9,86 ms</td><td class="n">93,2 ms</td><td class="n">24,6 ms</td><td class="n">164 ms</td></tr>
+<tr><th>Aujourd'hui</th><td class="n">28,9 ms</td><td class="n">109 ms</td><td class="n">55,7 ms</td><td class="n">199 ms</td></tr>
+<tr><th>Page d'une tâche</th><td class="n">3,36 ms</td><td class="n">52,2 ms</td><td class="n">12,3 ms</td><td class="n">89,7 ms</td></tr>
+<tr><th>API : création</th><td class="n">49,3 ms</td><td class="n">49,3 ms</td><td class="n">72,6 ms</td><td class="n">88,7 ms</td></tr>
+<tr><th>Mélange : 80 % de lectures, 20 % de créations</th><td class="n">38,3 ms</td><td class="n">89,6 ms</td><td class="n">80,4 ms</td><td class="n">185 ms</td></tr>
 </tbody>
 </table>
 </div>
@@ -122,13 +122,13 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <table class="cmp">
 <thead><tr><th>Connexions</th><th class="n">Débit Lingot</th><th class="n">Débit Symfony</th><th class="n">Rapport</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th></tr></thead>
 <tbody>
-<tr><th>1</th><td class="n">241 req/s</td><td class="n">311 req/s</td><td class="n">×1,29 Symfony</td><td class="n">2,05 ms</td><td class="n">2,78 ms</td></tr>
-<tr><th>16</th><td class="n">801 req/s</td><td class="n">1 044 req/s</td><td class="n">×1,30 Symfony</td><td class="n">10,1 ms</td><td class="n">14,0 ms</td></tr>
-<tr><th>64</th><td class="n">1 308 req/s</td><td class="n">1 051 req/s</td><td class="n">×1,25 Lingot</td><td class="n">49,4 ms</td><td class="n">58,5 ms</td></tr>
+<tr><th>1</th><td class="n">242 req/s</td><td class="n">354 req/s</td><td class="n">×1,47 Symfony</td><td class="n">2,14 ms</td><td class="n">2,59 ms</td></tr>
+<tr><th>16</th><td class="n">730 req/s</td><td class="n">1 300 req/s</td><td class="n">×1,78 Symfony</td><td class="n">10,5 ms</td><td class="n">11,5 ms</td></tr>
+<tr><th>64</th><td class="n">1 325 req/s</td><td class="n">1 270 req/s</td><td class="n">≈</td><td class="n">49,3 ms</td><td class="n">49,3 ms</td></tr>
 </tbody>
 </table>
 </div>
-<p>Symfony crée plus de tâches par seconde à 1 et 16 connexions ; Lingot passe devant à 64.</p>
+<p>Symfony crée plus de tâches par seconde à 1 et 16 connexions ; à 64, les deux se valent.</p>
 
 <h3>Poids des pages</h3>
 <p>Relevé dans Chromium, cache vide : HTML et feuille de style, sans les en-têtes. Aucune des deux livraisons n'envoie de JavaScript. « Transmis » compte les octets tels que reçus, compressés quand le serveur compresse.</p>
@@ -136,14 +136,14 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <table class="cmp">
 <thead><tr><th>Page (octets)</th><th class="n">Brut Lingot</th><th class="n">Brut Symfony</th><th class="n">Rapport</th><th class="n">Transmis Lingot</th><th class="n">Transmis Symfony</th><th class="n">Rapport</th></tr></thead>
 <tbody>
-<tr><th>Connexion</th><td class="n">789</td><td class="n">4 115</td><td class="n">×5,2 Lingot</td><td class="n">789</td><td class="n">1 888</td><td class="n">×2,4 Lingot</td></tr>
-<tr><th>Tableau de bord</th><td class="n">8 895</td><td class="n">15 113</td><td class="n">×1,70 Lingot</td><td class="n">1 327</td><td class="n">3 088</td><td class="n">×2,3 Lingot</td></tr>
-<tr><th>Page d'une liste (200 tâches)</th><td class="n">63 642</td><td class="n">80 441</td><td class="n">×1,26 Lingot</td><td class="n">3 292</td><td class="n">5 129</td><td class="n">×1,56 Lingot</td></tr>
-<tr><th>Liste filtrée</th><td class="n">45 085</td><td class="n">61 172</td><td class="n">×1,36 Lingot</td><td class="n">2 452</td><td class="n">4 275</td><td class="n">×1,74 Lingot</td></tr>
-<tr><th>Aujourd'hui</th><td class="n">55 618</td><td class="n">71 393</td><td class="n">×1,28 Lingot</td><td class="n">4 779</td><td class="n">6 730</td><td class="n">×1,41 Lingot</td></tr>
-<tr><th>Page d'une tâche</th><td class="n">2 902</td><td class="n">6 475</td><td class="n">×2,2 Lingot</td><td class="n">820</td><td class="n">2 481</td><td class="n">×3,0 Lingot</td></tr>
-<tr><th>Partage</th><td class="n">2 564</td><td class="n">6 366</td><td class="n">×2,5 Lingot</td><td class="n">749</td><td class="n">2 357</td><td class="n">×3,1 Lingot</td></tr>
-<tr><th>Réglages (jeton d'API)</th><td class="n">1 049</td><td class="n">4 438</td><td class="n">×4,2 Lingot</td><td class="n">485</td><td class="n">2 093</td><td class="n">×4,3 Lingot</td></tr>
+<tr><th>Connexion</th><td class="n">789</td><td class="n">4 095</td><td class="n">×5,2 Lingot</td><td class="n">789</td><td class="n">1 863</td><td class="n">×2,4 Lingot</td></tr>
+<tr><th>Tableau de bord</th><td class="n">8 895</td><td class="n">15 111</td><td class="n">×1,70 Lingot</td><td class="n">1 325</td><td class="n">3 084</td><td class="n">×2,3 Lingot</td></tr>
+<tr><th>Page d'une liste (200 tâches)</th><td class="n">63 642</td><td class="n">81 349</td><td class="n">×1,28 Lingot</td><td class="n">3 297</td><td class="n">5 148</td><td class="n">×1,56 Lingot</td></tr>
+<tr><th>Liste filtrée</th><td class="n">45 085</td><td class="n">61 836</td><td class="n">×1,37 Lingot</td><td class="n">2 449</td><td class="n">4 308</td><td class="n">×1,76 Lingot</td></tr>
+<tr><th>Aujourd'hui</th><td class="n">55 618</td><td class="n">71 396</td><td class="n">×1,28 Lingot</td><td class="n">4 785</td><td class="n">6 732</td><td class="n">×1,41 Lingot</td></tr>
+<tr><th>Page d'une tâche</th><td class="n">2 902</td><td class="n">6 441</td><td class="n">×2,2 Lingot</td><td class="n">821</td><td class="n">2 484</td><td class="n">×3,0 Lingot</td></tr>
+<tr><th>Partage</th><td class="n">2 564</td><td class="n">6 435</td><td class="n">×2,5 Lingot</td><td class="n">748</td><td class="n">2 374</td><td class="n">×3,2 Lingot</td></tr>
+<tr><th>Réglages (jeton d'API)</th><td class="n">1 049</td><td class="n">4 455</td><td class="n">×4,2 Lingot</td><td class="n">491</td><td class="n">2 107</td><td class="n">×4,3 Lingot</td></tr>
 </tbody>
 </table>
 </div>
@@ -179,10 +179,10 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <div class="wrap text">
 <h2 class="bar-red">Là où Symfony fait mieux</h2>
 <ul>
-<li><strong>La création par l'API à 1 et 16 connexions.</strong> À une connexion, 311 créations par seconde contre 241 ; à 16 connexions, 1 044 contre 801. Lingot ne repasse devant qu'à 64 connexions (1 308 contre 1 051). C'était déjà le cas au POC : Lingot n'écrit qu'une transaction à la fois dans son fichier de données, PostgreSQL en écrit plusieurs de front.</li>
-<li><strong>La régularité de ces créations.</strong> À une connexion, la médiane est de 2,05 ms côté Lingot contre 2,78 ms, mais le 95ᵉ centile monte à 23,1 ms contre 5,05 ms : une création sur vingt attend au moins dix fois la médiane. Le débit, lui, ne varie pas d'une répétition à l'autre.</li>
-<li><strong>La mémoire de Lingot ne redescend pas après les créations.</strong> 52,6 Mo au repos après l'import, 210,6 Mo au plus fort des lectures, 307,2 Mo pendant le mélange, et encore 306,8 Mo au repos après la charge.</li>
-<li><strong>Le tableau de bord tient ses compteurs à jour.</strong> La livraison Symfony tient le nombre de tâches ouvertes, en retard et terminées de chaque liste dans une table mise à jour par déclencheurs ; Lingot les recompte à chaque affichage. C'est sur le tableau de bord et la page du jour que Lingot a son plus petit avantage en lecture (×3,4 et ×4,4), et son débit dans le mélange baisse à 64 connexions (910 requêtes par seconde, contre 1 171 à 16).</li>
+<li><strong>La création par l'API à 1 et 16 connexions.</strong> À une connexion, 354 créations par seconde contre 242 ; à 16 connexions, 1 300 contre 730. À 64 connexions, les deux se valent (1 325 contre 1 270). C'était déjà le cas au POC : Lingot n'écrit qu'une transaction à la fois dans son fichier de données, PostgreSQL en écrit plusieurs de front.</li>
+<li><strong>La régularité de ces créations.</strong> À une connexion, la médiane est de 2,14 ms côté Lingot contre 2,59 ms, mais le 95ᵉ centile monte à 21,6 ms contre 3,08 ms : une création sur vingt attend au moins dix fois la médiane. À 16 connexions, le 99ᵉ centile atteint 267 ms contre 24,3 ms, et le débit de Lingot varie de 22 % d'une répétition à l'autre.</li>
+<li><strong>La mémoire de Lingot ne redescend pas après les créations.</strong> 53,4 Mo au repos après l'import, 210,5 Mo au plus fort des lectures, 334,8 Mo pendant le mélange, et encore 334,8 Mo au repos après la charge.</li>
+<li><strong>Le tableau de bord tient ses compteurs à jour.</strong> La livraison Symfony tient le nombre de tâches ouvertes, en retard et terminées de chaque liste dans une table mise à jour par déclencheurs ; Lingot les recompte à chaque affichage. C'est sur le tableau de bord et la page du jour que Lingot a son plus petit avantage en lecture (×2,2 et ×3,9 à 64 connexions), et son débit dans le mélange ne progresse plus au-delà de 16 connexions (1 680 requêtes par seconde à 16, 1 629 à 64).</li>
 <li><strong>Des pages mises en forme.</strong> Symfony sert une feuille de style ; la livraison Lingot sert du HTML nu.</li>
 </ul>
 </div>
@@ -193,14 +193,14 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <h2 class="bar-green">Là où Lingot fait mieux</h2>
 <ul>
 <li><strong>Le développement.</strong> 8 min 27 s de travail contre 39 min 17 s, la suite réussie du premier coup contre deux tours, 117 000 tokens contre 300 000, et 607 lignes contre 2 712.</li>
-<li><strong>Le débit des lectures</strong>, à 64 connexions : de 3,4 fois (tableau de bord, 1 548 requêtes par seconde contre 452) à 13 fois celui de Symfony (page d'une tâche, 14 753 contre 1 172). La page d'une liste : 5 955 contre 492.</li>
-<li><strong>Le temps de réponse de ces lectures.</strong> À 64 connexions, la page d'une liste répond en 10,1 ms de médiane contre 126 ms, et en 25,1 ms au 99ᵉ centile contre 232 ms. À une connexion, la page d'une tâche répond en 0,19 ms contre 2,23 ms.</li>
-<li><strong>Le démarrage à froid.</strong> 38 ms, contre 1 187 ms pour Symfony quand sa base tourne déjà et 1 938 ms quand il faut la relancer.</li>
-<li><strong>La mémoire.</strong> 52,6 Mo au repos contre 395,6 Mo ; 307,2 Mo au plus fort de la charge contre 848,5 Mo.</li>
-<li><strong>Le disque et l'import.</strong> 272,9 Mo après l'import contre 1 011,2 Mo (460,3 Mo pour la base seule) ; 18,0 s d'import contre 23,8 s.</li>
+<li><strong>Le débit des lectures</strong>, à 64 connexions : de 2,2 fois (tableau de bord, 1 554 requêtes par seconde contre 719) à 13 fois celui de Symfony (page d'une tâche, 15 887 contre 1 206). La page d'une liste : 6 091 contre 673.</li>
+<li><strong>Le temps de réponse de ces lectures.</strong> À 64 connexions, la page d'une liste répond en 9,86 ms de médiane contre 93,2 ms, et en 24,6 ms au 99ᵉ centile contre 164 ms. À une connexion, la page d'une tâche répond en 0,16 ms contre 2,22 ms.</li>
+<li><strong>Le démarrage à froid.</strong> 39 ms, contre 1 195 ms pour Symfony quand sa base tourne déjà et 1 929 ms quand il faut la relancer.</li>
+<li><strong>La mémoire.</strong> 53,4 Mo au repos contre 400,5 Mo ; 334,8 Mo au plus fort de la charge contre 967,4 Mo.</li>
+<li><strong>Le disque et l'import.</strong> 272,5 Mo après l'import contre 1 011,2 Mo (460,3 Mo pour la base seule) ; 17,2 s d'import contre 23,1 s.</li>
 <li><strong>Le nombre de pièces.</strong> Un processus contre 14 au repos, une dépendance de 15,6 Mo contre 64 dépendances et 354,8 Mo.</li>
 </ul>
-<p>Les rapports de débit sont du même ordre qu'au POC, mesuré sur une machine de 8 cœurs avec le binaire de l'époque : ×9,0 pour la page d'une liste en décembre, ×12 aujourd'hui ; ×3,0 et ×3,4 pour le tableau de bord ; ×16,9 et ×13 pour la page d'une tâche.</p>
+<p>Les rapports de débit sont du même ordre qu'au POC, mesuré sur une machine de 8 cœurs avec le binaire de l'époque : ×9,0 pour la page d'une liste au POC, ×9,1 aujourd'hui ; ×3,0 et ×2,2 pour le tableau de bord ; ×16,9 et ×13 pour la page d'une tâche.</p>
 </div>
 </section>
 
@@ -208,7 +208,7 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <div class="wrap text">
 <h2>Ce qui limite la portée du résultat</h2>
 <ul>
-<li><strong>Une machine partagée.</strong> Pendant les deux campagnes, une autre session d'agent a lancé des compilations, des tests et des captures dans un navigateur, et la sauvegarde horaire du serveur est passée une fois. Les répétitions les plus dispersées tombent sur ces commandes, des deux côtés : la page du jour, l'API et le mélange côté Lingot, le tableau de bord, la liste filtrée et les créations côté Symfony. La médiane de trois répétitions écarte une répétition touchée, pas deux : celle de Lingot pour les tâches d'une liste par l'API, à 16 connexions, est sous-estimée (2 552 requêtes par seconde, contre 6 153 pour sa répétition intacte). Les rapports de 3 et plus tiennent ; ceux des créations, sous 1,5, se lisent avec prudence. Une campagne sur une machine au repos reste à faire.</li>
+<li><strong>Des répétitions dispersées.</strong> La machine était au repos, mais quelques points varient de plus de 10 % d'une répétition à l'autre : les tâches d'une liste par l'API côté Lingot, à 16 et 64 connexions (une répétition sur trois à 4 350 et 4 692 requêtes par seconde, contre plus de 6 300 pour les deux autres), les créations de Lingot à 16 connexions (22 %), et côté Symfony les tâches d'une liste à 64 connexions (17 %). La médiane de trois répétitions écarte la plus basse. Juste avant les tirs de Symfony, la machine était occupée à 19 %, au sortir de l'import de sa base. Les rapports de 2 et plus tiennent ; ceux des créations, sous 2, se lisent avec prudence.</li>
 <li><strong>Un seul essai par pile.</strong> Aucune idée de la variance : un autre agent Symfony aurait pu ne pas buter sur l'adresse accentuée, qui lui a coûté un tour.</li>
 <li><strong>Les réglages de Symfony sont ceux du POC</strong>, choisis pour 8 cœurs et 64 Go : 32 workers et 2 Go de tampons pour PostgreSQL, sur une machine de 4 cœurs. Ils n'ont pas été repris : la livraison est mesurée telle que livrée.</li>
 <li><strong>Le générateur de charge tourne sur la machine mesurée.</strong> Il prend une part des 4 cœurs, plus grande quand l'application répond vite : les débits sont inférieurs à ceux d'une machine dédiée, et les rapports sont comprimés pour les pages les plus rapides.</li>
@@ -226,7 +226,7 @@ source: site/compare/todo.fr.html, written here by site/compare.py (edit the sou
 <ul>
 <li><strong>Livraison Lingot</strong> : <a href="{{github}}/tree/main/poc/a">le code</a> et <a href="{{github}}/blob/main/poc/a/LIVRAISON.md">la note de livraison</a>.</li>
 <li><strong>Livraison Symfony</strong> : <a href="{{github}}/tree/main/poc/b">le code</a> et <a href="{{github}}/blob/main/poc/b/LIVRAISON.md">la note de livraison</a>.</li>
-<li><strong>Mesures</strong> : <a href="{{github}}/blob/main/mesures/2026-12-18-todo.md">le compte rendu complet</a>, avec tous les scénarios aux trois niveaux et les observations de la campagne, <a href="{{github}}/blob/main/mesures/2026-12-18-todo-lingot.json">la campagne de Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-18-todo-symfony.json">celle de Symfony</a>. Les campagnes du POC : <a href="{{github}}/blob/main/mesures/2026-12-05-poc-a-lingot.json">Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-05-poc-b-symfony.json">Symfony</a>.</li>
+<li><strong>Mesures</strong> : <a href="{{github}}/blob/main/mesures/2026-12-19-todo.md">le compte rendu complet</a>, avec tous les scénarios aux trois niveaux et les observations de la campagne, <a href="{{github}}/blob/main/mesures/2026-12-19-todo-lingot.json">la campagne de Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-19-todo-symfony.json">celle de Symfony</a>. Les campagnes du POC : <a href="{{github}}/blob/main/mesures/2026-12-05-poc-a-lingot.json">Lingot</a> et <a href="{{github}}/blob/main/mesures/2026-12-05-poc-b-symfony.json">Symfony</a>.</li>
 <li><strong>Outil de mesure</strong> : <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, pour refaire la campagne.</li>
 </ul>
 <p>Le récit du POC est <a href="/poc/">sur sa page</a>. Les autres démos sont <a href="/demos/">sur la page des démos</a>.</p>
