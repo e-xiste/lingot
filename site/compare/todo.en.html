@@ -14,7 +14,7 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <div class="wrap text">
 <h2 class="bar-purple">What is compared</h2>
 <p>The figures on this page come from the two deliveries of the proof of concept, kept in the <code>poc/</code> folder of the repository and frozen since: <a href="{{github}}/tree/main/poc/a">the Lingot delivery</a> and <a href="{{github}}/tree/main/poc/b">the Symfony delivery</a>. Not a line of them was changed for this measurement.</p>
-<p><strong>The engine, however, has changed.</strong> The Lingot delivery is served by the binary of 15 December 2026, the one used in the other comparisons. The Symfony delivery keeps its stack from the proof of concept.</p>
+<p><strong>The engine, however, has changed.</strong> The Lingot delivery is served by the binary of 19 December 2026 (commit 1c38ffe), which writes each transaction to a sequential log before answering. The Symfony delivery keeps its stack from the proof of concept.</p>
 <p>The two live versions serve these same deliveries, on a reduced dataset of 10 accounts, 100 lists and 10,000 tasks, reset every night. They show the applications; they are not what was measured.</p>
 {{cmp try}}
 <p>Demo account: <code>user0001@example.test</code>, password <code>motdepasse-1</code>. Accounts <code>user0002</code> to <code>user0010</code> follow the same pattern.</p>
@@ -66,8 +66,8 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 
 <h3>Import, start-up, memory</h3>
 {{cmp measures}}
-<p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Cold start runs from launch to the first 200 response. Memory is given without double counting: memory shared between PostgreSQL processes is counted once. The sum of resident memories, which counts it several times, gives Symfony 691.9 MB at rest and 11,946.6 MB at peak.</p>
-<p>Symfony's disk is the PostgreSQL volume, transaction logs included; the database itself weighs 460.3 MB. Lingot hashes the 1,000 passwords at full cost during the import: 6.6 s of its 17.2 s.</p>
+<p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Cold start runs from launch to the first 200 response. Memory is given without double counting: memory shared between PostgreSQL processes is counted once. The sum of resident memories, which counts it several times, gives Symfony 691.9 MB at rest and 3,791.4 MB at peak.</p>
+<p>Symfony's disk is the PostgreSQL volume, transaction logs included; the database itself weighs 460.3 MB. Lingot's includes its write-ahead log, 16 MB reserved up front. Lingot hashes the 1,000 passwords at full cost during the import: 7 s of its 17.6 s.</p>
 
 <h3>Throughput at 64 connections, in requests per second</h3>
 {{cmp throughput 64}}
@@ -79,7 +79,7 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 
 <h3>Creation through the API, at the three levels</h3>
 {{cmp levels A3}}
-<p>Symfony creates more tasks per second at 1 and 16 connections; at 64, the two are even.</p>
+<p>Since the write-ahead log of 19 December (<a href="https://github.com/e-xiste/lingot/issues/28">issue #28</a>), Lingot creates 2.6 times as many tasks per second as Symfony at one connection, 4.1 times at 16 and 6.9 times at 64. The previous campaign, the same day with the earlier binary, showed the opposite: 242 creations per second against 354 at one connection, 730 against 1,300 at 16.</p>
 
 <h3>Page weight</h3>
 <p>Measured in Chromium, empty cache: HTML and stylesheet, headers excluded. Neither delivery sends JavaScript. "Transferred" counts bytes as received, compressed when the server compresses.</p>
@@ -89,7 +89,7 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <h3>Delivery size and dependencies</h3>
 <p>Lines of the files tracked by git in each delivery, delivery documents excluded.</p>
 {{cmp size}}
-<p>Lingot's dependency is its binary, 15.6 MB. Symfony's: 62 Composer packages (17.4 MB), the FrankenPHP binary that embeds PHP and Caddy (167.8 MB) and the PostgreSQL Docker image (169.6 MB).</p>
+<p>Lingot's dependency is its binary, 15.8 MB. Symfony's: 62 Composer packages (17.4 MB), the FrankenPHP binary that embeds PHP and Caddy (167.8 MB) and the PostgreSQL Docker image (169.6 MB).</p>
 </div>
 </section>
 
@@ -97,11 +97,10 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <div class="wrap text">
 <h2 class="bar-red">Where Symfony does better</h2>
 <ul>
-<li><strong>Creation through the API at 1 and 16 connections.</strong> At one connection, 354 creations per second against 242; at 16 connections, 1,300 against 730. At 64 connections, the two are even (1,325 against 1,270). This was already the case in the proof of concept: Lingot writes one transaction at a time to its data file, PostgreSQL writes several at once.</li>
-<li><strong>The regularity of these creations.</strong> At one connection, the median is 2.14 ms for Lingot against 2.59 ms, but the 95th percentile rises to 21.6 ms against 3.08 ms: one creation in twenty waits at least ten times the median. At 16 connections, the 99th percentile reaches 267 ms against 24.3 ms, and Lingot's throughput varies by 22% between repetitions.</li>
-<li><strong>Lingot's memory does not come back down after the creations.</strong> 53.4 MB at rest after the import, 210.5 MB at the peak of reads, 334.8 MB during the mix, and still 334.8 MB at rest after the load.</li>
-<li><strong>The dashboard keeps its counters up to date.</strong> The Symfony delivery keeps the number of open, late and done tasks of each list in a table maintained by triggers; Lingot counts them again on every display. The dashboard and the today page are where Lingot's read advantage is smallest (×2.2 and ×3.9 at 64 connections), and its throughput in the mix stops growing beyond 16 connections (1,680 requests per second at 16, 1,629 at 64).</li>
-<li><strong>Styled pages.</strong> Symfony serves a stylesheet; the Lingot delivery serves bare HTML.</li>
+<li><strong>The steadiness of Lingot's creations under concurrency.</strong> At 16 and 64 connections, creation throughput varies by 26% and 31% between repetitions (from 4,726 to 6,125 creations per second at 16 connections), against under 3% for Symfony. The lowest points still stand 3.6 and 4.9 times above Symfony.</li>
+<li><strong>Lingot's memory grows with writes and does not come back down.</strong> 54.1 MB at rest after the import, 213 MB at the peak of reads, 659 MB at the peak of creations at 64 connections (Symfony: 840 MB without double counting), and the memory is not given back during the rest that follows (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>).</li>
+<li><strong>The dashboard keeps its counters up to date.</strong> The Symfony delivery keeps the number of open, overdue and done tasks of each list in a table updated by triggers; Lingot counts them again on each display (<a href="https://github.com/e-xiste/lingot/issues/29">issue #29</a>). This is where Lingot has its smallest lead (×2.1 at 64 connections), and the cost grows with the lists: on the database left by the campaign, after 1.5 million creations, the dashboard goes from 1.8 to 7.2 ms.</li>
+<li><strong>Styled pages.</strong> Symfony serves a style sheet; the Lingot delivery serves bare HTML.</li>
 </ul>
 </div>
 </section>
@@ -110,15 +109,17 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <div class="wrap text">
 <h2 class="bar-green">Where Lingot does better</h2>
 <ul>
-<li><strong>Development.</strong> 8 min 27 s of work against 39 min 17 s, the suite passed on the first run against two rounds, 117,000 tokens against 300,000, and 607 lines against 2,712.</li>
-<li><strong>Read throughput</strong>, at 64 connections: from 2.2 times (dashboard, 1,554 requests per second against 719) to 13 times Symfony's (task page, 15,887 against 1,206). The list page: 6,091 against 673.</li>
-<li><strong>Response time of these reads.</strong> At 64 connections, the list page answers in 9.86 ms median against 93.2 ms, and in 24.6 ms at the 99th percentile against 164 ms. At one connection, the task page answers in 0.16 ms against 2.22 ms.</li>
-<li><strong>Cold start.</strong> 39 ms, against 1,195 ms for Symfony when its database is already running and 1,929 ms when it has to be restarted.</li>
-<li><strong>Memory.</strong> 53.4 MB at rest against 400.5 MB; 334.8 MB at the peak of the load against 967.4 MB.</li>
-<li><strong>Disk and import.</strong> 272.5 MB after the import against 1,011.2 MB (460.3 MB for the database alone); 17.2 s of import against 23.1 s.</li>
-<li><strong>Number of parts.</strong> One process against 14 at rest, one dependency of 15.6 MB against 64 dependencies and 354.8 MB.</li>
+<li><strong>Development.</strong> 8 min 27 s of work against 39 min 17 s, the suite passed on the first try against two rounds, 117,000 tokens against 300,000, and 607 lines against 2,712.</li>
+<li><strong>Read throughput</strong>, at 64 connections: from 2.1 times (dashboard, 1,507 requests per second against 719) to 12 times Symfony's (task page, 14,677 against 1,206). The list page: 5,764 against 673.</li>
+<li><strong>Creations through the API.</strong> 909 per second against 354 at one connection, 5,380 against 1,300 at 16, 8,812 against 1,270 at 64. At one connection, 1.18 ms at the 95th percentile against 3.08 ms; at 64 connections, 17.4 ms at the 99th percentile against 88.7 ms.</li>
+<li><strong>The mix of reads and creations</strong>: 928 requests per second against 288 at one connection, 2,835 against 756 at 16, 2,426 against 740 at 64.</li>
+<li><strong>Response time of reads.</strong> At 64 connections, the list page answers in 10.4 ms median against 93.2 ms, and in 25.8 ms at the 99th percentile against 164 ms. At one connection, the task page answers in 0.18 ms against 2.22 ms.</li>
+<li><strong>Cold start.</strong> 50 ms, against 1,195 ms for Symfony when its database is already running and 1,929 ms when it has to be restarted.</li>
+<li><strong>Memory at rest.</strong> 54.1 MB against 400.5 MB.</li>
+<li><strong>Disk and import.</strong> 303.8 MB after the import against 1,011.2 MB (460.3 MB for the database alone); 17.6 s of import against 23.1 s.</li>
+<li><strong>Number of parts.</strong> One process against 14 at rest, one dependency of 15.8 MB against 64 dependencies and 354.8 MB.</li>
 </ul>
-<p>The throughput ratios are of the same order as in the proof of concept, measured on an 8-core machine with the binary of the time: ×9.0 for the list page in the proof of concept, ×9.1 now; ×3.0 and ×2.2 for the dashboard; ×16.9 and ×13 for the task page.</p>
+<p>Read throughput ratios are of the same order as in the proof of concept, measured on an 8-core machine with the binary of the time: ×9.0 for the list page in the proof of concept, ×8.6 now; ×3.0 and ×2.1 for the dashboard; ×16.9 and ×12 for the task page.</p>
 </div>
 </section>
 
@@ -126,12 +127,13 @@ description: The to-do list of the proof of concept, written blind in Lingot and
 <div class="wrap text">
 <h2>What limits the scope of the result</h2>
 <ul>
-<li><strong>Scattered repetitions.</strong> The machine was idle, but a few points vary by more than 10% between repetitions: the tasks of a list through the API for Lingot, at 16 and 64 connections (one repetition in three at 4,350 and 4,692 requests per second, against over 6,300 for the other two), Lingot's creations at 16 connections (22%), and for Symfony the tasks of a list at 64 connections (17%). The median of three repetitions discards the lowest. Just before Symfony's runs, the machine was 19% busy, right after the import of its database. Ratios of 2 and more hold; those of the creations, below 2, should be read with care.</li>
+<li><strong>Scattered repetitions.</strong> The machine was idle, but a few points vary by more than 10% between repetitions: for Lingot, creations at 16 and 64 connections (26% and 31%), list tasks through the API at 64 connections (38%), the mix at 16 connections (11%); for Symfony, list tasks at 1 and 64 connections (11% and 17%). The median of three repetitions discards the lowest. Just before Symfony's runs, the machine was 19% busy, coming out of its database import.</li>
+<li><strong>The mix is measured separately, on a freshly imported dataset.</strong> Run right after the creations, it inherited the tasks they had just added, the more of them the faster the delivery creates: after 1.5 million creations, Lingot's mix fell to 530 requests per second at 16 connections. Both deliveries were measured again the same way; the chained readings stay in the measurement files.</li>
 <li><strong>A single trial per stack.</strong> No idea of the variance: another Symfony agent might not have stumbled on the accented address, which cost it a round.</li>
 <li><strong>Symfony's settings are those of the proof of concept</strong>, chosen for 8 cores and 64 GB: 32 workers and 2 GB of PostgreSQL buffers, on a 4-core machine. They were not retuned: the delivery is measured as delivered.</li>
 <li><strong>The load generator runs on the measured machine.</strong> It takes a share of the 4 cores, larger when the application answers fast: throughputs are lower than on a dedicated machine, and ratios are compressed for the fastest pages.</li>
 <li><strong>Shorter runs</strong>: 15 seconds of warm-up and 30 seconds of measurement, instead of the 30 and 60 of the proof of concept.</li>
-<li><strong>Lingot's engine is not that of the proof of concept</strong>: the delivery is the same, the binary is ten days newer.</li>
+<li><strong>Lingot's engine is not that of the proof of concept</strong>: the delivery is the same, the binary is fourteen days newer (commit 1c38ffe, with the write-ahead log).</li>
 <li><strong>The specification and the test suite come from the Lingot project</strong>, and this specification is the one Lingot was built for.</li>
 <li><strong>Not everything is measured under load</strong>: neither sign-up, log-in, sharing, the write forms of the pages, nor the far end of a long list.</li>
 </ul>

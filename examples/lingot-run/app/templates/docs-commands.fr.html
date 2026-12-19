@@ -120,6 +120,7 @@ lingot serve app
 
 <h2 id="arret">Arrêter</h2>
 <p><code>serve</code> et <code>dev</code> s'arrêtent sur SIGTERM ou SIGINT : plus de nouvelle connexion, les requêtes en cours finissent (10 s au plus), la base est fermée, <code>lingot: stopped</code>, code 0. Un second signal sort aussitôt (code 1). Après un arrêt brutal, le démarrage vérifie le fichier de données et l'annonce.</p>
+<p>Une écriture qui a reçu sa réponse dure : elle est dans le journal d'écriture <code>&lt;base&gt;.wal</code>, à côté du fichier de données, synchronisé sur le disque avant la réponse. Après un arrêt brutal, le démarrage le rejoue et le dit (<code>replayed N acknowledged write(s)</code>). Une copie à froid emporte les deux fichiers ; <code>backup</code>, <code>export</code> et <code>restore</code> sur une base fermée rejouent le journal d'abord. Il pèse 16 Mio.</p>
 
 <h2 id="production">Mettre en production</h2>
 <h3 id="caddy">Derrière Caddy (recommandé)</h3>
@@ -261,7 +262,7 @@ lingot restore app sauvegardes/lundi.redb
 <p><code>lingot restore</code> ne s'exécute que serveur arrêté. Il refuse un fichier abîmé, une sauvegarde écrite par un binaire plus récent et une sauvegarde dont les tables ou les index diffèrent de la source : restaurez alors avec la source de la sauvegarde, puis lancez <code>lingot migrate</code>. L'ancien fichier de données est gardé sous <code>&lt;fichier&gt;.before-restore-&lt;instant&gt;</code>. La restauration ramène les sessions et les jetons de l'instant de la sauvegarde.</p>
 
 <h2 id="format">Changer de binaire</h2>
-<p>Chaque base porte son format de données. Un binaire refuse, sans rien écrire, une base d'un format plus récent que le sien : <code>serve</code>, <code>dev</code>, <code>migrate</code> et <code>import</code> s'arrêtent avec un message qui donne les deux formats. Passez à un binaire plus récent, jamais à un plus ancien ; faites une sauvegarde avant.</p>
+<p>Chaque base porte son format de données. Un binaire refuse, sans rien écrire, une base d'un format plus récent que le sien : <code>serve</code>, <code>dev</code>, <code>migrate</code> et <code>import</code> s'arrêtent avec un message qui donne les deux formats. Passez à un binaire plus récent, jamais à un plus ancien ; faites une sauvegarde avant. Format actuel : 6 (journal d'écriture, 19 décembre 2026).</p>
 
 <h2 id="fuseau">Fuseau horaire</h2>
 <p><code>now()</code> et les <code>timestamp</code> sont en UTC. <code>today()</code>, <code>extract</code> et <code>date(...)</code> suivent le fuseau de l'application :</p>

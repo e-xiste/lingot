@@ -151,57 +151,42 @@
       }
     },
     "under_load_max": {
-      "processes": 42,
-      "rss_mb": 11946.6,
-      "unique_mb": 967.4,
+      "processes": 41,
+      "rss_mb": 3791.4,
+      "unique_mb": 840,
+      "scenario": "A3",
+      "level": 64,
       "groups": {
-        "application": {
-          "processes": 1,
-          "rss_mb": 462.9,
-          "pss_mb": 462.9,
-          "unique_mb": 462.9,
-          "unique_source": "pss"
-        },
-        "base": {
+        "ensemble (relevé du scénario A3 à 64)": {
           "processes": 41,
-          "rss_mb": 11483.7,
-          "pss_mb": null,
-          "cgroup": {
-            "anon_mb": 90.6,
-            "shmem_mb": 413.8,
-            "file_cache_mb": 494,
-            "anon_plus_shmem_mb": 504.5
-          },
-          "unique_mb": 504.5,
-          "unique_source": "cgroup (anon + shmem)"
+          "rss_mb": 3791.4,
+          "unique_mb": 840
         }
-      },
-      "scenario": "M1",
-      "level": 64
+      }
     },
     "after_load": {
-      "processes": 42,
-      "rss_mb": 11948.4,
-      "unique_mb": 967.4,
+      "processes": 41,
+      "rss_mb": 7501.8,
+      "unique_mb": 718.2,
       "groups": {
         "application": {
           "processes": 1,
-          "rss_mb": 462.9,
-          "pss_mb": 462.9,
-          "unique_mb": 462.9,
+          "rss_mb": 330.9,
+          "pss_mb": 330.9,
+          "unique_mb": 330.9,
           "unique_source": "pss"
         },
         "base": {
-          "processes": 41,
-          "rss_mb": 11485.5,
+          "processes": 40,
+          "rss_mb": 7170.9,
           "pss_mb": null,
           "cgroup": {
-            "anon_mb": 90.6,
-            "shmem_mb": 413.8,
-            "file_cache_mb": 494,
-            "anon_plus_shmem_mb": 504.5
+            "anon_mb": 84.4,
+            "shmem_mb": 302.8,
+            "file_cache_mb": 55.2,
+            "anon_plus_shmem_mb": 387.3
           },
-          "unique_mb": 504.5,
+          "unique_mb": 387.3,
           "unique_source": "cgroup (anon + shmem)"
         }
       }
@@ -1395,142 +1380,142 @@
       "levels": {
         "1": {
           "valid": true,
-          "throughput_rps": 264.9,
-          "latency_p50_ms": 3.723,
-          "latency_p95_ms": 5.226,
-          "latency_p99_ms": 6.615,
+          "throughput_rps": 287.9,
+          "latency_p50_ms": 3.352,
+          "latency_p95_ms": 4.605,
+          "latency_p99_ms": 5.568,
           "error_rate_pct_max": 0,
           "spread_pct": {
-            "throughput": 1.1,
-            "latency_p50": 1.9,
-            "latency_p99": 6
+            "throughput": 0.5,
+            "latency_p50": 1.4,
+            "latency_p99": 7.6
           },
           "memory_max": {
-            "rss_mb": 3152.4,
-            "unique_mb": 888.5,
-            "processes": 42
+            "rss_mb": 971.7,
+            "unique_mb": 538.4,
+            "processes": 14
           },
           "repetitions": [
             {
-              "throughput_rps": 263.5,
-              "latency_p50_ms": 3.77,
-              "latency_p95_ms": 5.361,
-              "latency_p99_ms": 6.615,
-              "latency_max_ms": 19.398,
+              "throughput_rps": 286.7,
+              "latency_p50_ms": 3.337,
+              "latency_p95_ms": 4.605,
+              "latency_p99_ms": 5.917,
+              "latency_max_ms": 202.492,
               "error_rate_pct": 0,
-              "requests": 7906
+              "requests": 8602
             },
             {
-              "throughput_rps": 264.9,
-              "latency_p50_ms": 3.698,
-              "latency_p95_ms": 5.226,
-              "latency_p99_ms": 6.772,
-              "latency_max_ms": 102.617,
+              "throughput_rps": 288.1,
+              "latency_p50_ms": 3.352,
+              "latency_p95_ms": 4.607,
+              "latency_p99_ms": 5.496,
+              "latency_max_ms": 44.87,
               "error_rate_pct": 0,
-              "requests": 7947
+              "requests": 8642
             },
             {
-              "throughput_rps": 266.6,
-              "latency_p50_ms": 3.723,
-              "latency_p95_ms": 5.224,
-              "latency_p99_ms": 6.373,
-              "latency_max_ms": 64.483,
+              "throughput_rps": 287.9,
+              "latency_p50_ms": 3.383,
+              "latency_p95_ms": 4.581,
+              "latency_p99_ms": 5.568,
+              "latency_max_ms": 63.794,
               "error_rate_pct": 0,
-              "requests": 7997
+              "requests": 8636
             }
           ]
         },
         "16": {
           "valid": true,
-          "throughput_rps": 691.4,
-          "latency_p50_ms": 21.238,
-          "latency_p95_ms": 41.511,
-          "latency_p99_ms": 55.297,
+          "throughput_rps": 756,
+          "latency_p50_ms": 19.684,
+          "latency_p95_ms": 37.041,
+          "latency_p99_ms": 48.286,
           "error_rate_pct_max": 0,
           "spread_pct": {
-            "throughput": 1.1,
-            "latency_p50": 0.6,
-            "latency_p99": 1.1
+            "throughput": 1.7,
+            "latency_p50": 1.4,
+            "latency_p99": 2.4
           },
           "memory_max": {
-            "rss_mb": 7913.1,
-            "unique_mb": 930.9,
-            "processes": 42
+            "rss_mb": 4863.7,
+            "unique_mb": 650.8,
+            "processes": 33
           },
           "repetitions": [
             {
-              "throughput_rps": 694.6,
-              "latency_p50_ms": 21.238,
-              "latency_p95_ms": 41.432,
-              "latency_p99_ms": 55.297,
-              "latency_max_ms": 112.348,
+              "throughput_rps": 756,
+              "latency_p50_ms": 19.607,
+              "latency_p95_ms": 37.041,
+              "latency_p99_ms": 48.235,
+              "latency_max_ms": 167.865,
               "error_rate_pct": 0,
-              "requests": 20839
+              "requests": 22681
             },
             {
-              "throughput_rps": 691.4,
-              "latency_p50_ms": 21.363,
-              "latency_p95_ms": 41.659,
-              "latency_p99_ms": 55.476,
-              "latency_max_ms": 153.772,
+              "throughput_rps": 756.2,
+              "latency_p50_ms": 19.684,
+              "latency_p95_ms": 36.885,
+              "latency_p99_ms": 48.286,
+              "latency_max_ms": 91.836,
               "error_rate_pct": 0,
-              "requests": 20741
+              "requests": 22686
             },
             {
-              "throughput_rps": 686.8,
-              "latency_p50_ms": 21.232,
-              "latency_p95_ms": 41.511,
-              "latency_p99_ms": 54.85,
-              "latency_max_ms": 445.032,
+              "throughput_rps": 743.6,
+              "latency_p50_ms": 19.886,
+              "latency_p95_ms": 37.299,
+              "latency_p99_ms": 49.407,
+              "latency_max_ms": 330.677,
               "error_rate_pct": 0,
-              "requests": 20605
+              "requests": 22307
             }
           ]
         },
         "64": {
           "valid": true,
-          "throughput_rps": 684.6,
-          "latency_p50_ms": 89.601,
-          "latency_p95_ms": 145.65,
-          "latency_p99_ms": 184.674,
+          "throughput_rps": 740.1,
+          "latency_p50_ms": 83.699,
+          "latency_p95_ms": 130.116,
+          "latency_p99_ms": 155.321,
           "error_rate_pct_max": 0,
           "spread_pct": {
-            "throughput": 4.8,
-            "latency_p50": 3.6,
-            "latency_p99": 19.9
+            "throughput": 0.3,
+            "latency_p50": 0.2,
+            "latency_p99": 2.1
           },
           "memory_max": {
-            "rss_mb": 11946.6,
-            "unique_mb": 967.4,
+            "rss_mb": 8221.4,
+            "unique_mb": 718.2,
             "processes": 42
           },
           "repetitions": [
             {
-              "throughput_rps": 652.6,
-              "latency_p50_ms": 91.956,
-              "latency_p95_ms": 159.36,
-              "latency_p99_ms": 213.378,
-              "latency_max_ms": 474.173,
+              "throughput_rps": 740.6,
+              "latency_p50_ms": 83.634,
+              "latency_p95_ms": 130.551,
+              "latency_p99_ms": 155.321,
+              "latency_max_ms": 295.419,
               "error_rate_pct": 0,
-              "requests": 19577
+              "requests": 22219
             },
             {
-              "throughput_rps": 684.6,
-              "latency_p50_ms": 89.601,
-              "latency_p95_ms": 143.728,
-              "latency_p99_ms": 176.591,
-              "latency_max_ms": 284.892,
+              "throughput_rps": 740.1,
+              "latency_p50_ms": 83.772,
+              "latency_p95_ms": 130.116,
+              "latency_p99_ms": 154.477,
+              "latency_max_ms": 218.932,
               "error_rate_pct": 0,
-              "requests": 20538
+              "requests": 22202
             },
             {
-              "throughput_rps": 685.3,
-              "latency_p50_ms": 88.74,
-              "latency_p95_ms": 145.65,
-              "latency_p99_ms": 184.674,
-              "latency_max_ms": 329.139,
+              "throughput_rps": 738.7,
+              "latency_p50_ms": 83.699,
+              "latency_p95_ms": 130.054,
+              "latency_p99_ms": 157.661,
+              "latency_max_ms": 272.328,
               "error_rate_pct": 0,
-              "requests": 20559
+              "requests": 22161
             }
           ]
         }
@@ -1809,6 +1794,8 @@
     "L'inscription, la connexion, le partage et les formulaires d'écriture des pages ne sont pas mesurés en charge."
   ],
   "notes": [
-    "machine occupée avant les tirs : 19.2 % de processeur"
+    "machine occupée avant les tirs : 19.2 % de processeur",
+    "M1 mesuré dans une campagne à part, après un import neuf du jeu (`mesures/2026-12-19-todo-symfony-m1.json`) : enchaîné après A3, il héritait des tâches créées par A3, d'autant plus nombreuses que la livraison crée vite, et le tableau de bord recompte ces listes à chaque requête. Même règle pour les deux livraisons (M1 enchaîné : 691.4 req/s à 16 connexions).",
+    "Mémoire sous charge : maximum des relevés par scénario, M1 repris de sa campagne à part (relevé de la campagne enchaînée : 967.4 Mo) ; mémoire après charge : celle de la campagne M1."
   ]
 }

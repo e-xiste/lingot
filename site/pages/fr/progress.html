@@ -6,7 +6,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Avancement</h1>
-<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 15 décembre 2026.</p>
+<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 19 décembre 2026.</p>
 </div>
 </section>
 
@@ -104,7 +104,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>19 décembre 2026</dt>
-<dd><p><strong>La Todo du POC face à Symfony, mesurée à nouveau.</strong> Sur une machine au repos, Lingot lit de 2,2 à 13 fois plus vite et tient en 53 Mo contre 400 ; Symfony crée plus vite à 1 et 16 connexions. <a href="/demos/todo/">La comparaison</a>.</p></dd>
+<dd><p><strong>Écritures quatre fois plus rapides.</strong> Chaque transaction va dans un journal séquentiel synchronisé avant la réponse, sans perdre la garantie de durabilité. Sur la Todo, Lingot crée 909 tâches par seconde contre 354 pour Symfony à une connexion, 8 812 contre 1 270 à 64.</p></dd>
+<dd><p><strong>La Todo du POC face à Symfony, mesurée à nouveau.</strong> Sur une machine au repos, Lingot lit de 2,1 à 12 fois plus vite et tient en 54 Mo contre 400 au repos. <a href="/demos/todo/">La comparaison</a>.</p></dd>
 <dd><p><strong>Une requête lente ne bloque plus le serveur.</strong> Une route gourmande en processeur passe dans des fils à part : seize recherches lentes en parallèle laissent l'accueil d'Atlas à 1,6 ms. Une requête a aussi un budget de processeur, <code>[server] max_exec_ms</code>, et les fichiers texte partent compressés.</p></dd>
 <dt>18 décembre 2026</dt>
 <dd><p><strong>Feuille de route de la v1.</strong> Critères de production fixés et publiés en jalons GitHub, une issue par objectif. Atlas, cinquième comparaison : Symfony passe 144 tests cachés sur 144, Lingot 135, faute de page N filtrée et de session anonyme.</p></dd>

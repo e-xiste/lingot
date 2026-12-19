@@ -2,7 +2,7 @@
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Progress</h1>
-<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 15 December 2026.</p>
+<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 19 December 2026.</p>
 </div>
 </section>
 
@@ -100,7 +100,8 @@
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 19, 2026</dt>
-<dd><p><strong>The proof-of-concept to-do app against Symfony, measured again.</strong> On an idle machine, Lingot reads 2.2 to 13 times faster and fits in 53 MB against 400; Symfony creates faster at 1 and 16 connections. <a href="/demos/todo/">The comparison</a>.</p></dd>
+<dd><p><strong>Writes four times faster.</strong> Each transaction goes to a sequential log synced before the response, keeping the durability guarantee. On the to-do app, Lingot creates 909 tasks per second against 354 for Symfony at one connection, 8,812 against 1,270 at 64.</p></dd>
+<dd><p><strong>The proof-of-concept to-do app against Symfony, measured again.</strong> On an idle machine, Lingot reads 2.1 to 12 times faster and fits in 54 MB against 400 at rest. <a href="/demos/todo/">The comparison</a>.</p></dd>
 <dd><p><strong>A slow request no longer blocks the server.</strong> A CPU-hungry route moves to separate threads: sixteen slow searches in parallel leave Atlas's home page at 1.6 ms. A request also has a CPU budget, <code>[server] max_exec_ms</code>, and text files are sent compressed.</p></dd>
 <dt>December 18, 2026</dt>
 <dd><p><strong>Roadmap to v1.</strong> Production criteria set and published as GitHub milestones, one issue per goal. Atlas, fifth comparison: Symfony passes 144 hidden tests of 144, Lingot 135, lacking filtered page N and anonymous sessions.</p></dd>
