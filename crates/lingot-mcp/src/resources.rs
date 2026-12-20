@@ -119,6 +119,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture. Rapport n° 70 : ce qui est garanti exactement (compte par périodes, préfixes quand la table est pleine, simultanéité de `failures`, 401 non compté) ; la recette promettait plus que le compteur ne tenait",
     ),
     (
+        "lingot://recettes/agregats",
+        2_500,
+        "20 décembre 2026 (issue #29) : l'index compté ; sans cette ligne un agent tient des compteurs à la main dans ses actions, et les désynchronise",
+    ),
+    (
         "lingot://recettes/listes",
         2_300,
         "15 décembre 2026 : la forme de `contains` que l'index de trigrammes sert et la note de `lingot check` ; sans elles un agent écrit une recherche qui lit toute la table (Réservations : 12 requêtes par seconde)",

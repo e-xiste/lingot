@@ -6013,3 +6013,37 @@ Cinq essais existants changent, pour une règle changée à dessein :
 Pas d'essai unitaire du seuil de place : il faudrait un volume de moins de 64 Mio ; le script du testeur (`essais/testeur-75/sh/tmpfs-cmp.sh`, conteneur avec tmpfs) en tient lieu.
 
 **Face à l'objectif.** Rapidité et coût de développement : rien à apprendre ni à déclarer ; la garantie ne change pas (une réponse rendue est durable). Performance : les créations vont 3,9 fois plus vite à 1 connexion, 5,5 fois à 16, 1,9 fois à 64, et le p95 à 1 connexion passe de 12 ms à 1 ms ; Lingot dépasse maintenant Symfony sur toutes les créations de la Todo. Capacité : aucune retirée ; une application sociale, faite d'écritures courtes et nombreuses, en profite le plus. Coût défavorable : un format de données de plus (retour à un binaire de format 5 impossible), 16 Mio par base, 300 lignes de code de durabilité à tenir justes.
+
+## Index comptés : un agrégat ne parcourt plus ses lignes (issue #29, 20 décembre 2026)
+
+Mesure Todo du 19 décembre : le tableau de bord (`GET /`) était l'écart le plus faible avec Symfony (×2,0 à 1 connexion), et il ralentissait avec le volume : 1,8 ms sur le grand jeu importé, 18,6 ms après 37 000 créations dans les listes du compte mesuré. La vue `dashboard` compte par liste les tâches ouvertes, en retard et faites (`count(t.id) filter (where ...)`, `left join tasks`). Son plan lisait déjà l'index seul (`IndexOnlyRange`), mais une entrée par tâche : environ 125 ns d'itération redb et 225 ns d'évaluation des trois filtres par entrée (vue sans compteurs : 0,23 ms ; compteurs sans filtre : 0,65 ms ; avec : 1,79 ms). Symfony tient ses compteurs par déclencheurs.
+
+**Décision.** Sans rien déclarer :
+
+- **Index compté** (`crates/lingot-store/src/counts.rs`, arbre `i/<table>/n(<colonnes>)`). Une entrée par valeur distincte de ses colonnes ; la valeur est le nombre de lignes qui la portent (8 octets). Tenu dans la transaction de chaque écriture de la table (insertion, modification d'une colonne de la clé, suppression, cascade, `set null`, historique), défait avec elle ; recompté à l'import et par `lingot migrate`. Il vit dans `TableDef::counts`, jamais dans `indexes` : il ne porte pas d'`id`, et ni une clé étrangère, ni une contrainte, ni un autre plan ne doivent le prendre pour un index.
+- **Demande.** La dernière table d'une requête groupée sans `page` (vue, ou agrégat par ligne écrit en projection), lue par un intervalle d'index, dont la requête ne lit que des colonnes de largeur fixe et aucun `id` hors de l'argument direct d'un `count` (`compile::counted_step`). Clé : les égalités, la colonne bornée, puis les autres colonnes lues (quatre au plus). Les demandes les plus larges d'abord ; une demande qu'un index compté déjà construit sert n'en crée pas d'autre. L'index couvrant du 15 décembre n'est plus demandé pour un agrégat que l'index compté sert.
+- **Exécution.** Le parcours lit les entrées, décode la clé, et chaque entrée pèse son nombre dans `count` et `sum` (`min`, `max` n'en dépendent pas). `lingot explain` écrit `CountedRange`. Le budget de lignes compte des entrées.
+- **Clé de groupe retrouvée.** Indépendamment : quand le `group by` ne lit que des tables d'avant la dernière (`group by l.id, l.name`), le groupe se retrouve par les `id` de ces tables au lieu d'être réévalué, et le nom de la liste recopié, pour chaque ligne de la dernière (1,79 → 1,41 ms sur le grand jeu, avant l'index compté).
+
+**Mesures** (copie du grand jeu Todo, compte 1 : 34 listes, 3 383 tâches ; k6 à 1 connexion, 10 s, binaire 3157369 contre le binaire de ce lot) :
+
+| | Avant | Après |
+| --- | --- | --- |
+| `GET /`, base importée | 1,79 ms (534 req/s) | 1,02 ms (914 req/s) |
+| `GET /`, après 37 000 créations dans 4 listes du compte | 18,6 ms (53 req/s) | 1,02 ms (914 req/s) |
+| Créations par l'API, 16 connexions, 6 s | 6 252 req/s | 6 760 req/s |
+| Import du grand jeu | 17,6 s, 272,5 Mo | 19,7 s, 291,6 Mo |
+
+Sur le jeu importé, une liste de 103 tâches porte 67 couples (état, échéance) distincts en moyenne : le gain y vient surtout de moins d'évaluations de filtres. Il croît avec le volume : 37 000 tâches sans échéance ajoutent une entrée par liste.
+
+**Essais.** `crates/lingot-exec/tests/counted_aggregate.rs` : plans (index retenu ou non, ordre des égalités, partage), 2 400 écritures tirées au hasard comparées à un calcul à la main (insertions, changements d'état, d'échéance, de liste, suppressions, cascades, `set null`, action refusée après son insertion), chaque index recompté depuis les lignes, migration d'une base écrite sans les vues, export puis import.
+
+**Règle changée, essais modifiés.** Trois essais disaient l'ancienne règle et sont adaptés : `lingot-check/tests/reference.rs` (la Todo de référence porte l'index `i/tasks/n(list_id+done+due)`), `lingot-exec/tests/cover_aggregate.rs` (les agrégats y lisent l'index compté ; l'index couvrant n'est plus construit), `lingot-exec/tests/budget.rs` (`count(*)` sur 150 lignes lit une entrée et passe sous un budget de 100 ; la vue ajoutée `named_of_kind`, qui lit une colonne `text`, garde l'essai du budget sur un agrégat).
+
+**Limites.**
+- Le gain dépend des valeurs : un agrégat qui lit une colonne presque unique (`sum(total_cents)`, un instant) porte autant d'entrées que de lignes, et coûte une lecture de plus par écriture. Une somme n'est pas encore rangée dans la valeur de l'entrée.
+- Seules les vues en profitent : le `let n = select count(*) ...` d'une action parcourt toujours ses lignes.
+- L'index du parcours d'origine reste construit quand une autre demande ne le prend pas.
+- Ajouter une vue agrégée change l'empreinte des index : `lingot migrate` pour une base existante (les démos repartent d'un import).
+
+**Face à l'objectif.** Rapidité et coût de développement : rien à déclarer ni à apprendre ; l'agent écrit le `count ... filter` naturel au lieu de tenir un compteur à la main dans chaque action (et de le désynchroniser). Performance : le tableau de bord ne dépend plus du nombre de tâches d'une liste, seulement de ses valeurs distinctes ; un compteur d'abonnés (`count(*) ... where followee = :u`) lit une entrée. Défavorable : chaque écriture d'une table comptée lit et écrit une clé de plus par index compté ; le fichier grossit (+7 % sur la Todo) ; un agrégat sur des colonnes presque uniques n'y gagne rien. Capacité : inchangée, aucun refus nouveau.

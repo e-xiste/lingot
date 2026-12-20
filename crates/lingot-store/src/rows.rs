@@ -347,6 +347,7 @@ fn record_history(w: &WriteTx, s: &Schema, ti: usize, change: Change, vals: &[Va
             }
         }
     }
+    crate::counts::insert_row(w, h, &row)?;
     Ok(())
 }
 
@@ -405,6 +406,7 @@ pub fn purge_history(w: &WriteTx, s: &Schema, hi: usize, cutoff: i64, budget: us
                 w.del(idx.tree, &key)?;
             }
         }
+        crate::counts::delete_row(w, h, vals)?;
         w.del(h.tree, &id_key(*id))?;
     }
     Ok(Purge {
@@ -479,6 +481,7 @@ pub fn insert_row(
         }
     }
     crate::search::insert_row(w, t, vals, id)?;
+    crate::counts::insert_row(w, t, vals)?;
     record_history(w, s, ti, Change::Insert, vals)?;
     Ok(Some(id))
 }
@@ -556,6 +559,7 @@ pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], ne
         }
     }
     crate::search::update_row(w, t, old, new, id)?;
+    crate::counts::update_row(w, t, old, new)?;
     let mut row = Vec::new();
     if t.layout.file_cols().iter().any(|&c| old[c] != new[c]) {
         // Colonne `file` remplacée : le nouveau contenu est rangé, l'ancien
@@ -673,6 +677,7 @@ pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, W
             }
         }
         crate::search::delete_row(w, t, &vals, id)?;
+        crate::counts::delete_row(w, t, &vals)?;
         for &c in t.layout.file_cols() {
             drop_file(w, &vals[c])?;
         }

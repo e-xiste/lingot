@@ -1191,6 +1191,11 @@ pub struct Step {
     pub access: Access,
     /// L'index contient toutes les colonnes lues : la ligne n'est pas chargée.
     pub index_only: bool,
+    /// Index compté (issue #29) : `Access::Range::index` désigne alors un
+    /// index de `TableDef::counts`, une entrée par valeur distincte de ses
+    /// colonnes. La dernière table d'une requête groupée seulement ; chaque
+    /// entrée pèse dans les agrégats le nombre de lignes qu'elle porte.
+    pub counted: bool,
     /// Aucune égalité sur un paramètre, la session ou une jointure ne borne
     /// cet accès : admis dans une unité `operator`, et pour la table filtrée
     /// d'une vue qui la déclare par `scan (...)`.

@@ -2,6 +2,11 @@
 //! du parcours prend à sa suite les colonnes de largeur fixe que la vue lit,
 //! aucune ligne n'est chargée, et un agrégat écrit deux fois n'est calculé
 //! qu'une fois. Les valeurs rendues sont celles d'un calcul fait à la main.
+//!
+//! Depuis le 20 décembre 2026 (issue #29), ces agrégats lisent un index
+//! compté : une entrée par valeur distincte de (state, day, cents, rebate),
+//! qui pèse son nombre de lignes. L'index couvrant ne reste demandé que pour
+//! un agrégat que l'index compté ne sert pas.
 
 use lingot_check::ir::*;
 use lingot_check::{SourceSet, check};
@@ -75,23 +80,29 @@ fn an_unbounded_aggregate_gets_a_covering_index_and_distinct_aggregates() {
         let Access::Range { index, .. } = &st.access else {
             panic!("{:?}", st.access)
         };
-        (sales.indexes[*index].name.clone(), st.index_only, v.query.aggs.len())
+        let ix = if st.counted {
+            &sales.counts[*index]
+        } else {
+            &sales.indexes[*index]
+        };
+        (ix.name.clone(), st.index_only, v.query.aggs.len())
     };
-    assert_eq!(lead("totals"), ("state+day+cents+rebate".to_string(), true, 6));
-    // La vue groupée lit moins de colonnes : le même index la sert.
-    assert_eq!(lead("by_day"), ("state+day+cents+rebate".to_string(), true, 2));
+    assert_eq!(lead("totals"), ("n(state+day+cents+rebate)".to_string(), true, 6));
+    // La vue groupée lit moins de colonnes : le même index compté la sert.
+    assert_eq!(lead("by_day"), ("n(state+day+cents+rebate)".to_string(), true, 2));
     // Une colonne `text` : l'index du parcours, sans plus, et la ligne.
     let (name, index_only, _) = lead("longest");
     assert!(!index_only && !name.contains("label"), "{name}");
-    // Un seul index de préfixe (`state`, `day`) : la demande élargie sert
-    // les autres, elle ne double rien.
+    // Un seul index de préfixe (`state`, `day`), celui du parcours : l'index
+    // compté remplace l'index couvrant, il ne s'y ajoute pas.
     let same: Vec<&str> = sales
         .indexes
         .iter()
         .map(|i| i.name.as_str())
         .filter(|n| n.starts_with("state+day"))
         .collect();
-    assert_eq!(same, ["state+day+cents+rebate"]);
+    assert_eq!(same, ["state+day"]);
+    assert_eq!(sales.counts.len(), 1);
     // La première passe seule remplit `tail`.
     for v in &p.views {
         assert!(v.query.steps.iter().all(|s| s.tail.is_empty()), "{}", v.name);

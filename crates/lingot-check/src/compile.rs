@@ -4016,6 +4016,7 @@ impl<'a> Compiler<'a> {
                         table: src.table,
                         access: Access::Scan,
                         index_only: false,
+                        counted: false,
                         unbounded,
                         left: src.left,
                         on: Vec::new(),
@@ -4085,6 +4086,7 @@ impl<'a> Compiler<'a> {
                 table: src.table,
                 access,
                 index_only: false,
+                counted: false,
                 unbounded,
                 left: src.left,
                 on: Vec::new(),
@@ -7453,6 +7455,231 @@ pub fn cover_request(schema: &Schema, q: &Query) -> Option<IndexReq> {
         tail,
         avoid: Vec::new(),
     })
+}
+
+/// Demande d'index compté (issue #29, `lingot_store::counts`) : ses
+/// colonnes, dans l'ordre de la clé.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CountReq {
+    pub table: usize,
+    /// Colonnes des égalités, triées.
+    pub eq: Vec<usize>,
+    /// Colonne bornée par l'intervalle, à la suite des égalités.
+    pub range: Option<usize>,
+    /// Les autres colonnes que la requête lit, triées.
+    pub rest: Vec<usize>,
+}
+
+/// La dernière table d'une requête groupée peut-elle être lue par un index
+/// compté ? Rend son rang et les colonnes lues (hors `id`). Il faut : pas de
+/// page ni de suite, un intervalle d'index (ni préfixe de texte, ni ligne
+/// unique, ni présélection), des colonnes lues toutes de largeur fixe, et
+/// aucun usage de `id` hors de l'argument direct d'un `count` (non nul pour
+/// toute ligne liée, quel que soit son `id`). Seule la dernière table : le
+/// poids d'une entrée ne vaut que pour les agrégats, que rien ne lit après
+/// elle.
+fn counted_step(schema: &Schema, q: &Query) -> Option<(usize, Vec<usize>)> {
+    if !q.grouped || q.page.is_some() || q.series.is_some() {
+        return None;
+    }
+    let si = q.steps.len().checked_sub(1)?;
+    let st = &q.steps[si];
+    if st.prefilter.is_some() {
+        return None;
+    }
+    let Access::Range {
+        at_most_one: false,
+        prefix: None,
+        ..
+    } = &st.access
+    else {
+        return None;
+    };
+    let mut used: Vec<usize> = Vec::new();
+    let mut id_reads = 0usize;
+    visit_query(q, &mut |e| {
+        if let CExpr::Col { slot, col } = e
+            && *slot == st.slot
+        {
+            if *col == 0 {
+                id_reads += 1;
+            } else if !used.contains(col) {
+                used.push(*col);
+            }
+        }
+    });
+    let counted_ids = q
+        .aggs
+        .iter()
+        .filter(|a| a.func == AggFunc::Count && matches!(&a.arg, Some(CExpr::Col { slot, col: 0 }) if *slot == st.slot))
+        .count();
+    if id_reads > counted_ids {
+        return None;
+    }
+    let t = &schema.tables[st.table];
+    if used
+        .iter()
+        .any(|&c| matches!(t.cols[c].ty, ColType::Text | ColType::File | ColType::Json))
+    {
+        return None;
+    }
+    used.sort_unstable();
+    Some((si, used))
+}
+
+/// Index compté que demande une requête (première passe, index pas encore
+/// construits : les colonnes viennent du plan, pas de l'index).
+pub fn count_request(schema: &Schema, q: &Query) -> Option<CountReq> {
+    let (si, used) = counted_step(schema, q)?;
+    let st = &q.steps[si];
+    let Access::Range { eq_cols, lo, hi, .. } = &st.access else {
+        return None;
+    };
+    let range = if lo.is_some() || hi.is_some() {
+        Some(st.tail.first()?.0)
+    } else {
+        None
+    };
+    let mut eq = eq_cols.clone();
+    eq.sort_unstable();
+    let rest: Vec<usize> = used
+        .into_iter()
+        .filter(|c| !eq.contains(c) && Some(*c) != range)
+        .collect();
+    if rest.len() > COVER_MAX_COLS {
+        return None;
+    }
+    Some(CountReq {
+        table: st.table,
+        eq,
+        range,
+        rest,
+    })
+}
+
+/// Les index comptés que demande une vue : sa requête, et chaque agrégat par
+/// ligne de sa projection (`(select count(*) from follows f where
+/// f.followee = u.id) as followers`).
+pub fn count_requests(schema: &Schema, q: &Query) -> Vec<CountReq> {
+    std::iter::once(q)
+        .chain(q.project.iter().filter_map(|e| match e {
+            CExpr::Scalar(sub) => Some(&**sub),
+            _ => None,
+        }))
+        .filter_map(|q| count_request(schema, q))
+        .collect()
+}
+
+/// `counted_plan` pour une vue et les agrégats par ligne de sa projection.
+pub fn counted_plans(schema: &Schema, q: &mut Query) {
+    counted_plan(schema, q);
+    for e in &mut q.project {
+        if let CExpr::Scalar(sub) = e {
+            counted_plan(schema, sub);
+        }
+    }
+}
+
+/// Un index compté sert une demande : mêmes égalités en tête, même colonne
+/// bornée ensuite, toutes les autres colonnes quelque part dans la clé.
+fn serves_count(ix: &IndexDef, req: &CountReq) -> bool {
+    let n = req.eq.len();
+    let mut head: Vec<usize> = ix.cols.iter().take(n).map(|k| k.col).collect();
+    head.sort_unstable();
+    ix.cols.len() >= n
+        && head == req.eq
+        && req.range.is_none_or(|r| ix.cols.get(n).is_some_and(|k| k.col == r))
+        && req.rest.iter().all(|c| ix.cols.iter().any(|k| k.col == *c))
+}
+
+/// Construit les index comptés demandés, sans doublon : les demandes les
+/// plus larges d'abord, et une demande qu'un index déjà construit sert n'en
+/// crée pas d'autre (un index de moins à tenir à chaque écriture, pour
+/// quelques entrées de plus à lire). Arbre `i/<table>/n(<colonnes>)`.
+pub fn build_counts(schema: &mut Schema, reqs: &BTreeSet<CountReq>) {
+    let mut list: Vec<&CountReq> = reqs.iter().collect();
+    list.sort_by_key(|r| std::cmp::Reverse(r.eq.len() + usize::from(r.range.is_some()) + r.rest.len()));
+    for req in list {
+        if schema.tables[req.table].counts.iter().any(|ix| serves_count(ix, req)) {
+            continue;
+        }
+        let t = &schema.tables[req.table];
+        let cols: Vec<KeyCol> = req
+            .eq
+            .iter()
+            .chain(&req.range)
+            .chain(&req.rest)
+            .map(|&c| KeyCol {
+                col: c,
+                ty: t.cols[c].ty,
+                nullable: !t.cols[c].not_null,
+                desc: false,
+                nulls_first: false,
+            })
+            .collect();
+        let names: Vec<&str> = cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
+        let name = format!("n({})", names.join("+"));
+        let tree = schema.trees.len();
+        schema.trees.push(format!("i/{}/{}", t.name, name));
+        schema.tables[req.table].counts.push(IndexDef {
+            name,
+            tree,
+            cols,
+            unique: false,
+        });
+    }
+}
+
+/// Seconde passe : la dernière table d'une requête groupée passe sur
+/// l'index compté qui la sert, s'il existe. Les égalités sont rangées dans
+/// l'ordre de sa clé ; l'intervalle reste sur la même colonne.
+pub fn counted_plan(schema: &Schema, q: &mut Query) {
+    let Some((si, used)) = counted_step(schema, q) else {
+        return;
+    };
+    let st = &q.steps[si];
+    let t = &schema.tables[st.table];
+    let Access::Range {
+        index, eq_cols, lo, hi, ..
+    } = &st.access
+    else {
+        return;
+    };
+    let n = eq_cols.len();
+    let range = if lo.is_some() || hi.is_some() {
+        match t.indexes.get(*index).and_then(|ix| ix.cols.get(n)) {
+            Some(k) => Some(k.col),
+            None => return,
+        }
+    } else {
+        None
+    };
+    let mut want: Vec<usize> = eq_cols.clone();
+    want.sort_unstable();
+    let found = t.counts.iter().position(|ix| {
+        let mut head: Vec<usize> = ix.cols.iter().take(n).map(|k| k.col).collect();
+        head.sort_unstable();
+        ix.cols.len() >= n
+            && head == want
+            && range.is_none_or(|r| ix.cols.get(n).is_some_and(|k| k.col == r))
+            && used.iter().all(|c| ix.cols.iter().any(|k| k.col == *c))
+            && lingot_store::codec::key_decodable(&ix.cols)
+    });
+    let Some(ci) = found else {
+        return;
+    };
+    let order: Vec<usize> = t.counts[ci].cols[..n]
+        .iter()
+        .filter_map(|k| eq_cols.iter().position(|c| *c == k.col))
+        .collect();
+    let st = &mut q.steps[si];
+    if let Access::Range { index, eq, eq_cols, .. } = &mut st.access {
+        *eq = order.iter().map(|&i| eq[i].clone()).collect();
+        *eq_cols = order.iter().map(|&i| eq_cols[i]).collect();
+        *index = ci;
+    }
+    st.counted = true;
+    st.index_only = true;
 }
 
 /// Cherche un index qui sert une demande.

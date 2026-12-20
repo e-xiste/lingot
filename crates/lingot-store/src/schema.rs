@@ -186,6 +186,11 @@ pub struct TableDef {
     /// cette table (`matches(...)`), maintenus à chaque écriture de ligne
     /// (`crate::search`).
     pub searches: Vec<crate::search::SearchDef>,
+    /// Index comptés (issue #29, `counts.rs`) : une entrée par valeur
+    /// distincte des colonnes, le nombre de lignes pour valeur. Jamais dans
+    /// `indexes` : ils ne portent pas d'`id`, et rien d'autre qu'un agrégat
+    /// ne doit les prendre pour un index.
+    pub counts: Vec<IndexDef>,
     /// Sur la table d'un historique (`history(<t>)`) seulement : la rétention
     /// de `with history keep <n> days`. Le serveur retire, par tranches
     /// bornées, les entrées plus vieilles (`rows::purge_history`) ; `None` :
@@ -307,6 +312,9 @@ impl Schema {
             // paquet de 256 `id`, 8 décembre 2026) ; une base dont l'index a
             // l'ancien format (une clé par mot et par ligne) a une autre
             // empreinte : `serve` refuse, `migrate` reconstruit.
+            for i in &t.counts {
+                indexes.push_str(&format!("{} count {:?}\n", self.trees[i.tree], i.cols));
+            }
             for x in t.searches.iter().filter(|x| x.geo) {
                 indexes.push_str(&format!("{} geo {:?} {:?} cells\n", self.trees[x.tree], x.part, x.cols));
             }

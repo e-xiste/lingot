@@ -47,6 +47,7 @@ Les analyseurs sont écrits à la main, en descente récursive. C'est ce qui per
 | `t/<table>` | `id` sur 8 octets, gros-boutiste | ligne encodée |
 | `i/<table>/<index>` | colonnes de l'index encodées, puis `id` | vide |
 | `u/<table>/<contrainte>` | colonnes de la contrainte `unique` encodées | `id` |
+| `i/<table>/n(<colonnes>)` | index compté (20 décembre 2026) : colonnes encodées, sans `id`, une entrée par valeur distincte | nombre de lignes, 8 octets petit-boutiste |
 | `journal` | numéro de séquence | action, paramètres, utilisateur, horodatage |
 | `meta` | nom | compteurs d'identifiants, version du schéma |
 | `auth/users`, `auth/sessions`, `auth/tokens` | voir Authentification | |
@@ -161,6 +162,7 @@ Le plan est un arbre d'opérateurs interprété :
 |---|---|
 | `IndexRange` | Parcours d'un index sur un préfixe d'égalités, avec borne d'inégalité et reprise au curseur |
 | `IndexOnlyRange` | Le même parcours quand l'index porte toutes les colonnes lues : aucune ligne n'est chargée, les colonnes sont relues de la clé. Depuis le 15 décembre 2026, une vue groupée sans page qui lit un intervalle non borné demande un index couvrant (`compile::cover_request` : au plus quatre colonnes de largeur fixe à la suite de celles du parcours) ; deux agrégats identiques n'en font qu'un |
+| `CountedRange` | Le même parcours sur un index compté (issue #29, `lingot_store::counts`, `compile::counted_step`) : la dernière table d'une requête groupée sans page, dont la requête ne lit que des colonnes de largeur fixe et aucun `id` hors d'un `count(t.id)`. Une entrée par valeur distincte de la clé (égalités, colonne bornée, puis au plus quatre autres colonnes lues) ; chaque entrée pèse son nombre de lignes dans `count` et `sum` (`Slots::weight`, remis à 1 à l'entrée de chaque requête groupée). Vaut aussi pour un agrégat par ligne écrit en projection. L'index est tenu par `rows::insert_row`, `update_row`, `delete_row` et l'historique, recompté par l'import et `lingot migrate`. Quand le `group by` ne lit que des tables d'avant la dernière, le groupe se retrouve par leurs `id` au lieu d'être réévalué à chaque ligne |
 | `PointGet` | Lecture d'une ligne par `id` |
 | `Lookup` | Jointure par boucle imbriquée : pour chaque ligne, `IndexRange` ou `PointGet` dans la table jointe |
 | `SemiJoin` | `exists` et `not exists` |

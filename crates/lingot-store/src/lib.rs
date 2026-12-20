@@ -3,6 +3,7 @@
 
 pub mod backup;
 pub mod codec;
+pub mod counts;
 pub mod db;
 pub mod export;
 pub mod filedir;

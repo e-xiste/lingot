@@ -43,6 +43,8 @@ fn indexes_are_deduced_and_deduplicated() {
             "i/task_tags/tag_id",
             "i/tasks/list_id+done+due",
             "i/tasks/list_id+due",
+            // Index compté du tableau de bord (issue #29, 20 décembre 2026).
+            "i/tasks/n(list_id+done+due)",
             "u/auth_user/email",
             "u/members/list_id+user_id",
             "u/tags/list_id+name",

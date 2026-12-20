@@ -1098,15 +1098,22 @@ pub fn check(src: &SourceSet) -> Checked {
                 }
             }
         }
-        // Index couvrant d'un agrégat qui lit un intervalle non borné.
+        // Index compté (issue #29) pour la dernière table d'un agrégat ;
+        // sinon, index couvrant d'un agrégat qui lit un intervalle non borné.
+        let mut counts = BTreeSet::new();
         for v in views.iter().flatten() {
-            if let Some(req) = compile::cover_request(&c.schema, &v.query) {
+            let found = compile::count_requests(&c.schema, &v.query);
+            if compile::count_request(&c.schema, &v.query).is_none()
+                && let Some(req) = compile::cover_request(&c.schema, &v.query)
+            {
                 c.reqs.insert(req);
             }
+            counts.extend(found);
         }
         // Seconde passe : index figés, plans définitifs.
         let reqs = std::mem::take(&mut c.reqs);
         build_indexes(&mut c.schema, &reqs);
+        compile::build_counts(&mut c.schema, &counts);
         let searches = std::mem::take(&mut c.search_reqs);
         compile::build_searches(&mut c.schema, &searches);
         link_children(&mut c.schema);
@@ -1146,6 +1153,7 @@ pub fn check(src: &SourceSet) -> Checked {
                     found.plan(&c.schema, &mut sorted.query);
                 }
             }
+            compile::counted_plans(&c.schema, &mut v.query);
         }
     }
     password_fields_are_secret(&mut actions, &templates);
@@ -1945,6 +1953,7 @@ fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
         children: Vec::new(),
         history: None,
         searches: Vec::new(),
+        counts: Vec::new(),
         keep_days: None,
     });
 }

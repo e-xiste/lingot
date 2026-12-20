@@ -621,9 +621,12 @@ fn import_table(
         list.clear();
         list.shrink_to_fit();
     }
-    // Les index de recherche se reconstruisent sur la table chargée.
-    if !t.searches.is_empty() {
-        crate::search::rebuild(w, t, &table_rows(w, t)?)?;
+    // Les index de recherche et les index comptés se reconstruisent sur la
+    // table chargée.
+    if !t.searches.is_empty() || !t.counts.is_empty() {
+        let rows = table_rows(w, t)?;
+        crate::search::rebuild(w, t, &rows)?;
+        crate::counts::rebuild(w, t, &rows)?;
     }
     if !passwords.is_empty() {
         let hashes = hash(&passwords);
@@ -782,7 +785,7 @@ pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError
     for idx in &t.indexes {
         w.clear(idx.tree)?;
     }
-    if t.indexes.is_empty() && t.searches.is_empty() {
+    if t.indexes.is_empty() && t.searches.is_empty() && t.counts.is_empty() {
         return Ok(());
     }
     let rows = table_rows(w, t)?;
@@ -806,6 +809,7 @@ pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError
         }
     }
     crate::search::rebuild(w, t, &rows)?;
+    crate::counts::rebuild(w, t, &rows)?;
     Ok(())
 }
 

@@ -62,6 +62,7 @@ fn schema() -> Schema {
                 children: Vec::new(),
                 history: None,
                 searches: Vec::new(),
+                counts: Vec::new(),
                 keep_days: None,
             }
         };

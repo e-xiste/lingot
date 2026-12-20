@@ -223,7 +223,14 @@ fn query_scans(p: &Program, q: &Query, out: &mut BTreeSet<String>) {
     for s in q.steps.iter().filter(|s| s.unbounded) {
         let t = &p.schema.tables[s.table];
         out.insert(match &s.access {
-            Access::Range { index, .. } => format!("{} using {}", t.name, p.schema.trees[t.indexes[*index].tree]),
+            Access::Range { index, .. } => {
+                let ix = if s.counted {
+                    &t.counts[*index]
+                } else {
+                    &t.indexes[*index]
+                };
+                format!("{} using {}", t.name, p.schema.trees[ix.tree])
+            }
             _ => format!("{} in primary key order", t.name),
         });
     }
@@ -3573,7 +3580,11 @@ impl Ex<'_> {
                     at_most_one,
                     ..
                 } => {
-                    let ix = &t.indexes[*index];
+                    let ix = if s.counted {
+                        &t.counts[*index]
+                    } else {
+                        &t.indexes[*index]
+                    };
                     let tree = self.p.schema.trees[ix.tree].clone();
                     self.indexes.insert(tree.clone());
                     let mut conds: Vec<String> = ix
@@ -3605,7 +3616,11 @@ impl Ex<'_> {
                     }
                     format!(
                         "{prefix}{} {} using {tree}{}{}{}{note}",
-                        if s.index_only { "IndexOnlyRange" } else { "IndexRange" },
+                        match (s.counted, s.index_only) {
+                            (true, _) => "CountedRange",
+                            (false, true) => "IndexOnlyRange",
+                            (false, false) => "IndexRange",
+                        },
                         self.step_name(s),
                         if conds.is_empty() { "" } else { " where " },
                         conds.join(" and "),

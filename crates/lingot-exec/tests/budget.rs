@@ -25,6 +25,8 @@ view pairs() as
 policy pairs: public;
 view of_kind(kind int) returns one as select count(*) as n from items i where i.kind = :kind;
 policy of_kind: public;
+view named_of_kind(kind int) returns one as select count(i.name) as n from items i where i.kind = :kind;
+policy named_of_kind: public;
 action count_kind(kind int) as
 begin
   let n = select count(*) from items i where i.kind = :kind;
@@ -85,8 +87,15 @@ fn an_execution_stops_at_its_row_budget() {
         [[Value::Int(150)]]
     );
     lingot_exec::set_row_budget(100);
+    // Règle du 20 décembre 2026 (issue #29) : `count(*)` lit l'index compté,
+    // une entrée par valeur de `kind`, et passe sous tout budget. Un agrégat
+    // qui lit une colonne `text` charge encore ses 150 lignes, et s'arrête.
     assert_eq!(
-        app.view_at("of_kind", &[Value::Int(1)], None, None).err(),
+        app.view_at("of_kind", &[Value::Int(1)], None, None).unwrap().rows,
+        [[Value::Int(150)]]
+    );
+    assert_eq!(
+        app.view_at("named_of_kind", &[Value::Int(1)], None, None).err(),
         Some(costly.clone())
     );
     assert_eq!(app.act("count_kind", &[Value::Int(1)], None).err(), Some(costly));

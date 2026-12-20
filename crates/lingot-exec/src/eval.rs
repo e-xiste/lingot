@@ -88,6 +88,10 @@ pub struct Slots {
     lead_key: Vec<u8>,
     gkeys: Vec<Value>,
     gaggs: Vec<Value>,
+    /// Lignes que porte l'entrée liée en dernier : 1, sauf sous un index
+    /// compté (issue #29), où une entrée vaut toutes les lignes de même
+    /// clé. Seuls les agrégats le lisent.
+    weight: u64,
 }
 
 impl Slots {
@@ -97,6 +101,7 @@ impl Slots {
             lead_key: Vec::new(),
             gkeys: Vec::new(),
             gaggs: Vec::new(),
+            weight: 1,
         }
     }
 
@@ -1458,7 +1463,11 @@ impl<'a, R: Reader> Exec<'a, R> {
                 prefix: starts,
                 ..
             } => {
-                let idx = &t.indexes[*index];
+                let idx = if st.counted {
+                    &t.counts[*index]
+                } else {
+                    &t.indexes[*index]
+                };
                 if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, starts, s)? {
                     let back = track && self.backward.get();
                     let upper = match &end {
@@ -1488,6 +1497,41 @@ impl<'a, R: Reader> Exec<'a, R> {
                     };
                     let mut failure = None;
                     let mut each = |k: &[u8], v: &[u8]| {
+                        if st.counted {
+                            // Une entrée par valeur distincte de la clé, qui
+                            // pèse ses lignes ; aucun `id` (le plan n'en lit
+                            // pas, sauf `count(t.id)`, non nul).
+                            let row = &mut s.rows[st.slot];
+                            if row.vals.len() != t.cols.len() {
+                                row.vals.clear();
+                                row.vals.resize(t.cols.len(), Value::Null);
+                            }
+                            if !lingot_store::codec::decode_key(&idx.cols, k, &mut row.vals) {
+                                return Ok(true);
+                            }
+                            row.vals[0] = Value::Id(0);
+                            row.decoded = true;
+                            row.present = true;
+                            row.table = st.table;
+                            row.id = 0;
+                            if let Err(e) = self.read_one() {
+                                failure = Some(e);
+                                return Ok(false);
+                            }
+                            let prev = std::mem::replace(&mut s.weight, lingot_store::counts::decode_count(v));
+                            let out = self.bound_row(q, i, s, leaf, &mut matched, pass);
+                            s.weight = prev;
+                            return match out {
+                                Ok(cont) => {
+                                    go = cont;
+                                    Ok(cont)
+                                }
+                                Err(e) => {
+                                    failure = Some(e);
+                                    Ok(false)
+                                }
+                            };
+                        }
                         let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
                         let Ok(idb) = <[u8; 8]>::try_from(src) else {
                             return Ok(true);
@@ -2333,7 +2377,18 @@ impl<'a, R: Reader> Exec<'a, R> {
         })
     }
 
+    /// Une requête groupée part d'un poids de 1 : une sous-requête évaluée
+    /// pendant le parcours compté d'une autre (dans l'argument d'un agrégat)
+    /// ne compte pas ses lignes au poids de l'entrée extérieure, et le rend
+    /// intact en sortant.
     fn grouped(&self, q: &Query, s: &mut Slots, pre: bool) -> Result<Rows, ExecError> {
+        let outer = std::mem::replace(&mut s.weight, 1);
+        let out = self.grouped_at(q, s, pre);
+        s.weight = outer;
+        out
+    }
+
+    fn grouped_at(&self, q: &Query, s: &mut Slots, pre: bool) -> Result<Rows, ExecError> {
         let new_accs = || -> Vec<Acc> {
             q.aggs
                 .iter()
@@ -2347,6 +2402,30 @@ impl<'a, R: Reader> Exec<'a, R> {
         let mut groups: Vec<(Vec<Value>, Vec<Acc>)> = Vec::new();
         let mut index: HashMap<Vec<u8>, usize> = HashMap::new();
         let mut kb = Vec::new();
+        // Clé de groupe tirée des seules tables d'avant la dernière (issue
+        // #29) : `group by l.id, l.name` au-dessus de `left join tasks t`.
+        // Elle ne change qu'avec les lignes de ces tables : son groupe est
+        // retrouvé par leurs `id` au lieu d'être réévalué (et le nom de la
+        // liste recopié) pour chaque tâche.
+        let outer: Option<Vec<usize>> = match q.steps.last() {
+            Some(last) if q.steps.len() > 1 && q.series.is_none() && !q.group_by.is_empty() => {
+                let mut slots = Vec::new();
+                let ok = q.group_by.iter().all(|g| match g {
+                    CExpr::Col { slot, .. } if *slot != last.slot => {
+                        if !slots.contains(slot) {
+                            slots.push(*slot);
+                        }
+                        true
+                    }
+                    _ => false,
+                });
+                ok.then_some(slots)
+            }
+            _ => None,
+        };
+        let mut seen: Vec<(bool, u64)> = Vec::new();
+        let mut sig: Vec<(bool, u64)> = Vec::new();
+        let mut last_gi: Option<usize> = None;
         if pre {
             self.drive(
                 q,
@@ -2358,6 +2437,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                             groups.push((Vec::new(), new_accs()));
                         }
                         0
+                    } else if let Some(gi) = outer.as_ref().and_then(|slots| {
+                        sig.clear();
+                        sig.extend(slots.iter().map(|&sl| (s.rows[sl].present, s.rows[sl].id)));
+                        last_gi.filter(|_| sig == seen)
+                    }) {
+                        gi
                     } else {
                         let mut keys = Vec::with_capacity(q.group_by.len());
                         kb.clear();
@@ -2366,14 +2451,19 @@ impl<'a, R: Reader> Exec<'a, R> {
                             group_bytes(&v, &mut kb);
                             keys.push(v);
                         }
-                        match index.get(&kb) {
+                        let gi = match index.get(&kb) {
                             Some(gi) => *gi,
                             None => {
                                 index.insert(kb.clone(), groups.len());
                                 groups.push((keys, new_accs()));
                                 groups.len() - 1
                             }
+                        };
+                        if outer.is_some() {
+                            std::mem::swap(&mut seen, &mut sig);
+                            last_gi = Some(gi);
                         }
+                        gi
                     };
                     for (ai, a) in q.aggs.iter().enumerate() {
                         if let Some(f) = &a.filter
@@ -2389,10 +2479,13 @@ impl<'a, R: Reader> Exec<'a, R> {
                             continue;
                         }
                         match (&mut groups[gi].1[ai], a.func) {
-                            (Acc::Count(n), _) => *n += 1,
+                            (Acc::Count(n), _) => *n += s.weight,
                             (Acc::Sum(t), _) => {
                                 if let Value::Int(n) = v {
-                                    *t = Some(t.unwrap_or(0) + i128::from(n));
+                                    *t = Some(
+                                        t.unwrap_or(0)
+                                            .saturating_add(i128::from(n).saturating_mul(i128::from(s.weight))),
+                                    );
                                 }
                             }
                             (Acc::Best(b), f) => {
