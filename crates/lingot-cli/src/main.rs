@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -737,7 +737,7 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
     }
 }
 
-/// `lingot storage <app> [gc|verify] [--deep]` : l'état du magasin
+/// `lingot storage <app> [gc|verify|recount] [--deep]` : l'état du magasin
 /// d'objets, son ramasse-miettes, son contrôle. Serveur arrêté (le verrou de
 /// service est pris) ; un serveur en marche ramasse lui-même, toutes les
 /// heures.
@@ -863,6 +863,25 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
             }
             "verify" => {
                 let r = store.read().map_err(|e| e.to_string())?;
+                // Rapport n° 76, m2 : les index comptés, recomptés depuis les
+                // lignes.
+                let mut counted = 0usize;
+                let mut wrong = 0usize;
+                for t in &program.schema.tables {
+                    for idx in &t.counts {
+                        counted += 1;
+                        if let Some(why) = lingot_store::counts::verify(&r, t, idx).map_err(|e| e.to_string())? {
+                            wrong += 1;
+                            eprintln!("lingot: {why}");
+                        }
+                    }
+                }
+                if wrong > 0 {
+                    eprintln!("  fix: `lingot storage {app} recount` recounts them from the rows (server stopped)");
+                }
+                if counted > 0 {
+                    println!("{counted} counted index(es) checked, {wrong} wrong");
+                }
                 let (n, damaged) = lingot_store::objects::verify(&r, &*objects, deep).map_err(|e| e.to_string())?;
                 // Rapport n° 59, M2 : la table et la ligne de chaque objet,
                 // pour que l'exploitant sache quoi restaurer ou retirer.
@@ -894,9 +913,24 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
                     },
                     damaged.len()
                 );
-                Ok(damaged.is_empty())
+                Ok(damaged.is_empty() && wrong == 0)
             }
-            _ => Err(format!("unknown storage command `{what}`: use `gc` or `verify`")),
+            "recount" => {
+                let n = store
+                    .write(true, |w| -> Result<usize, lingot_store::StoreError> {
+                        let mut n = 0;
+                        for t in &program.schema.tables {
+                            n += lingot_store::counts::recount(w, t)?;
+                        }
+                        Ok(n)
+                    })
+                    .map_err(|e| e.to_string())?;
+                println!("{n} counted index(es) recounted from the rows");
+                Ok(true)
+            }
+            _ => Err(format!(
+                "unknown storage command `{what}`: use `gc`, `verify` or `recount`"
+            )),
         }
     };
     match run() {

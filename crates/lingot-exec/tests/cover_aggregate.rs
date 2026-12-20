@@ -88,8 +88,9 @@ fn an_unbounded_aggregate_gets_a_covering_index_and_distinct_aggregates() {
         (ix.name.clone(), st.index_only, v.query.aggs.len())
     };
     assert_eq!(lead("totals"), ("n(state+day+cents+rebate)".to_string(), true, 6));
-    // La vue groupée lit moins de colonnes : le même index compté la sert.
-    assert_eq!(lead("by_day"), ("n(state+day+cents+rebate)".to_string(), true, 2));
+    // La vue groupée lit moins de colonnes : son propre index compté, plus
+    // étroit (rapport n° 76, M2 : pas l'index plus large de la vue sœur).
+    assert_eq!(lead("by_day"), ("n(state+day+cents)".to_string(), true, 2));
     // Une colonne `text` : l'index du parcours, sans plus, et la ligne.
     let (name, index_only, _) = lead("longest");
     assert!(!index_only && !name.contains("label"), "{name}");
@@ -102,7 +103,7 @@ fn an_unbounded_aggregate_gets_a_covering_index_and_distinct_aggregates() {
         .filter(|n| n.starts_with("state+day"))
         .collect();
     assert_eq!(same, ["state+day"]);
-    assert_eq!(sales.counts.len(), 1);
+    assert_eq!(sales.counts.len(), 2);
     // La première passe seule remplit `tail`.
     for v in &p.views {
         assert!(v.query.steps.iter().all(|s| s.tail.is_empty()), "{}", v.name);

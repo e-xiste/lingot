@@ -21,6 +21,7 @@ use crate::db::{Reader, StoreError, WriteTx};
 use crate::schema::{IndexDef, TableDef};
 use crate::value::Value;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Clé d'une ligne dans un index compté.
 pub fn count_key(idx: &IndexDef, vals: &[Value], out: &mut Vec<u8>) {
@@ -35,15 +36,26 @@ pub fn decode_count(v: &[u8]) -> u64 {
     <[u8; 8]>::try_from(v).map_or(0, u64::from_le_bytes)
 }
 
+/// Un index compté a déjà été trouvé faux depuis le démarrage : l'alerte
+/// n'est écrite qu'une fois.
+static OUT_OF_STEP: AtomicBool = AtomicBool::new(false);
+
 /// Ajoute `delta` (positif ou négatif) au nombre de la clé ; une entrée qui
-/// tombe à zéro est retirée.
+/// tombe à zéro est retirée. Un nombre qui passerait sous zéro (index faux :
+/// fichier abîmé, défaut) s'arrête à zéro : l'écriture de la ligne passe,
+/// une alerte dit de recompter (rapport n° 76, M3 : la refuser figeait la
+/// ligne, et le remède annoncé ne faisait rien).
 fn bump(w: &WriteTx, tree: usize, key: &[u8], delta: i64, buf: &mut Vec<u8>) -> Result<(), StoreError> {
     let have = if w.get(tree, key, buf)? { decode_count(buf) } else { 0 };
-    let n = have.checked_add_signed(delta).ok_or_else(|| {
-        StoreError(format!(
-            "a counted index holds {have} for a key and cannot take {delta}; run `lingot migrate` to recount it"
-        ))
-    })?;
+    let n = have.checked_add_signed(delta).unwrap_or_else(|| {
+        if !OUT_OF_STEP.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "lingot: a counted index holds {have} for a key that loses {}; its counts are wrong. Stop the server, then run `lingot storage <app> verify` and `lingot storage <app> recount`",
+                delta.unsigned_abs()
+            );
+        }
+        0
+    });
     if n == 0 {
         w.del(tree, key)?;
     } else {
@@ -109,8 +121,30 @@ pub fn rebuild(w: &WriteTx, t: &TableDef, rows: &[(u64, Vec<u8>)]) -> Result<(),
     Ok(())
 }
 
+/// Recompte depuis ses lignes chaque index compté de la table (`lingot
+/// storage <app> recount`). Rend le nombre d'index recomptés.
+pub fn recount(w: &WriteTx, t: &TableDef) -> Result<usize, StoreError> {
+    if t.counts.is_empty() {
+        return Ok(0);
+    }
+    let mut rows: Vec<(u64, Vec<u8>)> = Vec::new();
+    w.scan(
+        t.tree,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        &mut |k, v| {
+            if let Ok(id) = <[u8; 8]>::try_from(k) {
+                rows.push((u64::from_be_bytes(id), v.to_vec()));
+            }
+            Ok(true)
+        },
+    )?;
+    rebuild(w, t, &rows)?;
+    Ok(t.counts.len())
+}
+
 /// Contrôle un index compté contre les lignes : rend la première clé dont le
-/// nombre diffère (`storage verify`).
+/// nombre diffère (`lingot storage <app> verify`).
 pub fn verify(r: &impl Reader, t: &TableDef, idx: &IndexDef) -> Result<Option<String>, StoreError> {
     let mut want: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
     let mut key = Vec::new();

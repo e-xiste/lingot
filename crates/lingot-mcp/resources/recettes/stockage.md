@@ -30,6 +30,6 @@ signed_url_seconds = 60    # durée d'une adresse de lecture
 - Avec un seau, les octets ne passent pas par le serveur. `download` : règle jugée, puis `302` vers une adresse signée (type et nom fixés). Formulaire à fichier : envoi direct au seau après admission (règle, taille, quota), confirmé avant d'être attaché ; sans JavaScript, ou admission refusée (`503 busy`), le serveur relaie. Adresse d'envoi : 60 s au plus. Seau : CORS `PUT` + `Content-Type` depuis l'origine de l'application.
 - Local : `ETag`, 304, `Range`. Objet manquant ou altéré : `500 storage`. 32 téléchargements par adresse et par compte, sinon `503 busy`.
 - Quota atteint : `quota_exceeded`, rien ne reste. Un fichier en cours de rangement compte déjà ; requête coupée : l'objet est retiré. Une ligne supprimée ou un fichier remplacé rend ses octets aussitôt.
-- `lingot storage <app>` (objets d'attente du seau compris, et objets du magasin attachés à aucune ligne), `... gc`, `... verify --deep`.
+- `lingot storage <app>` (objets d'attente du seau compris, et objets du magasin attachés à aucune ligne), `... gc`, `... verify --deep` (index comptés compris), `... recount`.
 - `lingot backup` embarque les objets locaux (`--skip-damaged` : code 2, sauvegarde partielle) ; `restore` les remet. Un seau se sauvegarde par sa gestion de versions.
 - Base d'avant le magasin : `lingot migrate <app>` déplace les fichiers et compacte la base.

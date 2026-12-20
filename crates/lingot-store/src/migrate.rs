@@ -1367,7 +1367,14 @@ fn run(
         Err(e) => return Err(e),
     };
     if mode == Mode::Refuse && !plan.lines.is_empty() {
-        let mut message = format!("{DIFFER}. Pending migration:");
+        // Rapport n° 76, m1 : seuls les index diffèrent quand la source n'a
+        // pas changé mais que le binaire en déduit d'autres (index comptés).
+        let only_indexes = plan.lines.iter().all(|l| l.starts_with("rebuild indexes of "));
+        let mut message = if only_indexes {
+            "the indexes this lingot binary derives from the source differ from those of the data file (a new source, or a new lingot version that derives other indexes). Pending migration:".to_string()
+        } else {
+            format!("{DIFFER}. Pending migration:")
+        };
         for l in &plan.lines {
             message.push_str("\n    ");
             message.push_str(l);

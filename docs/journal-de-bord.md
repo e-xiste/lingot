@@ -1626,3 +1626,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Mesure officielle P1 : 977 / 2 883 / 2 868 req/s (586 / 1 515 / 1 507 avant ; Symfony 295 / 737 / 719), médiane 0,92 ms à 1 connexion. Après 37 000 créations : 1,02 ms au lieu de 18,6.
 - Trois essais adaptés à la règle changée (`reference.rs`, `cover_aggregate.rs`, `budget.rs`), inscrits dans `docs/08`. Nouvel essai d'équivalence `counted_aggregate.rs`.
 - Ouvert : sommes rangées dans la valeur de l'entrée ; `let n = select count(*)` des actions.
+- Contre-essai (rapport n° 76) : aucun grave, 62 640 comparaisons sans écart. Corrigé : plafond de quatre index comptés par table avec note de `lingot check` (M1), partage seulement entre demandes identiques (M2), index faux qui ne bloque plus les écritures et `lingot storage <app> recount` (M3), message de migration quand seuls les index diffèrent (m1), `storage verify` qui recompte les index comptés (m2).

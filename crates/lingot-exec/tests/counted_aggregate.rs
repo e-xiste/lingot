@@ -437,11 +437,22 @@ fn the_plans_read_counted_indexes_where_they_can() {
         };
         st.counted.then(|| tasks.counts[*index].name.clone())
     };
-    assert_eq!(last("dashboard").as_deref(), Some("n(list_id+done+due)"));
-    assert_eq!(last("by_prio").as_deref(), Some("n(list_id+due+prio)"));
+    // Six demandes sur `tasks`, quatre index au plus (rapport n° 76, M1) :
+    // les plus étroites d'abord, chacune le sien (M2 : jamais l'index plus
+    // large d'une vue sœur).
     assert_eq!(last("in_state").as_deref(), Some("n(done+prio)"));
-    // `points` lit l'échéance et les points, pas l'état : un index à part.
-    assert_eq!(last("points").as_deref(), Some("n(list_id+due+points)"));
+    assert_eq!(last("dashboard").as_deref(), Some("n(list_id+done+due)"));
+    assert_eq!(last("by_prio"), None);
+    assert_eq!(last("points"), None);
+    for view in ["by_prio", "points"] {
+        assert!(
+            p.role_notes
+                .iter()
+                .any(|n| n.contains(&format!("view `{view}` aggregates `tasks`"))),
+            "{:#?}",
+            p.role_notes
+        );
+    }
     assert_eq!(last("newest"), None);
     // Les agrégats par ligne de la projection lisent eux aussi un index compté.
     let v = &p.views[p.view("open_per_list").unwrap()];
@@ -457,9 +468,17 @@ fn the_plans_read_counted_indexes_where_they_can() {
     assert_eq!(subs.len(), 2);
     assert!(subs.iter().all(|q| q.steps.last().unwrap().counted), "{subs:#?}");
     assert_eq!(last("titled"), None);
-    let names: Vec<&str> = tasks.counts.iter().map(|i| i.name.as_str()).collect();
-    // Les agrégats par ligne sont servis par les index des autres vues.
-    assert_eq!(names.len(), 4, "{names:?}");
+    let mut names: Vec<&str> = tasks.counts.iter().map(|i| i.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "n(done+prio)",
+            "n(list_id+done)",
+            "n(list_id+done+due)",
+            "n(list_id+points)"
+        ]
+    );
     let report = lingot_check::report::explain_text(&lingot_check::report::explain(&p, "dashboard").unwrap());
     assert!(report.contains("CountedRange tasks using i/tasks/n("), "{report}");
 }
@@ -545,5 +564,65 @@ fn counted_indexes_follow_import_and_migration() {
     assert!(r.len(state.tree).unwrap() <= 6);
     drop(r);
     drop(fresh);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rapport n° 76, M3 : un index compté faux (fichier abîmé, défaut) ne fige
+/// plus les lignes de sa clé ; `verify` le trouve, `recount` le répare.
+#[test]
+fn a_wrong_counted_index_does_not_block_writes_and_recounts() {
+    let p = program(true);
+    let dir = tmp("wrong");
+    let store = Store::open(&dir.join("db.redb"), &p.schema.trees, 16 << 20).unwrap();
+    let list = new_id(act(&p, &store, "add_list", vec![Value::text("l")]).unwrap());
+    let add = |done: bool| {
+        new_id(
+            act(
+                &p,
+                &store,
+                "add_task",
+                vec![
+                    Value::Id(list),
+                    Value::Null,
+                    Value::Bool(done),
+                    Value::Null,
+                    Value::Enum(1),
+                    Value::Null,
+                ],
+            )
+            .unwrap(),
+        )
+    };
+    let task = add(false);
+    add(false);
+    let tasks = &p.schema.tables[p.schema.table("tasks").unwrap()];
+    let idx = tasks.counts.iter().find(|i| i.name == "n(list_id+done+due)").unwrap();
+    // L'entrée de la clé (liste, ouverte, sans échéance) disparaît.
+    let mut key = Vec::new();
+    let vals = vec![
+        Value::Id(task),
+        Value::Id(list),
+        Value::Null,
+        Value::text("tâche"),
+        Value::Bool(false),
+        Value::Null,
+        Value::Enum(1),
+        Value::Null,
+    ];
+    lingot_store::counts::count_key(idx, &vals, &mut key);
+    store.write(true, |w| w.del(idx.tree, &key).map(|_| ())).unwrap();
+    assert!(
+        lingot_store::counts::verify(&store.read().unwrap(), tasks, idx)
+            .unwrap()
+            .is_some()
+    );
+    // Supprimer la tâche passe (le nombre s'arrête à zéro).
+    act(&p, &store, "drop_task", vec![Value::Id(task)]).unwrap();
+    let n = store.write(true, |w| lingot_store::counts::recount(w, tasks)).unwrap();
+    assert_eq!(n, tasks.counts.len());
+    assert_counts_sound(&p, &store);
+    let row = view(&p, &store, "dashboard", &[Value::Date(TODAY)]);
+    assert_eq!(row, [[Value::Id(list), Value::Int(1), Value::Int(0), Value::Int(0)]]);
+    drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

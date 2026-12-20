@@ -7580,29 +7580,35 @@ pub fn counted_plans(schema: &Schema, q: &mut Query) {
     }
 }
 
-/// Un index compté sert une demande : mêmes égalités en tête, même colonne
-/// bornée ensuite, toutes les autres colonnes quelque part dans la clé.
-fn serves_count(ix: &IndexDef, req: &CountReq) -> bool {
-    let n = req.eq.len();
-    let mut head: Vec<usize> = ix.cols.iter().take(n).map(|k| k.col).collect();
-    head.sort_unstable();
-    ix.cols.len() >= n
-        && head == req.eq
-        && req.range.is_none_or(|r| ix.cols.get(n).is_some_and(|k| k.col == r))
-        && req.rest.iter().all(|c| ix.cols.iter().any(|k| k.col == *c))
+/// Index comptés qu'une table tient au plus (rapport n° 76, M1 : chaque
+/// index compté coûte une lecture et une écriture à chaque écriture de la
+/// table ; quatorze faisaient perdre 12 à 17 % des créations).
+pub const COUNTS_PER_TABLE: usize = 4;
+
+/// Les demandes retenues : au plus `COUNTS_PER_TABLE` par table, les plus
+/// étroites d'abord (moins de valeurs distinctes, donc moins d'entrées à
+/// lire, et ce sont les compteurs). Deux demandes ne partagent un index que
+/// si elles sont identiques (rapport n° 76, M2 : servi par l'index plus
+/// large d'une vue sœur, un `count(*)` d'une entrée en lisait des milliers).
+pub fn select_counts(reqs: &BTreeSet<CountReq>) -> BTreeSet<CountReq> {
+    let mut list: Vec<&CountReq> = reqs.iter().collect();
+    list.sort_by_key(|r| (r.eq.len() + usize::from(r.range.is_some()) + r.rest.len(), *r));
+    let mut per: HashMap<usize, usize> = HashMap::new();
+    let mut out = BTreeSet::new();
+    for r in list {
+        let n = per.entry(r.table).or_default();
+        if *n < COUNTS_PER_TABLE {
+            *n += 1;
+            out.insert(r.clone());
+        }
+    }
+    out
 }
 
-/// Construit les index comptés demandés, sans doublon : les demandes les
-/// plus larges d'abord, et une demande qu'un index déjà construit sert n'en
-/// crée pas d'autre (un index de moins à tenir à chaque écriture, pour
-/// quelques entrées de plus à lire). Arbre `i/<table>/n(<colonnes>)`.
+/// Construit les index comptés retenus (`select_counts`), un par demande.
+/// Arbre `i/<table>/n(<colonnes>)`.
 pub fn build_counts(schema: &mut Schema, reqs: &BTreeSet<CountReq>) {
-    let mut list: Vec<&CountReq> = reqs.iter().collect();
-    list.sort_by_key(|r| std::cmp::Reverse(r.eq.len() + usize::from(r.range.is_some()) + r.rest.len()));
-    for req in list {
-        if schema.tables[req.table].counts.iter().any(|ix| serves_count(ix, req)) {
-            continue;
-        }
+    for req in reqs {
         let t = &schema.tables[req.table];
         let cols: Vec<KeyCol> = req
             .eq
@@ -7663,6 +7669,11 @@ pub fn counted_plan(schema: &Schema, q: &mut Query) {
             && head == want
             && range.is_none_or(|r| ix.cols.get(n).is_some_and(|k| k.col == r))
             && used.iter().all(|c| ix.cols.iter().any(|k| k.col == *c))
+            // Aucune colonne de plus que ce que la requête lit (M2).
+            && ix
+                .cols
+                .iter()
+                .all(|k| want.contains(&k.col) || Some(k.col) == range || used.contains(&k.col))
             && lingot_store::codec::key_decodable(&ix.cols)
     });
     let Some(ci) = found else {
