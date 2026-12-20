@@ -6034,6 +6034,8 @@ Mesure Todo du 19 décembre : le tableau de bord (`GET /`) était l'écart le pl
 | Créations par l'API, 16 connexions, 6 s | 6 252 req/s | 6 760 req/s |
 | Import du grand jeu | 17,6 s, 272,5 Mo | 19,7 s, 291,6 Mo |
 
+**Mesure officielle** (`mesures/2026-12-20-todo-lingot-p1.json`, outil de comparaison, binaire a17686b, P1 seul) : 977 / 2 883 / 2 868 req/s à 1, 16 et 64 connexions, médiane 0,92 ms à 1 connexion (19 décembre : 586 / 1 515 / 1 507 req/s, 1,59 ms ; Symfony : 295 / 737 / 719 req/s, 3,24 ms). Le rapport avec Symfony passe de ×2,1 à ×4,0 à 64 connexions.
+
 Sur le jeu importé, une liste de 103 tâches porte 67 couples (état, échéance) distincts en moyenne : le gain y vient surtout de moins d'évaluations de filtres. Il croît avec le volume : 37 000 tâches sans échéance ajoutent une entrée par liste.
 
 **Essais.** `crates/lingot-exec/tests/counted_aggregate.rs` : plans (index retenu ou non, ordre des égalités, partage), 2 400 écritures tirées au hasard comparées à un calcul à la main (insertions, changements d'état, d'échéance, de liste, suppressions, cascades, `set null`, action refusée après son insertion), chaque index recompté depuis les lignes, migration d'une base écrite sans les vues, export puis import.

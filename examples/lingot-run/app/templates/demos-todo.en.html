@@ -176,7 +176,6 @@
 <ul>
 <li><strong>The steadiness of Lingot's creations under concurrency.</strong> At 16 and 64 connections, creation throughput varies by 26% and 31% between repetitions (from 4,726 to 6,125 creations per second at 16 connections), against under 3% for Symfony. The lowest points still stand 3.6 and 4.9 times above Symfony.</li>
 <li><strong>Lingot's memory grows with writes and does not come back down.</strong> 54.1 MB at rest after the import, 213 MB at the peak of reads, 659 MB at the peak of creations at 64 connections (Symfony: 840 MB without double counting), and the memory is not given back during the rest that follows (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>).</li>
-<li><strong>The dashboard keeps its counters up to date.</strong> The Symfony delivery keeps the number of open, overdue and done tasks of each list in a table updated by triggers; Lingot counts them again on each display (<a href="https://github.com/e-xiste/lingot/issues/29">issue #29</a>). This is where Lingot has its smallest lead (×2.1 at 64 connections), and the cost grows with the lists: on the database left by the campaign, after 1.5 million creations, the dashboard goes from 1.8 to 7.2 ms.</li>
 <li><strong>Styled pages.</strong> Symfony serves a style sheet; the Lingot delivery serves bare HTML.</li>
 </ul>
 </div>
@@ -187,7 +186,8 @@
 <h2 class="bar-green">Where Lingot does better</h2>
 <ul>
 <li><strong>Development.</strong> 8 min 27 s of work against 39 min 17 s, the suite passed on the first try against two rounds, 117,000 tokens against 300,000, and 607 lines against 2,712.</li>
-<li><strong>Read throughput</strong>, at 64 connections: from 2.1 times (dashboard, 1,507 requests per second against 719) to 12 times Symfony's (task page, 14,677 against 1,206). The list page: 5,764 against 673.</li>
+<li><strong>The dashboard, measured again on 20 December.</strong> With counted indexes (<a href="https://github.com/e-xiste/lingot/issues/29">issue #29</a>), Lingot no longer counts each task again: 977 requests per second against 295 at one connection (0.92 ms median against 3.24), 2,868 against 719 at 64. It no longer slows down as a list grows.</li>
+<li><strong>Read throughput</strong>, at 64 connections (19 December campaign): from 2.1 times (dashboard, 1,507 requests per second against 719; 4.0 times since 20 December) to 12 times Symfony's (task page, 14,677 against 1,206). The list page: 5,764 against 673.</li>
 <li><strong>Creations through the API.</strong> 909 per second against 354 at one connection, 5,380 against 1,300 at 16, 8,812 against 1,270 at 64. At one connection, 1.18 ms at the 95th percentile against 3.08 ms; at 64 connections, 17.4 ms at the 99th percentile against 88.7 ms.</li>
 <li><strong>The mix of reads and creations</strong>: 928 requests per second against 288 at one connection, 2,835 against 756 at 16, 2,426 against 740 at 64.</li>
 <li><strong>Response time of reads.</strong> At 64 connections, the list page answers in 10.4 ms median against 93.2 ms, and in 25.8 ms at the 99th percentile against 164 ms. At one connection, the task page answers in 0.18 ms against 2.22 ms.</li>
@@ -196,7 +196,7 @@
 <li><strong>Disk and import.</strong> 303.8 MB after the import against 1,011.2 MB (460.3 MB for the database alone); 17.6 s of import against 23.1 s.</li>
 <li><strong>Number of parts.</strong> One process against 14 at rest, one dependency of 15.8 MB against 64 dependencies and 354.8 MB.</li>
 </ul>
-<p>Read throughput ratios are of the same order as in the proof of concept, measured on an 8-core machine with the binary of the time: ×9.0 for the list page in the proof of concept, ×8.6 now; ×3.0 and ×2.1 for the dashboard; ×16.9 and ×12 for the task page.</p>
+<p>Read throughput ratios are of the same order as in the proof of concept, measured on an 8-core machine with the binary of the time: ×9.0 for the list page in the proof of concept, ×8.6 now; ×3.0 and ×2.1 for the dashboard (×4.0 since counted indexes); ×16.9 and ×12 for the task page.</p>
 </div>
 </section>
 

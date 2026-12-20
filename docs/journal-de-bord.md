@@ -1618,3 +1618,11 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Incident du 19 décembre : 16 Mio réservés d'un coup ne tenaient pas dans le tmpfs du site (502 quelques minutes) ; journal à 1 Mio et croissance à la demande (0d5e65d).
 - Mesure officielle Todo : créations 909 / 5 380 / 8 812 req/s contre 354 / 1 300 / 1 270 pour Symfony ; M1 désormais mesuré sur un jeu réimporté.
 - Ouvert : l'agent testeur s'est arrêté sans écrire son rapport (rédigé à partir de ses relevés) ; outil de comparaison à faire évoluer (réimport avant M1).
+
+## Index comptés (#29, 20 décembre 2026)
+
+- Cause mesurée : le tableau de bord de la Todo lisait une entrée d'index par tâche (125 ns d'itération, 225 ns de filtres) ; 1,8 ms sur le jeu importé, 18,6 ms après 37 000 créations.
+- Index compté déduit (`lingot-store/src/counts.rs`) : une entrée par valeur distincte des colonnes lues, qui pèse son nombre de lignes ; tenu à l'écriture, recompté à l'import et par `lingot migrate`. Clé de groupe retrouvée par les `id` des tables extérieures.
+- Mesure officielle P1 : 977 / 2 883 / 2 868 req/s (586 / 1 515 / 1 507 avant ; Symfony 295 / 737 / 719), médiane 0,92 ms à 1 connexion. Après 37 000 créations : 1,02 ms au lieu de 18,6.
+- Trois essais adaptés à la règle changée (`reference.rs`, `cover_aggregate.rs`, `budget.rs`), inscrits dans `docs/08`. Nouvel essai d'équivalence `counted_aggregate.rs`.
+- Ouvert : sommes rangées dans la valeur de l'entrée ; `let n = select count(*)` des actions.

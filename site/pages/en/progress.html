@@ -6,7 +6,7 @@ description: What is done, what is in progress and what remains before a complet
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Progress</h1>
-<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 19 December 2026.</p>
+<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 20 December 2026.</p>
 </div>
 </section>
 
@@ -103,6 +103,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 20, 2026</dt>
+<dd><p><strong>Counts that no longer scan rows.</strong> An aggregate reads a deduced index, one entry per distinct value. The to-do dashboard answers in 0.92 ms against 3.24 for Symfony, and no longer slows down as lists grow.</p></dd>
 <dt>December 19, 2026</dt>
 <dd><p><strong>Writes four times faster.</strong> Each transaction goes to a sequential log synced before the response, keeping the durability guarantee. On the to-do app, Lingot creates 909 tasks per second against 354 for Symfony at one connection, 8,812 against 1,270 at 64.</p></dd>
 <dd><p><strong>The proof-of-concept to-do app against Symfony, measured again.</strong> On an idle machine, Lingot reads 2.1 to 12 times faster and fits in 54 MB against 400 at rest. <a href="/demos/todo/">The comparison</a>.</p></dd>
