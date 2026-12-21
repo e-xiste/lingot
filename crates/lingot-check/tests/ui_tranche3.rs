@@ -84,7 +84,9 @@ fn a_sortable_table_and_its_paginator_check() {
     // Chaque variante est servie par un index déclaré, sans tri en mémoire.
     let plan = lingot_check::report::explain(&p, "list").unwrap().plan.join("\n");
     assert!(plan.contains("Sort `-code` (parameter `sort=-code`)"), "{plan}");
-    assert!(plan.contains("i/countries/code~desc+id~desc"), "{plan}");
+    // Issue #9 (21 décembre 2026) : `-code` départage par l'identifiant
+    // croissant ; l'index déduit ne porte plus `id~desc`.
+    assert!(plan.contains("i/countries/code~desc (declared scan)"), "{plan}");
     assert!(!plan.contains("Sort in memory"), "{plan}");
     // La feuille garde les classes du tableau et de la pagination.
     let css = String::from_utf8_lossy(&p.stylesheet.as_ref().unwrap().css).to_string();

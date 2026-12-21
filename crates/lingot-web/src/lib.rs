@@ -164,6 +164,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
+            lingot_exec::auth::set_session_days(p.config.session_days);
             lingot_exec::set_budget_source(app::current_deadline);
             Ok(p)
         }

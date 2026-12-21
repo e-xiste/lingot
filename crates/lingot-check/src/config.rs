@@ -30,6 +30,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         proxies: 0,
         login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
         signups_per_minute: crate::ir::DEFAULT_SIGNUPS_PER_MINUTE,
+        session_days: crate::ir::DEFAULT_SESSION_DAYS,
         ext_budgets_per_minute: crate::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE,
         ext: crate::ir::ExtBounds::default(),
         operator: None,
@@ -568,6 +569,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         ln,
                         "`login_attempts_per_minute` must be a number between 1 and 1000".into(),
                         "write `login_attempts_per_minute = 10`",
+                    );
+                    ok = false;
+                }
+            },
+            "auth.session_days" => match val.parse::<u32>() {
+                Ok(n) if (1..=3650).contains(&n) => cfg.session_days = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`session_days` must be a whole number of days between 1 and 3650".into(),
+                        "write `session_days = 30` (the default), or up to `session_days = 3650` (ten years): how long a session and its cookie last after sign-in",
                     );
                     ok = false;
                 }

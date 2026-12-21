@@ -720,6 +720,12 @@ fn m1_raising_fuel_does_not_raise_the_time_of_the_write_thread() {
             && access.contains("300000000 fuel in the transaction"),
         "{access}"
     );
+    // Rapport n° 78, m3 : la file et ses réglages y sont aussi.
+    assert!(
+        access.contains("16 requests with a call running or waiting")
+            && access.contains("then 429 extension_queue_full (`caller_share_percent`, `caller_waiting`)"),
+        "{access}"
+    );
 }
 
 // --- M2 ---------------------------------------------------------------------

@@ -72,6 +72,11 @@ const CAP_SHEET: usize = 1_000;
 /// précision pour tenir un plafond, et un sujet ne paie pas pour un autre.
 pub const CAPS: &[(&str, usize, &str)] = &[
     (
+        "lingot://recettes/auth",
+        2_200,
+        "la durée de session déclarée (`[auth] session_days`) : issue #6",
+    ),
+    (
         "lingot://spec",
         12_000,
         "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence",

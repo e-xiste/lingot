@@ -335,7 +335,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 
 <h2 id="sessions">Sessions et limites de connexion</h2>
 <ul>
-<li>Une session dure trente jours à compter de la connexion. Les sessions expirées sont purgées au fil de l'eau.</li>
+<li>Une session dure trente jours à compter de la connexion, réglable par <code>[auth] session_days</code> (de 1 à 3 650). Les sessions expirées sont purgées au fil de l'eau.</li>
 <li>Un compte a au plus 50 sessions ouvertes : à la cinquante et unième connexion, la plus ancienne est fermée. Une déconnexion libère sa place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes ; au-delà, <code>rate_limited</code>. Une réussite ne remet rien à zéro.</li>
 <li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>

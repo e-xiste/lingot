@@ -69,6 +69,7 @@ path = "data/notes.redb"
 <tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Page déclarée où renvoyer un visiteur anonyme.</td></tr>
 <tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Longueur minimale d'un mot de passe (1 à 128).</td></tr>
 <tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Échecs de connexion admis par adresse et par client, sur une minute glissante.</td></tr>
+<tr><th><code>[auth] session_days</code></th><td>30</td><td>Durée d'une session et de son cookie, en jours (de 1 à 3 650).</td></tr>
 <tr><th><code>[auth] signups_per_minute</code></th><td>300</td><td>Inscriptions admises par client sur une minute glissante.</td></tr>
 <tr><th><code>[auth] import_password_cost</code></th><td><code>"full"</code></td><td><code>"reduced"</code> : <code>lingot import</code> hache les mots de passe environ 40 fois plus vite (0,6 ms de processeur par compte au lieu de 30), et la première connexion de chaque compte refait son hachage au coût entier. D'ici là, qui vole le fichier de données essaie ces mots de passe 40 fois plus vite. Listé par <code>lingot access</code>.</td></tr>
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Fichier de données, relatif au dossier d'où le processus est lancé (pas à celui de l'application) ; <code>lingot serve</code> écrit le chemin entier au démarrage.</td></tr>

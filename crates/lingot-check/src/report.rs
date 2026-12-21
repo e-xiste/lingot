@@ -1351,6 +1351,11 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         u64::from(DEFAULT_SIGNUPS_PER_MINUTE),
     );
     num(
+        "[auth] session_days",
+        u64::from(c.session_days),
+        u64::from(crate::ir::DEFAULT_SESSION_DAYS),
+    );
+    num(
         "[extensions] budgets_per_minute",
         u64::from(c.ext_budgets_per_minute),
         u64::from(crate::ir::DEFAULT_EXT_BUDGETS_PER_MINUTE),
@@ -2318,6 +2323,11 @@ fn extensions_text(p: &Program) -> String {
         u64::from(c.ext_budgets_per_minute).saturating_mul(c.ext.fuel),
         tx,
         tx as f64 / 100_000_000.0 * 0.075
+    ));
+    // Rapport n° 78, m3 : la file, l'autre refus, et ses réglages.
+    out.push_str(&format!(
+        "  one caller, at once: {} % of the computing threads, {} requests with a call running or waiting (visitors without an account from one address are one caller); then 429 extension_queue_full (`caller_share_percent`, `caller_waiting`)\n",
+        c.ext.caller_share_percent, c.ext.caller_waiting
     ));
     for note in extension_notes(p) {
         out.push_str(&format!("  note: {note}\n"));

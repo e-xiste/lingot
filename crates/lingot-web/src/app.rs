@@ -1142,8 +1142,10 @@ fn mark(mut r: Resp, why: &str) -> Resp {
     if (why == "extension_rate_limited" || why == "extension_busy" || why == "extension_queue_full")
         && !r.headers().contains_key(header::RETRY_AFTER)
     {
+        // Une file pleine se libère vite (rapport n° 78, m1).
+        let wait = if why == "extension_queue_full" { "1" } else { "60" };
         r.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            .insert(header::RETRY_AFTER, HeaderValue::from_static(wait));
     }
     r
 }
@@ -3426,7 +3428,7 @@ impl App {
                 &mut out,
                 ANON_COOKIE,
                 &a,
-                auth::SESSION_MICROS / 1_000_000,
+                auth::session_micros() / 1_000_000,
                 client.secure,
             );
         }
@@ -4679,7 +4681,7 @@ impl App {
                     &mut resp,
                     ANON_COOKIE,
                     &a,
-                    auth::SESSION_MICROS / 1_000_000,
+                    auth::session_micros() / 1_000_000,
                     client.secure,
                 );
             }
@@ -4730,7 +4732,7 @@ impl App {
                 &mut resp,
                 ANON_COOKIE,
                 &a,
-                auth::SESSION_MICROS / 1_000_000,
+                auth::session_micros() / 1_000_000,
                 client.secure,
             );
         }
@@ -5797,7 +5799,13 @@ impl App {
         // seule fait foi.
         let (early, late) = (lingot_exec::ext::has_early(action), lingot_exec::ext::has_late(action));
         let admitted = (early || late) && self.rule_admits_now(program, action, &params, user, operator);
+        // Rapport n° 78, m2 : la réponse d'une action ne porte que le code ;
+        // `lingot dev` écrit le réglage qui lève le refus.
         let limited = |r: crate::extgate::Refused| {
+            if self.dev {
+                let (code, why) = refusal_why(r, &program.config.ext, program.config.ext_budgets_per_minute);
+                eprintln!("lingot: action {}: {code}: {why}", action.name);
+            }
             ExecError::Failed(
                 match r {
                     crate::extgate::Refused::Spent => "extension_rate_limited",
@@ -6405,7 +6413,7 @@ impl App {
             Some(b) => b,
             None => {
                 let a = auth::b64_encode(&auth::random_bytes::<32>());
-                set_cookie(&mut resp, ANON_COOKIE, &a, auth::SESSION_MICROS / 1_000_000, secure);
+                set_cookie(&mut resp, ANON_COOKIE, &a, auth::session_micros() / 1_000_000, secure);
                 a
             }
         };
@@ -6597,7 +6605,7 @@ impl App {
                     &mut resp,
                     SESSION_COOKIE,
                     &session,
-                    auth::SESSION_MICROS / 1_000_000,
+                    auth::session_micros() / 1_000_000,
                     secure,
                 );
                 Self::oidc_cookie(&mut resp, "", secure);
@@ -7738,7 +7746,7 @@ impl App {
                         &mut resp,
                         SESSION_COOKIE,
                         s,
-                        auth::SESSION_MICROS / 1_000_000,
+                        auth::session_micros() / 1_000_000,
                         client.secure,
                     );
                 }

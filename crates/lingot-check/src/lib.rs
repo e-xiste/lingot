@@ -3403,7 +3403,9 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
                         },
                         span: id.span,
                     },
-                    desc,
+                    // Issue #9 : à égalité, l'identifiant croissant, dans
+                    // les deux sens (l'ordre de création, celui des cahiers).
+                    desc: false,
                     nulls_first: None,
                 });
             } else {

@@ -1016,6 +1016,22 @@ fn signup_limit_is_checked() {
     }
 }
 
+/// `[auth] session_days` (issue #6) : 30 par défaut, de 1 à 3 650 jours ;
+/// une autre valeur est refusée avec la correction.
+#[test]
+fn session_days_is_checked() {
+    let with = |auth: &str| TOML.replace("password_min_length = 8", &format!("password_min_length = 8\n{auth}"));
+    assert_eq!(check(&app("", HOME, TOML)).program.unwrap().config.session_days, 30);
+    let res = check(&app("", HOME, &with("session_days = 365")));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    assert_eq!(res.program.unwrap().config.session_days, 365);
+    for auth in ["session_days = 0", "session_days = 3651", "session_days = \"365\""] {
+        assert_eq!(codes("", HOME, &with(auth)), ["E0130"], "{auth}");
+    }
+    let res = check(&app("", HOME, &with("session_days = 0")));
+    assert!(res.errors[0].fix.contains("session_days = 30"), "{:#?}", res.errors);
+}
+
 /// `[auth] import_password_cost` (15 décembre 2026) : `"full"` par défaut,
 /// `"reduced"` déclaré, listé par `lingot access` ; rien d'autre.
 #[test]

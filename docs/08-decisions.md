@@ -6167,6 +6167,11 @@ Chaque essai échoue quand on retire sa correction.
 - Mesuré hors campagne : avec `caller_waiting = 1024` et `caller_share_percent = 100`, 500 exports sur 500 passent à 64 clients (11 par seconde, contre 4 avant).
 - Essai : `a_full_queue_names_caller_waiting_and_raising_it_admits_the_export`. Il échoue si la file pleine rend de nouveau le refus de débit.
 
+**Contre-essai (rapport n° 78, même jour).** Aucun défaut grave ni majeur. Les deux refus sont justes sur l'export, une action avant la transaction et une action dans la transaction, par l'API comme par formulaire. Chaque réglage lève son refus et pas l'autre. Atlas sous k6, réglages d'origine : 282 406 refus à 64 clients, tous `extension_queue_full` ; réglages relevés : aucun refus, à 16 comme à 64. Corrigé :
+- *m1.* Un formulaire refusé par la file portait `Retry-After: 60`. Il porte maintenant 1.
+- *m2.* La réponse d'une action ne porte que le code. `lingot dev` écrit maintenant la ligne `action …: extension_queue_full: …`, qui nomme le réglage.
+- *m3.* `lingot access` ne décrivait que le débit. Il décrit maintenant aussi la file, `extension_queue_full` et ses deux réglages.
+
 **Critère de l'issue relu.** « Aucune limite de fréquence sans déclaration » : aucune limite de fréquence n'était en cause. Les bornes par défaut restent : un quart des fils, 16 requêtes, 30 budgets par minute. Ce sont des protections contre un appelant qui accaparerait le calcul ; chacune se relève par une clé, jusqu'à son plafond. Le défaut était le message, et l'issue se ferme sur « le réglage nommé lève la limite ».
 
 **Face à l'objectif.**
@@ -6174,3 +6179,37 @@ Chaque essai échoue quand on retire sa correction.
 - Performance : rien ne change sans déclaration.
 - Capacité : intacte. Un export public lourd peut servir tous ses visiteurs, à condition de le déclarer.
 - Défavorable : un code d'erreur de plus à connaître. Il est documenté dans la recette `extensions`, dont le plafond passe de 2 900 à 3 100 octets.
+
+## Durée de session déclarée : `[auth] session_days` (issue #6, 21 décembre 2026)
+
+**Constat.** Atlas demandait un cookie de session d'au moins un an (F6-10). Lingot imposait trente jours, sans réglage.
+
+**Décision.**
+- `[auth] session_days`, de 1 à 3 650 jours, 30 par défaut. Il règle à la fois la validité de la session (`session_user`, le balayage des sessions expirées) et le `Max-Age` du cookie.
+- La valeur est un réglage du processus, posé au chargement du programme, comme `max_rows_read`.
+- `lingot check` refuse une autre valeur (E0130), avec la correction. `lingot access` liste le réglage quand il s'écarte du défaut.
+- Essais : `crates/lingot-check/tests/errors.rs` (`session_days_is_checked`), `crates/lingot-exec/tests/session_days.rs` (399 jours valides, 401 non ; une durée abaissée ferme les sessions plus anciennes), `crates/lingot-web/tests/session_days.rs` (`Max-Age=34560000` pour 400 jours).
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : une ligne au lieu d'un contournement. Atlas n'en avait pas.
+- Performance : nulle.
+- Capacité : gagnée. Une application peut garder ses visiteurs connectés un an, ou une heure pour un outil sensible.
+- Défavorable : une session longue vit plus longtemps si un cookie est volé. Le plafond de dix ans borne ce risque, la valeur est déclarée, et `lingot access` la montre au relecteur.
+
+## Tri choisi : égalités par identifiant croissant dans les deux sens (issue #9, 21 décembre 2026)
+
+**Constat.** Avec `sort (...)`, la clé `-c` triait par `c` décroissant, puis par `id` décroissant. Les cahiers d'Atlas, comme la plupart des listes, demandent l'identifiant croissant à égalité : l'ordre de création. L'agent ne pouvait pas le déclarer, puisque le plan d'une clé de `sort` est fabriqué par Lingot.
+
+**Décision.** Règle unique et documentée : à égalité, `id` croissant, pour `c` comme pour `-c`.
+- Le planificateur sert toujours chaque clé par un index déduit, sans tri en mémoire. L'index du sens décroissant devient `c~desc` (colonne décroissante, puis identifiant croissant) au lieu de `c~desc+id~desc`.
+- Une base existante qui déclare `sort (...)` voit donc ses index déduits changer : `lingot serve` s'arrête sur « rebuild indexes » jusqu'à `lingot migrate`, comme pour toute colonne ajoutée à `sort`. En ligne, seule la démo `ui` l'emploie, et elle repart d'une base construite dans l'image.
+- Essai modifié, changement de règle délibéré : `crates/lingot-check/tests/ui_tranche3.rs` nommait l'index `code~desc+id~desc`, il nomme maintenant `code~desc`.
+- Essai nouveau : `crates/lingot-web/tests/sort_ties.rs`, sept lignes à égalités, deux par page, dans les deux sens. Il échoue avec l'ancienne règle (`[7, 6, 4, 3, 1, 5, 2]` au lieu de `[7, 1, 3, 4, 6, 2, 5]`).
+
+**Pourquoi une règle plutôt qu'une déclaration.** L'issue admettait l'une ou l'autre. Une option `sort (...) ties desc` coûterait une syntaxe à apprendre pour un besoin que personne n'a exprimé. Le `order by` écrit garde de toute façon son départage libre.
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : le comportement attendu est le défaut, sans rien à écrire ni à contourner.
+- Performance : inchangée. Toujours un index par sens et une lecture d'intervalle.
+- Capacité : un départage décroissant reste possible par un `order by` écrit, mais plus par `sort`.
+- Défavorable : les applications existantes qui emploient `sort` devront lancer une migration.

@@ -330,7 +330,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 
 <h2 id="sessions">Sessions and login limits</h2>
 <ul>
-<li>A session lasts thirty days from login. Expired sessions are purged as the server runs.</li>
+<li>A session lasts thirty days from login, set by <code>[auth] session_days</code> (1 to 3,650). Expired sessions are purged as the server runs.</li>
 <li>An account has at most 50 open sessions: at the fifty-first login, the oldest is closed. Logging out frees its place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 by default) counts failures per email address and per client over the last sixty seconds; beyond that, <code>rate_limited</code>. A success resets nothing.</li>
 <li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>

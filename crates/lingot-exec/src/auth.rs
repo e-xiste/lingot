@@ -15,8 +15,25 @@ use lingot_store::{Reader, StoreError, WriteError, WriteTx, encode_key_part, ins
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-/// Durée de vie d'une session : trente jours.
+/// Durée de vie d'une session par défaut : trente jours.
 pub const SESSION_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
+
+/// Durée de vie d'une session de l'application servie (`[auth]
+/// session_days`, issue #6), réglée au chargement du programme.
+static SESSION_LIFE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(SESSION_MICROS);
+
+/// Règle la durée de vie des sessions, en jours.
+pub fn set_session_days(days: u32) {
+    SESSION_LIFE.store(
+        i64::from(days) * 24 * 3600 * 1_000_000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Durée de vie d'une session, en microsecondes.
+pub fn session_micros() -> i64 {
+    SESSION_LIFE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 // Paramètres Argon2id : ceux par défaut de la crate (19 Mio, 2 passes, 1 fil),
 // le minimum conseillé par l'OWASP.
@@ -504,7 +521,7 @@ fn session_expired(v: &[u8], now: i64) -> bool {
     let Ok(created) = <[u8; 8]>::try_from(&v[8.min(v.len())..]) else {
         return false;
     };
-    v.len() == 16 && now - i64::from_be_bytes(created) > SESSION_MICROS
+    v.len() == 16 && now - i64::from_be_bytes(created) > session_micros()
 }
 
 /// Bilan d'un passage du balayage.
@@ -574,7 +591,7 @@ pub fn session_user(r: &impl Reader, token: &str, now: i64) -> Result<Option<u64
     let (mut u, mut c) = ([0u8; 8], [0u8; 8]);
     u.copy_from_slice(&buf[..8]);
     c.copy_from_slice(&buf[8..]);
-    if now - i64::from_be_bytes(c) > SESSION_MICROS {
+    if now - i64::from_be_bytes(c) > session_micros() {
         return Ok(None);
     }
     Ok(Some(u64::from_be_bytes(u)))

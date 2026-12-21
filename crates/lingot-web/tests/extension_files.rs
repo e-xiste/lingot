@@ -758,6 +758,11 @@ async fn a_full_queue_names_caller_waiting_and_raising_it_admits_the_export() {
             assert!(r.text().contains("caller_waiting"), "{}", r.text());
             assert!(!r.text().contains("budgets_per_minute"), "{}", r.text());
             assert_eq!(r.header("retry-after"), Some("1"), "{}", r.head);
+            // Rapport n° 78, m1 : une action refusée par la file, par
+            // formulaire, dit aussi de revenir dans une seconde.
+            let form = post_plain(s.port, &ana, "keep", "kind=0").await;
+            assert_eq!(form.error(), Some("extension_queue_full"), "{}", form.head);
+            assert_eq!(form.header("retry-after"), Some("1"), "{}", form.head);
         }
         drop(held);
         assert_eq!(get(s.port, &ana, "/export").await.status, 200);
