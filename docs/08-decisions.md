@@ -6090,7 +6090,10 @@ Essais : `counted_aggregate.rs` vérifie le plafond, la note, l'index propre à 
 
 **Décision.** Retour au défaut d'avant : un huitième de la mémoire de la machine, entre 64 et 512 Mio. Le cache de redb se remplit à l'usage : une petite base n'en paie que sa taille, et seule une grande base le remplit, celle qui en a besoin. Ce qui ne redescendait pas après un pic, au-delà du cache, c'était l'émiettement de l'allocateur de la glibc : mimalloc et son réglage de compilation restent (sans lui, 30 Mo de plus au repos et 170 Mo de plus au plus haut sur Notes, pour un débit égal). La démo reprend `LINGOT_CACHE_MB=64` : ses bases sont petites et la machine est partagée.
 
-**Mesures de l'arbre final** (16 et 64 connexions) : Notes 732 Mo au repos (une recherche de la préparation remplit le cache), 776 Mo au plus haut et après la charge, contre 2 396 Mo le 16 décembre ; Todo 77 Mo au repos, 458 Mo au plus haut, contre 659. Débits égaux au binaire d'avant #2.
+**Mesures de l'arbre final** (campagnes complètes du binaire `aa575ae`, `mesures/2026-12-21-{notes,todo}-lingot-memoire.json`, mémoire sans double compte) :
+- Notes : 723 Mo au repos (une recherche de la préparation remplit le cache), 1 212 Mo au plus haut, 1 088 Mo après la charge, contre 594, 2 396 et 2 396 le 16 décembre (Symfony : 245, 1 358, 1 382). Débits égaux à ceux du 16 décembre (lectures −4 à +14 %, recherches −5 à −10 % à 16 connexions, écritures ×2 à ×7).
+- Todo : 73 Mo au repos, 799 Mo au plus haut (le mélange après 1,5 million de créations), 798 Mo après, contre 54, 659 et 267 le 19 décembre (Symfony : 401, 840, 718). Le cache de 512 Mio se remplit pendant ce mélange et ne se vide pas. Lectures +3 à +20 % (P4 à 64 connexions −16 %), créations égales, mélange enchaîné 1 048 req/s à 16 connexions contre 530.
+- Conclusion : l'émiettement de la glibc est réglé ; la mémoire d'un serveur reste celle de son cache après un pic, par conception de redb. Suite : issue #31.
 
 **Règle rétablie.** Le test `the_default_cache_follows_the_memory_of_the_machine` revient tel qu'il était.
 

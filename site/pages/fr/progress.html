@@ -104,7 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>21 décembre 2026</dt>
-<dd><p><strong>La mémoire ne dépasse plus le cache.</strong> Un allocateur qui rend les pages libérées : au plus fort de la charge, Notes tient 776 Mo au lieu de 2,4 Go, et la Todo 458 au lieu de 659, sans perte de débit.</p></dd>
+<dd><p><strong>La mémoire de Notes divisée par deux sous charge.</strong> Un allocateur qui rend les pages libérées : 1,2 Go au plus au lieu de 2,4, à débits égaux. Reste le cache de stockage, gardé après un pic : jusqu'à 512 Mo sur une grande base.</p></dd>
 <dt>20 décembre 2026</dt>
 <dd><p><strong>Des compteurs qui ne parcourent plus les lignes.</strong> Un agrégat lit un index déduit, une entrée par valeur distincte. Le tableau de bord de la Todo répond en 0,92 ms contre 3,24 pour Symfony, et ne ralentit plus quand les listes grossissent.</p></dd>
 <dt>19 décembre 2026</dt>

@@ -104,7 +104,7 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 21, 2026</dt>
-<dd><p><strong>Memory no longer grows past the cache.</strong> An allocator that returns freed pages: at peak load, Notes holds 776 MB instead of 2.4 GB, and the to-do app 458 instead of 659, with no loss of throughput.</p></dd>
+<dd><p><strong>Notes memory halved under load.</strong> An allocator that returns freed pages: 1.2 GB at most instead of 2.4, at equal throughput. The storage cache remains, kept after a peak: up to 512 MB on a large database.</p></dd>
 <dt>December 20, 2026</dt>
 <dd><p><strong>Counts that no longer scan rows.</strong> An aggregate reads a deduced index, one entry per distinct value. The to-do dashboard answers in 0.92 ms against 3.24 for Symfony, and no longer slows down as lists grow.</p></dd>
 <dt>December 19, 2026</dt>

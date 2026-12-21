@@ -85,7 +85,7 @@ source: site/compare/notes.en.html, written here by site/compare.py (edit the so
 </table>
 </div>
 <p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Memory is given without double counting. The Symfony application's comes from its container.</p>
-<p>After the load, neither gives its memory back: Lingot keeps 2.4 GB, Symfony 1.38 GB, mostly PostgreSQL's cache.</p>
+<p>After the load, neither gives its memory back: Lingot keeps 2.4 GB, Symfony 1.38 GB, mostly PostgreSQL's cache. <strong>Measured again on December 21</strong>, after Lingot changed its allocator (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>): 1.21 GB at most under load instead of 2.4, then 1.09 GB kept, mostly its storage cache; throughput unchanged.</p>
 
 <h3>Throughput at 64 connections, in requests per second</h3>
 <ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>
@@ -197,7 +197,7 @@ source: site/compare/notes.en.html, written here by site/compare.py (edit the so
 <li><strong>Multi-word search.</strong> Symfony returns the notes that contain both words; Lingot's API searches both words as a single string and returns nothing. These scenarios therefore do not compare.</li>
 <li><strong>Creating and updating.</strong> In an ordinary notebook, 1,104 creations per second against 853, p99 of 101 ms against 415; for updates, 744 against 526. Lingot serializes its writes.</li>
 <li><strong>Import: twice as fast.</strong> 82 s against 159 s.</li>
-<li><strong>Memory.</strong> 245 MB at rest against 594 MB, 1.36 GB at most under load against 2.4 GB.</li>
+<li><strong>Memory at rest.</strong> 245 MB against 594 MB (723 MB on December 21: a search during preparation fills Lingot's storage cache). Under load, Symfony peaked at 1.36 GB against 2.4 GB; since December 21, Lingot peaks lower, at 1.21 GB (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>).</li>
 </ul>
 <h3>What Lingot does about it</h3>
 <p>Listed as upcoming work, with no promised date: a slow request must not stop the others; splitting a text into words inside a query; the <code>PATCH</code> method and parameters that tell "absent" from <code>null</code>; a per-route size bound without a "busy" refusal; an access rule that answers 404; an empty <code>limit</code> refused; a file name passed whole to the action.</p>
