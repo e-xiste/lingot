@@ -69,7 +69,7 @@ description: Des carnets de notes partagés, écrits deux fois à l'aveugle, en 
 <h3>Import, démarrage, mémoire</h3>
 {{cmp measures}}
 <p class="note">La colonne « Rapport » donne la plus grande valeur divisée par la plus petite et nomme la livraison qui fait mieux ; « ≈ » en dessous de 5 % d'écart. La mémoire est donnée sans double compte. Celle de l'application Symfony vient de son conteneur.</p>
-<p>Après la charge, aucune des deux ne rend sa mémoire : Lingot garde 2,4 Go, Symfony 1,38 Go, surtout le cache de PostgreSQL. <strong>Remesuré le 21 décembre</strong>, après le changement d'allocateur de Lingot (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>) : 1,21 Go au plus sous charge au lieu de 2,4, puis 1,09 Go gardés, son cache de stockage pour l'essentiel ; débits inchangés.</p>
+<p>Après la charge, aucune des deux ne rend sa mémoire : Lingot garde 2,4 Go, Symfony 1,38 Go, surtout le cache de PostgreSQL. <strong>Remesuré le 21 décembre</strong>, après le changement d'allocateur de Lingot (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>) : 1,21 Go au plus sous charge au lieu de 2,4, puis 1,09 Go gardés, dont 0,54 Go au plus pour son cache de stockage ; débits inchangés. Le binaire d'avant ce changement, remesuré le même jour, montait à 3,16 Go.</p>
 
 <h3>Débit à 64 connexions, en requêtes par seconde</h3>
 {{cmp throughput 64}}

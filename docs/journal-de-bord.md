@@ -1640,3 +1640,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 
 - Course trouvée dans `Account::drop` (`lingot-web/src/live.rs`) : le récepteur du flux était lâché après le verrou, deux derniers flux fermés ensemble laissaient l'entrée du compte. Corrigé sans toucher au test instable.
 - Essai unitaire nouveau : l'ancien code échoue 1 fois sur 3, le nouveau jamais (8 sur 8) ; `live_access` 12 sur 12.
+
+## Contre-essai de #2 : mimalloc confirmé en campagne complète (21 décembre 2026)
+
+- Le testeur trouvait la glibc 15 à 30 % plus légère sur des essais courts. Campagnes complètes du binaire d'avant #2 : Notes 3 155 Mo au plus haut contre 1 212 avec mimalloc (la recherche plein texte fait gonfler la glibc) ; Todo 20 à 25 % plus légère en lecture, 820 contre 799 Mo au plus haut. mimalloc reste.
+- Grandes images : une PNG de 36 Mo faisait échouer le réducteur (réserve de 32 Mio de mimalloc) ; réserve à 0, essai qui génère l'image.
+- `LINGOT_CACHE_MB` validé au démarrage, défaut calé sur le groupe de contrôle ; pages de comparaison corrigées (part du cache, 273 Mo).
+- Leçon : départager deux allocateurs sur la campagne complète, pas sur des scénarios choisis.

@@ -150,8 +150,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/exploitation",
-        4_100,
-        "15 décembre 2026 : `--port` et `import_password_cost`, que l'agent de Réservations a contournés par une copie de l'application et 146 s d'import. banc n° 4 : la précision après le code de `X-Lingot-Error` et le jeton `_csrf` d'une page sans formulaire, deux défauts du script de vérification de l'agent. le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
+        4_150,
+        "21 décembre 2026 (contre-essai de #2) : `LINGOT_CACHE_MB` faux refusé au démarrage et défaut calé sur la mémoire du conteneur, que l'agent qui déploie doit connaître. 15 décembre 2026 : `--port` et `import_password_cost`, que l'agent de Réservations a contournés par une copie de l'application et 146 s d'import. banc n° 4 : la précision après le code de `X-Lingot-Error` et le jeton `_csrf` d'une page sans formulaire, deux défauts du script de vérification de l'agent. le format CSV par type, `lingot try` et l'état `pending` : banc n° 2 ; les bornes de l'essai (boucle locale, jamais de tunnel) : rapport n° 62",
     ),
     (
         "lingot://recettes/direct",

@@ -77,18 +77,54 @@ pub enum Mode {
 /// liste (128 Mio suffisent à ses lectures) et sur le mélange qui suit
 /// 1,5 million de créations (256 Mio). Ce qui ne redescendait pas après un
 /// pic, c'était l'émiettement de l'allocateur de la glibc, réglé par mimalloc.
+///
+/// Contre-essai du 21 décembre 2026 : une valeur illisible prenait le défaut
+/// en silence, et une valeur énorme débordait en zéro. Elle est maintenant
+/// refusée au démarrage (`cache_setting`) ; le défaut suit aussi la limite
+/// du groupe de contrôle, comme le budget des envois.
 pub fn cache_bytes() -> usize {
-    std::env::var("LINGOT_CACHE_MB")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or_else(|| default_cache_mb(machine_memory_mb()))
-        << 20
+    cache_setting().unwrap_or_else(|_| default_cache_mb(memory_mb()) << 20)
+}
+
+/// Le cache demandé par `LINGOT_CACHE_MB`, en octets, ou le défaut ; `Err` :
+/// la valeur n'est pas un nombre entier de Mio entre 0 et la mémoire de la
+/// machine (ou de son groupe de contrôle).
+pub fn cache_setting() -> Result<usize, String> {
+    let asked = std::env::var("LINGOT_CACHE_MB").ok();
+    cache_mb(asked.as_deref(), memory_mb()).map(|mb| mb << 20)
+}
+
+/// Plus grande valeur admise quand la mémoire est inconnue : 1 Tio.
+const MAX_CACHE_MB: usize = 1 << 20;
+
+fn cache_mb(asked: Option<&str>, memory: Option<usize>) -> Result<usize, String> {
+    let Some(v) = asked else {
+        return Ok(default_cache_mb(memory));
+    };
+    let max = memory.unwrap_or(MAX_CACHE_MB).min(MAX_CACHE_MB);
+    match v.parse::<usize>() {
+        Ok(mb) if mb <= max => Ok(mb),
+        _ => Err(format!(
+            "error: LINGOT_CACHE_MB=`{v}` is not a whole number of MiB between 0 and {max} (the memory of this machine or of its control group)\n  fix: set LINGOT_CACHE_MB to a number such as {}, or unset it to use one eighth of the memory",
+            default_cache_mb(memory)
+        )),
+    }
 }
 
 /// Le cache par défaut, en Mio, d'une machine de `memory` Mio (`None` :
 /// inconnue).
 fn default_cache_mb(memory: Option<usize>) -> usize {
     memory.map_or(512, |m| (m / 8).clamp(64, 512))
+}
+
+/// Mémoire dont dispose le processus, en Mio : celle de la machine, ou la
+/// limite de son groupe de contrôle si elle est plus petite.
+fn memory_mb() -> Option<usize> {
+    let group = app::memory_limit().map(|b| (b >> 20) as usize);
+    match (machine_memory_mb(), group) {
+        (Some(m), Some(g)) => Some(m.min(g)),
+        (m, g) => m.or(g),
+    }
 }
 
 /// Mémoire de la machine, en Mio (`MemTotal` de `/proc/meminfo`).
@@ -237,7 +273,7 @@ fn open_store_as(program: &Program, unkeyed: bool) -> Result<Store, String> {
         )),
         (Err(e), _) => return Err(e),
     };
-    let store = Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
+    let store = Store::open_reporting(&path, &program.schema.trees, cache_setting()?, on_repair).map_err(|e| {
         if lingot_store::backup::already_open(&e) {
             format!(
                 "error[{}]: `{}` is open in another process (a running `lingot serve` or `lingot dev`, or a `lingot restore` in progress)\n  fix: stop that process, or wait for the restore to finish, then retry",
@@ -2498,6 +2534,29 @@ mod r59_tests {
         assert_eq!(default_cache_mb(Some(65536)), 512);
         // La machine des essais dit sa mémoire.
         assert!(machine_memory_mb().is_none_or(|m| m > 0));
+    }
+
+    #[test]
+    fn a_cache_setting_is_a_whole_number_of_mib_within_the_memory() {
+        assert_eq!(cache_mb(None, Some(16_000)), Ok(512));
+        assert_eq!(cache_mb(Some("0"), Some(16_000)), Ok(0));
+        assert_eq!(cache_mb(Some("64"), Some(16_000)), Ok(64));
+        assert_eq!(cache_mb(Some("16000"), Some(16_000)), Ok(16_000));
+        for bad in [
+            "abc",
+            "-1",
+            "64M",
+            " 64",
+            "16001",
+            "17592186044416",
+            "18446744073709551615",
+        ] {
+            let e = cache_mb(Some(bad), Some(16_000)).unwrap_err();
+            assert!(e.contains("fix: set LINGOT_CACHE_MB"), "{e}");
+        }
+        // Mémoire inconnue : 1 Tio au plus.
+        assert_eq!(cache_mb(Some("1048576"), None), Ok(1 << 20));
+        assert!(cache_mb(Some("1048577"), None).is_err());
     }
     use super::IdleWrite;
     use std::time::{Duration, Instant};

@@ -28,11 +28,14 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 /// Attente d'une place libre, au plus ; au-delà, 503.
 pub const WAIT: Duration = Duration::from_secs(20);
 /// Réserve d'adresses de l'allocateur (mimalloc, issue #2) dans le processus
-/// de réduction : 1 Gio par défaut, bien au-delà de son espace d'adresses
-/// (`child_memory`), et 32 Mio suffisent à une réduction. Le serveur garde
-/// la réserve par défaut : avec 32 Mio, la page d'accueil de la Todo perdait
-/// 5 % de débit.
-pub const CHILD_ARENAS: &str = "32MiB";
+/// de réduction : aucune. La réserve par défaut (1 Gio) dépasse son espace
+/// d'adresses (`child_memory`) ; une réserve de 32 Mio faisait échouer toute
+/// allocation plus grande qu'elle (les pixels d'une PNG de 3000 × 3000 :
+/// 36 Mo), l'allocateur cherchant une nouvelle réserve au-delà de la borne
+/// (contre-essai de #2). Sans réserve, chaque grande allocation est
+/// demandée au système à sa taille. Le serveur garde la réserve par
+/// défaut : avec 32 Mio, la page d'accueil de la Todo perdait 5 % de débit.
+pub const CHILD_ARENAS: &str = "0";
 
 /// Espace d'adresses du processus de réduction hors image et hors
 /// réduction : le binaire projeté (12 Mio), la pile, l'allocateur.

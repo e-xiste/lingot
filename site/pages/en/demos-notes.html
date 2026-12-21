@@ -85,7 +85,7 @@ source: site/compare/notes.en.html, written here by site/compare.py (edit the so
 </table>
 </div>
 <p class="note">The "Ratio" column gives the larger value divided by the smaller and names the delivery that does better; "≈" below a 5% gap. Memory is given without double counting. The Symfony application's comes from its container.</p>
-<p>After the load, neither gives its memory back: Lingot keeps 2.4 GB, Symfony 1.38 GB, mostly PostgreSQL's cache. <strong>Measured again on December 21</strong>, after Lingot changed its allocator (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>): 1.21 GB at most under load instead of 2.4, then 1.09 GB kept, mostly its storage cache; throughput unchanged.</p>
+<p>After the load, neither gives its memory back: Lingot keeps 2.4 GB, Symfony 1.38 GB, mostly PostgreSQL's cache. <strong>Measured again on December 21</strong>, after Lingot changed its allocator (<a href="https://github.com/e-xiste/lingot/issues/2">issue #2</a>): 1.21 GB at most under load instead of 2.4, then 1.09 GB kept, of which 0.54 GB at most is its storage cache; throughput unchanged. The binary from before this change, measured again the same day, rose to 3.16 GB.</p>
 
 <h3>Throughput at 64 connections, in requests per second</h3>
 <ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>

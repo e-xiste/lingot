@@ -92,7 +92,7 @@ path = "data/notes.redb"
 <p>Environment variables:</p>
 <ul>
 <li><code>LINGOT_LOG=off</code> turns off the request log on the console of <code>serve</code>; <code>LINGOT_LOG=json</code> writes it as JSON lines. The log on disk stays.</li>
-<li><code>LINGOT_CACHE_MB</code> sets the storage cache, in MB: by default one eighth of the machine's memory, between 64 and 512. The cache fills as pages are read and written, up to that ceiling, and does not give them back; a small database only costs its own size. Lowering it makes a large database slower.</li>
+<li><code>LINGOT_CACHE_MB</code> sets the storage cache, in MB: by default one eighth of the memory of the machine or its container, between 64 and 512. An unreadable value, or one above that memory, stops the server from starting. The cache fills as pages are read and written, up to that ceiling, and does not give them back; a small database only costs its own size. Lowering it makes a large database slower.</li>
 <li><code>LINGOT_STOP_SECONDS</code> bounds the wait for in-flight requests on shutdown, 10 s by default.</li>
 <li><code>LINGOT_SECRET_&lt;NAME&gt;</code> holds the value of an external effect's <code>secret('NAME')</code>; if it is missing, <code>serve</code> does not start.</li>
 <li>The variable named by <code>[operator] token_env</code> holds the operator's secret; <code>lingot.toml</code> only has its name.</li>

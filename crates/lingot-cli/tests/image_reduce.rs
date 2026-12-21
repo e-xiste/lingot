@@ -344,6 +344,94 @@ fn the_reducer_process_reads_stdin_and_answers_on_stdout() {
     assert_eq!(code, Some(2));
 }
 
+/// Une PNG valide de `side` × `side` en RVBA de pixels aléatoires, sans
+/// compression (blocs « stockés ») : plus de 4 octets par pixel.
+fn noisy_png(side: u32) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        out.extend(crc32(&out[start..]).to_be_bytes());
+    }
+    fn crc32(b: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for &x in b {
+            c ^= x as u32;
+            for _ in 0..8 {
+                c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            }
+        }
+        !c
+    }
+    let mut s = 12345u32;
+    // Chaque ligne : l'octet de filtre (0, aucun) puis les pixels.
+    let row = (side * 4 + 1) as usize;
+    let raw: Vec<u8> = (0..row * side as usize)
+        .map(|i| {
+            if i % row == 0 {
+                return 0;
+            }
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s >> 24) as u8
+        })
+        .collect();
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in &raw {
+        a = (a + x as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        let n = block.len() as u16;
+        z.extend(n.to_le_bytes());
+        z.extend((!n).to_le_bytes());
+        z.extend(*block);
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend(side.to_be_bytes());
+    ihdr.extend(side.to_be_bytes());
+    ihdr.extend([8, 6, 0, 0, 0]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// Issue #2, contre-essai : une image de plus de 32 Mo (admise quand
+/// l'application relève sa taille d'entrée) se réduit dans le processus à
+/// part, avec la réserve d'adresses que le serveur lui donne. Avec une
+/// réserve de 32 Mio, le décodage d'une PNG de 3000 × 3000 (36 Mo de
+/// pixels) échouait (« memory allocation of 36000000 bytes failed »,
+/// code 134) et l'envoi recevait `not_an_image`.
+#[test]
+fn the_reducer_process_decodes_an_image_larger_than_32_mib() {
+    let input = noisy_png(3000);
+    assert!(input.len() > 36_000_000);
+    let mut child = Command::new(BIN)
+        .args(["__reduce-image", "100", "1000000"])
+        .arg(input.len().to_string())
+        .env_clear()
+        .env("MIMALLOC_ARENA_RESERVE", lingot_web::images::CHILD_ARENAS)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let feed = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().unwrap();
+    feed.join().unwrap().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stdout[0], b'p', "{}", String::from_utf8_lossy(&out.stdout));
+}
+
 /// Une limite de `/proc/<pid>/limits` : (souple, dure).
 fn limit(limits: &str, name: &str) -> (String, String) {
     let line = limits
