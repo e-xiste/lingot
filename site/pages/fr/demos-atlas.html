@@ -7,7 +7,7 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Atlas : Lingot face à Symfony</h1>
-<p class="lede">Deux agents IA ont écrit le même atlas de pays et de villes, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. L'enjeu est l'interface : tableau trié et paginé sur un million de villes, onglets, menu, dialogue, tiroir, infobulle, suggestions, thème sombre, le tout utilisable au clavier et sans JavaScript. Voici l'essai du 18 décembre 2026.</p>
+<p class="lede">Deux agents IA ont écrit le même atlas de pays et de villes, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. L'enjeu est l'interface : tableau trié et paginé sur un million de villes, onglets, menu, dialogue, tiroir, infobulle, suggestions, thème sombre, le tout utilisable au clavier et sans JavaScript. Voici l'essai du 18 décembre 2026 ; Lingot a été remesuré seul le 21 décembre, avec le binaire du jour et la même livraison.</p>
 </div>
 </section>
 
@@ -69,14 +69,14 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <table class="cmp">
 <thead><tr><th>Mesure</th><th class="n">Lingot</th><th class="n">Symfony</th><th class="n">Rapport</th></tr></thead>
 <tbody>
-<tr><th>Import du grand jeu</th><td class="n">73,2 s</td><td class="n">23,1 s</td><td class="n">×3,2 Symfony</td></tr>
-<tr><th>Données sur disque après l'import</th><td class="n">908,1 Mo</td><td class="n">520,8 Mo</td><td class="n">×1,74 Symfony</td></tr>
-<tr><th>Démarrage à froid, base de Symfony arrêtée</th><td class="n">29 ms</td><td class="n">1 616 ms</td><td class="n">×56 Lingot</td></tr>
-<tr><th>Démarrage à froid, base de Symfony déjà lancée</th><td class="n">29 ms</td><td class="n">843 ms</td><td class="n">×29 Lingot</td></tr>
-<tr><th>Mémoire au repos</th><td class="n">252,7 Mo</td><td class="n">145,3 Mo</td><td class="n">×1,74 Symfony</td></tr>
-<tr><th>Mémoire sous charge de lecture, maximum à 64 connexions</th><td class="n">258,8 Mo</td><td class="n">392,7 Mo</td><td class="n">×1,52 Lingot</td></tr>
-<tr><th>Mémoire sous charge, maximum de tous les scénarios</th><td class="n">392,6 Mo</td><td class="n">559,3 Mo</td><td class="n">×1,42 Lingot</td></tr>
-<tr><th>Mémoire après la charge, au repos</th><td class="n">357,5 Mo</td><td class="n">559,4 Mo</td><td class="n">×1,56 Lingot</td></tr>
+<tr><th>Import du grand jeu</th><td class="n">70,9 s</td><td class="n">23,1 s</td><td class="n">×3,1 Symfony</td></tr>
+<tr><th>Données sur disque après l'import</th><td class="n">916,0 Mo</td><td class="n">520,8 Mo</td><td class="n">×1,76 Symfony</td></tr>
+<tr><th>Démarrage à froid, base de Symfony arrêtée</th><td class="n">35 ms</td><td class="n">1 616 ms</td><td class="n">×46 Lingot</td></tr>
+<tr><th>Démarrage à froid, base de Symfony déjà lancée</th><td class="n">35 ms</td><td class="n">843 ms</td><td class="n">×24 Lingot</td></tr>
+<tr><th>Mémoire au repos</th><td class="n">315,6 Mo</td><td class="n">145,3 Mo</td><td class="n">×2,2 Symfony</td></tr>
+<tr><th>Mémoire sous charge de lecture, maximum à 64 connexions</th><td class="n">366,0 Mo</td><td class="n">392,7 Mo</td><td class="n">×1,07 Lingot</td></tr>
+<tr><th>Mémoire sous charge, maximum de tous les scénarios</th><td class="n">719,6 Mo</td><td class="n">559,3 Mo</td><td class="n">×1,29 Symfony</td></tr>
+<tr><th>Mémoire après la charge, au repos</th><td class="n">693,2 Mo</td><td class="n">559,4 Mo</td><td class="n">×1,24 Symfony</td></tr>
 <tr><th>Processus au repos</th><td class="n">1</td><td class="n">11</td><td class="n">×11 Lingot</td></tr>
 </tbody>
 </table>
@@ -86,24 +86,24 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <h3>Débit à 64 connexions, en requêtes par seconde</h3>
 <ul class="legend"><li class="a">Lingot</li><li>Symfony</li></ul>
 <div class="bars">
-<div class="bars-row"><span>Accueil<small>GET /</small></span><div class="bar bar-a" style="--v:100%">14 193</div><div class="bar" style="--v:14.2%">2 015</div></div>
-<div class="bars-row"><span>Villes, vue par défaut<small>GET /cities</small></span><div class="bar bar-a" style="--v:100%">5 202</div><div class="bar" style="--v:43.6%">2 268</div></div>
-<div class="bars-row"><span>Villes, population décroissante, page du milieu<small>GET /cities?sort=-population&page=…</small></span><div class="bar bar-a" style="--v:100%">4 992</div><div class="bar" style="--v:42.1%">2 100</div></div>
-<div class="bars-row"><span>Villes, population croissante, page du milieu<small>GET /cities?sort=population&page=…</small></span><div class="bar bar-a" style="--v:85.6%">1 911</div><div class="bar" style="--v:100%">2 232</div></div>
-<div class="bars-row"><span>Villes, nom croissant, page du milieu<small>GET /cities?sort=name&page=…</small></span><div class="bar bar-a" style="--v:100%">5 496</div><div class="bar" style="--v:40.5%">2 224</div></div>
-<div class="bars-row"><span>Villes, nom décroissant, page du milieu<small>GET /cities?sort=-name&page=…</small></span><div class="bar bar-a" style="--v:100%">5 551</div><div class="bar" style="--v:40.2%">2 231</div></div>
-<div class="bars-row"><span>Villes de l'Inde (200 000), page 1<small>GET /cities?country=IN</small></span><div class="bar bar-a" style="--v:100%">5 592</div><div class="bar" style="--v:15.9%">887</div></div>
-<div class="bars-row"><span>Villes de l'Inde, page du milieu<small>GET /cities?country=IN&page=…</small></span><div class="bar bar-a" style="--v:100%">5 685</div><div class="bar" style="--v:38.4%">2 185</div></div>
-<div class="bars-row"><span>Filtre par un terme rare<small>GET /cities?q=estravi</small></span><div class="bar bar-a" style="--v:79.1%">2 077</div><div class="bar" style="--v:100%">2 624</div></div>
-<div class="bars-row"><span>Filtre par un terme fréquent<small>GET /cities?q=sa</small></span><div class="bar bar-a" style="--v:0.6%">12</div><div class="bar" style="--v:100%">1 978</div></div>
-<div class="bars-row"><span>Page d'une ville<small>GET /cities/{id}</small></span><div class="bar bar-a" style="--v:100%">13 491</div><div class="bar" style="--v:17.2%">2 315</div></div>
-<div class="bars-row"><span>Ville, onglet des chiffres<small>GET /cities/{id}?tab=figures</small></span><div class="bar bar-a" style="--v:100%">14 833</div><div class="bar" style="--v:15.7%">2 322</div></div>
-<div class="bars-row"><span>Page du grand pays<small>GET /countries/IN</small></span><div class="bar bar-a" style="--v:100%">13 784</div><div class="bar" style="--v:19.2%">2 646</div></div>
-<div class="bars-row"><span>Page d'un petit pays<small>GET /countries/{code}</small></span><div class="bar bar-a" style="--v:100%">4 157</div><div class="bar" style="--v:54.5%">2 266</div></div>
-<div class="bars-row"><span>Suggestions, préfixe courant<small>GET /api/cities/suggest?q=sa</small></span><div class="bar bar-a" style="--v:0.1%">6</div><div class="bar" style="--v:100%">4 208</div></div>
-<div class="bars-row"><span>Suggestions, préfixe rare<small>GET /api/cities/suggest?q=vestrav</small></span><div class="bar bar-a" style="--v:100%">4 504</div><div class="bar" style="--v:91.2%">4 106</div></div>
-<div class="bars-row"><span>API des villes<small>GET /api/cities</small></span><div class="bar bar-a" style="--v:100%">6 697</div><div class="bar" style="--v:48.1%">3 219</div></div>
-<div class="bars-row"><span>Envoyer une proposition<small>POST /cities/{id}/corrections</small></span><div class="bar bar-a" style="--v:100%">1 353</div><div class="bar" style="--v:57.3%">775</div></div>
+<div class="bars-row"><span>Accueil<small>GET /</small></span><div class="bar bar-a" style="--v:100%">17 678</div><div class="bar" style="--v:11.4%">2 015</div></div>
+<div class="bars-row"><span>Villes, vue par défaut<small>GET /cities</small></span><div class="bar bar-a" style="--v:100%">9 433</div><div class="bar" style="--v:24%">2 268</div></div>
+<div class="bars-row"><span>Villes, population décroissante, page du milieu<small>GET /cities?sort=-population&page=…</small></span><div class="bar bar-a" style="--v:100%">9 095</div><div class="bar" style="--v:23.1%">2 100</div></div>
+<div class="bars-row"><span>Villes, population croissante, page du milieu<small>GET /cities?sort=population&page=…</small></span><div class="bar bar-a" style="--v:100%">9 144</div><div class="bar" style="--v:24.4%">2 232</div></div>
+<div class="bars-row"><span>Villes, nom croissant, page du milieu<small>GET /cities?sort=name&page=…</small></span><div class="bar bar-a" style="--v:100%">9 105</div><div class="bar" style="--v:24.4%">2 224</div></div>
+<div class="bars-row"><span>Villes, nom décroissant, page du milieu<small>GET /cities?sort=-name&page=…</small></span><div class="bar bar-a" style="--v:100%">9 021</div><div class="bar" style="--v:24.7%">2 231</div></div>
+<div class="bars-row"><span>Villes de l'Inde (200 000), page 1<small>GET /cities?country=IN</small></span><div class="bar bar-a" style="--v:100%">9 063</div><div class="bar" style="--v:9.8%">887</div></div>
+<div class="bars-row"><span>Villes de l'Inde, page du milieu<small>GET /cities?country=IN&page=…</small></span><div class="bar bar-a" style="--v:100%">8 971</div><div class="bar" style="--v:24.4%">2 185</div></div>
+<div class="bars-row"><span>Filtre par un terme rare<small>GET /cities?q=estravi</small></span><div class="bar bar-a" style="--v:100%">8 614</div><div class="bar" style="--v:30.5%">2 624</div></div>
+<div class="bars-row"><span>Filtre par un terme fréquent<small>GET /cities?q=sa</small></span><div class="bar bar-a" style="--v:100%">8 138</div><div class="bar" style="--v:24.3%">1 978</div></div>
+<div class="bars-row"><span>Page d'une ville<small>GET /cities/{id}</small></span><div class="bar bar-a" style="--v:100%">16 659</div><div class="bar" style="--v:13.9%">2 315</div></div>
+<div class="bars-row"><span>Ville, onglet des chiffres<small>GET /cities/{id}?tab=figures</small></span><div class="bar bar-a" style="--v:100%">16 632</div><div class="bar" style="--v:14%">2 322</div></div>
+<div class="bars-row"><span>Page du grand pays<small>GET /countries/IN</small></span><div class="bar bar-a" style="--v:100%">16 651</div><div class="bar" style="--v:15.9%">2 646</div></div>
+<div class="bars-row"><span>Page d'un petit pays<small>GET /countries/{code}</small></span><div class="bar bar-a" style="--v:100%">16 631</div><div class="bar" style="--v:13.6%">2 266</div></div>
+<div class="bars-row"><span>Suggestions, préfixe courant<small>GET /api/cities/suggest?q=sa</small></span><div class="bar bar-a" style="--v:100%">20 550</div><div class="bar" style="--v:20.5%">4 208</div></div>
+<div class="bars-row"><span>Suggestions, préfixe rare<small>GET /api/cities/suggest?q=vestrav</small></span><div class="bar bar-a" style="--v:100%">20 679</div><div class="bar" style="--v:19.9%">4 106</div></div>
+<div class="bars-row"><span>API des villes<small>GET /api/cities</small></span><div class="bar bar-a" style="--v:100%">18 825</div><div class="bar" style="--v:17.1%">3 219</div></div>
+<div class="bars-row"><span>Envoyer une proposition<small>POST /cities/{id}/corrections</small></span><div class="bar bar-a" style="--v:100%">1 575</div><div class="bar" style="--v:49.2%">775</div></div>
 </div>
 <p class="note">Chaque ligne a sa propre échelle : les barres se comparent deux à deux, pas d'une ligne à l'autre.</p><p class="note">Retirés de ce tableau (mesure invalide ou résultats différents, voir le texte) : Export CSV de 10 000 lignes.</p>
 
@@ -113,27 +113,27 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <table class="cmp">
 <thead><tr><th>Scénario</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th><th class="n">p99 Lingot</th><th class="n">p99 Symfony</th></tr></thead>
 <tbody>
-<tr><th>Accueil</th><td class="n">3,79 ms</td><td class="n">31,1 ms</td><td class="n">14,1 ms</td><td class="n">54,1 ms</td></tr>
-<tr><th>Villes, vue par défaut</th><td class="n">11,6 ms</td><td class="n">27,2 ms</td><td class="n">30,3 ms</td><td class="n">54,0 ms</td></tr>
-<tr><th>Villes, population décroissante, page du milieu</th><td class="n">11,8 ms</td><td class="n">28,6 ms</td><td class="n">35,7 ms</td><td class="n">73,5 ms</td></tr>
-<tr><th>Page d'une ville</th><td class="n">3,76 ms</td><td class="n">26,1 ms</td><td class="n">17,9 ms</td><td class="n">62,6 ms</td></tr>
-<tr><th>Page du grand pays</th><td class="n">3,93 ms</td><td class="n">23,6 ms</td><td class="n">14,3 ms</td><td class="n">44,0 ms</td></tr>
-<tr><th>Filtre par un terme fréquent</th><td class="n">5 698 ms</td><td class="n">28,4 ms</td><td class="n">11 376 ms</td><td class="n">88,1 ms</td></tr>
-<tr><th>Suggestions, préfixe courant</th><td class="n">9 662 ms</td><td class="n">14,9 ms</td><td class="n">18 723 ms</td><td class="n">30,9 ms</td></tr>
-<tr><th>Envoyer une proposition</th><td class="n">33,5 ms</td><td class="n">39,3 ms</td><td class="n">78,6 ms</td><td class="n">78,8 ms</td></tr>
+<tr><th>Accueil</th><td class="n">3,00 ms</td><td class="n">31,1 ms</td><td class="n">11,3 ms</td><td class="n">54,1 ms</td></tr>
+<tr><th>Villes, vue par défaut</th><td class="n">6,49 ms</td><td class="n">27,2 ms</td><td class="n">14,8 ms</td><td class="n">54,0 ms</td></tr>
+<tr><th>Villes, population décroissante, page du milieu</th><td class="n">6,74 ms</td><td class="n">28,6 ms</td><td class="n">14,9 ms</td><td class="n">73,5 ms</td></tr>
+<tr><th>Page d'une ville</th><td class="n">3,18 ms</td><td class="n">26,1 ms</td><td class="n">12,0 ms</td><td class="n">62,6 ms</td></tr>
+<tr><th>Page du grand pays</th><td class="n">3,18 ms</td><td class="n">23,6 ms</td><td class="n">11,9 ms</td><td class="n">44,0 ms</td></tr>
+<tr><th>Filtre par un terme fréquent</th><td class="n">7,55 ms</td><td class="n">28,4 ms</td><td class="n">16,8 ms</td><td class="n">88,1 ms</td></tr>
+<tr><th>Suggestions, préfixe courant</th><td class="n">2,58 ms</td><td class="n">14,9 ms</td><td class="n">9,85 ms</td><td class="n">30,9 ms</td></tr>
+<tr><th>Envoyer une proposition</th><td class="n">13,6 ms</td><td class="n">39,3 ms</td><td class="n">91,9 ms</td><td class="n">78,8 ms</td></tr>
 </tbody>
 </table>
 </div>
-<p>Lingot tient l'objectif pour la page d'une ville (17,9 ms) et celle du grand pays ; Symfony ne le tient pour aucune page. Aucune des deux ne le tient pour la proposition, à 79 ms chacune.</p>
+<p>Lingot tient l'objectif pour toutes les pages et suggestions de ce tableau, de 9,8 à 16,8 ms ; Symfony ne le tient pour aucune. Aucune des deux ne le tient pour la proposition : 79 ms pour Symfony, 92 ms pour Lingot.</p>
 
 <h3>Envoyer une proposition, aux trois niveaux</h3>
 <div class="table-scroll">
 <table class="cmp">
 <thead><tr><th>Connexions</th><th class="n">Débit Lingot</th><th class="n">Débit Symfony</th><th class="n">Rapport</th><th class="n">p50 Lingot</th><th class="n">p50 Symfony</th></tr></thead>
 <tbody>
-<tr><th>1</th><td class="n">274 req/s</td><td class="n">112 req/s</td><td class="n">×2,4 Lingot</td><td class="n">2,32 ms</td><td class="n">2,93 ms</td></tr>
-<tr><th>16</th><td class="n">907 req/s</td><td class="n">393 req/s</td><td class="n">×2,3 Lingot</td><td class="n">9,03 ms</td><td class="n">18,2 ms</td></tr>
-<tr><th>64</th><td class="n">1 353 req/s</td><td class="n">775 req/s</td><td class="n">×1,74 Lingot</td><td class="n">33,5 ms</td><td class="n">39,3 ms</td></tr>
+<tr><th>1</th><td class="n">490 req/s</td><td class="n">112 req/s</td><td class="n">×4,4 Lingot</td><td class="n">0,99 ms</td><td class="n">2,93 ms</td></tr>
+<tr><th>16</th><td class="n">1 849 req/s</td><td class="n">393 req/s</td><td class="n">×4,7 Lingot</td><td class="n">4,12 ms</td><td class="n">18,2 ms</td></tr>
+<tr><th>64</th><td class="n">1 575 req/s</td><td class="n">775 req/s</td><td class="n">×2,0 Lingot</td><td class="n">13,6 ms</td><td class="n">39,3 ms</td></tr>
 </tbody>
 </table>
 </div>
@@ -144,15 +144,15 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <table class="cmp">
 <thead><tr><th>Page (octets)</th><th class="n">Brut Lingot</th><th class="n">Brut Symfony</th><th class="n">Rapport</th><th class="n">Transmis Lingot</th><th class="n">Transmis Symfony</th><th class="n">Rapport</th></tr></thead>
 <tbody>
-<tr><th>Accueil</th><td class="n">24 739</td><td class="n">26 676</td><td class="n">×1,08 Lingot</td><td class="n">13 523</td><td class="n">8 334</td><td class="n">×1,62 Symfony</td></tr>
-<tr><th>Pays</th><td class="n">62 564</td><td class="n">126 471</td><td class="n">×2,0 Lingot</td><td class="n">19 139</td><td class="n">18 984</td><td class="n">≈</td></tr>
-<tr><th>Grand pays</th><td class="n">25 727</td><td class="n">27 806</td><td class="n">×1,08 Lingot</td><td class="n">13 897</td><td class="n">8 698</td><td class="n">×1,60 Symfony</td></tr>
-<tr><th>Petit pays</th><td class="n">25 692</td><td class="n">27 789</td><td class="n">×1,08 Lingot</td><td class="n">13 967</td><td class="n">8 796</td><td class="n">×1,59 Symfony</td></tr>
-<tr><th>Villes</th><td class="n">38 454</td><td class="n">40 034</td><td class="n">≈</td><td class="n">16 967</td><td class="n">11 823</td><td class="n">×1,44 Symfony</td></tr>
-<tr><th>Ville</th><td class="n">25 530</td><td class="n">25 711</td><td class="n">≈</td><td class="n">13 911</td><td class="n">8 417</td><td class="n">×1,65 Symfony</td></tr>
-<tr><th>Ville, chiffres</th><td class="n">25 566</td><td class="n">25 723</td><td class="n">≈</td><td class="n">13 909</td><td class="n">8 422</td><td class="n">×1,65 Symfony</td></tr>
-<tr><th>Confirmation du retrait</th><td class="n">21 294</td><td class="n">23 040</td><td class="n">×1,08 Lingot</td><td class="n">12 902</td><td class="n">7 760</td><td class="n">×1,66 Symfony</td></tr>
-<tr><th>À propos</th><td class="n">22 203</td><td class="n">24 792</td><td class="n">×1,12 Lingot</td><td class="n">13 222</td><td class="n">8 181</td><td class="n">×1,62 Symfony</td></tr>
+<tr><th>Accueil</th><td class="n">24 739</td><td class="n">26 676</td><td class="n">×1,08 Lingot</td><td class="n">7 898</td><td class="n">8 334</td><td class="n">×1,06 Lingot</td></tr>
+<tr><th>Pays</th><td class="n">62 564</td><td class="n">126 471</td><td class="n">×2,0 Lingot</td><td class="n">13 513</td><td class="n">18 984</td><td class="n">×1,40 Lingot</td></tr>
+<tr><th>Grand pays</th><td class="n">25 727</td><td class="n">27 806</td><td class="n">×1,08 Lingot</td><td class="n">8 267</td><td class="n">8 698</td><td class="n">×1,05 Lingot</td></tr>
+<tr><th>Petit pays</th><td class="n">25 692</td><td class="n">27 789</td><td class="n">×1,08 Lingot</td><td class="n">8 348</td><td class="n">8 796</td><td class="n">×1,05 Lingot</td></tr>
+<tr><th>Villes</th><td class="n">38 454</td><td class="n">40 034</td><td class="n">≈</td><td class="n">11 342</td><td class="n">11 823</td><td class="n">≈</td></tr>
+<tr><th>Ville</th><td class="n">25 530</td><td class="n">25 711</td><td class="n">≈</td><td class="n">8 286</td><td class="n">8 417</td><td class="n">≈</td></tr>
+<tr><th>Ville, chiffres</th><td class="n">25 566</td><td class="n">25 723</td><td class="n">≈</td><td class="n">8 290</td><td class="n">8 422</td><td class="n">≈</td></tr>
+<tr><th>Confirmation du retrait</th><td class="n">21 294</td><td class="n">23 040</td><td class="n">×1,08 Lingot</td><td class="n">7 281</td><td class="n">7 760</td><td class="n">×1,07 Lingot</td></tr>
+<tr><th>À propos</th><td class="n">22 203</td><td class="n">24 792</td><td class="n">×1,12 Lingot</td><td class="n">7 592</td><td class="n">8 181</td><td class="n">×1,08 Lingot</td></tr>
 </tbody>
 </table>
 </div>
@@ -175,7 +175,7 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <tr><th>dont SQL</th><td class="n">0</td><td class="n">84 (1 fichier)</td><td class="n"></td></tr>
 <tr><th>Fichiers générés par un outil, comptés à part</th><td class="n">1 270 lignes (10 fichiers)</td><td class="n">6 065 lignes (21 fichiers)</td><td class="n"></td></tr>
 <tr><th>Dépendances : paquets, binaires, images</th><td class="n">1</td><td class="n">39</td><td class="n">×39 Lingot</td></tr>
-<tr><th>Dépendances : taille</th><td class="n">15,6 Mo</td><td class="n">327,5 Mo</td><td class="n">×21 Lingot</td></tr>
+<tr><th>Dépendances : taille</th><td class="n">16,2 Mo</td><td class="n">327,5 Mo</td><td class="n">×20 Lingot</td></tr>
 </tbody>
 </table>
 </div>
@@ -187,14 +187,15 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <h2 class="bar-red">Là où Symfony fait mieux</h2>
 <ul>
 <li><strong>La justesse et le temps d'écriture.</strong> 144 tests sur 144 contre 135, et 8 sur 8 contre 6 sur le grand jeu ; 33 minutes contre 48.</li>
-<li><strong>La recherche par un terme fréquent, de 166 à 700 fois.</strong> Le filtre <code>q=sa</code> : 1 978 requêtes par seconde contre 12, p50 de 28 ms contre 5,7 s. La suggestion d'un préfixe courant : 4 208 contre 6. Symfony s'appuie sur un index de trigrammes et un cache ; hors cache, son premier appel reste à 56 ms contre 1,4 s pour Lingot. L'API filtrée répond en 12 ms contre 3,3 s.</li>
-<li><strong>L'export</strong> : 23 ms contre 252 ms à une connexion, et aucun refus en charge.</li>
-<li><strong>L'import</strong> : 23 s contre 73 s. <strong>Le disque</strong> : 521 Mo contre 908 Mo, que les positions précalculées de Lingot alourdissent.</li>
-<li><strong>La mémoire au repos</strong> : 145 Mo contre 253 Mo.</li>
+<li><strong>Le premier appel d'un terme de recherche.</strong> Un terme jamais vu coûte à Symfony de 40 à 60 ms ; à Lingot, 1,4 s pour un terme fréquent et 3,4 s pour un terme rare. Les appels suivants sont repris du cache des deux côtés.</li>
+<li><strong>L'export</strong> : 23 ms contre 245 ms à une connexion, et aucun refus en charge.</li>
+<li><strong>L'import</strong> : 23 s contre 71 s. <strong>Le disque</strong> : 521 Mo contre 916 Mo, que les positions précalculées de Lingot alourdissent.</li>
+<li><strong>La mémoire</strong> : 145 Mo contre 316 Mo au repos, 559 Mo contre 720 Mo sous charge. Lingot remplit son cache de stockage, jusqu'à 512 Mio par défaut et réglable par <code>LINGOT_CACHE_MB</code>.</li>
+<li><strong>Le 99ᵉ centile d'une proposition à 64 connexions</strong> : 79 ms contre 92 ms.</li>
 <li><strong>Le poids transmis</strong> : la feuille de style de Lingot part sans compression.</li>
 </ul>
 <h3>Ce que Lingot en fait</h3>
-<p>Chaque manque est une issue de la <a href="{{github}}/milestone/1">release v0.1</a> : la page N avec un filtre, la session anonyme, la durée du cookie, le type et les erreurs des fichiers produits, l'avertissement de <code>lingot check</code>, et la recherche fréquente, qui rejoint le défaut le plus grave relevé par Notes : une requête lente ne doit plus retenir les autres.</p>
+<p>Chaque manque est une issue de la <a href="{{github}}/milestone/1">release v0.1</a> : la page N avec un filtre, la session anonyme, la durée du cookie, le type et les erreurs des fichiers produits, l'avertissement de <code>lingot check</code>, et la recherche fréquente. Depuis le 21 décembre, Lingot reprend le résultat d'une vue tant que les tables lues n'ont pas changé : la recherche fréquente est passée de 12 à 8 138 requêtes par seconde. Le premier appel d'un terme reste lent, c'est l'<a href="{{github}}/issues/32">issue 32</a>.</p>
 </div>
 </section>
 
@@ -202,10 +203,9 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <div class="wrap text">
 <h2 class="bar-green">Là où Lingot fait mieux</h2>
 <ul>
-<li><strong>Toutes les autres lectures</strong>, de 1,8 à 7 fois le débit de Symfony à 64 connexions : l'accueil sert 14 193 requêtes par seconde contre 2 015, la page d'une ville 13 491 contre 2 315 (p99 de 17,9 ms contre 63), la liste par défaut 5 202 contre 2 268.</li>
-<li><strong>Envoyer une proposition</strong> : 1 353 par seconde contre 775, à p99 égal.</li>
-<li><strong>La mémoire sous charge</strong> : 393 Mo au plus contre 559 Mo.</li>
-<li><strong>Le démarrage à froid</strong> : 29 ms, contre 843 ms pour Symfony quand sa base tourne déjà et 1 616 ms quand il faut la relancer.</li>
+<li><strong>Toutes les lectures mesurées</strong>, de 3,3 à 10 fois le débit de Symfony à 64 connexions : l'accueil sert 17 678 requêtes par seconde contre 2 015, la page d'une ville 16 659 contre 2 315 (p99 de 12 ms contre 63), la liste par défaut 9 433 contre 2 268, la recherche fréquente 8 138 contre 1 978, la suggestion 20 550 contre 4 208.</li>
+<li><strong>Envoyer une proposition</strong> : 1 575 par seconde contre 775.</li>
+<li><strong>Le démarrage à froid</strong> : 35 ms, contre 843 ms pour Symfony quand sa base tourne déjà et 1 616 ms quand il faut la relancer.</li>
 <li><strong>Le code</strong> : 1 420 lignes contre 2 092, un processus, contre deux conteneurs et 38 paquets Composer.</li>
 </ul>
 </div>
@@ -219,7 +219,7 @@ source: site/compare/atlas.fr.html, written here by site/compare.py (edit the so
 <li><strong>Les deux livraisons ne font pas tout à fait la même chose.</strong> Celle de Lingot ne sait pas sauter à la page N avec un filtre de texte : seule la première page filtrée est mesurée, des deux côtés.</li>
 <li><strong>Le générateur de charge tourne sur la machine mesurée</strong>, qui a 4 cœurs : les rapports sont comprimés pour les pages les plus rapides.</li>
 <li><strong>Des écarts de plus de 20 % entre répétitions</strong>, chez les deux : le compte rendu complet les liste.</li>
-<li><strong>Le cache de Symfony n'est pas éprouvé</strong> : les scénarios répètent les mêmes termes, qu'il garde en mémoire ; un terme jamais vu coûte 40 à 60 ms.</li>
+<li><strong>Les caches ne sont pas éprouvés</strong> : les scénarios répètent les mêmes termes, que les deux livraisons gardent en mémoire. Un terme jamais vu coûte 40 à 60 ms à Symfony, plus d’une seconde à Lingot.</li>
 <li><strong>Le cahier des charges et la suite de tests viennent du projet Lingot.</strong> Les durées d'écriture viennent des journaux des agents ; les deux sessions ont été coupées une fois par un arrêt de la machine de pilotage, pause retirée.</li>
 </ul>
 </div>

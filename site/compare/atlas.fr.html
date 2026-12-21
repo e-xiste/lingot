@@ -6,7 +6,7 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Atlas : Lingot face à Symfony</h1>
-<p class="lede">Deux agents IA ont écrit le même atlas de pays et de villes, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. L'enjeu est l'interface : tableau trié et paginé sur un million de villes, onglets, menu, dialogue, tiroir, infobulle, suggestions, thème sombre, le tout utilisable au clavier et sans JavaScript. Voici l'essai du 18 décembre 2026.</p>
+<p class="lede">Deux agents IA ont écrit le même atlas de pays et de villes, l'un en Lingot, l'autre en Symfony, sans voir les tests qui les jugeaient. L'enjeu est l'interface : tableau trié et paginé sur un million de villes, onglets, menu, dialogue, tiroir, infobulle, suggestions, thème sombre, le tout utilisable au clavier et sans JavaScript. Voici l'essai du 18 décembre 2026 ; Lingot a été remesuré seul le 21 décembre, avec le binaire du jour et la même livraison.</p>
 </div>
 </section>
 
@@ -73,7 +73,7 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <h3>Temps de réponse à 64 connexions</h3>
 <p>Temps médian (p50) et 99ᵉ centile (p99). Le cahier vise moins de 20 ms au 99ᵉ centile pour les pages et les suggestions, moins de 50 ms pour une proposition.</p>
 {{cmp latency 64 H1 C1 C2 V1 P1 Q2 S1 W1}}
-<p>Lingot tient l'objectif pour la page d'une ville (17,9 ms) et celle du grand pays ; Symfony ne le tient pour aucune page. Aucune des deux ne le tient pour la proposition, à 79 ms chacune.</p>
+<p>Lingot tient l'objectif pour toutes les pages et suggestions de ce tableau, de 9,8 à 16,8 ms ; Symfony ne le tient pour aucune. Aucune des deux ne le tient pour la proposition : 79 ms pour Symfony, 92 ms pour Lingot.</p>
 
 <h3>Envoyer une proposition, aux trois niveaux</h3>
 {{cmp levels W1}}
@@ -92,14 +92,15 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <h2 class="bar-red">Là où Symfony fait mieux</h2>
 <ul>
 <li><strong>La justesse et le temps d'écriture.</strong> 144 tests sur 144 contre 135, et 8 sur 8 contre 6 sur le grand jeu ; 33 minutes contre 48.</li>
-<li><strong>La recherche par un terme fréquent, de 166 à 700 fois.</strong> Le filtre <code>q=sa</code> : 1 978 requêtes par seconde contre 12, p50 de 28 ms contre 5,7 s. La suggestion d'un préfixe courant : 4 208 contre 6. Symfony s'appuie sur un index de trigrammes et un cache ; hors cache, son premier appel reste à 56 ms contre 1,4 s pour Lingot. L'API filtrée répond en 12 ms contre 3,3 s.</li>
-<li><strong>L'export</strong> : 23 ms contre 252 ms à une connexion, et aucun refus en charge.</li>
-<li><strong>L'import</strong> : 23 s contre 73 s. <strong>Le disque</strong> : 521 Mo contre 908 Mo, que les positions précalculées de Lingot alourdissent.</li>
-<li><strong>La mémoire au repos</strong> : 145 Mo contre 253 Mo.</li>
+<li><strong>Le premier appel d'un terme de recherche.</strong> Un terme jamais vu coûte à Symfony de 40 à 60 ms ; à Lingot, 1,4 s pour un terme fréquent et 3,4 s pour un terme rare. Les appels suivants sont repris du cache des deux côtés.</li>
+<li><strong>L'export</strong> : 23 ms contre 245 ms à une connexion, et aucun refus en charge.</li>
+<li><strong>L'import</strong> : 23 s contre 71 s. <strong>Le disque</strong> : 521 Mo contre 916 Mo, que les positions précalculées de Lingot alourdissent.</li>
+<li><strong>La mémoire</strong> : 145 Mo contre 316 Mo au repos, 559 Mo contre 720 Mo sous charge. Lingot remplit son cache de stockage, jusqu'à 512 Mio par défaut et réglable par <code>LINGOT_CACHE_MB</code>.</li>
+<li><strong>Le 99ᵉ centile d'une proposition à 64 connexions</strong> : 79 ms contre 92 ms.</li>
 <li><strong>Le poids transmis</strong> : la feuille de style de Lingot part sans compression.</li>
 </ul>
 <h3>Ce que Lingot en fait</h3>
-<p>Chaque manque est une issue de la <a href="{{github}}/milestone/1">release v0.1</a> : la page N avec un filtre, la session anonyme, la durée du cookie, le type et les erreurs des fichiers produits, l'avertissement de <code>lingot check</code>, et la recherche fréquente, qui rejoint le défaut le plus grave relevé par Notes : une requête lente ne doit plus retenir les autres.</p>
+<p>Chaque manque est une issue de la <a href="{{github}}/milestone/1">release v0.1</a> : la page N avec un filtre, la session anonyme, la durée du cookie, le type et les erreurs des fichiers produits, l'avertissement de <code>lingot check</code>, et la recherche fréquente. Depuis le 21 décembre, Lingot reprend le résultat d'une vue tant que les tables lues n'ont pas changé : la recherche fréquente est passée de 12 à 8 138 requêtes par seconde. Le premier appel d'un terme reste lent, c'est l'<a href="{{github}}/issues/32">issue 32</a>.</p>
 </div>
 </section>
 
@@ -107,10 +108,9 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <div class="wrap text">
 <h2 class="bar-green">Là où Lingot fait mieux</h2>
 <ul>
-<li><strong>Toutes les autres lectures</strong>, de 1,8 à 7 fois le débit de Symfony à 64 connexions : l'accueil sert 14 193 requêtes par seconde contre 2 015, la page d'une ville 13 491 contre 2 315 (p99 de 17,9 ms contre 63), la liste par défaut 5 202 contre 2 268.</li>
-<li><strong>Envoyer une proposition</strong> : 1 353 par seconde contre 775, à p99 égal.</li>
-<li><strong>La mémoire sous charge</strong> : 393 Mo au plus contre 559 Mo.</li>
-<li><strong>Le démarrage à froid</strong> : 29 ms, contre 843 ms pour Symfony quand sa base tourne déjà et 1 616 ms quand il faut la relancer.</li>
+<li><strong>Toutes les lectures mesurées</strong>, de 3,3 à 10 fois le débit de Symfony à 64 connexions : l'accueil sert 17 678 requêtes par seconde contre 2 015, la page d'une ville 16 659 contre 2 315 (p99 de 12 ms contre 63), la liste par défaut 9 433 contre 2 268, la recherche fréquente 8 138 contre 1 978, la suggestion 20 550 contre 4 208.</li>
+<li><strong>Envoyer une proposition</strong> : 1 575 par seconde contre 775.</li>
+<li><strong>Le démarrage à froid</strong> : 35 ms, contre 843 ms pour Symfony quand sa base tourne déjà et 1 616 ms quand il faut la relancer.</li>
 <li><strong>Le code</strong> : 1 420 lignes contre 2 092, un processus, contre deux conteneurs et 38 paquets Composer.</li>
 </ul>
 </div>
@@ -124,7 +124,7 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <li><strong>Les deux livraisons ne font pas tout à fait la même chose.</strong> Celle de Lingot ne sait pas sauter à la page N avec un filtre de texte : seule la première page filtrée est mesurée, des deux côtés.</li>
 <li><strong>Le générateur de charge tourne sur la machine mesurée</strong>, qui a 4 cœurs : les rapports sont comprimés pour les pages les plus rapides.</li>
 <li><strong>Des écarts de plus de 20 % entre répétitions</strong>, chez les deux : le compte rendu complet les liste.</li>
-<li><strong>Le cache de Symfony n'est pas éprouvé</strong> : les scénarios répètent les mêmes termes, qu'il garde en mémoire ; un terme jamais vu coûte 40 à 60 ms.</li>
+<li><strong>Les caches ne sont pas éprouvés</strong> : les scénarios répètent les mêmes termes, que les deux livraisons gardent en mémoire. Un terme jamais vu coûte 40 à 60 ms à Symfony, plus d’une seconde à Lingot.</li>
 <li><strong>Le cahier des charges et la suite de tests viennent du projet Lingot.</strong> Les durées d'écriture viennent des journaux des agents ; les deux sessions ont été coupées une fois par un arrêt de la machine de pilotage, pause retirée.</li>
 </ul>
 </div>

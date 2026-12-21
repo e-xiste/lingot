@@ -6,7 +6,7 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Atlas: Lingot versus Symfony</h1>
-<p class="lede">Two AI agents wrote the same atlas of countries and cities, one in Lingot, the other in Symfony, without seeing the tests that judged them. The stake is the interface: a sorted, paginated table over a million cities, tabs, menu, dialog, drawer, tooltip, suggestions, dark theme, all usable from the keyboard and without JavaScript. This is the trial of December 18, 2026.</p>
+<p class="lede">Two AI agents wrote the same atlas of countries and cities, one in Lingot, the other in Symfony, without seeing the tests that judged them. The stake is the interface: a sorted, paginated table over a million cities, tabs, menu, dialog, drawer, tooltip, suggestions, dark theme, all usable from the keyboard and without JavaScript. This is the trial of December 18, 2026; Lingot was measured again alone on December 21, with that day's binary and the same delivery.</p>
 </div>
 </section>
 
@@ -73,7 +73,7 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <h3>Response time at 64 connections</h3>
 <p>Median (p50) and 99th percentile (p99). The specification aims at under 20 ms at the 99th percentile for pages and suggestions, under 50 ms for a correction.</p>
 {{cmp latency 64 H1 C1 C2 V1 P1 Q2 S1 W1}}
-<p>Lingot meets the target for a city page (17.9 ms) and the large country page; Symfony meets it for no page. Neither meets it for the correction, at 79 ms each.</p>
+<p>Lingot meets the target for every page and suggestion in this table, from 9.8 to 16.8 ms; Symfony meets it for none. Neither meets it for the correction: 79 ms for Symfony, 92 ms for Lingot.</p>
 
 <h3>Sending a correction, at three levels</h3>
 {{cmp levels W1}}
@@ -92,14 +92,15 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <h2 class="bar-red">Where Symfony does better</h2>
 <ul>
 <li><strong>Correctness and writing time.</strong> 144 tests of 144 against 135, and 8 of 8 against 6 on the large set; 33 minutes against 48.</li>
-<li><strong>Searching a frequent term, by 166 to 700 times.</strong> The filter <code>q=sa</code>: 1,978 requests per second against 12, p50 of 28 ms against 5.7 s. Suggesting a common prefix: 4,208 against 6. Symfony relies on a trigram index and a cache; outside the cache, its first call stays at 56 ms against 1.4 s for Lingot. The filtered API answers in 12 ms against 3.3 s.</li>
-<li><strong>Export</strong>: 23 ms against 252 ms at one connection, and no refusal under load.</li>
-<li><strong>Import</strong>: 23 s against 73 s. <strong>Disk</strong>: 521 MB against 908 MB, inflated by Lingot's precomputed positions.</li>
-<li><strong>Idle memory</strong>: 145 MB against 253 MB.</li>
+<li><strong>The first call of a search term.</strong> A never-seen term costs Symfony 40 to 60 ms; it costs Lingot 1.4 s for a frequent term and 3.4 s for a rare one. Later calls come from the cache on both sides.</li>
+<li><strong>Export</strong>: 23 ms against 245 ms at one connection, and no refusal under load.</li>
+<li><strong>Import</strong>: 23 s against 71 s. <strong>Disk</strong>: 521 MB against 916 MB, inflated by Lingot's precomputed positions.</li>
+<li><strong>Memory</strong>: 145 MB against 316 MB idle, 559 MB against 720 MB under load. Lingot fills its storage cache, up to 512 MiB by default and set by <code>LINGOT_CACHE_MB</code>.</li>
+<li><strong>The 99th percentile of a correction at 64 connections</strong>: 79 ms against 92 ms.</li>
 <li><strong>Bytes on the wire</strong>: Lingot's stylesheet is sent uncompressed.</li>
 </ul>
 <h3>What Lingot does about it</h3>
-<p>Each gap is an issue of <a href="{{github}}/milestone/1">release v0.1</a>: page N with a filter, the anonymous session, the cookie lifetime, the type and errors of produced files, the <code>lingot check</code> warning, and the frequent search, which joins the gravest defect found by Notes: a slow request must no longer hold the others back.</p>
+<p>Each gap is an issue of <a href="{{github}}/milestone/1">release v0.1</a>: page N with a filter, the anonymous session, the cookie lifetime, the type and errors of produced files, the <code>lingot check</code> warning, and the frequent search. Since December 21, Lingot reuses a view's result as long as the tables it read have not changed: the frequent search went from 12 to 8,138 requests per second. The first call of a term is still slow; that is <a href="{{github}}/issues/32">issue 32</a>.</p>
 </div>
 </section>
 
@@ -107,10 +108,9 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <div class="wrap text">
 <h2 class="bar-green">Where Lingot does better</h2>
 <ul>
-<li><strong>All other reads</strong>, 1.8 to 7 times Symfony's throughput at 64 connections: the home page serves 14,193 requests per second against 2,015, a city page 13,491 against 2,315 (p99 of 17.9 ms against 63), the default list 5,202 against 2,268.</li>
-<li><strong>Sending a correction</strong>: 1,353 per second against 775, at equal p99.</li>
-<li><strong>Memory under load</strong>: 393 MB at most against 559 MB.</li>
-<li><strong>Cold start</strong>: 29 ms, against 843 ms for Symfony when its database is already running and 1,616 ms when it must be restarted.</li>
+<li><strong>Every measured read</strong>, 3.3 to 10 times Symfony's throughput at 64 connections: the home page serves 17,678 requests per second against 2,015, a city page 16,659 against 2,315 (p99 of 12 ms against 63), the default list 9,433 against 2,268, the frequent search 8,138 against 1,978, the suggestion 20,550 against 4,208.</li>
+<li><strong>Sending a correction</strong>: 1,575 per second against 775.</li>
+<li><strong>Cold start</strong>: 35 ms, against 843 ms for Symfony when its database is already running and 1,616 ms when it must be restarted.</li>
 <li><strong>Code</strong>: 1,420 lines against 2,092, one process against two containers and 38 Composer packages.</li>
 </ul>
 </div>
@@ -124,7 +124,7 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <li><strong>The two deliveries do not do quite the same thing.</strong> Lingot's cannot jump to page N with a text filter: only the first filtered page is measured, on both sides.</li>
 <li><strong>The load generator runs on the measured machine</strong>, which has 4 cores: ratios are compressed for the fastest pages.</li>
 <li><strong>Gaps above 20% between repetitions</strong>, for both: the full report lists them.</li>
-<li><strong>Symfony's cache is not put to the test</strong>: the scenarios repeat the same terms, which it keeps in memory; a never-seen term costs 40 to 60 ms.</li>
+<li><strong>The caches are not put to the test</strong>: the scenarios repeat the same terms, which both deliveries keep in memory. A never-seen term costs Symfony 40 to 60 ms, and Lingot more than a second.</li>
 <li><strong>The specification and the test suite come from the Lingot project.</strong> Writing times come from the agents' logs; both sessions were cut once by a stop of the driving machine, pause removed.</li>
 </ul>
 </div>

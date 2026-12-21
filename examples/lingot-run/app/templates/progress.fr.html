@@ -100,6 +100,7 @@
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>21 décembre 2026</dt>
+<dd><p><strong>Atlas remesuré : Lingot devant Symfony sur toutes les lectures.</strong> De 3,3 à 10 fois son débit à 64 connexions, recherche fréquente comprise. Symfony garde l'avantage sur le premier appel d'un terme, la mémoire, le disque et l'export.</p></dd>
 <dd><p><strong>Une recherche fréquente 350 fois plus rapide.</strong> Une vue coûteuse relue sans écriture entre-temps est reprise de mémoire, jamais périmée. Sur Atlas, « sa » passe de 4 à 1 554 requêtes par seconde, contre 977 pour Symfony et ses caches écrits à la main.</p></dd>
 <dd><p><strong>La mémoire de Notes divisée par deux sous charge.</strong> Un allocateur qui rend les pages libérées : 1,2 Go au plus au lieu de 2,4, à débits égaux. Reste le cache de stockage, gardé après un pic : jusqu'à 512 Mo sur une grande base.</p></dd>
 <dt>20 décembre 2026</dt>

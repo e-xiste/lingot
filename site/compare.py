@@ -117,7 +117,9 @@ class Demo:
         self.name = name
         self.cfg = json.loads((SRC / f"{name}.json").read_text(encoding="utf-8"))
         base = self.cfg["mesures"]
-        self.A = json.loads((MESURES / f"{base}-lingot.json").read_text(encoding="utf-8"))
+        # `mesures_lingot` : une campagne de Lingot refaite seule, après une correction, face à la
+        # même campagne de Symfony (la livraison Symfony n'a pas changé).
+        self.A = json.loads((MESURES / f"{self.cfg.get('mesures_lingot', base)}-lingot.json").read_text(encoding="utf-8"))
         self.B = json.loads((MESURES / f"{base}-symfony.json").read_text(encoding="utf-8"))
         for side in (self.A, self.B):
             # Une campagne invalide ne se publie que si chacun de ses points invalides est déclaré
