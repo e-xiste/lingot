@@ -61,7 +61,7 @@ description: A rich-interface atlas of countries and cities, written twice blind
 <h2 class="bar-purple">Runtime</h2>
 <p>Data set: 249 countries, 1,000,000 cities including 200,000 in India. Machine: AMD EPYC 7543, 4 cores, 15,988 MB, Ubuntu 24.04. Tool: k6, 15 seconds of warm-up then 30 seconds of measurement, three repetitions at 1, 16 and 64 connections, median kept. To send a correction, each client has its own browser: it reads the city page, then posts the form with its token.</p>
 <p>The Lingot delivery is a single binary. The Symfony delivery runs under FrankenPHP with 16 workers in one Docker container, and its PostgreSQL database in another.</p>
-<p><strong>Two Lingot measurements are invalid.</strong> The CSV export, at 16 and 64 connections, is refused by the extension modules' rate limit (429 response), although the specification forbids limiting requests. They are removed from the tables.</p>
+<p><strong>Two Lingot measurements are invalid.</strong> The CSV export, at 16 and 64 connections, gets 429 refusals although the specification forbids limiting requests. They are removed from the tables. The cause is not the per-minute rate the agent raised, but the extension modules' queue: 16 requests per caller, and every client of the bench shares one address. The response named the wrong setting; since <a href="{{github}}/issues/25">issue 25</a>, it names <code>caller_waiting</code>. With that setting raised, outside the campaign: 11 exports per second at 64 connections, with no refusal.</p>
 
 <h3>Import, start-up, memory</h3>
 {{cmp measures}}

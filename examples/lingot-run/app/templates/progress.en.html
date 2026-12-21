@@ -100,6 +100,7 @@
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 21, 2026</dt>
+<dd><p><strong>A refusal that names the right setting.</strong> When a caller has too many requests waiting on an extension module, the 429 response says so and names <code>caller_waiting</code>. Before, it spoke of rate, and Atlas's agent raised the wrong setting.</p></dd>
 <dd><p><strong>Atlas measured again: Lingot ahead of Symfony on every read.</strong> 3.3 to 10 times its throughput at 64 connections, frequent search included. Symfony keeps the edge on a term's first call, memory, disk and export.</p></dd>
 <dd><p><strong>A frequent search 350 times faster.</strong> A costly view read again with no write in between is reused from memory, never stale. On Atlas, “sa” goes from 4 to 1,554 requests per second, against 977 for Symfony and its hand-written caches.</p></dd>
 <dd><p><strong>Notes memory halved under load.</strong> An allocator that returns freed pages: 1.2 GB at most instead of 2.4, at equal throughput. The storage cache remains, kept after a peak: up to 512 MB on a large database.</p></dd>

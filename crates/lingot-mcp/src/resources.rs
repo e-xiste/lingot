@@ -260,8 +260,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/extensions",
-        2_900,
-        "les bornes déclarées `[extensions]` et le type `file` : tranche du 11 décembre 2026 ; les deux comptes du débit et la borne nommée de `too_costly` : rapport n° 63",
+        3_100,
+        "les bornes déclarées `[extensions]` et le type `file` : tranche du 11 décembre 2026 ; les deux comptes du débit et la borne nommée de `too_costly` : rapport n° 63 ; la file pleine (`extension_queue_full`) et ses deux réglages : issue #25",
     ),
     (
         "lingot://recettes/extensions-kit",

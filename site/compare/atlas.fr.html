@@ -61,7 +61,7 @@ description: Un atlas de pays et de villes à l'interface riche, écrit deux foi
 <h2 class="bar-purple">L'exécution</h2>
 <p>Jeu de données : 249 pays, 1 000 000 de villes dont 200 000 en Inde. Machine : AMD EPYC 7543, 4 cœurs, 15 988 Mo, Ubuntu 24.04. Outil : k6, 15 secondes d'échauffement puis 30 secondes de mesure, trois répétitions à 1, 16 et 64 connexions, médiane retenue. Pour l'envoi d'une proposition, chaque client a son navigateur : il lit la page de la ville, puis envoie le formulaire avec son jeton.</p>
 <p>La livraison Lingot est un binaire seul. La livraison Symfony tourne sous FrankenPHP avec 16 workers dans un conteneur Docker, et sa base PostgreSQL dans un autre.</p>
-<p><strong>Deux mesures de Lingot sont invalides.</strong> L'export CSV, à 16 et 64 connexions, est refusé par la limite de fréquence des modules d'extension (réponse 429), alors que le cahier interdit de limiter les requêtes. Elles sont retirées des tableaux.</p>
+<p><strong>Deux mesures de Lingot sont invalides.</strong> L'export CSV, à 16 et 64 connexions, reçoit des refus 429 alors que le cahier interdit de limiter les requêtes. Elles sont retirées des tableaux. La cause n'est pas le débit par minute que l'agent a relevé, mais la file des modules d'extension : 16 requêtes par appelant, et tous les clients du banc partagent une adresse. La réponse nommait le mauvais réglage ; depuis l'<a href="{{github}}/issues/25">issue 25</a>, elle nomme <code>caller_waiting</code>. Avec ce réglage relevé, hors campagne : 11 exports par seconde à 64 connexions, sans refus.</p>
 
 <h3>Import, démarrage, mémoire</h3>
 {{cmp measures}}

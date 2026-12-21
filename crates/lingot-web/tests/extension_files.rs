@@ -108,6 +108,7 @@ struct Served {
     dir: PathBuf,
     store: Arc<Store>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
+    app: Arc<App>,
 }
 
 impl Drop for Served {
@@ -124,12 +125,13 @@ async fn serve(dir: PathBuf) -> Served {
     let app = App::with_operator(store.clone(), program, None, true, None).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(lingot_web::serve_on(app, listener));
+    let server = tokio::spawn(lingot_web::serve_on(app.clone(), listener));
     Served {
         port,
         dir,
         store,
         server,
+        app,
     }
 }
 
@@ -669,12 +671,13 @@ async fn on_a_bucket_files_cross_the_boundary_the_same_way() {
     let app = App::with_operator(store.clone(), program, None, true, None).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(lingot_web::serve_on(app, listener));
+    let server = tokio::spawn(lingot_web::serve_on(app.clone(), listener));
     let s = Served {
         port,
         dir,
         store,
         server,
+        app,
     };
     let in_bucket = |sha: lingot_store::objects::Sha| {
         let s3 = s3.clone();
@@ -712,4 +715,51 @@ async fn on_a_bucket_files_cross_the_boundary_the_same_way() {
     let file = get(port, &ana, "/export").await;
     assert_inert(&file);
     drop(s);
+}
+
+/// Issue #25 : une file pleine n'est pas un débit épuisé. Atlas a reçu
+/// `extension_rate_limited` à 16 et 64 connexions, a relevé
+/// `budgets_per_minute`, et rien n'a changé : c'était `caller_waiting`.
+/// Le refus nomme maintenant ce réglage, et le relever lève le refus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_full_queue_names_caller_waiting_and_raising_it_admits_the_export() {
+    use lingot_web::extgate::{Caller, Share};
+    // Relever la file seule fait attendre ; avec la part de tous les fils,
+    // l'export passe à côté de la requête tenue.
+    for (name, waiting, percent, admitted) in [("queue1", 1, 25, false), ("queue2", 2, 100, true)] {
+        let dir = fresh(name);
+        write_faulty(
+            &dir,
+            &format!("{TOML}caller_waiting = {waiting}\ncaller_share_percent = {percent}\n"),
+        );
+        let s = serve(dir).await;
+        let ana = signup(s.port, "ana@example.org").await;
+        assert_eq!(get(s.port, &ana, "/export").await.status, 200);
+        // Une requête d'ana tient sa place (en cours) pendant l'export.
+        let rule = Share {
+            waiting,
+            percent,
+            ..Share::default()
+        };
+        let held = s
+            .app
+            .ext_gate()
+            .enter_with(Caller::Account(1), false, u64::MAX, rule)
+            .await
+            .unwrap();
+        let r = tokio::time::timeout(std::time::Duration::from_secs(20), get(s.port, &ana, "/export"))
+            .await
+            .expect("the export waits for the held place");
+        if admitted {
+            assert_eq!(r.status, 200, "{}", r.text());
+        } else {
+            assert_eq!(r.status, 429, "{}", r.head);
+            assert!(r.text().contains("extension_queue_full"), "{}", r.text());
+            assert!(r.text().contains("caller_waiting"), "{}", r.text());
+            assert!(!r.text().contains("budgets_per_minute"), "{}", r.text());
+            assert_eq!(r.header("retry-after"), Some("1"), "{}", r.head);
+        }
+        drop(held);
+        assert_eq!(get(s.port, &ana, "/export").await.status, 200);
+    }
 }

@@ -25,4 +25,5 @@ end;
 - Relever une borne, dans `lingot.toml` : `[extensions]` `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes` (plafonds : E0130). Repère : lire un CSV de 10 000 lignes coûte 900 millions d'unités, soit `fuel = 1000000000`. `lingot access` liste les bornes.
 - `too_costly` : le journal du serveur nomme la borne dépassée et la clé à relever.
 - Débit, par compte (sinon par adresse) et par minute : 30 budgets (`fuel`) en tout, et 30 × 100 000 000 unités dans la transaction (environ 2,2 s du fil d'écriture), que `fuel` et `transaction_fuel` ne relèvent pas ; puis 429 `extension_rate_limited`. Seul `[extensions] budgets_per_minute` relève les deux.
+- File : 16 requêtes à appel en cours ou en attente par appelant (les anonymes d'une adresse : un seul), puis 429 `extension_queue_full`. Relever `caller_waiting` (jusqu'à 1 024) et `caller_share_percent` (25 %).
 - `lingot_check` contrôle module, bornes et signatures (E0550, E0551), note l'empreinte dans `ext/modules.lock` ; `lingot serve` refuse un module changé depuis (E0554).

@@ -153,6 +153,19 @@ struct Entry {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Limited;
 
+/// Refus d'une place pour un appel (issue #25) : les deux bornes ont des
+/// réglages différents, la réponse doit nommer le bon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Le carburant de la minute est dépensé (`budgets_per_minute`) :
+    /// `429 extension_rate_limited`.
+    Spent,
+    /// L'appelant a déjà `caller_waiting` requêtes à appel en cours ou en
+    /// attente : `429 extension_queue_full`. Les visiteurs sans compte
+    /// d'une même adresse sont un seul appelant.
+    Queue,
+}
+
 pub struct ExtGate {
     /// Places d'exécution avant la transaction : une par cœur.
     slots: Arc<Semaphore>,
@@ -351,7 +364,7 @@ impl ExtGate {
     /// (`tx` faux) ou dans la file du fil d'écriture (`tx` vrai). Attend la
     /// part de l'appelant, puis une place commune. `per_minute` : carburant
     /// que l'appelant peut dépenser dans la minute.
-    pub async fn enter(self: &Arc<Self>, caller: Caller, tx: bool, per_minute: u64) -> Result<Pass, Limited> {
+    pub async fn enter(self: &Arc<Self>, caller: Caller, tx: bool, per_minute: u64) -> Result<Pass, Refused> {
         self.enter_with(caller, tx, per_minute, Share::default()).await
     }
 
@@ -363,7 +376,7 @@ impl ExtGate {
         tx: bool,
         per_minute: u64,
         rule: Share,
-    ) -> Result<Pass, Limited> {
+    ) -> Result<Pass, Refused> {
         let now = self.minute();
         let (own, inside) = {
             let mut map = self.lock();
@@ -383,8 +396,11 @@ impl ExtGate {
                 (e.minute, e.spent, e.tx_spent) = (now, 0, 0);
             }
             let spent = e.spent >= per_minute || (tx && e.tx_spent >= rule.tx_per_minute);
-            if caller != Caller::Operator && (spent || e.inside >= rule.waiting) {
-                return Err(Limited);
+            if caller != Caller::Operator && spent {
+                return Err(Refused::Spent);
+            }
+            if caller != Caller::Operator && e.inside >= rule.waiting {
+                return Err(Refused::Queue);
             }
             e.inside += 1;
             let own = if tx { e.tx.clone() } else { e.early.clone() };
@@ -398,13 +414,13 @@ impl ExtGate {
         };
         let own = match caller {
             Caller::Operator => None,
-            _ => Some(own.acquire_owned().await.map_err(|_| Limited)?),
+            _ => Some(own.acquire_owned().await.map_err(|_| Refused::Queue)?),
         };
         let common = if tx { &self.tx_slots } else { &self.slots };
-        let slot = common.clone().acquire_owned().await.map_err(|_| Limited)?;
+        let slot = common.clone().acquire_owned().await.map_err(|_| Refused::Queue)?;
         // Les appels passés pendant l'attente ont pu épuiser la minute.
         if self.over(caller, tx, per_minute, rule) {
-            return Err(Limited);
+            return Err(Refused::Spent);
         }
         // La requête reste inscrite tant que la place est tenue.
         std::mem::forget(inside);
@@ -657,9 +673,12 @@ mod tests {
             pass.charge(ACTION_FUEL);
         }
         assert_eq!(gate.spent(A), FUEL_PER_MINUTE);
-        assert!(matches!(gate.enter(A, false, FUEL_PER_MINUTE).await, Err(Limited)));
+        assert!(matches!(
+            gate.enter(A, false, FUEL_PER_MINUTE).await,
+            Err(Refused::Spent)
+        ));
         assert!(
-            matches!(gate.enter(A, true, FUEL_PER_MINUTE).await, Err(Limited)),
+            matches!(gate.enter(A, true, FUEL_PER_MINUTE).await, Err(Refused::Spent)),
             "one count for both kinds"
         );
         // Un appel court n'y touche presque pas ; un autre appelant, et
@@ -688,7 +707,7 @@ mod tests {
         }
         assert_eq!(gate.tx_spent(A), FUEL_PER_MINUTE);
         assert!(
-            matches!(gate.enter_with(A, true, per_minute, rule).await, Err(Limited)),
+            matches!(gate.enter_with(A, true, per_minute, rule).await, Err(Refused::Spent)),
             "thirty budgets in the transaction, whatever `fuel` is"
         );
         // Les appels faits avant la transaction gardent le débit déclaré.
@@ -757,7 +776,7 @@ mod tests {
         let a = gate.enter_with(A, false, FUEL_PER_MINUTE, rule).await.unwrap();
         assert!(matches!(
             gate.enter_with(A, false, FUEL_PER_MINUTE, rule).await,
-            Err(Limited)
+            Err(Refused::Queue)
         ));
         let b = tokio::time::timeout(
             Duration::from_millis(200),
@@ -828,7 +847,7 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert!(
-            matches!(gate.enter(A, false, FUEL_PER_MINUTE).await, Err(Limited)),
+            matches!(gate.enter(A, false, FUEL_PER_MINUTE).await, Err(Refused::Queue)),
             "the queue of A is full"
         );
         // Une requête abandonnée pendant l'attente rend sa place dans la file.

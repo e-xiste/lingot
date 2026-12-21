@@ -1139,7 +1139,9 @@ fn mark(mut r: Resp, why: &str) -> Resp {
     // toute réponse qui la dit épuisée (action, vue, page) dit quand revenir.
     // `handle` y met le délai réel (rapport n° 68, m6) ; hors de lui, la
     // minute entière.
-    if (why == "extension_rate_limited" || why == "extension_busy") && !r.headers().contains_key(header::RETRY_AFTER) {
+    if (why == "extension_rate_limited" || why == "extension_busy" || why == "extension_queue_full")
+        && !r.headers().contains_key(header::RETRY_AFTER)
+    {
         r.headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
     }
@@ -2597,11 +2599,39 @@ fn exec_status(e: &ExecError) -> StatusCode {
         ExecError::Failed(code) if code == "extension_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         // Rapport n° 61, M1 : la part d'appels d'extension de cet appelant
         // est dépensée pour la minute.
-        ExecError::Failed(code) if code == "extension_rate_limited" || code == "extension_busy" => {
+        ExecError::Failed(code)
+            if code == "extension_rate_limited" || code == "extension_busy" || code == "extension_queue_full" =>
+        {
             StatusCode::TOO_MANY_REQUESTS
         }
         ExecError::BadCursor | ExecError::Failed(_) | ExecError::Bound(..) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// Code et raison d'un refus de place pour un appel d'extension (issue
+/// #25). Chacun nomme le réglage qui le lève : l'agent d'Atlas, devant un
+/// seul message pour les deux, avait relevé `budgets_per_minute` alors que
+/// c'était la file qui refusait.
+pub(crate) fn refusal_why(
+    r: crate::extgate::Refused,
+    ext: &lingot_check::ir::ExtBounds,
+    budgets: u32,
+) -> (&'static str, String) {
+    match r {
+        crate::extgate::Refused::Spent => (
+            "extension_rate_limited",
+            format!(
+                "this caller has spent its fuel of extension calls for the minute ({budgets} full budgets, before or in the transaction): wait for the next minute (`Retry-After`), or raise `[extensions] budgets_per_minute` in lingot.toml (`lingot access` shows the accounts)"
+            ),
+        ),
+        crate::extgate::Refused::Queue => (
+            "extension_queue_full",
+            format!(
+                "this caller already has {} requests with an extension call running or waiting; visitors without an account from one address are one caller: retry (`Retry-After`), or raise `[extensions] caller_waiting` (up to 1024), and `caller_share_percent` ({} %) to run more of them at once",
+                ext.caller_waiting, ext.caller_share_percent
+            ),
+        ),
     }
 }
 
@@ -2828,6 +2858,12 @@ mod login_window {
 }
 
 impl App {
+    /// La porte des appels d'extension (parts, files, débits), pour les
+    /// essais et la supervision.
+    pub fn ext_gate(&self) -> &Arc<crate::extgate::ExtGate> {
+        &self.ext_gate
+    }
+
     pub fn new(
         store: Arc<Store>,
         program: Program,
@@ -3947,6 +3983,7 @@ impl App {
                 // Débit déclaré : la place suivante de cet appelant.
                 _ if trace.retry_after.is_some() => trace.retry_after,
                 Some("extension_rate_limited") => Some(self.ext_gate.minute_left()),
+                Some("extension_queue_full") => Some(1),
                 Some("extension_busy") => {
                     let ext = &live.program.config.ext;
                     Some(self.ext_gate.view_retry(ext.view_share_percent, ext.view_fuel))
@@ -5011,15 +5048,20 @@ impl App {
         let caller = crate::extgate::Caller::of(user, false, peer);
         let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
         let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
-        let Ok(pass) = self.ext_gate.enter_with(caller, false, per_minute, share).await else {
-            let mut r = error_why(
-                StatusCode::TOO_MANY_REQUESTS,
-                "extension_rate_limited",
-                "this caller has spent its share of extension calls for the minute, or has too many of them waiting",
-            );
-            r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
-            return r;
+        let pass = match self.ext_gate.enter_with(caller, false, per_minute, share).await {
+            Ok(pass) => pass,
+            Err(refused) => {
+                let (code, why) = refusal_why(refused, &program.config.ext, program.config.ext_budgets_per_minute);
+                let mut r = error_why(StatusCode::TOO_MANY_REQUESTS, code, &why);
+                let wait = match refused {
+                    crate::extgate::Refused::Spent => self.ext_gate.minute_left(),
+                    crate::extgate::Refused::Queue => 1,
+                };
+                if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
+                    r.headers_mut().insert(header::RETRY_AFTER, v);
+                }
+                return r;
+            }
         };
         let started = Instant::now();
         // La lecture, l'appel et la place tenue vont ensemble sur un fil
@@ -5755,7 +5797,15 @@ impl App {
         // seule fait foi.
         let (early, late) = (lingot_exec::ext::has_early(action), lingot_exec::ext::has_late(action));
         let admitted = (early || late) && self.rule_admits_now(program, action, &params, user, operator);
-        let limited = || ExecError::Failed("extension_rate_limited".into());
+        let limited = |r: crate::extgate::Refused| {
+            ExecError::Failed(
+                match r {
+                    crate::extgate::Refused::Spent => "extension_rate_limited",
+                    crate::extgate::Refused::Queue => "extension_queue_full",
+                }
+                .into(),
+            )
+        };
         let caller = crate::extgate::Caller::of(user, operator, peer);
         let per_minute = u64::from(program.config.ext_budgets_per_minute).saturating_mul(program.config.ext.fuel);
         let share = crate::extgate::Share::of(&program.config.ext, program.config.ext_budgets_per_minute);
@@ -5773,7 +5823,7 @@ impl App {
                 .ext_gate
                 .enter_with(caller, false, per_minute, share)
                 .await
-                .map_err(|_| limited())?;
+                .map_err(limited)?;
             let (program, params) = (program.clone(), params.clone());
             let objects = self.store.objects();
             // L'échéance de la requête suit le travail sur le fil bloquant (rapport n° 71, m2).
@@ -5824,7 +5874,7 @@ impl App {
                 .ext_gate
                 .enter_with(caller, true, per_minute, share)
                 .await
-                .map_err(|_| limited())?;
+                .map_err(limited)?;
             let spent = Arc::new(std::sync::atomic::AtomicU64::new(0));
             input.ext_spent = Some(spent.clone());
             Some((pass, spent))
@@ -6124,7 +6174,10 @@ impl App {
                         "the extension function failed: the output of `lingot dev` gives the cause on a line `extension function ... failed:` (a panic, or a result that is not what the declaration says)".to_string()
                     }
                     ExecError::Failed(code) if code == "extension_rate_limited" => {
-                        "this account has spent its fuel of the minute, before or in the transaction, or has too many calls waiting: wait for the next minute, or raise `[extensions] budgets_per_minute` (`lingot access` shows both accounts)".to_string()
+                        refusal_why(crate::extgate::Refused::Spent, &program.config.ext, program.config.ext_budgets_per_minute).1
+                    }
+                    ExecError::Failed(code) if code == "extension_queue_full" => {
+                        refusal_why(crate::extgate::Refused::Queue, &program.config.ext, program.config.ext_budgets_per_minute).1
                     }
                     ExecError::Failed(code) if code == "extension_busy" => {
                         "the reads of views that call a module hold their share of the server threads and this one waited over a second: retry after `Retry-After`, or raise `[extensions] view_share_percent` in lingot.toml".to_string()

@@ -6155,3 +6155,22 @@ Chaque essai échoue quand on retire sa correction.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit ni cache, ni clé, ni invalidation ; la jumelle Symfony en a écrit trois (APCu, comptes en table, préfixes précalculés). Performance : la recherche fréquente passe de 4 à 1 554 requêtes par seconde, devant Symfony, et toute vue coûteuse relue sans écriture entre-temps en profite. Défavorable : de la mémoire (au plus 64 Mio) et un premier appel toujours lent. Capacité : rien n'est retiré ; une vue qui doit relire l'horloge ou une extension n'est jamais reprise.
 
+
+## Extensions : une file pleine n'est pas un débit épuisé (issue #25, 21 décembre 2026)
+
+**Constat.** Atlas : l'export CSV (`download … through`) répond 429 `extension_rate_limited` à 16 et 64 connexions. L'agent avait relevé `budgets_per_minute` à 100 000, sans effet. Reproduit avec k6 à 64 clients : la file de l'appelant (`caller_waiting`, 16 requêtes en cours ou en attente) était pleine. Tous les clients du banc viennent de 127.0.0.1, donc un seul appelant anonyme. À 16 clients, l'échauffement coupé net laisse ses requêtes tenir leur place jusqu'à la fin de leur travail : la file déborde aussi. Le débit par minute n'a jamais été atteint. Le message unique (« spent its share … or has too many of them waiting ») envoyait vers le mauvais réglage.
+
+**Décision.**
+- La porte rend deux refus distincts (`Refused::Spent`, `Refused::Queue`).
+- La file pleine répond `429 extension_queue_full`, avec `Retry-After: 1`. Le message nomme `caller_waiting` et sa valeur, dit que les anonymes d'une adresse sont un seul appelant, et indique `caller_share_percent` pour en faire tourner plus à la fois.
+- `extension_rate_limited` ne dit plus que la minute dépensée, et nomme `budgets_per_minute`.
+- Mesuré hors campagne : avec `caller_waiting = 1024` et `caller_share_percent = 100`, 500 exports sur 500 passent à 64 clients (11 par seconde, contre 4 avant).
+- Essai : `a_full_queue_names_caller_waiting_and_raising_it_admits_the_export`. Il échoue si la file pleine rend de nouveau le refus de débit.
+
+**Critère de l'issue relu.** « Aucune limite de fréquence sans déclaration » : aucune limite de fréquence n'était en cause. Les bornes par défaut restent : un quart des fils, 16 requêtes, 30 budgets par minute. Ce sont des protections contre un appelant qui accaparerait le calcul ; chacune se relève par une clé, jusqu'à son plafond. Le défaut était le message, et l'issue se ferme sur « le réglage nommé lève la limite ».
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : l'agent lit dans la réponse le seul réglage à changer. Atlas avait perdu un aller-retour et une mesure sur un message ambigu.
+- Performance : rien ne change sans déclaration.
+- Capacité : intacte. Un export public lourd peut servir tous ses visiteurs, à condition de le déclarer.
+- Défavorable : un code d'erreur de plus à connaître. Il est documenté dans la recette `extensions`, dont le plafond passe de 2 900 à 3 100 octets.
