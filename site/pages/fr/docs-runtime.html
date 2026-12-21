@@ -156,6 +156,9 @@ policy publish: authenticated;
 </div>
 <p>Un travail dont l'instruction a changé dans la source est clos. <code>lingot migrate</code> annonce les travaux en attente qu'il clora. Les travaux clos sont purgés après 7 jours.</p>
 
+<h2 id="resultats">Résultats repris</h2>
+<p>Une vue coûteuse (au moins 1 ms) relue sans écriture entre-temps est servie de mémoire : une recherche fréquente sur un million de villes passe de 4 à plus de 1 500 requêtes par seconde. Le résultat vaut tant qu'aucune écriture validée n'a touché une table ou un index que la vue a lus ; il n'est jamais périmé. Une vue qui lit <code>now()</code>, <code>today()</code> ou une extension n'est pas reprise ; une vue qui lit l'appelant garde un résultat par appelant. Rien à déclarer : ni cache, ni table de comptes à tenir. Place : un seizième du cache de stockage, de 4 à 64 Mio.</p>
+
 <h2 id="supervision">Superviser la production</h2>
 <p>Chaque serveur mesure son propre fonctionnement, sans rien à configurer ni service à brancher : requêtes, erreurs, latences, écritures, travaux, mémoire. Les mesures restent dans le processus et dans deux fichiers à côté de la base.</p>
 <pre><code>lingot monitor app

@@ -24,6 +24,7 @@ pub mod oidc;
 mod pagecache;
 mod placing;
 pub mod render;
+pub mod results;
 pub mod retention;
 pub mod router;
 pub mod s3;
@@ -84,6 +85,12 @@ pub enum Mode {
 /// du groupe de contrôle, comme le budget des envois.
 pub fn cache_bytes() -> usize {
     cache_setting().unwrap_or_else(|_| default_cache_mb(memory_mb()) << 20)
+}
+
+/// Place du cache des résultats de vues (#27) : un seizième du cache de
+/// stockage, entre 4 et 64 Mio.
+pub fn results_budget() -> usize {
+    (cache_bytes() / 16).clamp(4 << 20, 64 << 20)
 }
 
 /// Le cache demandé par `LINGOT_CACHE_MB`, en octets, ou le défaut ; `Err` :

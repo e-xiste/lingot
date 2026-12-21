@@ -638,6 +638,9 @@ pub struct LogLine {
 
 pub struct App {
     pub store: Arc<Store>,
+    /// Résultats des vues coûteuses, repris tant qu'aucune écriture n'a
+    /// touché ce qu'ils ont lu (#27).
+    pub results: crate::results::Results,
     /// Signaux des flux `lingot-live` : quelles pages prévenir d'une
     /// écriture validée.
     pub hub: Arc<crate::live::Hub>,
@@ -2914,6 +2917,7 @@ impl App {
         let monitor = Arc::new(monitor);
         Ok(Arc::new(App {
             store,
+            results: crate::results::Results::new(crate::results_budget()),
             hub,
             live_streams: std::sync::atomic::AtomicUsize::new(0),
             live_clients: Mutex::new(HashMap::new()),
@@ -4277,18 +4281,28 @@ impl App {
             let (view, res) = if load.alts.is_empty() {
                 match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
                     Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
+                        let call = crate::results::Call {
+                            program,
+                            view,
+                            params: &args,
+                            cursor: cursor.as_deref(),
+                            limit,
+                            caller,
+                        };
                         let (res, fuel) = self.metered(program, client.user, false, trace.peer, None, || {
-                            run_view_sharing(
-                                &program.schema,
-                                r,
-                                view,
-                                &args,
-                                caller,
-                                cursor.as_deref(),
-                                limit,
-                                now,
-                                &spent,
-                            )
+                            self.results.serve(&self.store, r.seq(), r, &call, |r| {
+                                run_view_sharing(
+                                    &program.schema,
+                                    r,
+                                    view,
+                                    &args,
+                                    caller,
+                                    cursor.as_deref(),
+                                    limit,
+                                    now,
+                                    &spent,
+                                )
+                            })
                         });
                         trace.spent(fuel);
                         (view, seal_next(res, &key, name, sort_key, &args))
@@ -8032,8 +8046,18 @@ impl App {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
                     let c = opened(api.target);
+                    let call = crate::results::Call {
+                        program,
+                        view,
+                        params: &args,
+                        cursor: c.as_deref(),
+                        limit,
+                        caller,
+                    };
                     let (res, fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
-                        run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now)
+                        self.results.serve(&self.store, r.seq(), &r, &call, |r| {
+                            run_view_sized(&program.schema, r, view, &args, caller, c.as_deref(), limit, now)
+                        })
                     });
                     trace.spent(fuel);
                     seal_next(

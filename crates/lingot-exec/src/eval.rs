@@ -189,6 +189,10 @@ pub struct Exec<'a, R: Reader> {
     /// La clé est (lecture, document lu) : un `case` dont seules les
     /// conditions lisent une ligne garde une valeur par branche.
     json_memo: RefCell<Vec<((usize, usize), Value)>>,
+    /// Motifs de `contains` et `starts_with` qui ne lisent aucune ligne
+    /// (`row_free_text`), calculés une fois, rangés sous l'adresse de leur
+    /// nœud (#27 : `lower(trim(:q))` coûtait trois allocations par ligne).
+    pattern_memo: RefCell<Vec<(usize, Value)>>,
     /// Page précédente (tranche 4) : la table menante d'une vue paginée se
     /// lit à rebours, avant le curseur.
     backward: Cell<bool>,
@@ -222,6 +226,50 @@ fn row_free_branches(e: &CExpr) -> bool {
     match e {
         CExpr::Case(whens, els) => whens.iter().all(|(_, v)| row_free(v)) && row_free(els),
         _ => false,
+    }
+}
+
+thread_local! {
+    /// Une lecture de ce fil a lu l'horloge (`now()`, `today()`) ou appelé
+    /// une extension depuis `take_impure` : son résultat ne se réutilise pas
+    /// (cache des résultats, #27).
+    static IMPURE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn mark_impure() {
+    IMPURE.with(|c| c.set(true));
+}
+
+thread_local! {
+    /// Une lecture de ce fil a lu l'appelant (`session.user_id`, une règle
+    /// autre que `public`) depuis `take_caller_read` : son résultat ne vaut
+    /// que pour cet appelant.
+    static CALLER_READ: Cell<bool> = const { Cell::new(false) };
+}
+
+fn mark_caller_read() {
+    CALLER_READ.with(|c| c.set(true));
+}
+
+/// Vrai si une lecture de ce fil a lu l'appelant depuis l'appel précédent ;
+/// remet le drapeau à faux.
+pub fn take_caller_read() -> bool {
+    CALLER_READ.with(|c| c.replace(false))
+}
+
+/// Vrai si une lecture de ce fil a lu l'horloge ou appelé une extension
+/// depuis l'appel précédent ; remet le drapeau à faux.
+pub fn take_impure() -> bool {
+    IMPURE.with(|c| c.replace(false))
+}
+
+/// Vrai si l'expression ne lit aucune ligne, fonctions comprises
+/// (`lower(trim(:q))`) : le motif d'un `contains` ou d'un `starts_with` se
+/// calcule alors une fois par exécution, pas une fois par ligne (#27).
+fn row_free_text(e: &CExpr) -> bool {
+    match e {
+        CExpr::Lower(a) | CExpr::Unary(_, a) => row_free_text(a),
+        _ => row_free(e),
     }
 }
 
@@ -764,6 +812,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             shared: None,
             pace: Cell::new(None),
             json_memo: RefCell::new(Vec::new()),
+            pattern_memo: RefCell::new(Vec::new()),
             backward: Cell::new(false),
             ext_left: Cell::new(None),
             cpu: CpuMeter(std::cell::OnceCell::new()),
@@ -869,6 +918,45 @@ impl<'a, R: Reader> Exec<'a, R> {
         Ok(())
     }
 
+    /// `contains(a, b)`, `starts_with(a, b)` : `test(texte, motif)`, `null`
+    /// si l'un des deux l'est. Le motif qui ne lit aucune ligne se calcule
+    /// une fois par exécution et se prête sans copie ; une colonne se lit
+    /// dans la ligne, sans copie (#27 : le compte d'une recherche lit un
+    /// million de lignes).
+    fn text_test(&self, a: &CExpr, b: &CExpr, s: &mut Slots, test: fn(&str, &str) -> bool) -> Result<Value, ExecError> {
+        if !row_free_text(b) {
+            return Ok(match (self.eval(a, s)?, self.eval(b, s)?) {
+                (Value::Text(t), Value::Text(p)) => Value::Bool(test(&t, &p)),
+                _ => Value::Null,
+            });
+        }
+        let key = b as *const CExpr as usize;
+        let known = self.pattern_memo.borrow().iter().any(|(k, _)| *k == key);
+        if !known {
+            let v = self.eval(b, s)?;
+            self.pattern_memo.borrow_mut().push((key, v));
+        }
+        if let CExpr::Col { slot, col } = a {
+            let r = &s.rows[*slot];
+            if r.present && !r.decoded {
+                let memo = self.pattern_memo.borrow();
+                let p = memo.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+                return Ok(match (self.schema.tables[r.table].layout.text(&r.buf, *col), p) {
+                    (Some(t), Some(Value::Text(p))) => Value::Bool(test(t, p)),
+                    _ => Value::Null,
+                });
+            }
+        }
+        // Le texte d'abord (il peut lui-même calculer un motif), puis le
+        // motif prêté.
+        let t = self.eval(a, s)?;
+        let memo = self.pattern_memo.borrow();
+        Ok(match (t, memo.iter().find(|(k, _)| *k == key).map(|(_, v)| v)) {
+            (Value::Text(t), Some(Value::Text(p))) => Value::Bool(test(&t, p)),
+            _ => Value::Null,
+        })
+    }
+
     /// Lecture `json_*` (nœud `e`) d'un document qui ne dépend d'aucune
     /// ligne (`doc`) : calculée une fois par exécution.
     fn json_once(&self, e: &CExpr, read: &JsonRead, doc: &CExpr, s: &mut Slots) -> Result<Value, ExecError> {
@@ -899,7 +987,10 @@ impl<'a, R: Reader> Exec<'a, R> {
         Ok(match e {
             CExpr::Const(v) => v.clone(),
             CExpr::Param(i) => self.params[*i].clone(),
-            CExpr::SessionUser => self.user.map_or(Value::Null, Value::Id),
+            CExpr::SessionUser => {
+                mark_caller_read();
+                self.user.map_or(Value::Null, Value::Id)
+            }
             CExpr::Col { slot, col } => {
                 let r = &s.rows[*slot];
                 if !r.present {
@@ -911,8 +1002,14 @@ impl<'a, R: Reader> Exec<'a, R> {
                 }
             }
             // À la seconde : un instant écrit se relit tel qu'il est rendu.
-            CExpr::Now => Value::Ts(self.now.div_euclid(1_000_000) * 1_000_000),
-            CExpr::Today => Value::Date(self.today),
+            CExpr::Now => {
+                mark_impure();
+                Value::Ts(self.now.div_euclid(1_000_000) * 1_000_000)
+            }
+            CExpr::Today => {
+                mark_impure();
+                Value::Date(self.today)
+            }
             CExpr::Lower(a) => match self.eval(a, s)? {
                 Value::Text(t) => Value::Text(t.to_lowercase().into()),
                 _ => Value::Null,
@@ -931,16 +1028,10 @@ impl<'a, R: Reader> Exec<'a, R> {
             CExpr::Distance(slot) => Value::Int(s.rows[*slot].dist),
             // Sous-chaîne exacte, octet pour octet : aucun caractère n'est
             // spécial, un motif vide est toujours présent.
-            CExpr::Contains(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
-                (Value::Text(t), Value::Text(p)) => Value::Bool(t.contains(&*p)),
-                _ => Value::Null,
-            },
+            CExpr::Contains(a, b) => self.text_test(a, b, s, |t, p| t.contains(p))?,
             // Sensible à la casse, comme `=` ; un préfixe vide commence tout
             // texte.
-            CExpr::StartsWith(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
-                (Value::Text(t), Value::Text(p)) => Value::Bool(t.starts_with(&*p)),
-                _ => Value::Null,
-            },
+            CExpr::StartsWith(a, b) => self.text_test(a, b, s, |t, p| t.starts_with(p))?,
             CExpr::Only(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
                 (Value::Text(t), Value::Text(set)) => Value::Bool(t.chars().all(|c| set.contains(c))),
                 _ => Value::Null,
@@ -1144,6 +1235,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         if !q.project.iter().any(|e| matches!(e, CExpr::Ext(..))) {
             return Ok(());
         }
+        mark_impure();
         for (keys, row) in out {
             let mut at = q.sort.len();
             for (i, e) in q.project.iter().enumerate() {
@@ -2553,7 +2645,7 @@ impl<'a, R: Reader> Exec<'a, R> {
 pub const BEFORE: &str = "~";
 
 /// Résultat d'une vue.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ViewResult {
     pub rows: Vec<Vec<Value>>,
     pub next_cursor: Option<String>,
@@ -2564,6 +2656,9 @@ pub struct ViewResult {
 
 /// Vérifie une règle d'accès.
 pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots) -> Result<(), ExecError> {
+    if !matches!(policy, Policy::Public) {
+        mark_caller_read();
+    }
     match policy {
         Policy::Public => Ok(()),
         Policy::Authenticated => ex.user.map(|_| ()).ok_or(ExecError::Unauthenticated),

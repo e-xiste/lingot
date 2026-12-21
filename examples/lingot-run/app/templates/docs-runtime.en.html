@@ -151,6 +151,9 @@ policy publish: authenticated;
 </div>
 <p>A job whose statement changed in the source is closed. <code>lingot migrate</code> announces the pending jobs it will close. Closed jobs are purged after 7 days.</p>
 
+<h2 id="results">Reused results</h2>
+<p>A costly view (1 ms or more) read again with no write in between is served from memory: a frequent search over a million cities goes from 4 to more than 1,500 requests per second. The result holds as long as no committed write has touched a table or an index the view read; it is never stale. A view that reads <code>now()</code>, <code>today()</code> or an extension is not reused; a view that reads the caller keeps one result per caller. Nothing to declare: no cache and no count table to maintain. Room: one sixteenth of the storage cache, from 4 to 64 MiB.</p>
+
 <h2 id="monitoring">Monitoring production</h2>
 <p>Every server measures how it runs, with nothing to configure and no service to plug in: requests, errors, latencies, writes, jobs, memory. The measures stay in the process and in two files next to the database.</p>
 <pre><code>lingot monitor app
@@ -194,4 +197,4 @@ secret = "ALERT_HOOK"      # LINGOT_SECRET_ALERT_HOOK
 error_rate_percent = 5
 p95_ms = 800
 jobs_pending = 1000</code></pre>
-<p class="next"><a href="/docs/agents/">Next page: Connect an agent</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#live">Live updates</a></li><li><a href="#operator">The operator</a></li><li><a href="#clock">The clock</a></li><li><a href="#schedule">Scheduled actions</a></li><li><a href="#effects">External effects</a></li><li><a href="#batches">Batched writes</a></li><li><a href="#jobs">Following jobs</a></li><li><a href="#monitoring">Monitoring production</a></li></ul></nav></div>
+<p class="next"><a href="/docs/agents/">Next page: Connect an agent</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#live">Live updates</a></li><li><a href="#operator">The operator</a></li><li><a href="#clock">The clock</a></li><li><a href="#schedule">Scheduled actions</a></li><li><a href="#effects">External effects</a></li><li><a href="#batches">Batched writes</a></li><li><a href="#jobs">Following jobs</a></li><li><a href="#results">Reused results</a></li><li><a href="#monitoring">Monitoring production</a></li></ul></nav></div>

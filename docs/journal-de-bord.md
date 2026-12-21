@@ -1647,3 +1647,10 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Grandes images : une PNG de 36 Mo faisait échouer le réducteur (réserve de 32 Mio de mimalloc) ; réserve à 0, essai qui génère l'image.
 - `LINGOT_CACHE_MB` validé au démarrage, défaut calé sur le groupe de contrôle ; pages de comparaison corrigées (part du cache, 273 Mo).
 - Leçon : départager deux allocateurs sur la campagne complète, pas sur des scénarios choisis.
+
+## Recherche fréquente : résultats de vues repris (#27, 21 décembre 2026)
+
+- Cause mesurée sur Atlas : le compte des 187 642 villes qui contiennent « sa » relisait le million de lignes (213 ms), la suggestion triait 138 815 villes (200 ms). `contains` faisait trois ou quatre allocations par ligne : supprimées (153 ms).
+- Résultats de vues repris tant qu'aucune validation n'a écrit un arbre lu : rang de validation dans le stockage, lecteur qui relève les arbres, drapeaux horloge/extension et appelant. Q2 4,4 → 1 554 req/s (Symfony 977), S1 2,9 → 3 925, R1 de Notes ×5,5 ; A/B sans recul sur les pages et écritures.
+- Essais : `view_results.rs` (création, modification, suppression, autre table, horloge ; échoue si les rangs n'avancent plus), `result_flags.rs` (échoue si une règle ne marque plus l'appelant).
+- Ouvert : le premier appel d'un terme fréquent reste à 153 ms (compte) et 200 ms (suggestion) ; issue de suite.

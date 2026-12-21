@@ -12,6 +12,7 @@ use redb::{
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::objects::{Inflight, LocalObjects, ObjectStore, Quota};
@@ -106,7 +107,19 @@ pub struct Store {
     path: PathBuf,
     /// Entrées du journal rejouées à l'ouverture (arrêt brutal).
     replayed: std::sync::atomic::AtomicUsize,
+    /// Rang de la dernière validation (#27) : chaque transaction d'écriture
+    /// validée le fait avancer, après sa validation.
+    seq: AtomicU64,
+    /// Par arbre (indice modulo `VERSION_SLOTS`), le rang de la dernière
+    /// validation qui l'a écrit. Un résultat calculé dans une lecture
+    /// ouverte au rang `n` vaut tant que les arbres qu'elle a lus portent
+    /// un rang au plus `n` (`unchanged_since`). Deux arbres qui partagent
+    /// une case s'invalident l'un l'autre : un coût, jamais une erreur.
+    versions: Box<[AtomicU64]>,
 }
+
+/// Cases de `Store::versions`.
+const VERSION_SLOTS: usize = 4096;
 
 /// Erreur rendue par toute écriture après un échec du journal suivi d'un
 /// échec du point de reprise : le disque refuse d'écrire.
@@ -297,6 +310,8 @@ impl Store {
             wal: Mutex::new(None),
             path: path.to_path_buf(),
             replayed: std::sync::atomic::AtomicUsize::new(0),
+            seq: AtomicU64::new(0),
+            versions: (0..VERSION_SLOTS).map(|_| AtomicU64::new(0)).collect(),
         };
         store.set_trees(trees)?;
         // Base neuve : elle naît au format de ce binaire.
@@ -490,7 +505,38 @@ impl Store {
             Ok(mut s) => s.trees = new,
             Err(p) => p.into_inner().trees = new,
         }
+        // Les indices des arbres changent : plus aucun résultat ne vaut.
+        let n = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
+        self.versions.iter().for_each(|v| v.store(n, Ordering::Release));
         Ok(())
+    }
+
+    /// Rang de validation d'une lecture : celui que `read` a relevé avant
+    /// d'ouvrir sa transaction (`ReadTx::seq`).
+    pub fn seq(&self) -> u64 {
+        self.seq.load(Ordering::Acquire)
+    }
+
+    /// Vrai si aucune validation postérieure au rang `seq` n'a écrit l'un
+    /// des arbres `trees` (#27).
+    pub fn unchanged_since(&self, trees: &[usize], seq: u64) -> bool {
+        trees
+            .iter()
+            .all(|&t| self.versions[t % VERSION_SLOTS].load(Ordering::Acquire) <= seq)
+    }
+
+    /// Une validation a écrit les arbres marqués dans `touched` : le rang
+    /// avance, puis chacun d'eux le prend. Appelé après la validation, de
+    /// sorte qu'une lecture ouverte avant elle voie toujours un rang plus
+    /// grand que le sien.
+    fn bump(&self, touched: &[bool]) {
+        if !touched.iter().any(|&t| t) {
+            return;
+        }
+        let n = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
+        for (t, _) in touched.iter().enumerate().filter(|(_, w)| **w) {
+            self.versions[t % VERSION_SLOTS].fetch_max(n, Ordering::AcqRel);
+        }
     }
 
     /// Transaction de lecture redb nue : un instantané de tout le fichier
@@ -502,13 +548,21 @@ impl Store {
     }
 
     pub fn read(&self) -> Result<ReadTx, StoreError> {
+        // Le rang avant l'ouverture : une validation que la lecture ne voit
+        // pas porte un rang plus grand.
+        let seq = self.seq();
         let (txn, trees) = {
             let shared = self.shared();
             let db = shared.db.as_ref().ok_or_else(closed)?;
             (db.begin_read()?, shared.trees.clone())
         };
         let tables = (0..trees.len()).map(|_| OnceCell::new()).collect();
-        Ok(ReadTx { txn, tables, trees })
+        Ok(ReadTx {
+            txn,
+            tables,
+            trees,
+            seq,
+        })
     }
 
     /// Ferme la base : les validations sans `fsync` deviennent durables, et
@@ -586,6 +640,7 @@ impl Store {
             }
         };
         let holds;
+        let touched;
         let result = {
             let w = WriteTx {
                 objects,
@@ -596,6 +651,7 @@ impl Store {
                 undo: RefCell::new(Vec::new()),
                 dirty: RefCell::new(vec![false; trees.len()]),
                 counted: Cell::new(0),
+                touched: RefCell::new(vec![false; trees.len()]),
                 author: RefCell::new(None),
                 deferred: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
                 orphans: RefCell::new(Vec::new()),
@@ -611,6 +667,7 @@ impl Store {
             });
             let orphans = w.orphans.take();
             holds = w.holds.take();
+            touched = w.touched.take();
             let log = w.log.take();
             match out {
                 Ok(r) => Ok((r, orphans, log)),
@@ -654,6 +711,7 @@ impl Store {
                     }
                 }
                 drop(guard);
+                self.bump(&touched);
                 // Les objets rangés dans la transaction sont restés tenus
                 // jusqu'ici : leur référence est maintenant dans la base.
                 drop(holds);
@@ -701,9 +759,15 @@ pub struct ReadTx {
     txn: ReadTransaction,
     tables: Vec<OnceCell<ReadOnlyTable<Bytes, Bytes>>>,
     trees: Arc<[String]>,
+    seq: u64,
 }
 
 impl ReadTx {
+    /// Rang de validation relevé avant l'ouverture (`Store::unchanged_since`).
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
     fn table(&self, tree: usize) -> Result<&ReadOnlyTable<Bytes, Bytes>, StoreError> {
         if let Some(t) = self.tables[tree].get() {
             return Ok(t);
@@ -795,6 +859,9 @@ pub struct WriteTx<'t> {
     dirty: RefCell<Vec<bool>>,
     /// Entrées du journal déjà relevées par `take_written`.
     counted: Cell<usize>,
+    /// Arbres écrits pendant la transaction, défaits ou non : les rangs de
+    /// `Store::versions` qu'avance sa validation.
+    touched: RefCell<Vec<bool>>,
     /// Qui écrit en ce moment, pour l'historique des tables `with history`
     /// (`set_author`). `None` hors d'une exécution d'action : écrire alors
     /// une table à historique est une erreur, jamais une entrée sans auteur.
@@ -909,6 +976,7 @@ impl<'t> WriteTx<'t> {
         val: &mut Vec<u8>,
         f: impl FnOnce(&mut Vec<u8>) -> bool,
     ) -> Result<(), StoreError> {
+        self.touched.borrow_mut()[tree] = true;
         let mut cell = self.deferred[tree].borrow_mut();
         let pending = cell.get_or_insert_with(Pending::new);
         let old = match pending.get(key) {
@@ -997,6 +1065,7 @@ impl<'t> WriteTx<'t> {
 
     /// Écrit une clé. L'ancienne valeur va au journal d'annulation.
     pub fn put(&self, tree: usize, key: &[u8], val: &[u8]) -> Result<(), StoreError> {
+        self.touched.borrow_mut()[tree] = true;
         self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
@@ -1013,6 +1082,7 @@ impl<'t> WriteTx<'t> {
 
     /// Écrit sans journal d'annulation (import en masse).
     pub fn put_raw(&self, tree: usize, key: &[u8], val: &[u8]) -> Result<bool, StoreError> {
+        self.touched.borrow_mut()[tree] = true;
         self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
@@ -1025,6 +1095,7 @@ impl<'t> WriteTx<'t> {
 
     /// Supprime une clé. Rend `true` si elle existait.
     pub fn del(&self, tree: usize, key: &[u8]) -> Result<bool, StoreError> {
+        self.touched.borrow_mut()[tree] = true;
         self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
@@ -1118,6 +1189,7 @@ impl<'t> WriteTx<'t> {
 
     /// Vide un arbre.
     pub fn clear(&self, tree: usize) -> Result<(), StoreError> {
+        self.touched.borrow_mut()[tree] = true;
         self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();

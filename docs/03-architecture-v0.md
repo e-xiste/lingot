@@ -265,6 +265,10 @@ Après le contre-essai n° 63 (`docs/08-decisions.md`).
 - **Deux comptes de carburant** (`lingot-web/src/extgate.rs`). `Entry.spent` (tout appel) et `Entry.tx_spent` (appels faits dans la transaction), bornés par `budgets_per_minute × fuel` et par `budgets_per_minute × 100 000 000` (`lingot_check::ir::ext_tx_fuel_per_minute`).
 - **Mémoire des exports** (`extgate::Memory`). Une route `download ... through` entre dans la porte, puis réserve la mémoire de son document par quarts de `file_bytes` à mesure qu'il grandit, sur le même fil bloquant que la lecture et l'appel ; le fichier rendu reste compté jusqu'au dernier octet de la réponse (`Bytes::from_owner`).
 
+### Résultats de vues repris (21 décembre 2026, issue #27)
+
+`lingot-store` tient un rang de validation (`Store::seq`) et, dans 4 096 cases indexées par arbre, le rang de la dernière validation qui l'a écrit ; `WriteTx` marque les arbres qu'il écrit (`put`, `put_raw`, `del`, `clear`, écritures différées), et `Store::write` avance les rangs après la validation. `Store::read` relève le rang avant d'ouvrir sa transaction (`ReadTx::seq`). `lingot-web/src/results.rs` exécute une vue sur un lecteur qui relève les arbres lus (`lingot_exec::track::Tracked`), lit les drapeaux du fil (`take_impure` : horloge ou extension ; `take_caller_read` : appelant), et garde le résultat sous la clé de l'appel, avec ou sans l'appelant. Un résultat vaut tant que `Store::unchanged_since(arbres lus, rang)`. Le cache tient le programme qui l'a rempli : un rechargement le vide.
+
 ## Import
 
 `lingot import <app> --dir <dossier>` lit un fichier `<table>.csv` par table, avec en-tête. Les `id` sont fournis par le fichier et les compteurs sont ajustés. `auth_user.csv` porte `id,email,password` en clair : les mots de passe sont hachés à l'import, en parallèle sur tous les cœurs (30 ms de processeur par compte au coût entier, 0,6 ms sous `[auth] import_password_cost = "reduced"`) ; l'import dit le nombre, le coût et le temps. L'import écrit par lots et construit les index à la fin.

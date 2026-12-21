@@ -31,3 +31,4 @@ policy revenue: is_staff();
 - Personnel (tout) et client (les siennes, par index) sur une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (E0607).
 - `contains(t, motif)` : sous-chaîne exacte. Écrit comme ci-dessus (colonne nue ou sous `lower`, seul ou en `or`, tables jointes par une clé), Lingot tient un index de trigrammes : un motif rare ou absent ne lit que ses lignes (`Preselect` dans `lingot_explain`) ; sinon `lingot check` écrit une note et la forme à écrire. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>`.
 - Tri par expression ou alias (`order by total desc`) : en mémoire, donc `limit`, jamais `page`.
+- Relue sans écriture entre-temps, une vue coûteuse est reprise de mémoire : n'écris ni cache ni table de comptes.
