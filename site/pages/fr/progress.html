@@ -6,7 +6,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Avancement</h1>
-<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 20 décembre 2026.</p>
+<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 21 décembre 2026.</p>
 </div>
 </section>
 
@@ -103,6 +103,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>21 décembre 2026</dt>
+<dd><p><strong>La mémoire redescend après un pic.</strong> Un cache de stockage plus petit et un allocateur qui rend les pages libérées : Notes tient 113 Mo au repos au lieu de 721, et retombe à 184 Mo après la charge au lieu de garder 1 Go. Les écritures y gagnent jusqu'à ×2,3.</p></dd>
 <dt>20 décembre 2026</dt>
 <dd><p><strong>Des compteurs qui ne parcourent plus les lignes.</strong> Un agrégat lit un index déduit, une entrée par valeur distincte. Le tableau de bord de la Todo répond en 0,92 ms contre 3,24 pour Symfony, et ne ralentit plus quand les listes grossissent.</p></dd>
 <dt>19 décembre 2026</dt>

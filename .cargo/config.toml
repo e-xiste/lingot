@@ -1,0 +1,8 @@
+# Réglages de compilation du C embarqué (issue #2, 21 décembre 2026), lus par
+# mimalloc, l'allocateur du binaire ; les autres sources C les ignorent.
+# - Pas d'engagement d'avance de la mémoire de ses zones : sinon 20 Mio de
+#   plus au repos (Todo : 56 Mio au lieu de 36).
+#   (Le processus de réduction d'images reçoit `MIMALLOC_ARENA_RESERVE` :
+#   voir `lingot_web::images`.)
+[env]
+CFLAGS = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"

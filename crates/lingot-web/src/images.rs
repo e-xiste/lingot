@@ -3,8 +3,8 @@
 //!
 //! En service (`lingot serve`, `lingot dev`), chaque image est réduite par un
 //! processus à part, le binaire en cours relancé par `/proc/self/exe` en
-//! `lingot __reduce-image <côté> <taille au plus> <octets>`, sans variable
-//! d'environnement, l'image sur son entrée, le résultat sur sa sortie. Le
+//! `lingot __reduce-image <côté> <taille au plus> <octets>`, avec pour seule
+//! variable d'environnement `MIMALLOC_ARENA_RESERVE` (`CHILD_ARENAS`), l'image sur son entrée, le résultat sur sa sortie. Le
 //! processus se borne lui-même avant de lire l'image (`confine` : mémoire,
 //! processeur, fichiers, aucun nouveau privilège). Un décodeur qui
 //! paniquerait (le binaire s'arrête au lieu de dérouler la pile), bouclerait
@@ -27,6 +27,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub const DEADLINE: Duration = Duration::from_secs(10);
 /// Attente d'une place libre, au plus ; au-delà, 503.
 pub const WAIT: Duration = Duration::from_secs(20);
+/// Réserve d'adresses de l'allocateur (mimalloc, issue #2) dans le processus
+/// de réduction : 1 Gio par défaut, bien au-delà de son espace d'adresses
+/// (`child_memory`), et 32 Mio suffisent à une réduction. Le serveur garde
+/// la réserve par défaut : avec 32 Mio, la page d'accueil de la Todo perdait
+/// 5 % de débit.
+pub const CHILD_ARENAS: &str = "32MiB";
+
 /// Espace d'adresses du processus de réduction hors image et hors
 /// réduction : le binaire projeté (12 Mio), la pile, l'allocateur.
 const CHILD_BASE: u64 = 32 << 20;
@@ -226,6 +233,7 @@ async fn in_child(path: &PathBuf, data: &[u8], side: u32, max_bytes: usize, dead
         .arg(max_bytes.to_string())
         .arg(data.len().to_string())
         .env_clear()
+        .env("MIMALLOC_ARENA_RESERVE", CHILD_ARENAS)
         .current_dir("/")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

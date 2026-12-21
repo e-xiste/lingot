@@ -3,6 +3,8 @@
 FROM rust:1.94-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+# Réglage de compilation de mimalloc (issue #2).
+COPY .cargo .cargo
 COPY crates crates
 COPY examples examples
 COPY kit/lingot-kit kit/lingot-kit
@@ -37,7 +39,7 @@ RUN mkdir /prebuilt && chown 65534:65534 /prebuilt && for a in reservations fil 
       mkdir -p /apps/$a/data && chown 65534:65534 /apps/$a/data; \
     done
 USER 65534:65534
-ENV LINGOT_CACHE_MB=64 LINGOT_LOG=off
+ENV LINGOT_LOG=off
 # Le jeu de démonstration s'importe ici, une fois, à la construction : au
 # démarrage il ne reste qu'une copie de fichiers (l'import du Fil prenait
 # 7 s, pendant lesquelles la démo répondait 502 à chaque livraison).

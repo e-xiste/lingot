@@ -322,6 +322,8 @@ fn the_reducer_process_reads_stdin_and_answers_on_stdout() {
             .arg("1000000")
             .arg(input.len().to_string())
             .env_clear()
+            // Comme le serveur (issue #2) : la réserve de l'allocateur.
+            .env("MIMALLOC_ARENA_RESERVE", lingot_web::images::CHILD_ARENAS)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -363,6 +365,7 @@ fn the_reducer_confines_itself_before_reading() {
     let mut child = Command::new(BIN)
         .args(["__reduce-image", "1600", "2097152", "1000000"])
         .env_clear()
+        .env("MIMALLOC_ARENA_RESERVE", lingot_web::images::CHILD_ARENAS)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

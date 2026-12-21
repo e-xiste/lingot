@@ -19,6 +19,10 @@ lingot-store = { path = "../lingot-store" }
 lingot-exec = { path = "../lingot-exec" }
 lingot-web = { path = "../lingot-web" }
 lingot-mcp = { path = "../lingot-mcp" }
+# Allocateur (issue #2, 21 décembre 2026) : celui de la glibc garde pour
+# toujours ce qu'un pic libère, émietté entre ses zones par fil (Notes :
+# 2,2 Go après les écritures). mimalloc rend au système les pages libérées.
+mimalloc = { version = "0.1.52", default-features = false }
 
 # Les essais du format écrivent dans le fichier sans passer par `Store`, qui
 # refuse une base d'un format plus récent. Même version que lingot-store.

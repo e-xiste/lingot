@@ -1627,3 +1627,9 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Trois essais adaptés à la règle changée (`reference.rs`, `cover_aggregate.rs`, `budget.rs`), inscrits dans `docs/08`. Nouvel essai d'équivalence `counted_aggregate.rs`.
 - Ouvert : sommes rangées dans la valeur de l'entrée ; `let n = select count(*)` des actions.
 - Contre-essai (rapport n° 76) : aucun grave, 62 640 comparaisons sans écart. Corrigé : plafond de quatre index comptés par table avec note de `lingot check` (M1), partage seulement entre demandes identiques (M2), index faux qui ne bloque plus les écritures et `lingot storage <app> recount` (M3), message de migration quand seuls les index diffèrent (m1), `storage verify` qui recompte les index comptés (m2).
+
+## La mémoire se rend après un pic (#2, 21 décembre 2026)
+
+- Deux causes mesurées sur Notes réimporté : le cache de redb (512 Mio, rempli par une seule recherche) et l'allocateur de la glibc (miettes par fil, jamais rendues). Cache par défaut ramené à 32 Mio, allocateur mimalloc compilé sans engagement d'avance (`.cargo/config.toml`).
+- Notes, même binaire, 32 contre 512 Mio : 113 contre 721 Mo au repos, 184 contre 1 073 Mo après la charge ; lectures égales, écritures jusqu'à ×2,3 ; R5 plus lent (5,7 s au lieu de 3,1 s).
+- `malloc_trim` écarté : il demande `unsafe`, interdit dans tout le dépôt.

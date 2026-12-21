@@ -75,6 +75,7 @@ Versions relevées sur crates.io le 4 décembre 2026.
 | fdeflate | 0.3.7 | lingot-image | Décompression bornée du profil `iCCP` d'une PNG (`decompress_to_vec_bounded`, 64 Kio) ; déjà compilée par `png`, même version, aucune crate nouvelle (rapport n° 45, 8 décembre 2026) |
 | tokio-rustls (côté serveur), rustls-pki-types | 0.26.6, 1.16.0 | lingot-web | TLS natif facultatif (`[server] tls_cert`, `tls_key`) et lecture du PEM ; déjà compilés pour les appels sortants, aucune crate nouvelle (9 décembre 2026, « Configuration de production ») |
 | rustix (`net`, `std` en plus) | 1.1.6 | lingot-web | Passage des ports d'écoute au processus qui prend la main (`SCM_RIGHTS`, `SO_PEERCRED`), sans `unsafe` ; aucune crate nouvelle (9 décembre 2026) |
+| mimalloc (sans défauts) | 0.1.52 (libmimalloc-sys 0.1.49, mimalloc v3) | lingot-cli | Allocateur du binaire (`#[global_allocator]`), qui rend au système les pages libérées ; celui de la glibc gardait pour toujours ce qu'un pic libère (issue #2). Sans `unsafe` dans Lingot. Deux crates nouvelles dans `Cargo.lock` (`cc` y était). Version relevée sur crates.io le 21 décembre 2026 (`cargo search mimalloc`). Binaire : +213 Kio |
 
 Écrits à la main, sans dépendance : lecture et écriture JSON, lecture de `lingot.toml` (sous-ensemble de TOML), lecture CSV, HMAC-SHA-256, base64 d'URL, encodage en pourcent, tests de propriété (générateur xorshift), surveillance des fichiers en mode `dev` (dates de modification). Chacun tient en moins de deux cents lignes.
 
@@ -6057,3 +6058,24 @@ Sur le jeu importé, une liste de 103 tâches porte 67 couples (état, échéanc
 Essais : `counted_aggregate.rs` vérifie le plafond, la note, l'index propre à chaque demande et le recompte d'un index faux ; `cover_aggregate.rs` adapté (la vue `by_day` a son index, plus étroit).
 
 **Face à l'objectif.** Rapidité et coût de développement : rien à déclarer ni à apprendre ; l'agent écrit le `count ... filter` naturel au lieu de tenir un compteur à la main dans chaque action (et de le désynchroniser). Performance : le tableau de bord ne dépend plus du nombre de tâches d'une liste, seulement de ses valeurs distinctes ; un compteur d'abonnés (`count(*) ... where followee = :u`) lit une entrée. Défavorable : chaque écriture d'une table comptée lit et écrit une clé de plus par index compté ; le fichier grossit (+7 % sur la Todo) ; un agrégat sur des colonnes presque uniques n'y gagne rien. Capacité : inchangée, aucun refus nouveau.
+
+## La mémoire se rend après un pic (issue #2, 21 décembre 2026)
+
+**Constat.** Après une charge, la mémoire résidente ne redescendait pas : Notes 606 Mo au repos et 2,2 Go après les écritures (Symfony 1,38 Go), la Todo 307 Mo. Deux causes, mesurées séparément (`mesures/comparer`, grand jeu de Notes réimporté, puis la Todo sur un million de tâches) :
+- **Le cache de redb.** Il gardait jusqu'à un huitième de la mémoire de la machine (512 Mio ici) et ne rend rien. Sur Notes, une seule recherche d'un mot fréquent le remplit : 606 Mo « au repos ».
+- **L'allocateur de la glibc.** Il découpe la mémoire en zones par fil ; les pages évincées du cache et les tampons des requêtes y restent en miettes. Avec 512 Mio de cache, Notes montait à 2,2 Go ; avec 32 Mio, encore à 400 Mo, sans retour.
+
+**Décision.**
+- Cache par défaut de 32 Mio (`DEFAULT_CACHE_MB`), relevable par `LINGOT_CACHE_MB` comme avant. Au-delà, les pages se relisent depuis le cache du système, que le noyau reprend quand la machine manque de mémoire. La démo n'impose plus 64.
+- Allocateur mimalloc pour le binaire, compilé sans engagement d'avance de ses zones (`MI_DEFAULT_ARENA_EAGER_COMMIT=0` dans `.cargo/config.toml`, copié dans l'image des démos) : sinon 20 Mio de plus au repos. Un binaire construit hors du dépôt garde le réglage par défaut de mimalloc.
+- Écarté : `malloc_trim` après une rafale (un appel C, donc `unsafe`, interdit par `forbid(unsafe_code)`), `MALLOC_ARENA_MAX=2` (Todo : 123 Mo au lieu de 127, rien de plus).
+
+**Mesures** (Notes, tous les scénarios, 1 et 16 connexions, 10 s, même binaire, cache 32 contre 512 Mio) : au repos 113 contre 721 Mo, au plus haut 311 contre 1 207 Mo, après la charge 184 contre 1 073 Mo (le pic retombe). Débit égal ou meilleur partout sauf la recherche : lectures +0 à +7 % (P6 à 16 connexions 3 587 contre 3 372 req/s), écritures +40 à +134 % à 16 connexions (W2 3 122 contre 1 333 req/s : moins de pages à tenir à chaque validation), R3 et R4 −2 à −5 %, et R5 (mot fréquent pour un compte qui n'en lit presque rien, déjà pathologique) 5,7 s au lieu de 3,1 s. Avant cette décision, glibc et 512 Mio : P2 1 984 req/s, W1 1 570 à 16 connexions. Todo (64 connexions, 20 s de créations) : 36 Mo au repos comme avant, 83 Mo après au lieu de 127 ; page d'accueil identique (920 req/s à 1 connexion, 2 602 contre 2 566 à 16).
+
+**Processus de réduction d'images.** mimalloc réserve 1 Gio d'adresses à sa première allocation, au-delà de l'espace d'adresses que ce processus s'accorde (`RLIMIT_AS`, environ 130 Mio plus l'image) : il s'arrêtait (trois essais de `image_reduce.rs` en échec). Le serveur lui passe `MIMALLOC_ARENA_RESERVE=32MiB` (`images::CHILD_ARENAS`), sa seule variable d'environnement ; les bornes ne changent pas. Une réserve de 32 Mio pour tout le binaire coûtait 5 % sur la page d'accueil de la Todo (891 contre 935 req/s à une connexion) : le serveur garde la réserve par défaut.
+
+**Règle changée.** Le test `the_default_cache_follows_the_memory_of_the_machine` (`lingot-web`) vérifiait l'ancienne règle du défaut ; retiré avec elle. Les deux essais de `image_reduce.rs` qui lancent le processus de réduction eux-mêmes lui passent la même variable que le serveur.
+
+**Limites.** Une base dont les lectures chaudes dépassent 32 Mio passe par un appel système par page hors cache ; sur les jeux mesurés, rien ne le montre. R5 reste la requête lente à traiter (#27 pour la sous-chaîne d'Atlas, même famille).
+
+**Face à l'objectif.** Rapidité et coût de développement : rien à apprendre ni à déclarer ; l'agent n'a plus à régler la mémoire d'un serveur qui écrit. Performance : mémoire divisée par 3 à 6 sur Notes et rendue après un pic, écritures plus rapides, lectures égales ; R5 plus lent. Capacité : intacte, `LINGOT_CACHE_MB` relève le cache pour une base qui le demande. Coût : deux crates C de plus et un réglage de compilation hors du code Rust.
