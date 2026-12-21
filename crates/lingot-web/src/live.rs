@@ -219,10 +219,14 @@ impl Account {
 
 impl Drop for Account {
     fn drop(&mut self) {
-        // Sous le verrou, aucun flux ne s'abonne. Notre récepteur vit
-        // encore : s'il est le seul, ce flux est le dernier du compte.
+        // Sous le verrou, aucun flux ne s'abonne ni ne part. Notre récepteur
+        // est lâché sous ce verrou, avant de compter (issue #30) : lâché
+        // après, deux derniers flux du compte fermés en même temps voyaient
+        // chacun le récepteur de l'autre, et l'entrée restait sans flux.
+        let mine = std::mem::replace(&mut self.signal, watch::channel(0).1);
         let mut accounts = self.hub.accounts();
-        if accounts.get(&self.user).is_some_and(|s| s.receiver_count() <= 1) {
+        drop(mine);
+        if accounts.get(&self.user).is_some_and(|s| s.receiver_count() == 0) {
             accounts.remove(&self.user);
         }
     }
@@ -649,4 +653,36 @@ pub fn with_script(mut body: String) -> String {
         None => body.push_str(&script().tag),
     }
     body
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::{Account, Hub, Topics};
+    use std::sync::{Arc, Barrier};
+
+    /// Issue #30 : les derniers flux d'un compte, fermés en même temps,
+    /// retirent son entrée ; aucun ne la laisse derrière lui.
+    #[test]
+    fn the_last_streams_of_an_account_closed_together_remove_its_entry() {
+        let hub = Arc::new(Hub::new(Arc::new(Topics { pages: Vec::new() })));
+        for _ in 0..5_000 {
+            let streams: Vec<Account> = (0..8).map(|_| Account::new(&hub, 7)).collect();
+            assert_eq!(hub.accounts_listening(), 1);
+            let together = Arc::new(Barrier::new(streams.len()));
+            let closing: Vec<_> = streams
+                .into_iter()
+                .map(|stream| {
+                    let together = together.clone();
+                    std::thread::spawn(move || {
+                        together.wait();
+                        drop(stream);
+                    })
+                })
+                .collect();
+            for c in closing {
+                c.join().unwrap();
+            }
+            assert_eq!(hub.accounts_listening(), 0);
+        }
+    }
 }

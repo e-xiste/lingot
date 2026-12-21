@@ -6100,3 +6100,13 @@ Essais : `counted_aggregate.rs` vérifie le plafond, la note, l'index propre à 
 **Limites.** La mémoire d'un serveur monte toujours jusqu'à son cache et y reste : c'est voulu, le cache tient les lectures. Une machine partagée par plusieurs serveurs règle `LINGOT_CACHE_MB` pour chacun.
 
 **Face à l'objectif.** Performance : le défaut de 32 Mio aurait fait payer la moitié du débit à toute grande base, sans que son agent sache pourquoi ; le défaut proportionnel garde le débit, et mimalloc garde la mémoire bornée par le cache au lieu de trois fois plus. Rapidité et coût de développement : rien à régler pour une application ordinaire. Capacité : intacte. Défavorable : une grande base garde jusqu'à 512 Mio de cache après un pic.
+
+## Flux du direct : le dernier flux d'un compte retire son entrée (issue #30, 21 décembre 2026)
+
+**Constat.** `live_access::a_changed_password_tells_the_streams_of_that_account_and_no_other` échouait environ une fois sur six : `accounts_listening()` valait 2 au lieu de 1 après la fermeture des flux d'Ana. Cause, côté moteur : à la fermeture d'un flux, `Account::drop` comptait les abonnés du signal du compte sous le verrou, mais son propre récepteur n'était lâché qu'après, une fois le verrou rendu. Deux derniers flux d'un compte fermés en même temps voyaient chacun le récepteur de l'autre, et l'entrée du compte restait, sans flux : le compte restait « à l'écoute », et un signal de session fermée lui était encore envoyé pour rien.
+
+**Décision.** Le récepteur du flux est lâché sous le verrou, avant de compter ; l'entrée part quand il ne reste aucun abonné. Le test n'a pas changé.
+
+**Essai.** `live::account_tests::the_last_streams_of_an_account_closed_together_remove_its_entry` : 5 000 fois, huit flux d'un même compte fermés ensemble par huit fils. L'ancien code échoue une exécution sur trois (une entrée reste) ; le nouveau passe 8 fois sur 8. Le test de `live_access` passe 12 fois sur 12.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent ; un test instable de moins à réexécuter. Performance : plus d'entrée orpheline par compte dans la table des comptes à l'écoute, donc plus de fuite lente sur un serveur aux connexions nombreuses. Capacité : inchangée.

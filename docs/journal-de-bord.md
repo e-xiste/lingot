@@ -1635,3 +1635,8 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - `malloc_trim` écarté : il demande `unsafe`, interdit dans tout le dépôt.
 - Suite, même jour : les campagnes complètes ont montré que 32 Mio coupaient de moitié le débit de la Todo au million de tâches (page d'une liste, mélange après 1,5 million de créations : −83 %). Coude mesuré à 128 Mio pour les lectures, 256 pour le mélange. Retour au défaut proportionnel (1/8 de la mémoire, 64 à 512 Mio) ; mimalloc reste. Arbre final, campagnes complètes : Notes 1,21 Go au plus haut contre 2,4 Go le 16 décembre ; Todo 799 Mo contre 659, gardés après la charge (cache de 512 Mio rempli par le mélange) ; débits d'avant #2 ou meilleurs.
 - Leçon : un réglage par défaut se juge sur la campagne complète des deux grandes démos, pas sur la page d'accueil et dix secondes de Notes.
+
+## Flux du direct : entrée de compte orpheline (#30, 21 décembre 2026)
+
+- Course trouvée dans `Account::drop` (`lingot-web/src/live.rs`) : le récepteur du flux était lâché après le verrou, deux derniers flux fermés ensemble laissaient l'entrée du compte. Corrigé sans toucher au test instable.
+- Essai unitaire nouveau : l'ancien code échoue 1 fois sur 3, le nouveau jamais (8 sur 8) ; `live_access` 12 sur 12.
