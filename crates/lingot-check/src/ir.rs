@@ -2174,7 +2174,28 @@ pub struct Download {
     /// une route `expose`, est passé à cette fonction d'extension, qui rend
     /// le fichier servi. La vue n'est alors pas une vue de fichier.
     pub through: Option<std::sync::Arc<ExtFn>>,
+    /// `through f type "..."` (issue #7) : le type servi, pris dans
+    /// `THROUGH_TYPES` ; `None` : le type reconnu au contenu.
+    pub through_type: Option<&'static str>,
 }
+
+/// Types qu'un `download ... through f type "..."` peut déclarer, avec
+/// l'en-tête servi. Une liste fermée : des formats de données, jamais un
+/// type que le navigateur exécuterait (HTML, SVG, JavaScript). Le fichier
+/// part toujours en pièce jointe, `nosniff` et sous `sandbox`.
+pub const THROUGH_TYPES: &[(&str, &str)] = &[
+    ("text/csv", "text/csv; charset=utf-8"),
+    ("text/plain", "text/plain; charset=utf-8"),
+    ("text/calendar", "text/calendar; charset=utf-8"),
+    ("application/json", "application/json"),
+    ("application/xml", "application/xml"),
+    ("application/pdf", "application/pdf"),
+    ("application/zip", "application/zip"),
+    (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+];
 
 /// Export CSV d'une route `download ... as csv` (8 décembre 2026).
 #[derive(Clone, Debug, PartialEq)]

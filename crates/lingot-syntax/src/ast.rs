@@ -399,6 +399,10 @@ pub struct DownloadDecl {
     /// `through f` : le résultat de la vue, en JSON, passe par la fonction
     /// d'extension `f`, qui rend le fichier servi (11 décembre 2026).
     pub through: Option<Ident>,
+    /// `through f type "text/csv"` (issue #7) : le type servi du fichier
+    /// que rend la fonction, avec sa position ; sans lui, le type reconnu
+    /// au contenu.
+    pub through_type: Option<(String, Span)>,
 }
 
 /// Méthode HTTP d'une route `expose`.

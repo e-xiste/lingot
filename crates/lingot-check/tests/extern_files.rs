@@ -308,3 +308,53 @@ fn a_module_too_large_for_the_declared_memory_is_refused_with_the_bound() {
     let res = check(&src(&toml, IMPORT));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
 }
+
+/// Issue #7 : `through f type "..."` déclare le type servi, pris dans une
+/// liste fermée de formats de données ; un type que le navigateur
+/// exécuterait est refusé, avec la liste.
+#[test]
+fn a_through_route_declares_a_data_type() {
+    let res = check(&src(
+        TOML,
+        "download \"/exports/listings.csv\" () from mine() through listings_csv type \"text/csv\";",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let d = p.downloads.iter().find(|d| d.path == "/exports/listings.csv").unwrap();
+    assert_eq!(d.through_type, Some("text/csv; charset=utf-8"));
+    let plain = check(&src(TOML, THROUGH)).program.unwrap();
+    assert_eq!(
+        plain
+            .downloads
+            .iter()
+            .find(|d| d.through.is_some())
+            .unwrap()
+            .through_type,
+        None
+    );
+    for t in [
+        "text/html",
+        "image/svg+xml",
+        "text/javascript",
+        "text/csv; charset=latin1",
+        "",
+    ] {
+        let e = one(
+            &src(
+                TOML,
+                &format!("download \"/x\" () from mine() through listings_csv type \"{t}\";"),
+            ),
+            "E0605",
+        );
+        assert!(
+            e.message.contains("which Lingot does not serve from a module"),
+            "{}",
+            e.message
+        );
+        assert!(
+            e.fix.contains("\"text/csv\"") && e.fix.contains("\"application/pdf\""),
+            "{}",
+            e.fix
+        );
+    }
+}

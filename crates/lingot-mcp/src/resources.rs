@@ -275,8 +275,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/extensions-fichiers",
-        3_400,
-        "l'import d'un fichier et l'export d'une vue, de la table à la route, avec leurs bornes ; ce que `through` juge avant de lire, `503 busy`, `HEAD` et `Range` : rapport n° 63",
+        3_500,
+        "l'import d'un fichier et l'export d'une vue, de la table à la route, avec leurs bornes ; ce que `through` juge avant de lire, `503 busy`, `HEAD` et `Range` : rapport n° 63 ; le type servi déclaré (`type \"text/csv\"`) : issue #7",
     ),
     (
         "lingot://recettes/stockage",

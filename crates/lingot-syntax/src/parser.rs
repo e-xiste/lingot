@@ -1726,9 +1726,13 @@ impl<'a> Parser<'a> {
         // mots `image` et `csv`.
         let (mut image, mut csv, mut csv_local) = (false, false, false);
         let mut through = None;
-        // `through f` : lu sans réserver le mot.
+        let mut through_type = None;
+        // `through f [type "..."]` : lu sans réserver les mots.
         if self.eat_kw("through") {
             through = Some(self.ident("an extension function name")?);
+            if self.eat_kw("type") {
+                through_type = Some(self.dstring("a media type such as \"text/csv\"")?);
+            }
         } else if self.eat_kw("as") {
             if self.eat_kw("csv") {
                 csv = true;
@@ -1758,6 +1762,7 @@ impl<'a> Parser<'a> {
             csv,
             csv_local,
             through,
+            through_type,
         })
     }
 

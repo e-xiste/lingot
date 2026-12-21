@@ -6254,3 +6254,23 @@ Chaque essai échoue quand on retire sa correction.
 - Rapidité et coût de développement : l'erreur se voit à `check`, avec la réécriture à faire, au lieu d'un aller-retour par les essais.
 - Performance et capacité : inchangées.
 - Défavorable : une ligne de plus pour une page qui le voulait. Elle se lit et s'ignore.
+
+## Fichiers produits : type déclaré, erreurs lisibles par un programme (issue #7, 21 décembre 2026)
+
+Atlas a relevé deux manques sur ses exports.
+- Un fichier rendu par un module (`download ... through f`) partait avec le type reconnu à son contenu. Un CSV ou un texte était donc `application/octet-stream`, et un client qui trie par type ne le reconnaissait pas.
+- L'erreur d'un téléchargement (paramètre refusé, règle, `check`, `too_costly`) était toujours une page HTML. Le cahier d'Atlas (F4-07) attend `400 {"error": {"code": "invalid"}}` sur `/cities/export.csv?sort=x`, comme le reste de son API.
+
+**Décision.**
+- `through f type "text/csv"` déclare le type servi. La liste est fermée, des formats de données : `text/csv`, `text/plain`, `text/calendar` (en UTF-8), `application/json`, `application/xml`, `application/pdf`, `application/zip`, classeur Excel. Un autre type est refusé (E0605, avec la liste). Le fichier reste une pièce jointe, `nosniff`, sous `sandbox`.
+- Une requête dont `Accept` est présent et ne nomme pas `text/html` reçoit l'erreur d'un `download` dans la forme de l'API : `{"error": {"code", "why"}}`, avec les noms de `[api.errors]`. `invalid_param` garde `param` et `expected`, et un refus de règle s'appelle `forbidden`. Un navigateur garde la page d'erreur. Le statut, `Retry-After` et `X-Lingot-Error` ne changent pas, et la réponse porte `Vary: Accept`.
+- `as csv` et `as image` gardent leur type fixe.
+
+**Pourquoi une liste fermée.** Un type libre laisserait servir `text/html` ou `image/svg+xml`, que le navigateur exécute. La pièce jointe et `sandbox` limitent ce risque, mais un client qui ouvre le fichier en ligne y resterait exposé. Le refus par défaut s'applique aussi aux types. Un format de données qui manque s'ajoute à la liste, sur demande.
+
+**Pourquoi `Accept`.** Un lien suivi par un navigateur envoie toujours `text/html` dans `Accept`, alors que `fetch`, `curl` et les clients d'API ne l'envoient pas. Lire `Accept` évite une syntaxe en plus et une route d'API en double. Sans `Accept` du tout, la page d'erreur reste, comme avant : la règle ne change rien aux clients qui n'en envoient pas (la suite l'a montré : cinq essais en dépendaient). Le `why` est la phrase de la page d'erreur : elle nomme la borne et la clé à relever, et un programme en a autant besoin qu'un humain.
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : un mot (`type "text/csv"`) au lieu d'un contournement. Un client d'API lit l'erreur d'un export comme celle de l'API, sans analyser du HTML.
+- Performance : inchangée. Un en-tête de plus à lire, sur une réponse d'erreur seulement.
+- Capacité : gagnée. Un fichier produit sert maintenant un type de données exact. Un type exécutable reste refusé, et peut s'ajouter à la liste sur demande argumentée.

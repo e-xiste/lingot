@@ -790,6 +790,8 @@ Une route `GET` (et `HEAD`). Le chemin et les paramètres suivent les règles d'
 
 L'accès est celui de la règle de la vue, avec les réponses d'une page : anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400.
 
+Forme d'une erreur (issue #7, 21 décembre 2026) : une requête dont l'en-tête `Accept` est présent et ne nomme pas `text/html` (`fetch`, `curl`, un client d'API ; sans `Accept`, la page d'erreur) reçoit la forme des erreurs de l'API, `{"error": {"code": "...", "why": "..."}}`, avec les noms de `[api.errors]`. `invalid_param` y garde `param` et `expected` ; un refus de règle s'y appelle `forbidden`. Un navigateur qui suit un lien garde la page d'erreur. Le statut, `Retry-After` et `X-Lingot-Error` sont les mêmes dans les deux formes, et la réponse porte `Vary: Accept`. Le renvoi d'un anonyme à `login_page` ne change pas.
+
 Réponse 200 : les octets exacts, et ces en-têtes.
 
 | En-tête | Valeur |
@@ -3331,7 +3333,8 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 - **La vue** ne rend pas un fichier (E0605) et sa règle n'est pas `operator` (E0306). La route lit **toutes** les pages de la vue, par paquets, chacun dans sa propre transaction de lecture, règle et `check` jugés à chaque paquet (comme `as csv`) ; `cursor`, `limit` et `sort` ne se passent pas (E0605). Le document s'arrête à `[extensions] file_bytes` octets de JSON ou à `[server] max_export_rows` lignes : `too_costly` (400) au-delà, sans appel.
 - **L'accès est celui de la vue**, jugé avant tout appel : anonyme renvoyé à `login_page`, règle refusée 403. Un appelant que la règle écarte ne fait rien tourner.
 - **L'appel** se fait hors du fil d'écriture et hors de toute transaction, sous `[extensions] fuel` et sous le partage entre appelants (`budgets_per_minute`, `caller_share_percent`, `caller_waiting`) : `extension_rate_limited` (429, minute dépensée, `Retry-After` : ce qui reste de la minute), `extension_queue_full` (429, file de l'appelant pleine, `Retry-After: 1`), `too_costly` (400), `extension_failed` (500). Chaque refus nomme le réglage qui le lève (issue #25).
-- **La réponse** est celle d'un `download` : octets exacts, type reconnu au contenu (`application/octet-stream` pour un CSV ou un texte), `Content-Disposition: attachment` avec le nom nettoyé, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. Rien n'est rangé : le fichier est produit à chaque demande. Pour un CSV simple, `download ... as csv` reste la voie sans module, en flux et sans borne de taille.
+- **Le type servi** se déclare (issue #7) : `through f type "text/csv"`. La liste est fermée, des formats de données : `text/csv`, `text/plain`, `text/calendar` (servis en UTF-8), `application/json`, `application/xml`, `application/pdf`, `application/zip`, et le classeur Excel (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`). Un autre type est refusé (E0605, avec la liste) : HTML, SVG et JavaScript s'exécuteraient dans le navigateur. `type` n'est lu qu'après `through f` et n'est pas réservé.
+- **La réponse** est celle d'un `download` : octets exacts, type déclaré, sinon type reconnu au contenu (`application/octet-stream` pour un CSV ou un texte), `Content-Disposition: attachment` avec le nom nettoyé, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. Rien n'est rangé : le fichier est produit à chaque demande. Pour un CSV simple, `download ... as csv` reste la voie sans module, en flux et sans borne de taille.
 
 ### Bornes déclarées : `[extensions]` (11 décembre 2026)
 

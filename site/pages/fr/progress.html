@@ -104,6 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>21 décembre 2026</dt>
+<dd><p><strong>Un export produit par un module, avec son vrai type.</strong> <code>through f type "text/csv"</code> déclare le type servi, dans une liste fermée de formats de données. Un programme qui télécharge reçoit maintenant ses erreurs en JSON, comme l'API, et non plus une page HTML.</p></dd>
 <dd><p><strong>Un aiguillage fermé aux visiteurs, signalé à la vérification.</strong> Quand toutes les vues d'un <code>load … or …</code> ont une règle conditionnelle, aucun anonyme n'est servi : <code>lingot check</code> le dit maintenant, avec la réécriture. Atlas l'avait appris par ses essais.</p></dd>
 <dd><p><strong>Un export CSV lisible par une machine, en toute langue.</strong> <code>as csv</code> écrit désormais la virgule et le point décimal partout ; <code>as csv local</code> garde la forme attendue par Excel en français. Avant, la langue imposait le point-virgule.</p></dd>
 <dd><p><strong>Un tri décroissant qui garde l'ordre de création.</strong> Avec <code>sort (...)</code>, les égalités sortent maintenant par identifiant croissant, dans les deux sens. Les cahiers le demandaient, et aucune application ne pouvait le déclarer.</p></dd>

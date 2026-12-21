@@ -768,3 +768,87 @@ async fn a_full_queue_names_caller_waiting_and_raising_it_admits_the_export() {
         assert_eq!(get(s.port, &ana, "/export").await.status, 200);
     }
 }
+
+/// Issue #7 : `through f type "..."` sert le type déclaré, toujours en pièce
+/// jointe inerte ; l'erreur d'un téléchargement demandé par un programme
+/// (sans `text/html` dans `Accept`) prend la forme des erreurs de l'API, et
+/// un navigateur garde la page d'erreur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_produced_file_has_its_declared_type_and_errors_answer_a_program_in_json() {
+    let dir = fresh("typed");
+    write_faulty(&dir, &TOML.replace("file_bytes = 4096", "file_bytes = 1024"));
+    std::fs::write(
+        dir.join("app.lingot"),
+        SOURCE.replace(
+            "download \"/export\" () from my_docs() through shout;",
+            "download \"/export\" () from my_docs() through shout type \"text/csv\";",
+        ),
+    )
+    .unwrap();
+    let s = serve(dir).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let done = post_plain(s.port, &ana, "keep", "kind=0").await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+
+    let file = get(s.port, &ana, "/export").await;
+    assert_inert(&file);
+    assert_eq!(
+        file.header("content-type"),
+        Some("text/csv; charset=utf-8"),
+        "{}",
+        file.head
+    );
+
+    // Vingt lignes de plus pèsent plus de 1 024 octets de JSON : 400.
+    for _ in 0..20 {
+        post_plain(s.port, &ana, "keep", "kind=0").await;
+    }
+    let program = send(s.port, "GET", "/export", &[("cookie", &ana), ("accept", "*/*")], b"").await;
+    assert_eq!(program.status, 400, "{}", program.head);
+    assert!(
+        program
+            .header("content-type")
+            .unwrap_or("")
+            .starts_with("application/json"),
+        "{}",
+        program.head
+    );
+    assert!(
+        program
+            .text()
+            .starts_with("{\"error\":{\"code\":\"too_costly\",\"why\":\"the rows of the view"),
+        "{}",
+        program.text()
+    );
+    assert_eq!(program.error(), Some("too_costly"), "{}", program.head);
+    assert!(
+        program.header("vary").unwrap_or("").contains("Accept"),
+        "{}",
+        program.head
+    );
+    let browser = send(
+        s.port,
+        "GET",
+        "/export",
+        &[
+            ("cookie", &ana),
+            ("accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
+        ],
+        b"",
+    )
+    .await;
+    assert_eq!(browser.status, 400, "{}", browser.head);
+    assert!(
+        browser.header("content-type").unwrap_or("").starts_with("text/html"),
+        "{}",
+        browser.head
+    );
+    assert!(
+        browser.header("vary").unwrap_or("").contains("Accept"),
+        "{}",
+        browser.head
+    );
+    // Un anonyme est toujours renvoyé à la connexion, programme ou non.
+    let anon = send(s.port, "GET", "/export", &[("accept", "application/json")], b"").await;
+    assert_eq!(anon.status, 303, "{}", anon.head);
+}

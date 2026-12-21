@@ -2230,6 +2230,9 @@ pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
     body.push_str("</body></html>");
     let fallback = status.as_str().to_string();
     let mut r = mark(html(status, body), if reason.is_empty() { &fallback } else { reason });
+    if !hint.is_empty() {
+        r.extensions_mut().insert(ErrorWhy(hint.to_string()));
+    }
     // Rapport n° 52, B1 : une page d'erreur n'est jamais indexée.
     r.headers_mut()
         .insert("x-robots-tag", HeaderValue::from_static("noindex"));
@@ -2243,12 +2246,20 @@ pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
 struct ErrorMain(String);
 
 fn bad_param_page(b: &BadParam) -> Resp {
-    error_why(
+    let mut r = error_why(
         StatusCode::BAD_REQUEST,
         "invalid_param",
         &format!("parameter `{}`: expected {}", b.param, b.expected),
-    )
+    );
+    // Issue #7 : de quoi rendre la forme de l'API à un programme.
+    r.extensions_mut().insert(b.clone());
+    r
 }
+
+/// L'explication d'une page d'erreur (issue #7), gardée pour la forme JSON
+/// d'un téléchargement demandé par un programme.
+#[derive(Clone)]
+struct ErrorWhy(String);
 
 /// Taille au plus du message d'un échec (code, champ, valeurs saisies),
 /// avant encodage : le cookie signé reste sous les 4 Kio qu'un navigateur
@@ -2474,6 +2485,71 @@ fn api_code<'a>(live: &'a Live, code: &'a str) -> &'a str {
 /// Erreur JSON d'un code du serveur : le corps porte le nom du contrat
 /// (`[api.errors]`), l'en-tête `X-Lingot-Error` et le journal le code
 /// d'origine.
+/// Issue #7 : l'erreur d'un `download` demandé par un programme (un
+/// `Accept` sans `text/html` : `fetch`, `curl`, un client d'API) prend la
+/// forme des erreurs de l'API, `{"error":{"code":...}}` avec les noms de
+/// `[api.errors]`, et l'explication de la page dans `why` ; `invalid_param`
+/// garde `param` et `expected`, comme par l'API. Un navigateur qui suit un
+/// lien garde la page d'erreur.
+/// Le statut, `Retry-After` et `X-Lingot-Error` ne changent pas ; un renvoi
+/// à la connexion (303) non plus.
+fn download_error_form(live: &Live, headers: &HeaderMap, resp: Resp) -> Resp {
+    // Sans `Accept`, la page d'erreur, comme avant : seul un `Accept` qui
+    // ne nomme pas `text/html` désigne un programme.
+    let accept: Vec<&str> = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    let wants_html = accept.is_empty() || accept.iter().any(|v| v.to_ascii_lowercase().contains("text/html"));
+    if resp.status().as_u16() < 400 || !resp.headers().contains_key(ERROR_HEADER) {
+        return resp;
+    }
+    let mut resp = resp;
+    resp.headers_mut()
+        .append(header::VARY, HeaderValue::from_static("Accept"));
+    if wants_html {
+        return resp;
+    }
+    let Some(code) = resp
+        .headers()
+        .get(ERROR_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(';').next().unwrap_or(v).trim().to_string())
+    else {
+        return resp;
+    };
+    // Le refus d'une règle s'appelle `forbidden` dans l'API.
+    let code = if code == "policy" {
+        "forbidden".to_string()
+    } else {
+        code
+    };
+    let mut out = if let Some(b) = resp.extensions().get::<BadParam>() {
+        json_bad_param(live, b)
+    } else if let Some(ErrorWhy(why)) = resp.extensions().get::<ErrorWhy>() {
+        mark(
+            json(
+                resp.status(),
+                format!(
+                    "{{\"error\":{{\"code\":{},\"why\":{}}}}}",
+                    json_str(api_code(live, &code)),
+                    json_str(why)
+                ),
+            ),
+            &code,
+        )
+    } else {
+        api_error(live, resp.status(), &code)
+    };
+    for name in [header::RETRY_AFTER, ERROR_HEADER, header::VARY] {
+        if let Some(v) = resp.headers().get(&name) {
+            out.headers_mut().insert(name, v.clone());
+        }
+    }
+    out
+}
+
 fn api_error(live: &Live, status: StatusCode, code: &str) -> Resp {
     mark(
         json(
@@ -3933,8 +4009,10 @@ impl App {
             Found::Hit(Target::Download(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
                 let head = req.method() == Method::HEAD;
-                self.download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
-                    .await
+                let resp = self
+                    .download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
+                    .await;
+                download_error_form(&live, req.headers(), resp)
             }
             Found::Hit(Target::Form(i), _) => {
                 // Interface riche : un envoi du module `form` reçoit où aller
@@ -5169,7 +5247,7 @@ impl App {
         // Le corps de la réponse est le contenu rendu, sans copie ; sa part
         // de la mémoire des exports est rendue quand il est parti.
         let body = Bytes::from_owner(ThroughBody { content, _held: held });
-        object_response(
+        let mut resp = object_response(
             &file,
             crate::serve::Source::Memory(body),
             sha,
@@ -5180,7 +5258,14 @@ impl App {
             head,
             None,
             || None,
-        )
+        );
+        // Issue #7 : `through f type "..."` sert le type déclaré, pas celui
+        // reconnu au contenu (un CSV serait `application/octet-stream`).
+        if let Some(t) = program.downloads[idx].through_type {
+            resp.headers_mut()
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static(t));
+        }
+        resp
     }
 
     /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la

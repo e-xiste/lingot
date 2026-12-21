@@ -1898,6 +1898,30 @@ fn through_download(
         ok = false;
     }
     let func = func?;
+    // Issue #7 : le type servi se déclare, dans une liste fermée.
+    let through_type = match &d.through_type {
+        None => None,
+        Some((t, span)) => match crate::ir::THROUGH_TYPES.iter().find(|(name, _)| name == t) {
+            Some((_, served)) => Some(*served),
+            None => {
+                let list: Vec<String> = crate::ir::THROUGH_TYPES
+                    .iter()
+                    .map(|(n, _)| format!("\"{n}\""))
+                    .collect();
+                c.err(
+                    "E0605",
+                    *span,
+                    format!("download \"{}\" declares the type \"{t}\", which Lingot does not serve from a module", d.path),
+                    format!(
+                        "write one of {}: a data format, served as an attachment; leave `type` out to keep the type read from the content (an image, a PDF) or `application/octet-stream`",
+                        list.join(", ")
+                    ),
+                );
+                ok = false;
+                None
+            }
+        },
+    };
     (ok && args_ok).then(|| Download {
         path: d.path.clone(),
         segs,
@@ -1910,6 +1934,7 @@ fn through_download(
         shared: false,
         csv: None,
         through: Some(func),
+        through_type,
     })
 }
 
@@ -2124,6 +2149,7 @@ fn csv_download(
             local: d.csv_local,
         }),
         through: None,
+        through_type: None,
     })
 }
 
@@ -5474,6 +5500,7 @@ fn compile_download(
             shared,
             csv: None,
             through: None,
+            through_type: None,
         });
     }
 }

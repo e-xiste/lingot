@@ -669,3 +669,70 @@ async fn exports_at_once_are_bounded_per_caller_and_given_back() {
 fn shown(p: &Path) -> String {
     p.display().to_string()
 }
+
+/// Issue #7 : demandé par un programme (sans `text/html` dans `Accept`), un
+/// export refusé répond la forme des erreurs de l'API, noms de
+/// `[api.errors]` compris ; un navigateur garde la page d'erreur.
+#[tokio::test]
+async fn a_refused_export_answers_a_program_in_the_form_of_the_api() {
+    let toml = format!("{TOML}[api.errors]\ninvalid_param = \"invalid\"\n");
+    let s = start("api_form", &toml, &TEMPLATES, &[]).await;
+    let a = signup(s.port, "a@example.com").await;
+    let b = signup(s.port, "b@example.com").await;
+    import(&s, 5, &[(1, 1), (2, 2)]);
+    let prog = |path: &'static str, cookie: String| {
+        let port = s.port;
+        async move { send(port, "GET", path, &[("cookie", &cookie), ("accept", "*/*")], b"").await }
+    };
+    let r = prog("/lists/abc/entries.csv", a.clone()).await;
+    assert_eq!(r.status, 400, "{}", r.head);
+    assert!(
+        r.header("content-type").unwrap_or("").starts_with("application/json"),
+        "{}",
+        r.head
+    );
+    assert_eq!(
+        r.text(),
+        "{\"error\":{\"code\":\"invalid\",\"param\":\"list_id\",\"expected\":\"id (unsigned integer), required\"}}"
+    );
+    assert_eq!(r.error(), Some("invalid_param"));
+    let r = prog("/lists/1/entries.csv?q=e", a.clone()).await;
+    assert_eq!((r.status, r.error()), (400, Some("query_too_short")), "{}", r.head);
+    assert!(
+        r.text().starts_with("{\"error\":{\"code\":\"query_too_short\""),
+        "{}",
+        r.text()
+    );
+    let r = prog("/lists/1/entries.csv", b.clone()).await;
+    assert_eq!(r.status, 403, "{}", r.head);
+    assert!(
+        r.text().starts_with("{\"error\":{\"code\":\"forbidden\""),
+        "{}",
+        r.text()
+    );
+    assert_eq!(r.header("cache-control"), Some("no-store"), "{}", r.head);
+    // Un navigateur : la page d'erreur.
+    let r = send(
+        s.port,
+        "GET",
+        "/lists/abc/entries.csv",
+        &[("cookie", &a), ("accept", "text/html,*/*;q=0.8")],
+        b"",
+    )
+    .await;
+    assert!(
+        r.header("content-type").unwrap_or("").starts_with("text/html"),
+        "{}",
+        r.head
+    );
+    // Sans `Accept` : la page d'erreur, comme avant.
+    let r = get(s.port, "/lists/abc/entries.csv", Some(&a)).await;
+    assert!(
+        r.header("content-type").unwrap_or("").starts_with("text/html"),
+        "{}",
+        r.head
+    );
+    // Le fichier lui-même ne change pas.
+    let r = prog("/lists.csv", b.clone()).await;
+    assert_eq!(r.status, 200, "{}", r.head);
+}
