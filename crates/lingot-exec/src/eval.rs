@@ -292,6 +292,25 @@ pub const JSON_BYTES_BUDGET: u64 = 64 << 20;
 const SHARED_ROWS: u64 = (1 << 32) - 1;
 const SHARED_JSON_SHIFT: u32 = 32;
 
+/// Rejoue sur le compteur partagé d'une requête (`Exec::sharing`) ce
+/// qu'une lecture reprise du cache avait dépensé (`delta`, mêmes deux
+/// moitiés), contre les mêmes budgets : `too_costly` si la somme les
+/// dépasse, comme si la lecture avait été refaite (#27, rapport n° 77, M2).
+/// L'opérateur n'a pas de budget.
+pub fn replay_spent(spent: &Cell<u64>, delta: u64, operator: bool) -> Result<(), ExecError> {
+    let v = spent.get().wrapping_add(delta);
+    spent.set(v);
+    if operator {
+        return Ok(());
+    }
+    let rows = v & SHARED_ROWS;
+    let json = v >> SHARED_JSON_SHIFT;
+    if rows > ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed) || json > JSON_BYTES_BUDGET {
+        return Err(ExecError::Failed("too_costly".into()));
+    }
+    Ok(())
+}
+
 /// Budget de lecture d'une exécution quand la configuration n'en dit rien.
 pub const ROW_BUDGET_DEFAULT: u64 = 200_000;
 static ROW_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(ROW_BUDGET_DEFAULT);

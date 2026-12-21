@@ -26,7 +26,9 @@ async fn call_as(port: u16, method: &str, path: &str, body: &str, extra: &str) -
     (head[9..12].parse().unwrap(), body.to_string())
 }
 
-const TOML: &str = "name = \"results\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/r.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n";
+// `max_rows_read` est un réglage du processus : les trois applications de
+// ce fichier, servies en parallèle, déclarent la même valeur.
+const TOML: &str = "name = \"results\"\n[server]\nport = 8080\nmax_rows_read = 1000\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/r.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n";
 const SECRET: &str = "s3cret-de-test";
 
 const SOURCE: &str = "
@@ -145,6 +147,92 @@ async fn a_kept_result_is_never_one_the_base_would_no_longer_give() {
         assert_eq!(status, 200, "{body}");
     }
     assert_eq!(app.results.counts().0, h2);
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const BUDGET_TOML: &str = "name = \"budget\"\n[server]\nport = 8080\nmax_rows_read = 1000\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/b.redb\"\n";
+
+const BUDGET_SOURCE: &str = "
+table items (
+  id   id primary key,
+  name text not null
+);
+view first_count() returns one as select count(*) as n from items i where length(i.name) > 1 scan (items);
+policy first_count: public;
+view second_count() returns one as select count(*) as n from items i where length(i.name) > 2 scan (items);
+policy second_count: public;
+view echo(c text) returns one as select count(*) as n, length(:c) as len from items i where contains(i.name, :c) scan (items);
+policy echo: public;
+action fill() as begin insert into items (name) select 'n' || g.value from generate_series(1, 600) g; end;
+policy fill: public;
+expose action fill as post \"/api/fill\";
+expose view echo as get \"/api/echo\";
+page \"/\" () load a = first_count() load b = second_count() render \"home.html\";
+";
+
+async fn start(
+    name: &str,
+    toml: &str,
+    source: &str,
+) -> (Arc<App>, u16, tokio::task::JoinHandle<()>, std::path::PathBuf) {
+    lingot_web::results::set_min_us(0);
+    let dir = std::env::temp_dir().join(format!("lingot-web-results-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), toml).unwrap();
+    std::fs::write(dir.join("app.lingot"), source).unwrap();
+    std::fs::write(
+        dir.join("templates/home.html"),
+        "<!doctype html><html lang=\"fr\"><head><title>t</title></head><body><h1>t</h1><p>{{a.n}} {{b.n}}</p></body></html>",
+    )
+    .unwrap();
+    let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = App::with_operator(store, program, None, false, None).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served = app.clone();
+    let server = tokio::spawn(async move {
+        let _ = lingot_web::serve_on(served, listener).await;
+    });
+    (app, port, server, dir)
+}
+
+/// Rapport n° 77, M2 : une page qui charge deux vues dont la somme dépasse
+/// `max_rows_read` répond `too_costly` à chaque tir, même quand la première
+/// vue est reprise du cache (ce qu'elle avait lu est rejoué sur le budget
+/// de la page).
+#[tokio::test]
+async fn a_reused_result_still_counts_against_the_budget_of_its_page() {
+    let (_app, port, server, dir) = start("budget", BUDGET_TOML, BUDGET_SOURCE).await;
+    let (status, body) = call(port, "POST", "/api/fill", "").await;
+    assert!(status < 300, "{status} {body}");
+    for round in 0..3 {
+        let (status, body) = call(port, "GET", "/", "").await;
+        assert_eq!(status, 400, "tir {round} : {body}");
+    }
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rapport n° 77, M1 : la clé compte dans la place du cache. Des appels
+/// distincts portant chacun un paramètre de 60 Kio, jusqu'à une fois et
+/// demie la place en clés, la laissent sous sa borne.
+#[tokio::test]
+async fn long_keys_count_against_the_room_of_the_cache() {
+    let (app, port, server, dir) = start("keys", BUDGET_TOML, BUDGET_SOURCE).await;
+    let (_, budget) = app.results.bytes();
+    let calls = budget * 3 / 2 / (60 * 1024);
+    for i in 0..calls {
+        let c = format!("{i:05}{}", "x".repeat(60 * 1024 - 5));
+        let (status, body) = call(port, "GET", &format!("/api/echo?c={c}"), "").await;
+        assert_eq!(status, 200, "{}", &body[..body.len().min(200)]);
+    }
+    let (bytes, _) = app.results.bytes();
+    assert!(bytes <= budget, "{bytes} > {budget}");
+    assert!(bytes > budget / 2, "le cache garde encore : {bytes}");
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

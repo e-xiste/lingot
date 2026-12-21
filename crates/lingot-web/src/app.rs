@@ -4290,7 +4290,7 @@ impl App {
                             caller,
                         };
                         let (res, fuel) = self.metered(program, client.user, false, trace.peer, None, || {
-                            self.results.serve(&self.store, r.seq(), r, &call, |r| {
+                            self.results.serve(&self.store, r.seq(), r, &call, Some(&spent), |r| {
                                 run_view_sharing(
                                     &program.schema,
                                     r,
@@ -8055,7 +8055,7 @@ impl App {
                         caller,
                     };
                     let (res, fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
-                        self.results.serve(&self.store, r.seq(), &r, &call, |r| {
+                        self.results.serve(&self.store, r.seq(), &r, &call, None, |r| {
                             run_view_sized(&program.schema, r, view, &args, caller, c.as_deref(), limit, now)
                         })
                     });

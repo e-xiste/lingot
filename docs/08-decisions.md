@@ -6146,5 +6146,12 @@ Le testeur a relevé cinq points ; trois touchent cette décision.
 
 **Limites.** Le premier appel d'un terme reste aussi lent qu'avant moins le gain de la part 1 : 153 ms pour le compte de `sa`, 200 ms pour sa suggestion (Symfony : 56 et 5 ms hors cache). Un terme fréquent jamais demandé paie ce coût une fois par écriture de la table. Servir ce premier appel par un index (compte tiré des listes de trigrammes, tri d'une suggestion par l'index de population) reste à faire : issue de suite. R5 de Notes (plusieurs mots dans un carnet de 200 000 notes) reste lent : chaque tir porte un autre appelant ou d'autres termes.
 
+**Contre-essai (rapport n° 77, même jour).** Aucun défaut grave : 0 écart sur 5 606 lectures pendant 586 écritures concurrentes, résultats séparés par compte (anonymes compris), rechargement de la source suivi, 330 réponses de `contains`/`starts_with` identiques à l'arbre d'avant. Corrigé :
+- *M1, la clé hors de la place.* Un paramètre de 60 Kio faisait 4 096 clés de 60 Kio : 316 Mo pour un cache annoncé à 4 Mio. La clé, les arbres et l'entrée comptent maintenant dans la place. Essai : `long_keys_count_against_the_room_of_the_cache`.
+- *M2, le budget partagé d'une page.* Deux vues dont la somme dépasse `max_rows_read` : la première, reprise, ne comptait plus ses lignes, et la page passait de 400 à 200 selon l'état du cache. Une reprise rejoue maintenant sur le compteur de la page ce que la lecture avait dépensé (lignes et octets JSON, `replay_spent`). Essai : `a_reused_result_still_counts_against_the_budget_of_its_page`.
+- *m1, journal en échec après la validation.* Les rangs avançaient après le journal : un journal puis un point de reprise en échec sortaient avant, et les résultats gardés restaient servis. Les rangs avancent maintenant juste après la validation redb. Non reproduit (disque plein) ; corrigé à la lecture.
+
+Chaque essai échoue quand on retire sa correction.
+
 **Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit ni cache, ni clé, ni invalidation ; la jumelle Symfony en a écrit trois (APCu, comptes en table, préfixes précalculés). Performance : la recherche fréquente passe de 4 à 1 554 requêtes par seconde, devant Symfony, et toute vue coûteuse relue sans écriture entre-temps en profite. Défavorable : de la mémoire (au plus 64 Mio) et un premier appel toujours lent. Capacité : rien n'est retiré ; une vue qui doit relire l'horloge ou une extension n'est jamais reprise.
 

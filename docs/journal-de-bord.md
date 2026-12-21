@@ -1654,3 +1654,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Résultats de vues repris tant qu'aucune validation n'a écrit un arbre lu : rang de validation dans le stockage, lecteur qui relève les arbres, drapeaux horloge/extension et appelant. Q2 4,4 → 1 554 req/s (Symfony 977), S1 2,9 → 3 925, R1 de Notes ×5,5 ; A/B sans recul sur les pages et écritures.
 - Essais : `view_results.rs` (création, modification, suppression, autre table, horloge ; échoue si les rangs n'avancent plus), `result_flags.rs` (échoue si une règle ne marque plus l'appelant).
 - Ouvert : le premier appel d'un terme fréquent reste à 153 ms (compte) et 200 ms (suggestion) ; issue de suite.
+- Contre-essai (rapport n° 77) : aucun grave ; corrigés la clé hors de la place du cache (M1), le budget partagé d'une page non rejoué à la reprise (M2), les rangs avancés après le journal (m1). Deux essais de plus dans `view_results.rs`.

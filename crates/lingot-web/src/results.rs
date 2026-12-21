@@ -38,6 +38,10 @@ pub fn set_min_us(us: u64) {
 /// Résultats gardés, au plus.
 const MAX_ENTRIES: usize = 4_096;
 
+/// Place d'une entrée hors résultat, clé et arbres : l'entrée elle-même et
+/// sa case dans la table.
+const ENTRY_BYTES: usize = 160;
+
 pub struct Results {
     inner: Mutex<Inner>,
     budget: usize,
@@ -61,6 +65,9 @@ struct Inner {
 
 struct Entry {
     seq: u64,
+    /// Ce que la lecture a dépensé sur le compteur partagé de sa requête
+    /// (lignes, octets JSON), rejoué à chaque reprise (rapport n° 77, M2).
+    spent: u64,
     trees: Vec<usize>,
     res: ViewResult,
     bytes: usize,
@@ -120,13 +127,18 @@ impl Results {
         }
     }
 
+    /// Place comptée des résultats gardés, et la borne.
+    pub fn bytes(&self) -> (usize, usize) {
+        (self.lock().bytes, self.budget)
+    }
+
     /// (résultats repris, lectures faites) depuis le démarrage.
     pub fn counts(&self) -> (u64, u64) {
         (self.hits.load(Ordering::Relaxed), self.misses.load(Ordering::Relaxed))
     }
 
     /// Le résultat gardé de `call`, s'il vaut encore.
-    fn lookup(&self, store: &Store, call: &Call<'_>) -> Option<ViewResult> {
+    fn lookup(&self, store: &Store, call: &Call<'_>) -> Option<(ViewResult, u64)> {
         if self.len.load(Ordering::Relaxed) == 0 {
             return None;
         }
@@ -152,19 +164,30 @@ impl Results {
             e.used = tick;
             let mut res = e.res.clone();
             res.rows_read = 0;
-            return Some(res);
+            return Some((res, e.spent));
         }
         None
     }
 
     /// Garde le résultat d'une lecture faite au rang `seq`, qui a lu `trees`.
     #[allow(clippy::too_many_arguments)]
-    fn keep(&self, store: &Store, call: &Call<'_>, caller_read: bool, seq: u64, trees: Vec<usize>, res: &ViewResult) {
-        let bytes = size_of_result(res);
+    fn keep(
+        &self,
+        store: &Store,
+        call: &Call<'_>,
+        caller_read: bool,
+        seq: u64,
+        trees: Vec<usize>,
+        spent: u64,
+        res: &ViewResult,
+    ) {
+        let key = call.key(caller_read);
+        // La clé compte : un paramètre de 60 Kio ferait sinon 4 096 clés de
+        // 60 Kio hors de la place annoncée (rapport n° 77, M1).
+        let bytes = size_of_result(res) + key.len() + trees.len() * 8 + ENTRY_BYTES;
         if bytes > self.budget / 8 || !store.unchanged_since(&trees, seq) {
             return;
         }
-        let key = call.key(caller_read);
         let mut i = self.lock();
         if !i.program.as_ref().is_some_and(|p| Arc::ptr_eq(p, call.program)) {
             i.map.clear();
@@ -191,6 +214,7 @@ impl Results {
             key,
             Entry {
                 seq,
+                spent,
                 trees,
                 res: res.clone(),
                 bytes,
@@ -203,17 +227,28 @@ impl Results {
     /// Sert `call` : le résultat gardé s'il vaut encore, sinon `run` sur un
     /// lecteur qui relève les arbres lus, et le résultat gardé s'il a coûté
     /// au moins `MIN_US` sans lire l'horloge ni une extension.
+    ///
+    /// `shared` : le compteur partagé des lectures de la requête, s'il y en
+    /// a un (vues d'une page). Une reprise y rejoue ce que la lecture avait
+    /// dépensé, contre les mêmes budgets : la page répond comme si elle
+    /// avait tout relu (rapport n° 77, M2).
+    #[allow(clippy::too_many_arguments)]
     pub fn serve<R: lingot_store::db::Reader>(
         &self,
         store: &Store,
         seq: u64,
         r: &R,
         call: &Call<'_>,
+        shared: Option<&std::cell::Cell<u64>>,
         run: impl FnOnce(&lingot_exec::track::Tracked<'_, R>) -> Result<ViewResult, ExecError>,
     ) -> Result<ViewResult, ExecError> {
-        if let Some(res) = self.lookup(store, call) {
+        if let Some((res, spent)) = self.lookup(store, call) {
+            if let Some(shared) = shared {
+                lingot_exec::replay_spent(shared, spent, call.caller == Caller::Operator)?;
+            }
             return Ok(res);
         }
+        let before = shared.map_or(0, |c| c.get());
         let tracked = lingot_exec::track::Tracked::new(r);
         lingot_exec::take_impure();
         lingot_exec::take_caller_read();
@@ -227,7 +262,8 @@ impl Results {
             && spent >= MIN.load(std::sync::atomic::Ordering::Relaxed)
             && !impure
         {
-            self.keep(store, call, caller_read, seq, tracked.trees(), ok);
+            let spent = shared.map_or(0, |c| c.get().wrapping_sub(before));
+            self.keep(store, call, caller_read, seq, tracked.trees(), spent, ok);
         }
         res
     }

@@ -526,9 +526,10 @@ impl Store {
     }
 
     /// Une validation a écrit les arbres marqués dans `touched` : le rang
-    /// avance, puis chacun d'eux le prend. Appelé après la validation, de
-    /// sorte qu'une lecture ouverte avant elle voie toujours un rang plus
-    /// grand que le sien.
+    /// avance, puis chacun d'eux le prend. Appelé juste après la validation
+    /// redb, avant le journal : une écriture validée puis un journal en
+    /// échec restent vues (rapport n° 77, m1) ; une lecture ouverte avant la
+    /// validation voit toujours un rang plus grand que le sien.
     fn bump(&self, touched: &[bool]) {
         if !touched.iter().any(|&t| t) {
             return;
@@ -685,11 +686,13 @@ impl Store {
                         set_wal_id(&txn, id)?;
                         txn.set_durability(Durability::Immediate).map_err(StoreError::from)?;
                         txn.commit().map_err(StoreError::from)?;
+                        self.bump(&touched);
                         wal.reset(id);
                         lasting = true;
                     }
                     (Some(wal), Some(log)) => {
                         txn.commit().map_err(StoreError::from)?;
+                        self.bump(&touched);
                         let logged = if log.is_empty() {
                             if durable { wal.sync().map(|_| true) } else { Ok(true) }
                         } else {
@@ -708,10 +711,10 @@ impl Store {
                     }
                     _ => {
                         txn.commit().map_err(StoreError::from)?;
+                        self.bump(&touched);
                     }
                 }
                 drop(guard);
-                self.bump(&touched);
                 // Les objets rangés dans la transaction sont restés tenus
                 // jusqu'ici : leur référence est maintenant dans la base.
                 drop(holds);
