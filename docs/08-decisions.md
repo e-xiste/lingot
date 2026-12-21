@@ -6079,3 +6079,21 @@ Essais : `counted_aggregate.rs` vérifie le plafond, la note, l'index propre à 
 **Limites.** Une base dont les lectures chaudes dépassent 32 Mio passe par un appel système par page hors cache ; sur les jeux mesurés, rien ne le montre. R5 reste la requête lente à traiter (#27 pour la sous-chaîne d'Atlas, même famille).
 
 **Face à l'objectif.** Rapidité et coût de développement : rien à apprendre ni à déclarer ; l'agent n'a plus à régler la mémoire d'un serveur qui écrit. Performance : mémoire divisée par 3 à 6 sur Notes et rendue après un pic, écritures plus rapides, lectures égales ; R5 plus lent. Capacité : intacte, `LINGOT_CACHE_MB` relève le cache pour une base qui le demande. Coût : deux crates C de plus et un réglage de compilation hors du code Rust.
+
+### Suite (même jour) : le défaut de 32 Mio est retiré
+
+**Constat.** Les campagnes complètes du binaire de 32 Mio (`mesures/2026-12-21-{notes,todo}-lingot-memoire.json`) ont montré ce que les essais courts n'avaient pas couvert. La Todo au million de tâches perdait 40 à 58 % sur la page d'une liste, la page d'une tâche ouverte et l'API d'une liste, et 83 % sur le mélange de lectures et de créations qui suit 1,5 million de créations (440 req/s à 64 connexions contre 2 426, sous Symfony à 740). Notes perdait 10 à 25 % sur ses recherches.
+
+**Attribution** (binaires gelés, mêmes scénarios, 16 connexions, une répétition de 20 s) :
+- Todo : le binaire d'avant #2 et celui de #2 avec 512 Mio de cache font le même débit ; avec 32 Mio, la moitié. Coude : 128 Mio pour les lectures (P3 4 697 req/s contre 2 346 à 32), 256 Mio pour le mélange après les créations (M1 2 606 contre 1 261).
+- Notes : environ 8 % viennent des livraisons entre le 16 et le 21 décembre (binaire `e460cd6` contre `9a73526`). Le reste est l'écart d'une mesure à l'autre : sur l'arbre final, avec ou sans l'engagement d'avance de mimalloc, les recherches font le débit de la glibc (R3 585 et 589 req/s contre 582). Retarder la purge de mimalloc (`MIMALLOC_PURGE_DELAY` 100 ou 1 000 ms) n'apporte rien ; 1 000 ms divise W2 par deux.
+
+**Décision.** Retour au défaut d'avant : un huitième de la mémoire de la machine, entre 64 et 512 Mio. Le cache de redb se remplit à l'usage : une petite base n'en paie que sa taille, et seule une grande base le remplit, celle qui en a besoin. Ce qui ne redescendait pas après un pic, au-delà du cache, c'était l'émiettement de l'allocateur de la glibc : mimalloc et son réglage de compilation restent (sans lui, 30 Mo de plus au repos et 170 Mo de plus au plus haut sur Notes, pour un débit égal). La démo reprend `LINGOT_CACHE_MB=64` : ses bases sont petites et la machine est partagée.
+
+**Mesures de l'arbre final** (16 et 64 connexions) : Notes 732 Mo au repos (une recherche de la préparation remplit le cache), 776 Mo au plus haut et après la charge, contre 2 396 Mo le 16 décembre ; Todo 77 Mo au repos, 458 Mo au plus haut, contre 659. Débits égaux au binaire d'avant #2.
+
+**Règle rétablie.** Le test `the_default_cache_follows_the_memory_of_the_machine` revient tel qu'il était.
+
+**Limites.** La mémoire d'un serveur monte toujours jusqu'à son cache et y reste : c'est voulu, le cache tient les lectures. Une machine partagée par plusieurs serveurs règle `LINGOT_CACHE_MB` pour chacun.
+
+**Face à l'objectif.** Performance : le défaut de 32 Mio aurait fait payer la moitié du débit à toute grande base, sans que son agent sache pourquoi ; le défaut proportionnel garde le débit, et mimalloc garde la mémoire bornée par le cache au lieu de trois fois plus. Rapidité et coût de développement : rien à régler pour une application ordinaire. Capacité : intacte. Défavorable : une grande base garde jusqu'à 512 Mio de cache après un pic.

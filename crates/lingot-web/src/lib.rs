@@ -65,24 +65,39 @@ pub enum Mode {
     Dev,
 }
 
-/// Taille du cache de redb, en octets : `LINGOT_CACHE_MB`, sinon
-/// `DEFAULT_CACHE_MB`. Le cache garde les pages lues et écrites jusqu'à ce
-/// plafond et ne les rend pas.
+/// Taille du cache de redb, en octets : `LINGOT_CACHE_MB`, sinon un huitième
+/// de la mémoire de la machine, entre 64 et 512 Mio (15 décembre 2026 : le
+/// défaut fixe de 512 prenait la moitié d'une machine de 1 Gio). Le cache se
+/// remplit à mesure des lectures et des écritures, jusqu'à ce plafond, et ne
+/// rend pas ses pages : une petite base ne coûte que sa taille.
+///
+/// Issue #2 (21 décembre 2026) : un défaut de 32 Mio a été essayé, puis
+/// retiré. Il ramenait la mémoire de Notes de 1,2 Go à 300 Mo, mais la Todo
+/// au million de tâches perdait la moitié de son débit sur la page d'une
+/// liste (128 Mio suffisent à ses lectures) et sur le mélange qui suit
+/// 1,5 million de créations (256 Mio). Ce qui ne redescendait pas après un
+/// pic, c'était l'émiettement de l'allocateur de la glibc, réglé par mimalloc.
 pub fn cache_bytes() -> usize {
     std::env::var("LINGOT_CACHE_MB")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_CACHE_MB)
+        .unwrap_or_else(|| default_cache_mb(machine_memory_mb()))
         << 20
 }
 
-/// Le cache par défaut, en Mio (issue #2, 21 décembre 2026). Il était d'un
-/// huitième de la mémoire de la machine, jusqu'à 512 Mio : sur Notes, 606 Mo
-/// au repos et 2,2 Go après les écritures, sans débit de plus qu'avec 32 Mio
-/// (le système garde le fichier dans son propre cache, qu'il reprend quand
-/// il manque de mémoire). Une base dont les lectures sortent du cache du
-/// système le relève par `LINGOT_CACHE_MB`.
-pub const DEFAULT_CACHE_MB: usize = 32;
+/// Le cache par défaut, en Mio, d'une machine de `memory` Mio (`None` :
+/// inconnue).
+fn default_cache_mb(memory: Option<usize>) -> usize {
+    memory.map_or(512, |m| (m / 8).clamp(64, 512))
+}
+
+/// Mémoire de la machine, en Mio (`MemTotal` de `/proc/meminfo`).
+fn machine_memory_mb() -> Option<usize> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    let kb: usize = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb / 1024)
+}
 
 /// Vérifie la source d'une application. En cas d'erreur, rend leur texte.
 /// Le port donné à la ligne de commande (`lingot serve <app> --port N`, 15
@@ -2473,6 +2488,17 @@ mod r60_tests {
 mod r59_tests {
     use super::*;
 
+    #[test]
+    fn the_default_cache_follows_the_memory_of_the_machine() {
+        assert_eq!(default_cache_mb(None), 512);
+        assert_eq!(default_cache_mb(Some(256)), 64);
+        assert_eq!(default_cache_mb(Some(1024)), 128);
+        assert_eq!(default_cache_mb(Some(2048)), 256);
+        assert_eq!(default_cache_mb(Some(4096)), 512);
+        assert_eq!(default_cache_mb(Some(65536)), 512);
+        // La machine des essais dit sa mémoire.
+        assert!(machine_memory_mb().is_none_or(|m| m > 0));
+    }
     use super::IdleWrite;
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

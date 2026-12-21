@@ -52,7 +52,7 @@ Les analyseurs sont écrits à la main, en descente récursive. C'est ce qui per
 | `meta` | nom | compteurs d'identifiants, version du schéma |
 | `auth/users`, `auth/sessions`, `auth/tokens` | voir Authentification | |
 
-**Cache et allocateur (21 décembre 2026).** `lingot_web::cache_bytes` : `LINGOT_CACHE_MB`, sinon `DEFAULT_CACHE_MB` (32 Mio). redb garde les pages jusqu'à ce plafond et ne les rend pas. Le binaire alloue par mimalloc (`#[global_allocator]` de `lingot-cli`), qui rend au système les pages libérées ; `.cargo/config.toml` le compile sans engagement d'avance de ses zones (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`). `lingot import` compacte le fichier à la fin : la construction des index laisse des pages libres.
+**Cache et allocateur (21 décembre 2026).** `lingot_web::cache_bytes` : `LINGOT_CACHE_MB`, sinon un huitième de la mémoire de la machine, entre 64 et 512 Mio (un défaut de 32 Mio, essayé le même jour, coûtait la moitié du débit des grandes bases). redb garde les pages jusqu'à ce plafond et ne les rend pas. Le binaire alloue par mimalloc (`#[global_allocator]` de `lingot-cli`), qui rend au système les pages libérées ; `.cargo/config.toml` le compile sans engagement d'avance de ses zones (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`). `lingot import` compacte le fichier à la fin : la construction des index laisse des pages libres.
 
 ### Journal d'écriture en tête (19 décembre 2026)
 
