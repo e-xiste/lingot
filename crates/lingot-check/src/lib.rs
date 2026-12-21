@@ -3394,7 +3394,15 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
                 desc,
                 nulls_first: None,
             }];
-            if paged {
+            // Rapport n° 79, M1 : la clé que l'ordre écrit sert déjà (la
+            // clé par défaut) suit l'ordre écrit tel quel, départage compris.
+            // Sinon `?sort=-c` et l'ordre par défaut, annoncés pareils
+            // (`aria-sort`), départageraient autrement, et la vue tiendrait
+            // un index de plus.
+            let written = default.as_deref() == Some(&*if desc { format!("-{}", id.name) } else { id.name.clone() });
+            if written {
+                order = v.select.order_by.clone();
+            } else if paged {
                 order.push(ast::OrderItem {
                     expr: ast::Expr {
                         kind: ExprKind::Column {

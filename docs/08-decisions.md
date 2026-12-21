@@ -6185,16 +6185,21 @@ Chaque essai échoue quand on retire sa correction.
 **Constat.** Atlas demandait un cookie de session d'au moins un an (F6-10). Lingot imposait trente jours, sans réglage.
 
 **Décision.**
-- `[auth] session_days`, de 1 à 3 650 jours, 30 par défaut. Il règle à la fois la validité de la session (`session_user`, le balayage des sessions expirées) et le `Max-Age` du cookie.
+- `[auth] session_days`, de 1 à 400 jours, 30 par défaut (400 : le plus que Chrome et Firefox gardent un cookie ; promettre plus aurait menti, relevé par le rapport n° 79). Il règle à la fois la validité de la session (`session_user`, le balayage des sessions expirées) et le `Max-Age` du cookie.
 - La valeur est un réglage du processus, posé au chargement du programme, comme `max_rows_read`.
 - `lingot check` refuse une autre valeur (E0130), avec la correction. `lingot access` liste le réglage quand il s'écarte du défaut.
 - Essais : `crates/lingot-check/tests/errors.rs` (`session_days_is_checked`), `crates/lingot-exec/tests/session_days.rs` (399 jours valides, 401 non ; une durée abaissée ferme les sessions plus anciennes), `crates/lingot-web/tests/session_days.rs` (`Max-Age=34560000` pour 400 jours).
+
+**Contre-essai (rapport n° 79, même jour).** Ont tenu : les bornes ; `lingot access` en texte et en JSON ; le `Max-Age` à l'inscription, à la connexion et sur le cookie anonyme ; l'expiration exacte à ±2 min, l'horloge du serveur décalée ; la durée abaissée ; la relève à chaud. Corrigé :
+- *m1.* Un rechargement de `lingot dev` refusé par la base appliquait quand même la nouvelle durée. Elle est maintenant posée quand le programme est mis en service (`set_live`), pas à son chargement.
+- *m3.* E0130 sur une clé mal écrite (`sesion_days`) ne listait pas `[auth] session_days`. Elle la liste maintenant, et la propose comme voisine.
+- *Remarque.* Chrome et Firefox gardent un cookie 400 jours au plus. La borne passe donc de 3 650 à 400, pour ne pas promettre dix ans.
 
 **Face à l'objectif.**
 - Rapidité et coût de développement : une ligne au lieu d'un contournement. Atlas n'en avait pas.
 - Performance : nulle.
 - Capacité : gagnée. Une application peut garder ses visiteurs connectés un an, ou une heure pour un outil sensible.
-- Défavorable : une session longue vit plus longtemps si un cookie est volé. Le plafond de dix ans borne ce risque, la valeur est déclarée, et `lingot access` la montre au relecteur.
+- Défavorable : une session longue vit plus longtemps si un cookie est volé. Le plafond de 400 jours borne ce risque, la valeur est déclarée, et `lingot access` la montre au relecteur.
 
 ## Tri choisi : égalités par identifiant croissant dans les deux sens (issue #9, 21 décembre 2026)
 
@@ -6206,6 +6211,11 @@ Chaque essai échoue quand on retire sa correction.
 - Essai modifié, changement de règle délibéré : `crates/lingot-check/tests/ui_tranche3.rs` nommait l'index `code~desc+id~desc`, il nomme maintenant `code~desc`.
 - Essai nouveau : `crates/lingot-web/tests/sort_ties.rs`, sept lignes à égalités, deux par page, dans les deux sens. Il échoue avec l'ancienne règle (`[7, 6, 4, 3, 1, 5, 2]` au lieu de `[7, 1, 3, 4, 6, 2, 5]`).
 
+**Contre-essai (rapport n° 79, même jour).** Ont tenu : l'ordre exact avec égalités et `null`, dans les deux sens, par la page et par l'API, avec un filtre, `limit` et la page précédente ; les curseurs croisés refusés ; la migration jusqu'à 30 000 lignes, sans perte. Corrigé :
+- *M1, régression.* Une vue écrite `order by c desc, id desc` rendait deux ordres pour la même clé `-c` : l'ordre par défaut départageait par `id` décroissant, `?sort=-c` par `id` croissant. Les deux étaient annoncés pareils (`aria-sort`), et la vue tenait un index de plus. La clé que sert l'ordre écrit suit maintenant cet ordre tel quel. Essai : `the_key_of_the_written_order_keeps_its_written_tie_break`, qui échoue sans la correction.
+- *m2.* Un curseur donné avant la migration était accepté après, et sautait des lignes. La clé des curseurs suit maintenant l'empreinte des index du programme servi : un tel curseur rend `invalid_cursor`. Essai : `a_cursor_opens_only_under_the_indexes_that_gave_it`. Une mise en service qui change un index invalide donc les liens « suivant » en cours, sans rien sauter en silence.
+- Remarque gardée : une vue `limit n` (tri en mémoire) départage par l'ordre écrit, comme la spécification le dit.
+
 **Pourquoi une règle plutôt qu'une déclaration.** L'issue admettait l'une ou l'autre. Une option `sort (...) ties desc` coûterait une syntaxe à apprendre pour un besoin que personne n'a exprimé. Le `order by` écrit garde de toute façon son départage libre.
 
 **Face à l'objectif.**
@@ -6213,3 +6223,34 @@ Chaque essai échoue quand on retire sa correction.
 - Performance : inchangée. Toujours un index par sens et une lecture d'intervalle.
 - Capacité : un départage décroissant reste possible par un `order by` écrit, mais plus par `sort`.
 - Défavorable : les applications existantes qui emploient `sort` devront lancer une migration.
+
+## Export CSV : forme RFC par défaut, forme de la langue sur `as csv local` (issue #8, 21 décembre 2026)
+
+**Constat.** `download … as csv` écrivait `;` et la virgule décimale dès que la langue de la requête était le français (ou `de`, `es`, `it`, `pt`, `nl`). Atlas voulait un export pour les machines : ses cahiers attendaient `,` et le point décimal. Rien ne permettait de le choisir, alors l'agent est passé par un module d'extension.
+
+**Décision.**
+- Par défaut, la forme RFC 4180 dans toutes les langues : `,` et point décimal. Les en-têtes restent traduits.
+- `as csv local` choisit la forme de la langue de la requête, pour un fichier qu'on ouvre dans un tableur. `local` n'est lu qu'après `csv`, sans être réservé.
+- Changement de comportement : une application traduite qui comptait sur l'ancienne forme doit ajouter `local`. Dans le dépôt, seule la démo Fil était concernée ; son export « Mes messages » passe à `as csv local`.
+- Essai modifié, changement de règle délibéré : `crates/lingot-web/tests/csv_export.rs` attendait `;` sans rien déclarer. Il attend maintenant `,` sur une route sans `local`, et `;` sur la route qui déclare `local`.
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : un export pour une autre application est juste sans y penser, et l'export pour un tableur tient en un mot.
+- Performance : nulle.
+- Capacité : gagnée. Les deux formes sont possibles, là où une seule l'était, imposée par la langue.
+- Défavorable : un mot de plus à connaître pour le cas Excel, et un changement silencieux pour les applications traduites existantes. Leurs fichiers restent lisibles, mais un double clic dans Excel en français met tout dans une colonne.
+
+## `check` note un `load … or …` fermé aux visiteurs sans compte (issue #10, 21 décembre 2026)
+
+**Constat.** Une règle écrite comme condition implique `authenticated`. L'agent d'Atlas aiguillait un `load … or …` sur le paramètre `sort`, avec une condition par vue. Aucune vue ne répondait à un anonyme, renvoyé à la connexion, et `check` n'en disait rien. Il l'a découvert par les essais, et a dû réécrire ses vues.
+
+**Décision.**
+- Quand toutes les vues d'un `load … or …` ont une règle conditionnelle, `check` écrit une note. Elle nomme la page, le chargement et les vues, dit pourquoi l'anonyme n'est admis par aucune, et propose la correction : des règles `public` et la condition dans le `where` de chaque vue (une condition fausse sur les paramètres ne lit rien), ou un `or` qui finit par une vue `public`.
+- Pas de note si une vue de l'`or` est `public` ou `authenticated` : dans le second cas, la page est déclarée réservée aux comptes.
+- Une note et non une erreur, parce qu'une page réservée aux comptes peut vouloir exactement cela.
+- Essai : `an_or_of_conditional_rules_is_noted_for_anonymous_visitors` (`crates/lingot-check/tests/errors.rs`).
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : l'erreur se voit à `check`, avec la réécriture à faire, au lieu d'un aller-retour par les essais.
+- Performance et capacité : inchangées.
+- Défavorable : une ligne de plus pour une page qui le voulait. Elle se lit et s'ignore.

@@ -18,7 +18,7 @@ policy catalogue:      public;
 {{/code}}
 <ul>
 <li>Form: <code>policy &lt;view or action&gt;: public | authenticated | operator | &lt;condition&gt; [unscoped (t1, ...)];</code>. Exactly one per view and per action.</li>
-<li>A condition reads parameters, <code>session.user_id</code>, predicates and <code>exists (...)</code>. It must depend on the user: <code>policy v: :a = :a;</code> is rejected (E0304). A condition implies <code>authenticated</code>.</li>
+<li>A condition reads parameters, <code>session.user_id</code>, predicates and <code>exists (...)</code>. It must depend on the user: <code>policy v: :a = :a;</code> is rejected (E0304). A condition implies <code>authenticated</code>: a visitor without an account passes none. <code>lingot check</code> notes it when every view of a <code>load … or …</code> has one; to choose a view by a parameter for every visitor, keep the rule <code>public</code> and put the condition in the <code>where</code>.</li>
 <li>The rule is judged before anything else, inside the action's transaction: a refused caller learns nothing (401 or 403, never the code of a <code>check</code>). A refused write answers 403, whether the row exists or not.</li>
 <li><code>operator</code> reserves a unit for whoever runs the application, who shows a secret header: see <a href="/docs/runtime/#operator">the operator</a>.</li>
 </ul>
@@ -330,7 +330,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 
 <h2 id="sessions">Sessions and login limits</h2>
 <ul>
-<li>A session lasts thirty days from login, set by <code>[auth] session_days</code> (1 to 3,650). Expired sessions are purged as the server runs.</li>
+<li>A session lasts thirty days from login, set by <code>[auth] session_days</code> (1 to 400). Expired sessions are purged as the server runs.</li>
 <li>An account has at most 50 open sessions: at the fifty-first login, the oldest is closed. Logging out frees its place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 by default) counts failures per email address and per client over the last sixty seconds; beyond that, <code>rate_limited</code>. A success resets nothing.</li>
 <li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>

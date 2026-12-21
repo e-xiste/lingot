@@ -2637,6 +2637,15 @@ pub(crate) fn refusal_why(
     }
 }
 
+/// Empreinte des arbres (tables et index) d'un programme : elle change
+/// quand une migration ajoute, retire ou change un index.
+fn index_fingerprint(program: &Program) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    program.schema.trees.hash(&mut h);
+    h.finish()
+}
+
 pub(crate) fn exec_code(e: &ExecError) -> &str {
     match e {
         ExecError::Unauthenticated => "unauthenticated",
@@ -2922,6 +2931,7 @@ impl App {
         let generation = Arc::new(AtomicU64::new(0));
         let g = generation.clone();
         let clock = Arc::new(Clock::new());
+        lingot_exec::auth::set_session_days(program.config.session_days);
         let live = Arc::new(Live::with_secrets(program, operator_token, secrets));
         let hub = Arc::new(crate::live::Hub::new(live.topics.clone()));
         let notify = hub.clone();
@@ -3126,6 +3136,9 @@ impl App {
     }
 
     pub fn set_live(&self, live: Live) {
+        // Rapport n° 79, m1 : la durée des sessions suit le programme servi,
+        // pas un rechargement que la base a refusé.
+        lingot_exec::auth::set_session_days(live.program.config.session_days);
         self.reloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let live = Arc::new(live);
         // `lingot dev` (rapport n° 70, A-m3) : un rechargement vide les
@@ -3354,7 +3367,7 @@ impl App {
                 }
                 Ok(res) if !prepared[i].0.returns_one => {
                     let next = res.next_cursor.and_then(|c| {
-                        self.cursor_key_for(prepared[i].0, client.user).seal(
+                        self.cursor_key_for(program, prepared[i].0, client.user).seal(
                             &prepared[i].0.name,
                             "",
                             &prepared[i].1,
@@ -4283,7 +4296,7 @@ impl App {
                     let sort_key = key.filter(|k| !k.is_empty()).unwrap_or("");
                     // Rapport n° 49 : la clé du lecteur, si la vue dépend de
                     // la session.
-                    let key = self.cursor_key_for(declared, client.user);
+                    let key = self.cursor_key_for(program, declared, client.user);
                     let cursor = cursor
                         .and_then(|pi| match &params[pi] {
                             Value::Text(t) => Some(&**t),
@@ -4408,11 +4421,13 @@ impl App {
     /// La clé des curseurs d'une vue pour cet appelant : celle du lecteur
     /// si la vue dépend de la session (rapport n° 49, M1), sinon la clé
     /// commune.
-    fn cursor_key_for(&self, view: &View, user: Option<u64>) -> crate::cursor::CursorKey {
+    fn cursor_key_for(&self, program: &Program, view: &View, user: Option<u64>) -> crate::cursor::CursorKey {
+        // Rapport n° 79, m2 : la clé suit les index du programme servi.
+        let key = self.cursor_key.for_indexes(index_fingerprint(program));
         if view.reads_session() {
-            self.cursor_key.for_reader(user)
+            key.for_reader(user)
         } else {
-            self.cursor_key.clone()
+            key
         }
     }
 
@@ -5330,12 +5345,14 @@ impl App {
             return r;
         };
         let lang = request_lang(program, headers);
+        // Issue #8 : RFC 4180 par défaut ; la forme de la langue sur `as csv local`.
+        let local = program.downloads[idx].csv.as_ref().is_some_and(|c| c.local);
         let format = match &program.i18n {
-            Some(i18n) => {
+            Some(i18n) if local => {
                 let l = &i18n.langs[lang.min(i18n.langs.len() - 1)];
                 Format::for_decimal(lingot_check::i18n::LOCALES[l.locale].decimal)
             }
-            None => Format::RFC,
+            _ => Format::RFC,
         };
         let mut job = Job {
             live: live.clone(),
@@ -8085,7 +8102,7 @@ impl App {
             // d'un `or` a la sienne), ce tri et ces arguments, ou illisible.
             let sort_key = sort.unwrap_or("");
             let reader = if api.operator { None } else { user };
-            let key_of = |v: usize| self.cursor_key_for(&program.views[v], reader);
+            let key_of = |v: usize| self.cursor_key_for(program, &program.views[v], reader);
             let opened = |v: usize| {
                 cursor.map(|t| {
                     key_of(v)

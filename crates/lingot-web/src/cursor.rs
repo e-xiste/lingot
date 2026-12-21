@@ -36,6 +36,17 @@ impl CursorKey {
         CursorKey(auth::hmac_sha256(secret, b"lingot\0cursor"))
     }
 
+    /// La clé des curseurs d'une version des index (rapport n° 79, m2) :
+    /// la clé d'index d'un curseur ne vaut que dans l'index qui l'a donnée.
+    /// Une migration qui change un index (l'ordre d'un tri) change donc la
+    /// clé, et un curseur d'avant rend `invalid_cursor` au lieu de reprendre
+    /// à une position qui ne veut plus rien dire.
+    pub fn for_indexes(&self, fingerprint: u64) -> CursorKey {
+        let mut m = b"lingot\0indexes\0".to_vec();
+        m.extend_from_slice(&fingerprint.to_be_bytes());
+        CursorKey(auth::hmac_sha256(&self.0, &m))
+    }
+
     /// La clé des curseurs d'un lecteur (rapport n° 49, M1) : `None` pour un
     /// appelant anonyme (ou l'opérateur). Elle sert les vues dont le résultat
     /// dépend de la session (`View::reads_session`) : un curseur donné à un
@@ -159,6 +170,23 @@ fn value(m: &mut Vec<u8>, v: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rapport n° 79, m2 : un curseur donné avant une migration qui change
+    /// les index ne s'ouvre plus après ; il ne reprend jamais à une position
+    /// d'un autre index.
+    #[test]
+    fn a_cursor_opens_only_under_the_indexes_that_gave_it() {
+        let k = CursorKey::new(&[7; 32]);
+        let raw = auth::b64_encode(b"\x80\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\x09");
+        let before = k.for_indexes(1);
+        let t = before.seal("items", "-score", &[], &raw).unwrap();
+        assert_eq!(before.open("items", "-score", &[], &t).as_deref(), Some(raw.as_str()));
+        assert_eq!(k.for_indexes(2).open("items", "-score", &[], &t), None);
+        assert_eq!(
+            k.for_indexes(1).for_reader(Some(3)).open("items", "-score", &[], &t),
+            None
+        );
+    }
 
     #[test]
     fn a_sealed_cursor_opens_only_for_its_own_read() {

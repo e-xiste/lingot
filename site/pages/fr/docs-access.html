@@ -23,7 +23,7 @@ policy catalogue:      public;
 ```
 <ul>
 <li>Forme : <code>policy &lt;vue ou action&gt;: public | authenticated | operator | &lt;condition&gt; [unscoped (t1, ...)];</code>. Exactement une par vue et par action.</li>
-<li>Une condition lit les paramètres, <code>session.user_id</code>, des prédicats et des <code>exists (...)</code>. Elle doit dépendre de l'utilisateur : <code>policy v: :a = :a;</code> est refusée (E0304). Une condition implique <code>authenticated</code>.</li>
+<li>Une condition lit les paramètres, <code>session.user_id</code>, des prédicats et des <code>exists (...)</code>. Elle doit dépendre de l'utilisateur : <code>policy v: :a = :a;</code> est refusée (E0304). Une condition implique <code>authenticated</code> : un visiteur sans compte n'en passe aucune. <code>lingot check</code> le note quand toutes les vues d'un <code>load … or …</code> en ont une ; pour aiguiller tout visiteur sur un paramètre, gardez la règle <code>public</code> et mettez la condition dans le <code>where</code>.</li>
 <li>La règle est jugée avant tout le reste, dans la transaction de l'action : un appelant refusé n'apprend rien (401 ou 403, jamais le code d'un <code>check</code>). Une écriture refusée répond 403, que la ligne existe ou non.</li>
 <li><code>operator</code> réserve une unité à l'exploitant, qui se présente par un en-tête secret : voir <a href="/docs/runtime/#operateur">l'opérateur</a>.</li>
 </ul>
@@ -335,7 +335,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 
 <h2 id="sessions">Sessions et limites de connexion</h2>
 <ul>
-<li>Une session dure trente jours à compter de la connexion, réglable par <code>[auth] session_days</code> (de 1 à 3 650). Les sessions expirées sont purgées au fil de l'eau.</li>
+<li>Une session dure trente jours à compter de la connexion, réglable par <code>[auth] session_days</code> (de 1 à 400). Les sessions expirées sont purgées au fil de l'eau.</li>
 <li>Un compte a au plus 50 sessions ouvertes : à la cinquante et unième connexion, la plus ancienne est fermée. Une déconnexion libère sa place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes ; au-delà, <code>rate_limited</code>. Une réussite ne remet rien à zéro.</li>
 <li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>

@@ -38,4 +38,4 @@ page "/login" ()  render "login.html" layout "base.html";
 - Profil créé à l'inscription, page selon le rôle : `lingot://recettes/comptes`. Mot de passe oublié ou changé : `lingot://recettes/mot-de-passe`.
 - Dans la source : `session.user_id`. Pour l'adresse d'un utilisateur, joindre `auth_user u on u.id = m.user_id` et projeter `u.email`.
 - Rattacher une ligne à son auteur : colonne `owner id not null references auth_user(id) on delete cascade default session.user_id`.
-- Session : 30 jours depuis la connexion ; `[auth] session_days = 365` (de 1 à 3 650) règle la session et son cookie.
+- Session : 30 jours depuis la connexion ; `[auth] session_days = 365` (de 1 à 400) règle la session et son cookie.

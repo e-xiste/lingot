@@ -33,7 +33,8 @@ pub struct Config {
     /// en IPv6).
     pub signups_per_minute: u32,
     /// `[auth] session_days` (issue #6) : durée de vie d'une session et de
-    /// son cookie, en jours ; 30 par défaut, de 1 à 3 650.
+    /// son cookie, en jours ; 30 par défaut, de 1 à 400 (le plus qu'un
+    /// navigateur garde un cookie).
     pub session_days: u32,
     /// `[extensions] budgets_per_minute` : budgets de carburant entiers
     /// qu'un appelant (compte, sinon adresse) peut dépenser par minute en
@@ -2185,6 +2186,9 @@ pub struct Csv {
     pub headers: Vec<CsvHeader>,
     /// Type de chaque colonne.
     pub types: Vec<ColType>,
+    /// `as csv local` (issue #8) : la forme de la langue de la requête ;
+    /// sinon RFC 4180 (virgule, point décimal), quelle que soit la langue.
+    pub local: bool,
 }
 
 /// En-tête d'une colonne CSV : le nom de la colonne (`author.handle` pour un

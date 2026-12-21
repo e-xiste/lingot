@@ -1724,7 +1724,7 @@ impl<'a> Parser<'a> {
         }
         // `as image` ou `as csv` : les deux options, lues sans réserver les
         // mots `image` et `csv`.
-        let (mut image, mut csv) = (false, false);
+        let (mut image, mut csv, mut csv_local) = (false, false, false);
         let mut through = None;
         // `through f` : lu sans réserver le mot.
         if self.eat_kw("through") {
@@ -1732,6 +1732,8 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("as") {
             if self.eat_kw("csv") {
                 csv = true;
+                // `local` : lu sans réserver le mot.
+                csv_local = self.eat_kw("local");
             } else {
                 self.expect_kw(
                     "image",
@@ -1754,6 +1756,7 @@ impl<'a> Parser<'a> {
             alts,
             image,
             csv,
+            csv_local,
             through,
         })
     }

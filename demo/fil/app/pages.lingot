@@ -44,7 +44,7 @@ download "/u/{handle}/avatar" (handle text) from avatar_file(handle => :handle) 
 download "/p/{post_id}/photo" (post_id id) from post_photo(post_id => :post_id) as image;
 
 -- Mes messages en CSV (Excel, LibreOffice) : en-têtes traduits, `;` et virgule décimale en français.
-download "/settings/posts.csv" () from my_posts_export() as csv;
+download "/settings/posts.csv" () from my_posts_export() as csv local;
 
 -- API JSON, par jeton `Authorization: Bearer`.
 expose view who as get "/api/me";

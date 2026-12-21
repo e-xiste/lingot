@@ -143,7 +143,7 @@ download \"/lists/{list_id}/entries.csv\" (list_id id, q text = null)
 view my_lists() as
   select l.id, l.name from lists l where l.owner = session.user_id order by l.id limit 20;
 policy my_lists: authenticated;
-download \"/lists.csv\" () from my_lists() as csv;
+download \"/lists.csv\" () from my_lists() as csv local;
 
 page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/signup\" () render \"signup.html\" layout \"base.html\";
@@ -573,16 +573,19 @@ async fn a_translated_application_writes_headers_and_numbers_in_the_language() {
     let a = signup(s.port, "a@example.com").await;
     let _b = signup(s.port, "b@example.com").await;
     import(&s, 3, &[(1, 1), (2, 2)]);
-    // Français (langue par défaut) : `;`, virgule décimale.
+    // Issue #8 (21 décembre 2026) : sans `local`, l'export reste lisible par
+    // une machine dans toutes les langues (virgule, point décimal) ; seuls
+    // les en-têtes sont traduits.
     let r = get(s.port, "/lists/1/entries.csv", Some(&a)).await;
     assert_eq!(r.header("content-language"), Some("fr"));
     assert_eq!(r.header("vary"), Some("Cookie, Accept-Language"));
     assert_eq!(
         String::from_utf8(r.body().0).unwrap(),
-        "\u{feff}N°;Libellé;Montant;Sens;Date\r\n1;\"'=1+1\";0,01;in;2026-12-08 14:05:09\r\n2;\"'+SUM(A1)\";0,02;out;2026-12-08 14:05:09\r\n3;\"'-2+3\";0,03;in;2026-12-08 14:05:09\r\n"
+        "\u{feff}N°,Libellé,Montant,Sens,Date\r\n1,\"'=1+1\",0.01,in,2026-12-08 14:05:09\r\n2,\"'+SUM(A1)\",0.02,out,2026-12-08 14:05:09\r\n3,\"'-2+3\",0.03,in,2026-12-08 14:05:09\r\n"
     );
-    // Un en-tête qui porte le séparateur est entre guillemets ; en anglais,
-    // un en-tête qui commence comme une formule est neutralisé.
+    // `as csv local` : la forme de la langue, `;` en français. Un en-tête
+    // qui porte le séparateur est entre guillemets ; en anglais, un en-tête
+    // qui commence comme une formule est neutralisé.
     let r = get(s.port, "/lists.csv", Some(&a)).await;
     assert_eq!(r.body().0, "\u{feff}N°;\"Nom; court\"\r\n1;list 1\r\n".as_bytes());
     let en = format!("{a}; lingot_lang=en");

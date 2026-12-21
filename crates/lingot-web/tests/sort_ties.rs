@@ -38,6 +38,15 @@ view list() as
   page 2 sort (zone, name)
   scan (places);
 policy list: public;
+view written() as
+  select p.id, p.name, p.zone from places p
+  order by p.zone desc, p.id desc
+  page 2 sort (zone, name)
+  scan (places);
+policy written: public;
+page \"/written\" (sort text = null, cursor text = null)
+  load places = written(sort => :sort, cursor => :cursor)
+  render \"home.html\" layout \"base.html\";
 page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/\" (sort text = null, cursor text = null)
   load places = list(sort => :sort, cursor => :cursor)
@@ -123,8 +132,12 @@ fn page_link(body: &str, rel: &str) -> Option<String> {
 
 /// Toutes les pages d'un tri, en suivant le lien « suivant ».
 async fn all(port: u16, sort: &str) -> Vec<u64> {
+    all_at(port, "/", sort).await
+}
+
+async fn all_at(port: u16, page: &str, sort: &str) -> Vec<u64> {
     let mut out = Vec::new();
-    let mut path = format!("/?sort={sort}");
+    let mut path = format!("{page}?sort={sort}");
     loop {
         let r = get(port, &path).await;
         assert_eq!(r.status, 200, "{path}: {}", r.body);
@@ -143,4 +156,18 @@ async fn ties_are_broken_by_ascending_id_in_both_directions() {
     assert_eq!(all(s.port, "-zone").await, [7, 1, 3, 4, 6, 2, 5]);
     // Sans égalité, le sens décroissant reste l'inverse exact.
     assert_eq!(all(s.port, "-name").await, [7, 6, 5, 4, 3, 2, 1]);
+}
+
+/// Rapport n° 79, M1 : la clé que sert l'ordre écrit (`order by p.zone
+/// desc, p.id desc`) le suit tel quel, départage compris : l'ordre par
+/// défaut et `?sort=-zone`, annoncés pareils, rendent les mêmes lignes.
+/// Les autres clés départagent par `id` croissant.
+#[tokio::test]
+async fn the_key_of_the_written_order_keeps_its_written_tie_break() {
+    let s = start("written").await;
+    let written = [7, 6, 4, 3, 1, 5, 2];
+    assert_eq!(all_at(s.port, "/written", "").await, written);
+    assert_eq!(all_at(s.port, "/written", "-zone").await, written);
+    assert_eq!(all_at(s.port, "/written", "zone").await, [2, 5, 1, 3, 4, 6, 7]);
+    assert_eq!(all_at(s.port, "/written", "-name").await, [7, 6, 5, 4, 3, 2, 1]);
 }

@@ -4,7 +4,7 @@ Complète `lingot://spec` (deux pages d'exemple, `load`, accès). Ce qu'un gabar
 
 - Paramètre de requête mal formé : 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
 - `load` : arguments optionnels omis, `cursor` et `limit` compris. Un `load` ne lit pas un autre `load`.
-- `load b = toutes(...) or miennes(...)` : la première vue qui admet l'appelant répond, sinon le dernier refus ; deux à quatre vues de mêmes colonnes et forme (E0607).
+- `load b = toutes(...) or miennes(...)` : la première vue qui admet l'appelant répond, sinon le dernier refus ; deux à quatre vues de mêmes colonnes et forme (E0607). Une règle écrite comme condition exclut l'anonyme : pour aiguiller tout visiteur, règle `public` et condition dans le `where`.
 - `returns one` vide : 404 (garde : filtre-la par `session.user_id`). Page d'erreur dans le `layout`.
 - Ce que le `layout` lit (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), recette `gabarit-commun`.
 - Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.

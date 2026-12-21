@@ -1016,7 +1016,7 @@ fn signup_limit_is_checked() {
     }
 }
 
-/// `[auth] session_days` (issue #6) : 30 par défaut, de 1 à 3 650 jours ;
+/// `[auth] session_days` (issue #6) : 30 par défaut, de 1 à 400 jours ;
 /// une autre valeur est refusée avec la correction.
 #[test]
 fn session_days_is_checked() {
@@ -1025,7 +1025,7 @@ fn session_days_is_checked() {
     let res = check(&app("", HOME, &with("session_days = 365")));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     assert_eq!(res.program.unwrap().config.session_days, 365);
-    for auth in ["session_days = 0", "session_days = 3651", "session_days = \"365\""] {
+    for auth in ["session_days = 0", "session_days = 401", "session_days = \"365\""] {
         assert_eq!(codes("", HOME, &with(auth)), ["E0130"], "{auth}");
     }
     let res = check(&app("", HOME, &with("session_days = 0")));
@@ -2765,4 +2765,41 @@ fn backup_dir_is_checked_and_defaults_beside_the_data_file() {
         check(&app("", HOME, &flat)).program.unwrap().config.backup_dir,
         "backups"
     );
+}
+
+/// Issue #10 : un `load … or …` dont toutes les vues ont une règle écrite
+/// comme condition ne répond à aucun visiteur sans compte. `check` le note,
+/// avec la correction ; pas quand l'`or` finit par une vue `public`.
+#[test]
+fn an_or_of_conditional_rules_is_noted_for_anonymous_visitors() {
+    let views = |last: &str| {
+        format!(
+            "
+view first_notes(q text = null) as
+  select n.id, n.title, n.color from notes n where n.title = :q order by n.title, n.id limit 10;
+policy first_notes: exists (select 1 from notes m where m.owner = session.user_id);
+view other_notes(q text = null) as
+  select n.id, n.title, n.color from notes n where n.title <> :q order by n.title, n.id limit 10 scan (notes);
+policy other_notes: {last};
+page \"/list\" (q text = null) load notes = first_notes(q => :q) or other_notes(q => :q) render \"home.html\";
+"
+        )
+    };
+    let noted = |last: &str| {
+        let res = check(&app(&views(last), HOME, TOML));
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        res.program
+            .unwrap()
+            .role_notes
+            .into_iter()
+            .find(|n| n.contains("page \"/list\""))
+    };
+    let note = noted("exists (select 1 from notes m where m.owner = session.user_id)").expect("noted");
+    assert!(note.contains("`first_notes` or `other_notes`"), "{note}");
+    assert!(
+        note.contains("implies `authenticated`") && note.contains("make the rules `public`"),
+        "{note}"
+    );
+    assert_eq!(noted("public"), None);
+    assert_eq!(noted("authenticated"), None);
 }

@@ -538,6 +538,32 @@ pub fn compile_pages(
                     sort: alt_sort,
                 });
             }
+            // Issue #10 : une règle écrite comme condition implique
+            // `authenticated`. Quand toutes les vues d'un `or` en ont une,
+            // aucune ne répond à un visiteur sans compte, qui est renvoyé à la
+            // connexion : l'agent d'Atlas aiguillait ainsi sur un paramètre
+            // et l'a appris par l'essai. Une note, pas une erreur : une page
+            // réservée aux comptes peut le vouloir.
+            if !alts.is_empty()
+                && matches!(view.policy, Policy::Expr(_))
+                && alts.iter().all(|a| {
+                    views[a.view]
+                        .as_ref()
+                        .is_some_and(|v| matches!(v.policy, Policy::Expr(_)))
+                })
+            {
+                let mut chain = vec![format!("`{}`", view.name)];
+                chain.extend(
+                    alts.iter()
+                        .filter_map(|a| views[a.view].as_ref().map(|v| format!("`{}`", v.name))),
+                );
+                c.role_notes.push(format!(
+                    "page \"{}\" loads `{}` from {}: each of these views has a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`. To choose a view by a parameter for every visitor, make the rules `public` and move the condition into each view's `where` (`where :sort = 'name' and ...`: a false condition on parameters reads nothing), or end the `or` with a `public` view",
+                    p.path,
+                    l.name.name,
+                    chain.join(" or ")
+                ));
+            }
             // Banc n° 4 : deux listes paginées d'une page ne partagent pas
             // leur curseur (« suivant » de l'une rendrait 400 pour l'autre).
             if let Some(other) = loads.iter().find(|x: &&Load| cursor.is_some() && x.cursor == cursor) {
@@ -2095,6 +2121,7 @@ fn csv_download(
             file_name,
             headers,
             types,
+            local: d.csv_local,
         }),
         through: None,
     })

@@ -392,6 +392,10 @@ pub struct DownloadDecl {
     pub image: bool,
     /// `as csv` : les lignes d'une vue paginée ou à `limit`, en CSV.
     pub csv: bool,
+    /// `as csv local` (issue #8) : le séparateur et la forme des nombres de
+    /// la langue de la requête (`;` et virgule décimale en français). Sans
+    /// `local`, la forme RFC 4180, lisible par une machine.
+    pub csv_local: bool,
     /// `through f` : le résultat de la vue, en JSON, passe par la fonction
     /// d'extension `f`, qui rend le fichier servi (11 décembre 2026).
     pub through: Option<Ident>,

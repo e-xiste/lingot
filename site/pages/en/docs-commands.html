@@ -69,7 +69,7 @@ path = "data/notes.redb"
 <tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Declared page an anonymous visitor is sent to.</td></tr>
 <tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Minimum password length (1 to 128).</td></tr>
 <tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Failed logins allowed per address and per client, over a sliding minute.</td></tr>
-<tr><th><code>[auth] session_days</code></th><td>30</td><td>Life of a session and of its cookie, in days (1 to 3,650).</td></tr>
+<tr><th><code>[auth] session_days</code></th><td>30</td><td>Life of a session and of its cookie, in days (1 to 400, the most a browser keeps a cookie).</td></tr>
 <tr><th><code>[auth] signups_per_minute</code></th><td>300</td><td>Sign-ups allowed per client over a sliding minute.</td></tr>
 <tr><th><code>[auth] import_password_cost</code></th><td><code>"full"</code></td><td><code>"reduced"</code>: <code>lingot import</code> hashes passwords about 40 times faster (0.6 ms of processor per account instead of 30), and the first login of each account redoes its hash at full cost. Until then, whoever steals the data file tries those passwords 40 times faster. Listed by <code>lingot access</code>.</td></tr>
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from (not to the application's); <code>lingot serve</code> prints the full path at startup.</td></tr>
