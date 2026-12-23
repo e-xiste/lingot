@@ -293,6 +293,7 @@ pub fn prepare_with(
     let mut done = Vec::new();
     let refused = match action.policy {
         Policy::Public => false,
+        Policy::Expr(_) if action.policy.admits_anonymous() => operator,
         Policy::Authenticated | Policy::Expr(_) => user.is_none() || operator,
         Policy::Operator => !operator,
     };

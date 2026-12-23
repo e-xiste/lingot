@@ -624,6 +624,9 @@ pub enum ExprKind {
     Str(String),
     Param(String),
     SessionUserId,
+    /// `session.visitor` (issue #5) : l'identifiant du navigateur, texte
+    /// opaque, `null` sans cookie de navigateur.
+    SessionVisitor,
     /// `alias.col` ou `col`.
     Column {
         table: Option<String>,

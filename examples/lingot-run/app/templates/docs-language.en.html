@@ -6,7 +6,7 @@
 <h2 id="types">Lexicon and types</h2>
 <ul>
 <li>Keywords and identifiers in lowercase; the <code>auth_</code> prefix is reserved. Every declaration ends with <code>;</code>. Comments start with <code>--</code>.</li>
-<li>Strings in single quotes, <code>''</code> for a quote. Parameters are written <code>:name</code>. Current user: <code>session.user_id</code>, <code>null</code> for an anonymous visitor.</li>
+<li>Strings in single quotes, <code>''</code> for a quote. Parameters are written <code>:name</code>. Current user: <code>session.user_id</code>, <code>null</code> for an anonymous visitor. Current browser, with or without an account: <code>session.visitor</code> (opaque <code>text</code>, <code>null</code> without a browser: API token, operator, <code>schedule</code>, <code>cache</code> page).</li>
 <li>A reserved word may name a parameter: <code>(from date = null)</code>, read as <code>:from</code>. Not a table, a column or an alias.</li>
 </ul>
 <div class="table-scroll">
@@ -46,7 +46,7 @@ table notes (
 <ul>
 <li>The first column is always <code>id id primary key</code>, assigned by Lingot.</li>
 <li><code>references t(id)</code> requires <code>on delete cascade</code>, <code>on delete restrict</code> (deletion refused, <code>foreign_key_violation</code>) or <code>on delete set null</code> (on a column that accepts <code>null</code>).</li>
-<li><code>default</code> accepts a literal, <code>now()</code>, <code>today()</code> or <code>session.user_id</code>. <code>unique (a, b)</code> is the only table constraint.</li>
+<li><code>default</code> accepts a literal, <code>now()</code>, <code>today()</code>, <code>session.user_id</code> or, on a <code>text</code> column, <code>session.visitor</code>: that column holds the browser that wrote the row and receives only <code>session.visitor</code> (E0305), so a rule <code>x.visitor = session.visitor</code> keeps the row to that browser, without an account. <code>unique (a, b)</code> is the only table constraint.</li>
 <li>No index is declared: they are deduced from the views, the actions and the constraints.</li>
 <li>The table <code>auth_user (id, email, created_at)</code> is provided, read-only; the password hash can never be read.</li>
 </ul>
@@ -204,7 +204,7 @@ extern function listings_csv(doc json) returns file from "tarifs.wasm";
 download "/exports/listings.csv" () from all_my_listings() through listings_csv;
 {{/code}}
 <p>The view answers under its access rule; its answer, as JSON (<code>&#123;"rows": [...]&#125;</code>, every page), goes through the function, which returns the file. A caller the rule turns away runs nothing. The call runs off the write thread, under the fuel and the rate of extensions; nothing is stored. This is the form of “call from a view” Lingot admits: one call per request. A call per row, inside the expression of a view, does not exist: compute at write time and store the result in a column.</p>
-<p>The file goes out with the type read from its content, <code>application/octet-stream</code> for a CSV. <code>through listings_csv type "text/csv"</code> declares the served type, taken from a closed list of data formats (<code>text/csv</code>, <code>text/plain</code>, <code>text/calendar</code>, <code>application/json</code>, <code>application/xml</code>, <code>application/pdf</code>, <code>application/zip</code>, Excel workbook). HTML, SVG and JavaScript are refused: they would run. An error requested by a program (an <code>Accept</code> without <code>text/html</code>) answers in JSON, <code>&#123;"error": &#123;"code": ..., "why": ...&#125;&#125;</code>, as the API does; a browser keeps the error page.</p>
+<p>The file goes out with the type read from its content, <code>application/octet-stream</code> for a CSV. <code>through listings_csv type "text/csv"</code> declares the served type, taken from a closed list of data formats (<code>text/csv</code>, <code>text/plain</code>, <code>text/calendar</code>, <code>application/json</code>, <code>application/xml</code>, <code>application/pdf</code>, <code>application/zip</code>, TSV, NDJSON, Excel workbooks); a <code>text/...</code> type may name its character set (<code>text/csv; charset=windows-1252</code>). HTML, SVG and JavaScript are refused: they would run. An error requested by a program (an <code>Accept</code> without <code>text/html</code>) answers in JSON, <code>&#123;"error": &#123;"code": ..., "why": ...&#125;&#125;</code>, as the API does; a browser keeps the error page.</p>
 
 <h3 id="extensions-vues">A call per row, inside a view</h3>
 <p>A value the source cannot write, computed for each row shown: a price from a rate table, a formatted amount, a score. The function is a column of the view.</p>

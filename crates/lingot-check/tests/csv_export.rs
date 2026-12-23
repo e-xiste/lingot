@@ -391,3 +391,20 @@ fn a_local_export_without_languages_is_noted() {
         p.role_notes
     );
 }
+
+/// Rapport n° 81, m4 : `type` hors de `through f` dit où il s'écrit.
+#[test]
+fn a_misplaced_type_says_it_follows_through() {
+    for src in [
+        "download \"/e.csv\" () from top_entries() as csv type \"text/csv\";",
+        "download \"/e.csv\" () from top_entries() type \"text/csv\";",
+    ] {
+        let res = check(&app(src));
+        assert_eq!(res.errors.len(), 1, "{src}: {:#?}", res.errors);
+        assert!(
+            res.errors[0].fix.contains("only follows `through f`"),
+            "{src}: {:?}",
+            res.errors[0]
+        );
+    }
+}

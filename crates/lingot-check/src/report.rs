@@ -24,6 +24,7 @@ pub fn fmt_expr(e: &Expr) -> String {
         ExprKind::Str(s) => format!("'{}'", s.replace('\'', "''")),
         ExprKind::Param(p) => format!(":{p}"),
         ExprKind::SessionUserId => "session.user_id".into(),
+        ExprKind::SessionVisitor => "session.visitor".into(),
         ExprKind::Column { table: Some(t), name } => format!("{t}.{name}"),
         ExprKind::Column { table: None, name } => name.clone(),
         ExprKind::Call {
@@ -339,7 +340,7 @@ fn mentions_user(e: &Expr, preds: &HashMap<String, &PredicateDecl>, depth: usize
             || s.where_.iter().any(m)
     };
     match &e.kind {
-        ExprKind::SessionUserId => true,
+        ExprKind::SessionUserId | ExprKind::SessionVisitor => true,
         ExprKind::Null
         | ExprKind::Bool(_)
         | ExprKind::Int(_)
@@ -3318,6 +3319,7 @@ impl Ex<'_> {
             },
             CExpr::Param(i) => format!(":{}", params.get(*i).map(|p| p.name.as_str()).unwrap_or("?")),
             CExpr::SessionUser => "session.user_id".into(),
+            CExpr::SessionVisitor => "session.visitor".into(),
             CExpr::Col { slot, col } => match self.slots.get(*slot).copied().flatten() {
                 Some(t) if self.alias(*slot).is_some() => format!(
                     "{}.{}",

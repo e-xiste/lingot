@@ -251,6 +251,56 @@ fn mark_caller_read() {
     CALLER_READ.with(|c| c.set(true));
 }
 
+/// Où une exécution trouve `session.visitor` (issue #5) : le serveur le
+/// tient dans une variable de la tâche de la requête, que ce crate ne
+/// connaît pas (comme le budget, `BUDGET_SOURCE`). Sans source : `null`.
+static VISITOR_SOURCE: std::sync::OnceLock<fn() -> Option<std::sync::Arc<str>>> = std::sync::OnceLock::new();
+
+/// Pose la source de `session.visitor` ; la première pose vaut.
+pub fn set_visitor_source(f: fn() -> Option<std::sync::Arc<str>>) {
+    let _ = VISITOR_SOURCE.set(f);
+}
+
+thread_local! {
+    /// `session.visitor` posé sur ce fil par [`enter_visitor`] : il passe
+    /// devant la source. Le fil d'écriture n'a pas la variable de tâche de
+    /// la requête qu'il sert ; une page `cache` n'a pas de navigateur.
+    static VISITOR_HERE: std::cell::RefCell<Option<Option<std::sync::Arc<str>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Rend `session.visitor` à ce qu'il était quand le gardien tombe.
+#[must_use]
+pub struct VisitorGuard(Option<Option<std::sync::Arc<str>>>);
+
+impl Drop for VisitorGuard {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        VISITOR_HERE.with(|v| *v.borrow_mut() = before);
+    }
+}
+
+/// Pose `session.visitor` pour les calculs de ce fil jusqu'à la chute du
+/// gardien, quelle que soit la source. À tenir autour d'un calcul
+/// synchrone seulement : jamais à travers un `await`.
+pub fn enter_visitor(visitor: Option<std::sync::Arc<str>>) -> VisitorGuard {
+    VisitorGuard(VISITOR_HERE.with(|v| v.borrow_mut().replace(visitor)))
+}
+
+/// `session.visitor` tel qu'une exécution ouverte maintenant sur ce fil le
+/// verrait.
+pub fn current_visitor() -> Option<std::sync::Arc<str>> {
+    VISITOR_HERE
+        .with(|v| v.borrow().clone())
+        .unwrap_or_else(|| VISITOR_SOURCE.get().and_then(|f| f()))
+}
+
+/// La valeur de `session.visitor` : elle lit l'appelant.
+pub(crate) fn session_visitor() -> Value {
+    mark_caller_read();
+    current_visitor().as_deref().map_or(Value::Null, Value::text)
+}
+
 /// Vrai si une lecture de ce fil a lu l'appelant depuis l'appel précédent ;
 /// remet le drapeau à faux.
 pub fn take_caller_read() -> bool {
@@ -1010,6 +1060,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 mark_caller_read();
                 self.user.map_or(Value::Null, Value::Id)
             }
+            CExpr::SessionVisitor => session_visitor(),
             CExpr::Col { slot, col } => {
                 let r = &s.rows[*slot];
                 if !r.present {
@@ -2682,7 +2733,9 @@ pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots)
         Policy::Public => Ok(()),
         Policy::Authenticated => ex.user.map(|_| ()).ok_or(ExecError::Unauthenticated),
         Policy::Expr(e) => {
-            if ex.user.is_none() {
+            // Issue #5 : une règle qui lit `session.visitor` se juge pour
+            // tout appelant, compte ou non.
+            if ex.user.is_none() && !policy.admits_anonymous() {
                 return Err(ExecError::Unauthenticated);
             }
             if truthy(&ex.eval(e, s)?) {

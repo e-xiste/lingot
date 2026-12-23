@@ -419,6 +419,11 @@ fn walk<'q>(e: &'q CExpr, pol: Pol, operand: bool, out: &mut Pool<'q>, access: &
 /// `colonne = session.user_id` sur une colonne qui peut porter un compte.
 pub(crate) fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
     let c = &schema.tables[e.table].cols[e.col];
+    // Issue #5 : `colonne = session.visitor` sur la colonne `default
+    // session.visitor`, que seul `session.visitor` écrit.
+    if matches!(e.rhs, CExpr::SessionVisitor) {
+        return c.default == DefaultKind::SessionVisitor && c.ty == ColType::Text;
+    }
     // Un compte : clé étrangère vers `auth_user`, ou colonne `id` remplie
     // par défaut avec `session.user_id`.
     matches!(e.rhs, CExpr::SessionUser)

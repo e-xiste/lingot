@@ -103,6 +103,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>23 décembre 2026</dt>
+<dd><p><strong>Des lignes à un visiteur sans compte.</strong> <code>session.visitor</code> désigne le navigateur : un panier ou des propositions s'y attachent avant toute inscription, gardés par une règle. Atlas devait fabriquer un compte anonyme pour cela.</p></dd>
 <dt>21 décembre 2026</dt>
 <dd><p><strong>Un export produit par un module, avec son vrai type.</strong> <code>through f type "text/csv"</code> déclare le type servi, dans une liste fermée de formats de données. Un programme qui télécharge reçoit maintenant ses erreurs en JSON, comme l'API, et non plus une page HTML.</p></dd>
 <dd><p><strong>Un aiguillage fermé aux visiteurs, signalé à la vérification.</strong> Quand toutes les vues d'un <code>load … or …</code> ont une règle conditionnelle, aucun anonyme n'est servi : <code>lingot check</code> le dit maintenant, avec la réécriture. Atlas l'avait appris par ses essais.</p></dd>

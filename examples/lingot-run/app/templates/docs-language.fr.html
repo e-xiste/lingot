@@ -6,7 +6,7 @@
 <h2 id="types">Lexique et types</h2>
 <ul>
 <li>Mots-clés et identifiants en minuscules ; le préfixe <code>auth_</code> est réservé. Chaque déclaration finit par <code>;</code>. Commentaires <code>--</code>.</li>
-<li>Chaînes entre apostrophes, <code>''</code> pour une apostrophe. Paramètres <code>:nom</code>. Utilisateur courant : <code>session.user_id</code>, <code>null</code> pour un anonyme.</li>
+<li>Chaînes entre apostrophes, <code>''</code> pour une apostrophe. Paramètres <code>:nom</code>. Utilisateur courant : <code>session.user_id</code>, <code>null</code> pour un anonyme. Navigateur courant, avec ou sans compte : <code>session.visitor</code> (<code>text</code> opaque, <code>null</code> sans navigateur : jeton d'API, opérateur, <code>schedule</code>, page <code>cache</code>).</li>
 <li>Un mot réservé peut nommer un paramètre : <code>(from date = null)</code>, lu par <code>:from</code>. Pas une table, une colonne ni un alias.</li>
 </ul>
 <div class="table-scroll">
@@ -46,7 +46,7 @@ table notes (
 <ul>
 <li>La première colonne est toujours <code>id id primary key</code>, attribuée par Lingot.</li>
 <li><code>references t(id)</code> exige <code>on delete cascade</code>, <code>on delete restrict</code> (suppression refusée, <code>foreign_key_violation</code>) ou <code>on delete set null</code> (sur une colonne qui accepte <code>null</code>).</li>
-<li><code>default</code> accepte un littéral, <code>now()</code>, <code>today()</code> ou <code>session.user_id</code>. <code>unique (a, b)</code> est la seule contrainte de table.</li>
+<li><code>default</code> accepte un littéral, <code>now()</code>, <code>today()</code>, <code>session.user_id</code> ou, sur une colonne <code>text</code>, <code>session.visitor</code> : cette colonne porte le navigateur auteur et ne reçoit que <code>session.visitor</code> (E0305), si bien qu'une règle <code>x.visitor = session.visitor</code> réserve la ligne à ce navigateur, sans compte. <code>unique (a, b)</code> est la seule contrainte de table.</li>
 <li>Aucun index ne se déclare : ils sont déduits des vues, des actions et des contraintes.</li>
 <li>La table <code>auth_user (id, email, created_at)</code> est fournie, en lecture seule ; le hachage du mot de passe n'est jamais lisible.</li>
 </ul>
@@ -204,7 +204,7 @@ extern function listings_csv(doc json) returns file from "tarifs.wasm";
 download "/exports/listings.csv" () from all_my_listings() through listings_csv;
 {{/code}}
 <p>La vue répond sous sa règle d'accès ; sa réponse, en JSON (<code>&#123;"rows": [...]&#125;</code>, toutes les pages), passe par la fonction, qui rend le fichier. Un appelant que la règle écarte ne fait rien tourner. L'appel se fait hors du fil d'écriture, sous le carburant et le débit des extensions ; rien n'est rangé. C'est la forme d'« appel depuis une vue » que Lingot admet : un appel par requête. Un appel par ligne, dans l'expression d'une vue, n'existe pas : calculez à l'écriture et rangez le résultat dans une colonne.</p>
-<p>Le fichier part avec le type reconnu à son contenu, <code>application/octet-stream</code> pour un CSV. <code>through listings_csv type "text/csv"</code> déclare le type servi, pris dans une liste fermée de formats de données (<code>text/csv</code>, <code>text/plain</code>, <code>text/calendar</code>, <code>application/json</code>, <code>application/xml</code>, <code>application/pdf</code>, <code>application/zip</code>, classeur Excel). HTML, SVG et JavaScript sont refusés : ils s'exécuteraient. Une erreur demandée par un programme (un <code>Accept</code> sans <code>text/html</code>) répond en JSON, <code>&#123;"error": &#123;"code": ..., "why": ...&#125;&#125;</code>, comme l'API ; un navigateur garde la page d'erreur.</p>
+<p>Le fichier part avec le type reconnu à son contenu, <code>application/octet-stream</code> pour un CSV. <code>through listings_csv type "text/csv"</code> déclare le type servi, pris dans une liste fermée de formats de données (<code>text/csv</code>, <code>text/plain</code>, <code>text/calendar</code>, <code>application/json</code>, <code>application/xml</code>, <code>application/pdf</code>, <code>application/zip</code>, TSV, NDJSON, classeurs Excel) ; un type <code>text/...</code> peut nommer son jeu de caractères (<code>text/csv; charset=windows-1252</code>). HTML, SVG et JavaScript sont refusés : ils s'exécuteraient. Une erreur demandée par un programme (un <code>Accept</code> sans <code>text/html</code>) répond en JSON, <code>&#123;"error": &#123;"code": ..., "why": ...&#125;&#125;</code>, comme l'API ; un navigateur garde la page d'erreur.</p>
 
 <h3 id="extensions-vues">Appel par ligne, dans une vue</h3>
 <p>Une valeur que la source n'écrit pas, calculée pour chaque ligne affichée : un prix selon un barème, un montant mis en forme, une note. La fonction est une colonne de la vue.</p>

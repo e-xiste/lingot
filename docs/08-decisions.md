@@ -6299,3 +6299,54 @@ Gardé, et documenté :
 - Rapidité et coût de développement : la correction de la note compile du premier coup, et une faute autour de `local` nomme la bonne forme. On évite un aller-retour.
 - Performance : inchangée.
 - Capacité : un programme relit maintenant les nombres signés tels qu'ils sont rangés. La neutralisation des formules reste, et le texte exact reste lisible par JSON : rien n'est perdu.
+
+## Contre-essai de #7 (rapport n° 81, 23 décembre 2026)
+
+Aucun défaut grave. Ont tenu :
+- la liste fermée, qui ne se contourne pas (casse, espaces, paramètres, chaîne vide, `type` deux fois, SVG dans un `or`) ;
+- `HEAD`, `Range`, 416, 304 et `If-Range` avec le type déclaré, le fichier restant une pièce jointe inerte ;
+- une forme JSON valide et échappée, avec le bon statut, `Retry-After`, `X-Lingot-Error` et `Vary` ;
+- les pages, les routes `expose` et le renvoi d'un anonyme, qui ne changent pas.
+
+Le jumeau Atlas, source gelée, passe F4-07. Avec `type` déclaré, sa copie passe les sept essais d'export.
+
+Corrigé :
+- *M1.* Le code d'un `check` de vue était renommé par `[api.errors]`, alors que la route `expose` ne le renomme pas : un client lisait deux codes pour la même vue. Il garde maintenant le nom que l'auteur a écrit.
+- *m1.* Une panne sortait avec le code `storage` ou `500`. Elle sort maintenant avec `internal`, que `[api.errors]` peut renommer.
+- *m2.* `why` nommait les vues internes. Il est retiré de `forbidden`, `not_found` et `internal` ; il reste là où il nomme une borne ou un réglage.
+- *m4.* `type` mal placé dit maintenant qu'il ne suit que `through f`.
+- *m5 (capacité).* Un type `text/...` nomme son jeu de caractères (`text/csv; charset=windows-1252`, parmi quatre). `text/tab-separated-values`, `application/x-ndjson` et `application/vnd.ms-excel` rejoignent la liste.
+
+Gardé :
+- *m3.* Un `POST` sur une route `download` rend un 405 en HTML : le refus de méthode est décidé avant que la route soit connue comme un téléchargement.
+- *m6.* `text/html;q=0` compte comme HTML, et `lingot access` ne montre pas le type déclaré.
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : un client lit les mêmes codes par l'export et par l'API, et un CSV pour un tableur Windows se déclare en un mot.
+- Performance : inchangée.
+- Capacité : gagnée, avec trois formats et quatre jeux de caractères de plus. Les types exécutables restent refusés.
+
+## Visiteur sans compte : `session.visitor` (issue #5, 23 décembre 2026)
+
+Atlas attachait des propositions à un navigateur. Pour cela, son agent créait un compte anonyme à la première écriture, avec une adresse fabriquée et un mot de passe constant. Une capacité manquait, et le contournement coûtait un compte par visiteur, des mots de passe partagés et du code à écrire.
+
+**Décision.**
+- `session.visitor` est un `text` opaque : 128 bits de HMAC du cookie de navigateur `lingot_anon`, qui existait déjà pour le jeton CSRF.
+- Toute page non `cache` d'une application qui le lit pose ce cookie dès la première visite. Les vues le lisent dans la même réponse.
+- Une colonne `text default session.visitor` porte le navigateur auteur, et ne reçoit que `session.visitor` (E0305).
+- Une règle qui lit `session.visitor` se juge pour tout appelant, compte ou non.
+- Une vue qui le lit dépend de l'appelant : ses curseurs, son résultat gardé et le refus d'une page `cache` (E0523) suivent.
+
+**Pourquoi un HMAC et pas le cookie.** Le cookie lie aussi le jeton CSRF et le message flash. Le rendre lisible dans une vue le ferait sortir dans une page ou dans un export. Le HMAC n'apprend rien du cookie, et personne ne le choisit sans le tenir.
+
+**Pourquoi une colonne gardée plutôt que l'analyse des domaines.** Le contrôle des écritures (E0305) raisonne sur des colonnes d'identifiants qui référencent une table, et un navigateur n'a pas de table. La règle retenue reprend le motif qui existait pour les comptes (`id default session.user_id`) : la colonne ne reçoit que la session, donc une règle qui la compare à la session prouve quelque chose. Une colonne de texte quelconque comparée à `session.visitor` ne prouve rien, et reste refusée.
+
+**Pourquoi une règle qui le lit ne renvoie pas à la connexion.** Son sens est « ce navigateur », pas « un compte ». Un refus est donc un 403. Les règles qui ne le lisent pas gardent leur sens, `authenticated` implicite compris.
+
+**Exécution.** La valeur suit la requête dans une variable de tâche, comme le budget de calcul, et l'action la porte jusqu'au fil d'écriture (`AuthInput`). Une variable de fil, posée par un gardien qui rend la valeur d'avant, la retire d'une page `cache` et la donne à une page qui vient de tirer le cookie. Les signatures d'exécution ne changent pas.
+
+**Face à l'objectif.**
+- Capacité : gagnée. Un panier, des propositions ou des favoris avant l'inscription s'écrivent sans compte fabriqué ; le rattachement à un compte se fait par une action.
+- Rapidité et coût de développement : une colonne et une règle, au lieu d'un compte anonyme, d'une adresse fabriquée et de sa connexion.
+- Performance : un HMAC par requête qui porte le cookie (moins d'une microseconde). Aucun coût pour une application qui ne lit pas `session.visitor` : le cookie n'est posé que pour elle.
+- Coût humain retiré : aucun. Sécurité gardée : la valeur ne livre pas le cookie, la colonne est gardée, et une page `cache` ne voit aucun navigateur.

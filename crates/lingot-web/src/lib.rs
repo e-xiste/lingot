@@ -165,6 +165,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
             lingot_exec::set_row_budget(p.config.max_rows_read);
             lingot_exec::set_budget_source(app::current_deadline);
+            lingot_exec::set_visitor_source(app::current_visitor);
             Ok(p)
         }
         None => Err(lingot_syntax::diag::errors_text(&res.errors)),

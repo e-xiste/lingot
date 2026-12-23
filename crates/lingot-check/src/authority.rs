@@ -538,11 +538,15 @@ enum Val<'a> {
     Clock,
 }
 
+/// `session.visitor` comme expression, pour une valeur insérée par défaut.
+static SESSION_VISITOR: CExpr = CExpr::SessionVisitor;
+
 impl<'a> Val<'a> {
     fn of(v: &'a InsertValue, q: Option<&'a Query>) -> Val<'a> {
         match v {
             InsertValue::Expr(e) => Val::E(e),
             InsertValue::SessionUser => Val::Session,
+            InsertValue::SessionVisitor => Val::E(&SESSION_VISITOR),
             InsertValue::Now | InsertValue::Today => Val::Clock,
             InsertValue::FromSelect(i) => match q.and_then(|q| q.project.get(*i)) {
                 Some(e) => Val::E(e),
@@ -1871,7 +1875,7 @@ pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
                     CExpr::Param(p) => {
                         domain(schema, e.table, e.col).is_some_and(|d| d != TABLE_AUTH_USER && controlled(*p, d))
                     }
-                    CExpr::SessionUser => crate::writes::is_session_eq(schema, e),
+                    CExpr::SessionUser | CExpr::SessionVisitor => crate::writes::is_session_eq(schema, e),
                     _ => false,
                 })
                 .map(|e| (e.slot, e.col))

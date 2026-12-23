@@ -447,7 +447,11 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
             ExprKind::Cmp(CmpOp::Eq, a, b) => {
                 let mut own = Vec::new();
                 for (x, y) in [(a, b), (b, a)] {
-                    if let (ExprKind::Column { table: Some(t), .. }, ExprKind::SessionUserId) = (&x.kind, &y.kind) {
+                    if let (
+                        ExprKind::Column { table: Some(t), .. },
+                        ExprKind::SessionUserId | ExprKind::SessionVisitor,
+                    ) = (&x.kind, &y.kind)
+                    {
                         own.push(t.as_str());
                     }
                 }

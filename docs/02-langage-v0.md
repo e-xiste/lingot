@@ -50,7 +50,7 @@ path = "data/todo.redb"
 - Commentaires : `--` jusqu'à la fin de ligne.
 - Chaînes : apostrophes simples, `''` pour une apostrophe.
 - Paramètres : `:nom`.
-- Session : `session.user_id` (type `id`, `null` pour un visiteur anonyme).
+- Session : `session.user_id` (type `id`, `null` pour un visiteur anonyme) et `session.visitor` (type `text`, le navigateur, avec ou sans compte ; voir « Visiteur sans compte », issue #5).
 - Chaque déclaration se termine par `;`.
 
 ## 3. Types
@@ -98,7 +98,7 @@ Règles :
 
 - La première colonne est toujours `id id primary key`. Sa valeur est attribuée par Lingot.
 - `references t(id)` exige `on delete cascade` ou `on delete restrict`.
-- `default` accepte un littéral, `now()`, `today()` ou `session.user_id`.
+- `default` accepte un littéral, `now()`, `today()`, `session.user_id` ou, sur une colonne `text`, `session.visitor` (issue #5).
 - `unique (a, b, ...)` est la seule contrainte de table.
 - Les index ne se déclarent pas : le compilateur les déduit des vues, des actions et des contraintes.
 
@@ -336,8 +336,8 @@ policy my_lists: authenticated;
 
 Forme : `policy <vue ou action>: public | authenticated | <expression booléenne> [unscoped (t1, t2, ...)];` (`unscoped` : voir « Contrôle des écritures »).
 
-- L'expression lit les paramètres, `session.user_id`, les prédicats et `exists (...)`.
-- Une expression implique `authenticated`. Un visiteur sans compte n'est donc admis par aucune : quand toutes les vues d'un `load … or …` ont une règle écrite comme condition, `lingot check` le note (issue #10), avec la correction : finir l'`or` par **une** vue `public`, qui montre ce qu'un visiteur sans compte peut voir ; ou, pour aiguiller tout visiteur sur un paramètre, remplacer l'`or` par une seule vue `public` dont le `where` porte chaque choix (`where (:sort = 'name' and ...) or (...)`), ou par une page par vue. Deux vues `public` ne se suivent pas dans un `or` (E0607). Pas de note quand la page exige déjà un compte (`authenticated`, ou un autre chargement non facultatif dont aucune vue n'est `public`). `download … or` et `expose … or` ont le même effet, sans note.
+- L'expression lit les paramètres, `session.user_id`, `session.visitor`, les prédicats et `exists (...)`.
+- Une expression implique `authenticated`, sauf si elle lit `session.visitor` : elle se juge alors pour tout appelant, et un refus est un 403, jamais un renvoi à la connexion (issue #5). Un visiteur sans compte n'est donc admis par aucune : quand toutes les vues d'un `load … or …` ont une règle écrite comme condition, `lingot check` le note (issue #10), avec la correction : finir l'`or` par **une** vue `public`, qui montre ce qu'un visiteur sans compte peut voir ; ou, pour aiguiller tout visiteur sur un paramètre, remplacer l'`or` par une seule vue `public` dont le `where` porte chaque choix (`where (:sort = 'name' and ...) or (...)`), ou par une page par vue. Deux vues `public` ne se suivent pas dans un `or` (E0607). Pas de note quand la page exige déjà un compte (`authenticated`, ou un autre chargement non facultatif dont aucune vue n'est `public`). `download … or` et `expose … or` ont le même effet, sans note.
 - La règle est évaluée avant l'exécution, dans la même transaction pour une action.
 - **Toute vue et toute action a exactement une règle.** Son absence est une erreur de compilation.
 
@@ -535,6 +535,17 @@ schedule run_jobs every interval '60 seconds';
 - Si une exécution dure plus que l'intervalle, l'échéance suivante est sautée : les exécutions ne s'empilent pas.
 - **Tant que l'horloge est figée, aucune exécution automatique.** Elles reprennent quand elle redevient réelle. L'action exposée reste appelable à la main.
 - En `dev`, un rechargement remplace les planifications par celles de la nouvelle source. À l'arrêt du serveur, plus aucune exécution ne part.
+
+### Visiteur sans compte : `session.visitor` (issue #5, 23 décembre 2026)
+
+Un panier, des propositions ou des favoris s'attachent à un navigateur avant toute inscription. Atlas fabriquait pour cela un compte anonyme (adresse inventée, mot de passe constant).
+
+- **La valeur.** `session.visitor` est un `text` opaque de 22 caractères : 128 bits de HMAC, sous la clé du serveur, du cookie de navigateur `lingot_anon` (`HttpOnly`, `SameSite=Lax`, de la durée de `[auth] session_days`). Il ne révèle pas ce cookie : une page peut l'afficher sans livrer la session du navigateur. Personne ne le choisit sans tenir le cookie. Il vaut pour un visiteur avec ou sans compte, et il reste le même après la connexion.
+- **Le cookie.** Quand la source lit `session.visitor`, toute page (sauf `cache`) pose le cookie au navigateur qui n'en a pas. Ses vues le lisent dès cette première réponse. `null` sans navigateur : appel d'API par jeton, opérateur, `schedule`, page `cache`.
+- **La colonne.** `visitor text [not null] default session.visitor` porte le navigateur qui a écrit la ligne. Elle ne reçoit que `session.visitor`, par son défaut ou écrit tel quel (E0305 sinon, pour `insert`, `update` et `on conflict`). C'est ce qui rend sûre une règle `x.visitor = session.visitor`, comme `default session.user_id` pour un compte. Une règle sur une autre colonne de texte comparée à `session.visitor` ne lie rien (E0305). Écrit tel quel dans une colonne `not null`, `session.visitor` est refusé (E0205), puisqu'il peut être nul. Par le défaut, une écriture sans navigateur échoue sur la contrainte.
+- **Les règles.** Une règle qui lit `session.visitor` se juge pour tout appelant (voir « Règles d'accès »). La note de l'issue #10 ne la compte pas comme fermée aux visiteurs.
+- **Les lectures.** Une vue qui lit `session.visitor` dépend de l'appelant. Ses curseurs sont signés pour ce navigateur, son résultat gardé l'est pour lui seul, et une page `cache` ne la charge pas (E0523).
+- **Hors v0.** Pas de `session.visitor` dans un gabarit ni comme argument d'un `load` : la vue le lit elle-même.
 
 ## Comptes et suites d'une action (6 décembre 2026)
 
@@ -790,7 +801,7 @@ Une route `GET` (et `HEAD`). Le chemin et les paramètres suivent les règles d'
 
 L'accès est celui de la règle de la vue, avec les réponses d'une page : anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400.
 
-Forme d'une erreur (issue #7, 21 décembre 2026) : une requête dont l'en-tête `Accept` est présent et ne nomme pas `text/html` (`fetch`, `curl`, un client d'API ; sans `Accept`, la page d'erreur) reçoit la forme des erreurs de l'API, `{"error": {"code": "...", "why": "..."}}`, avec les noms de `[api.errors]`. `invalid_param` y garde `param` et `expected` ; un refus de règle s'y appelle `forbidden`. Un navigateur qui suit un lien garde la page d'erreur. Le statut, `Retry-After` et `X-Lingot-Error` sont les mêmes dans les deux formes, et la réponse porte `Vary: Accept`. Le renvoi d'un anonyme à `login_page` ne change pas.
+Forme d'une erreur (issue #7, 21 décembre 2026) : une requête dont l'en-tête `Accept` est présent et ne nomme pas `text/html` (`fetch`, `curl`, un client d'API ; sans `Accept`, la page d'erreur) reçoit la forme des erreurs de l'API, `{"error": {"code": "...", "why": "..."}}`, avec les noms de `[api.errors]`. `invalid_param` y garde `param` et `expected` ; un refus de règle s'y appelle `forbidden`, une panne `internal`. Le code d'un `check` de la vue est celui de l'auteur : `[api.errors]` ne le renomme pas, comme par l'API. `forbidden`, `not_found` et `internal` ne portent pas de `why` : l'API ne nomme pas les vues (rapport n° 81). Un navigateur qui suit un lien garde la page d'erreur. Le statut, `Retry-After` et `X-Lingot-Error` sont les mêmes dans les deux formes, et la réponse porte `Vary: Accept`. Le renvoi d'un anonyme à `login_page` ne change pas.
 
 Réponse 200 : les octets exacts, et ces en-têtes.
 
@@ -3333,7 +3344,7 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) thr
 - **La vue** ne rend pas un fichier (E0605) et sa règle n'est pas `operator` (E0306). La route lit **toutes** les pages de la vue, par paquets, chacun dans sa propre transaction de lecture, règle et `check` jugés à chaque paquet (comme `as csv`) ; `cursor`, `limit` et `sort` ne se passent pas (E0605). Le document s'arrête à `[extensions] file_bytes` octets de JSON ou à `[server] max_export_rows` lignes : `too_costly` (400) au-delà, sans appel.
 - **L'accès est celui de la vue**, jugé avant tout appel : anonyme renvoyé à `login_page`, règle refusée 403. Un appelant que la règle écarte ne fait rien tourner.
 - **L'appel** se fait hors du fil d'écriture et hors de toute transaction, sous `[extensions] fuel` et sous le partage entre appelants (`budgets_per_minute`, `caller_share_percent`, `caller_waiting`) : `extension_rate_limited` (429, minute dépensée, `Retry-After` : ce qui reste de la minute), `extension_queue_full` (429, file de l'appelant pleine, `Retry-After: 1`), `too_costly` (400), `extension_failed` (500). Chaque refus nomme le réglage qui le lève (issue #25).
-- **Le type servi** se déclare (issue #7) : `through f type "text/csv"`. La liste est fermée, des formats de données : `text/csv`, `text/plain`, `text/calendar` (servis en UTF-8), `application/json`, `application/xml`, `application/pdf`, `application/zip`, et le classeur Excel (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`). Un autre type est refusé (E0605, avec la liste) : HTML, SVG et JavaScript s'exécuteraient dans le navigateur. `type` n'est lu qu'après `through f` et n'est pas réservé.
+- **Le type servi** se déclare (issue #7) : `through f type "text/csv"`. La liste est fermée, des formats de données : `text/csv`, `text/plain`, `text/calendar`, `text/tab-separated-values` (servis en UTF-8), `application/json`, `application/x-ndjson`, `application/xml`, `application/pdf`, `application/zip`, les classeurs Excel (`application/vnd.ms-excel`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`). Un type `text/...` peut nommer son jeu de caractères : `text/csv; charset=windows-1252` (`utf-8`, `windows-1252`, `iso-8859-1`, `iso-8859-15` ; rapport n° 81). Un autre type est refusé (E0605, avec la liste) : HTML, SVG et JavaScript s'exécuteraient dans le navigateur. `type` n'est lu qu'après `through f` et n'est pas réservé.
 - **La réponse** est celle d'un `download` : octets exacts, type déclaré, sinon type reconnu au contenu (`application/octet-stream` pour un CSV ou un texte), `Content-Disposition: attachment` avec le nom nettoyé, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. Rien n'est rangé : le fichier est produit à chaque demande. Pour un CSV simple, `download ... as csv` reste la voie sans module, en flux et sans borne de taille.
 
 ### Bornes déclarées : `[extensions]` (11 décembre 2026)

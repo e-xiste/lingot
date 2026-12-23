@@ -127,6 +127,18 @@ tokio::task_local! {
     static DEADLINE: Option<lingot_exec::CpuBudget>;
 }
 
+tokio::task_local! {
+    /// `session.visitor` de la requête en cours (issue #5), tiré de son
+    /// cookie de navigateur.
+    static VISITOR: Option<Arc<str>>;
+}
+
+/// La source de `session.visitor` donnée à `lingot_exec` : celle de la
+/// tâche, aucune hors d'une requête.
+pub(crate) fn current_visitor() -> Option<Arc<str>> {
+    VISITOR.try_with(|v| v.clone()).ok().flatten()
+}
+
 /// Temps de processeur du fil courant, en microsecondes (0 hors Linux :
 /// aucune route n'y passe alors par la voie lente).
 fn thread_cpu_us() -> u64 {
@@ -799,6 +811,9 @@ struct Loaded<'h, 'p> {
     /// pagination ne les recopient pas (rapport n° 48, B4).
     dropped: Vec<usize>,
     loads: Vec<LoadData>,
+    /// Cookie de navigateur tiré pour cette page (issue #5) : la page le
+    /// pose, et les vues l'ont déjà lu comme `session.visitor`.
+    minted: Option<String>,
 }
 
 fn header_str(h: &HeaderMap, name: header::HeaderName) -> &str {
@@ -807,6 +822,21 @@ fn header_str(h: &HeaderMap, name: header::HeaderName) -> &str {
 
 fn cookie_header(h: &HeaderMap) -> &[u8] {
     h.get(header::COOKIE).map_or(&[], |v| v.as_bytes())
+}
+
+/// Le cookie de navigateur d'une requête, s'il est bien formé.
+fn anon_cookie(h: &HeaderMap) -> Option<&str> {
+    cookie(cookie_header(h), ANON_COOKIE).filter(|c| c.len() == 43)
+}
+
+/// `session.visitor` pour le cookie de navigateur `anon` (issue #5) :
+/// 128 bits de HMAC sous la clé du serveur, en base64url. Il ne révèle pas
+/// le cookie : une page peut l'afficher sans livrer la session du
+/// navigateur, et personne ne le choisit sans tenir ce cookie.
+fn visitor_of(secret: &[u8], anon: &str) -> Arc<str> {
+    let mut m = b"lingot\0visitor\0".to_vec();
+    m.extend_from_slice(anon.as_bytes());
+    Arc::from(auth::b64_encode(&auth::hmac_sha256(secret, &m)[..16]))
 }
 
 /// La valeur du cookie de session d'une requête, sans la juger.
@@ -2256,6 +2286,11 @@ fn bad_param_page(b: &BadParam) -> Resp {
     r
 }
 
+/// Le code d'une erreur vient d'un `check` de l'application : il ne se
+/// renomme pas (rapport n° 81, M1).
+#[derive(Clone, Copy)]
+struct AuthorCode;
+
 /// L'explication d'une page d'erreur (issue #7), gardée pour la forme JSON
 /// d'un téléchargement demandé par un programme.
 #[derive(Clone)]
@@ -2519,28 +2554,41 @@ fn download_error_form(live: &Live, headers: &HeaderMap, resp: Resp) -> Resp {
     else {
         return resp;
     };
-    // Le refus d'une règle s'appelle `forbidden` dans l'API.
+    // Les noms de l'API : `forbidden` pour une règle, `internal` pour une
+    // panne (rapport n° 81, m1).
     let code = if code == "policy" {
         "forbidden".to_string()
+    } else if resp.status() == StatusCode::INTERNAL_SERVER_ERROR {
+        "internal".to_string()
     } else {
         code
     };
+    // Rapport n° 81, M1 : le code d'un `check` de l'application ne se
+    // renomme pas, comme par l'API.
+    let authored = resp.extensions().get::<AuthorCode>().is_some();
+    let shown = if authored { code.as_str() } else { api_code(live, &code) };
+    // Rapport n° 81, m2 : l'API ne nomme pas les vues ; un refus, une ligne
+    // absente ou une panne ne portent pas d'explication.
+    let explains = !matches!(code.as_str(), "forbidden" | "not_found" | "internal");
     let mut out = if let Some(b) = resp.extensions().get::<BadParam>() {
         json_bad_param(live, b)
-    } else if let Some(ErrorWhy(why)) = resp.extensions().get::<ErrorWhy>() {
+    } else if let Some(ErrorWhy(why)) = resp.extensions().get::<ErrorWhy>().filter(|_| explains) {
         mark(
             json(
                 resp.status(),
                 format!(
                     "{{\"error\":{{\"code\":{},\"why\":{}}}}}",
-                    json_str(api_code(live, &code)),
+                    json_str(shown),
                     json_str(why)
                 ),
             ),
             &code,
         )
     } else {
-        api_error(live, resp.status(), &code)
+        mark(
+            json(resp.status(), format!("{{\"error\":{{\"code\":{}}}}}", json_str(shown))),
+            &code,
+        )
     };
     for name in [header::RETRY_AFTER, ERROR_HEADER, header::VARY] {
         if let Some(v) = resp.headers().get(&name) {
@@ -2788,11 +2836,17 @@ fn arg_value(a: &ArgSrc, def: &ParamDef, params: &[Value], user: Option<u64>) ->
 /// échoué rend la page du statut de ce `check`, son code pour raison.
 fn view_page(e: &ExecError, view: &View) -> Resp {
     match e {
-        ExecError::Failed(code) if view.checks.iter().any(|k| k.code == *code) => error_why(
-            StatusCode::from_u16(view.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST),
-            code,
-            &format!("a `check` of view `{}` refused these parameters", view.name),
-        ),
+        ExecError::Failed(code) if view.checks.iter().any(|k| k.code == *code) => {
+            let mut r = error_why(
+                StatusCode::from_u16(view.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST),
+                code,
+                &format!("a `check` of view `{}` refused these parameters", view.name),
+            );
+            // Rapport n° 81, M1 : le code d'un `check` est écrit par
+            // l'auteur ; `[api.errors]` ne le renomme pas.
+            r.extensions_mut().insert(AuthorCode);
+            r
+        }
         _ => exec_page(e, &view.name),
     }
 }
@@ -3552,7 +3606,8 @@ impl App {
         let (resp, cpu_us) = if slow {
             self.in_lane(start, req, peer, client, budget).await
         } else {
-            metered(DEADLINE.scope(Some(budget), self.handle_at(start, req, peer))).await
+            let visitor = anon_cookie(req.headers()).map(|a| visitor_of(&self.secret, a));
+            metered(DEADLINE.scope(Some(budget), VISITOR.scope(visitor, self.handle_at(start, req, peer)))).await
         };
         if let Some(slot) = slot {
             routes.list[slot].note_cpu(cpu_us, self.monitor.wall(Instant::now()));
@@ -3613,7 +3668,10 @@ impl App {
         let rt = tokio::runtime::Handle::current();
         let done = self
             .lane_run(client, budget, move |budget| {
-                rt.block_on(metered(DEADLINE.scope(Some(budget), app.handle_at(start, req, peer))))
+                let visitor = anon_cookie(req.headers()).map(|a| visitor_of(&app.secret, a));
+                rt.block_on(metered(
+                    DEADLINE.scope(Some(budget), VISITOR.scope(visitor, app.handle_at(start, req, peer))),
+                ))
             })
             .await;
         done.unwrap_or_else(|why| (lane_busy(why), 0))
@@ -4293,6 +4351,20 @@ impl App {
             }
         };
         trace.user = client.user;
+        // Issue #5 : une page `cache` n'a pas de navigateur ; une autre page
+        // d'une application qui lit `session.visitor` tire le cookie du
+        // navigateur qui n'en a pas, et ses vues le lisent déjà.
+        let mut minted = None;
+        let _visitor = if page.cache.is_some() {
+            Some(lingot_exec::enter_visitor(None))
+        } else if program.uses_visitor && anon_cookie(headers).is_none() {
+            let a = auth::b64_encode(&auth::random_bytes::<32>());
+            let v = visitor_of(&self.secret, &a);
+            minted = Some(a);
+            Some(lingot_exec::enter_visitor(Some(v)))
+        } else {
+            None
+        };
         // Un anonyme sur une page qui exige une session n'apprend rien de la
         // forme attendue : la connexion avant tout 400.
         let anon = client.user.is_none() && live.page_session[idx];
@@ -4493,6 +4565,7 @@ impl App {
             soft,
             dropped,
             loads,
+            minted,
         })
     }
 
@@ -4503,7 +4576,9 @@ impl App {
         // Rapport n° 79, m2 : la clé suit les index du programme servi.
         let key = self.cursor_key.for_indexes(index_fingerprint(program));
         if view.reads_session() {
+            // Issue #5 : le navigateur aussi.
             key.for_reader(user)
+                .for_visitor(lingot_exec::current_visitor().as_deref())
         } else {
             key
         }
@@ -4610,6 +4685,7 @@ impl App {
             soft,
             dropped,
             loads,
+            minted,
         } = match self.page_loads(live, idx, segs, query, headers, trace, pin.and_then(|p| p.read)) {
             Ok(loaded) => loaded,
             Err(resp) => return self.in_layout(live, page.error_layout, headers, path, resp),
@@ -4658,12 +4734,14 @@ impl App {
         if error.is_none() {
             error = soft.map(String::from);
         }
-        // Jeton CSRF : lié à la session, sinon à un cookie anonyme posé ici.
-        let mut new_anon = None;
+        // Jeton CSRF : lié à la session, sinon à un cookie anonyme posé ici
+        // (celui que la page a déjà tiré pour `session.visitor`, issue #5).
+        let mut new_anon = minted;
         let csrf = if live.page_has_form[idx] {
-            let binding = match client.binding {
-                Some(b) => b.to_string(),
-                None => {
+            let binding = match (client.binding, &new_anon) {
+                (Some(b), _) => b.to_string(),
+                (None, Some(a)) => a.clone(),
+                (None, None) => {
                     let a = auth::b64_encode(&auth::random_bytes::<32>());
                     new_anon = Some(a.clone());
                     a
@@ -4865,7 +4943,7 @@ impl App {
         };
         trace.user = client.user;
         // Comme une page : la connexion avant tout 400 pour un anonyme.
-        let anon = client.user.is_none() && view.policy != Policy::Public;
+        let anon = client.user.is_none() && !view.policy.admits_anonymous();
         let Some(pairs) = parse_pairs(query) else {
             if anon {
                 return self.login_redirect(live);
@@ -5137,7 +5215,7 @@ impl App {
         let too_costly = |why: &str| error_why(StatusCode::BAD_REQUEST, "too_costly", why);
         // Sans compte, une vue qui en demande un renvoie à la connexion :
         // ni place dans la porte, ni lecture.
-        if user.is_none() && !matches!(view.policy, Policy::Public) {
+        if user.is_none() && !view.policy.admits_anonymous() {
             return self.login_redirect(live);
         }
         let caller = crate::extgate::Caller::of(user, false, peer);
@@ -5261,9 +5339,12 @@ impl App {
         );
         // Issue #7 : `through f type "..."` sert le type déclaré, pas celui
         // reconnu au contenu (un CSV serait `application/octet-stream`).
-        if let Some(t) = program.downloads[idx].through_type {
-            resp.headers_mut()
-                .insert(header::CONTENT_TYPE, HeaderValue::from_static(t));
+        if let Some(v) = program.downloads[idx]
+            .through_type
+            .as_deref()
+            .and_then(|t| HeaderValue::from_str(t).ok())
+        {
+            resp.headers_mut().insert(header::CONTENT_TYPE, v);
         }
         resp
     }
@@ -5872,7 +5953,12 @@ impl App {
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
-        let mut input = AuthInput::default();
+        // Issue #5 : le navigateur de l'appelant suit l'action jusqu'au fil
+        // d'écriture ; l'opérateur n'en a pas.
+        let mut input = AuthInput {
+            visitor: if operator { None } else { lingot_exec::current_visitor() },
+            ..AuthInput::default()
+        };
         if !action.auth.is_empty() {
             let text = |i: usize| match params.get(i) {
                 Some(Value::Text(t)) => t.to_string(),
@@ -6393,7 +6479,7 @@ impl App {
             Policy::Expr(_) if operator => true,
             Policy::Expr(_) => {
                 let vals: Vec<Option<Value>> = params.iter().cloned().map(Some).collect();
-                user.is_some()
+                (user.is_some() || action.policy.admits_anonymous())
                     && self.read(program).is_ok_and(|r| {
                         refuses(
                             &program.schema,
@@ -6837,7 +6923,7 @@ impl App {
         let Some(binding) = client.binding else {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         };
-        if client.user.is_none() && !matches!(action.policy, Policy::Public) {
+        if client.user.is_none() && !action.policy.admits_anonymous() {
             return error_why(
                 StatusCode::UNAUTHORIZED,
                 "unauthenticated",
@@ -7071,7 +7157,7 @@ impl App {
         let Some(binding) = client.binding else {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         };
-        if nfiles > 0 && client.user.is_none() && !matches!(action.policy, Policy::Public) {
+        if nfiles > 0 && client.user.is_none() && !action.policy.admits_anonymous() {
             return login_needed(self.login_redirect(live));
         }
         let max_file = program.config.max_file_bytes;
@@ -7322,7 +7408,7 @@ impl App {
         }
         // Sans session, une action qui en exige une renvoie à la connexion
         // avant de dire quoi que ce soit des champs.
-        if client.user.is_none() && action.builtin.is_none() && action.policy != Policy::Public {
+        if client.user.is_none() && action.builtin.is_none() && !action.policy.admits_anonymous() {
             return login_needed(self.login_redirect(live));
         }
         let back = last(&pairs, "_back").filter(|p| safe_local(p)).unwrap_or("/");
@@ -7926,9 +8012,9 @@ impl App {
             let public = if api.is_view {
                 std::iter::once(api.target)
                     .chain(api.alts.iter().copied())
-                    .any(|v| program.views[v].policy == Policy::Public)
+                    .any(|v| program.views[v].policy.admits_anonymous())
             } else {
-                program.actions[api.target].policy == Policy::Public
+                program.actions[api.target].policy.admits_anonymous()
             };
             if !public {
                 return api_error(live, StatusCode::UNAUTHORIZED, "unauthenticated");

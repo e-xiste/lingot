@@ -168,11 +168,21 @@ impl Drop for Served {
 }
 
 async fn start(name: &str, toml: &str, templates: &[(&str, &str)], messages: &[(&str, &str)]) -> Served {
+    start_src(name, toml, SOURCE, templates, messages).await
+}
+
+async fn start_src(
+    name: &str,
+    toml: &str,
+    source: &str,
+    templates: &[(&str, &str)],
+    messages: &[(&str, &str)],
+) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-web-csv-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), toml).unwrap();
-    std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
+    std::fs::write(dir.join("app.lingot"), source).unwrap();
     for (file, html) in templates {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
@@ -735,4 +745,46 @@ async fn a_refused_export_answers_a_program_in_the_form_of_the_api() {
     // Le fichier lui-même ne change pas.
     let r = prog("/lists.csv", b.clone()).await;
     assert_eq!(r.status, 200, "{}", r.head);
+}
+
+/// Rapport n° 81, M1 : le code d'un `check` de vue est écrit par l'auteur ;
+/// `[api.errors]` ne le renomme pas, même quand il porte le nom d'un code du
+/// serveur. Une panne s'appelle `internal` ; un refus ne nomme pas la vue.
+#[tokio::test]
+async fn an_authored_check_code_is_not_renamed_in_the_json_form() {
+    let toml = format!("{TOML}[api.errors]\nnot_found = \"missing\"\nforbidden = \"denied\"\n");
+    let source = SOURCE.replace("else 'query_too_short'", "else 'not_found' status 404");
+    let s = start_src("authored", &toml, &source, &TEMPLATES, &[]).await;
+    let a = signup(s.port, "a@example.com").await;
+    let b = signup(s.port, "b@example.com").await;
+    import(&s, 5, &[(1, 1), (2, 2)]);
+    let r = send(
+        s.port,
+        "GET",
+        "/lists/1/entries.csv?q=e",
+        &[("cookie", &a), ("accept", "*/*")],
+        b"",
+    )
+    .await;
+    assert_eq!(r.status, 404, "{}", r.head);
+    assert!(
+        r.text().starts_with("{\"error\":{\"code\":\"not_found\""),
+        "{}",
+        r.text()
+    );
+    // Un refus de règle : le nom du contrat, sans explication.
+    let r = send(
+        s.port,
+        "GET",
+        "/lists/1/entries.csv",
+        &[("cookie", &b), ("accept", "*/*")],
+        b"",
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.text()),
+        (403, "{\"error\":{\"code\":\"denied\"}}".to_string()),
+        "{}",
+        r.head
+    );
 }

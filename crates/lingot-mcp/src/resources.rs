@@ -528,6 +528,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/oidc.md"),
     ),
     (
+        "visiteur",
+        "Lignes attachées à un navigateur sans compte (panier, propositions) : session.visitor, colonne default session.visitor, règle jugée pour tout visiteur",
+        include_str!("../resources/recettes/visiteur.md"),
+    ),
+    (
         "comptes",
         "Inscription avec profil, connexion avec redirection selon le rôle (auth_signup, auth_login dans une action)",
         include_str!("../resources/recettes/comptes.md"),

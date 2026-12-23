@@ -1748,6 +1748,13 @@ impl<'a> Parser<'a> {
         }
         // Rapport n° 80, m1 : un mot de trop après `as csv` ou `as image`
         // (`as csv lcoal`, `as image local`) nomme les formes admises.
+        // Rapport n° 81, m4 : `type "..."` ne suit que `through f`.
+        if self.is_kw("type") {
+            return self.unexpected(
+                "`;`",
+                "`type \"...\"` only follows `through f`: it declares the type of a file made by a module (`download \"/e.csv\" () from v() through f type \"text/csv\";`); `as csv` and `as image` have their own type, and a stored file keeps the type read from its content",
+            );
+        }
         if (csv || image) && matches!(self.peek(), Tok::Word { .. }) && !self.is_kw("limit") {
             let fix = if csv {
                 "write `as csv;` (comma and decimal point, for programs) or `as csv local;` (the form of the language, for a spreadsheet); `local` is the only word allowed after `as csv`"
@@ -2822,11 +2829,15 @@ impl<'a> Parser<'a> {
                 }
                 "session" => {
                     self.bump();
-                    self.expect(Tok::Dot, "the only session value is `session.user_id`")?;
-                    if !self.eat_kw("user_id") {
-                        return self.unexpected("`user_id`", "the only session value is `session.user_id`");
+                    let fix = "the session values are `session.user_id` (the account, `null` without one) and `session.visitor` (the browser, with or without an account)";
+                    self.expect(Tok::Dot, fix)?;
+                    if self.eat_kw("visitor") {
+                        ExprKind::SessionVisitor
+                    } else if self.eat_kw("user_id") {
+                        ExprKind::SessionUserId
+                    } else {
+                        return self.unexpected("`user_id` or `visitor`", fix);
                     }
-                    ExprKind::SessionUserId
                 }
                 "interval" if matches!(self.peek_at(1), Tok::Str(_)) => {
                     self.bump();

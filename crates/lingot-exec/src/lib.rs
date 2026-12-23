@@ -18,7 +18,8 @@ pub use action::{
     AuthInput, Done, run_action, run_action_at, run_action_operator, run_action_with, run_followup, valid_redirect,
 };
 pub use eval::{
-    BEFORE, Caller, CpuBudget, Exec, ExecError, ROW_BUDGET_DEFAULT, Rows, Slots, ViewCall, ViewResult, check_policy,
-    current_cpu_budget, replay_spent, run_view, run_view_export, run_view_first, run_view_operator, run_view_sharing,
-    run_view_sized, set_budget_source, set_row_budget, take_caller_read, take_impure, thread_cpu_us, with_cpu_budget,
+    BEFORE, Caller, CpuBudget, Exec, ExecError, ROW_BUDGET_DEFAULT, Rows, Slots, ViewCall, ViewResult, VisitorGuard,
+    check_policy, current_cpu_budget, current_visitor, enter_visitor, replay_spent, run_view, run_view_export,
+    run_view_first, run_view_operator, run_view_sharing, run_view_sized, set_budget_source, set_row_budget,
+    set_visitor_source, take_caller_read, take_impure, thread_cpu_us, with_cpu_budget,
 };

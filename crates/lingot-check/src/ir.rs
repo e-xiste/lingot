@@ -805,6 +805,9 @@ pub enum CExpr {
     Const(Value),
     Param(usize),
     SessionUser,
+    /// `session.visitor` (issue #5) : texte, `null` sans cookie de
+    /// navigateur.
+    SessionVisitor,
     Col {
         slot: usize,
         col: usize,
@@ -1354,11 +1357,24 @@ pub struct Query {
 pub enum Policy {
     Public,
     Authenticated,
-    /// Implique `authenticated`.
+    /// Implique `authenticated`, sauf si elle lit `session.visitor`
+    /// (issue #5) : elle se juge alors pour tout appelant.
     Expr(CExpr),
     /// Réservé à l'opérateur : ni session ni jeton d'API, `session.user_id`
     /// vaut `null`. Atteint par `expose` et par `schedule` seulement.
     Operator,
+}
+
+impl Policy {
+    /// La règle peut admettre un visiteur sans compte : `public`, ou une
+    /// condition qui lit `session.visitor` (issue #5).
+    pub fn admits_anonymous(&self) -> bool {
+        match self {
+            Policy::Public => true,
+            Policy::Expr(e) => crate::compile::any_expr_all(e, &|x| matches!(x, CExpr::SessionVisitor)),
+            Policy::Authenticated | Policy::Operator => false,
+        }
+    }
 }
 
 /// Débit déclaré dans la règle d'une vue ou d'une action (banc n° 4,
@@ -1545,7 +1561,8 @@ impl View {
     /// La vue lit `session.user_id` en un point quelconque de son arbre,
     /// sa règle mise à part (voir [`View::reads_session`]).
     pub fn reads_session_user(&self) -> bool {
-        let user = |e: &CExpr| matches!(e, CExpr::SessionUser);
+        // Issue #5 : le navigateur aussi est l'appelant.
+        let user = |e: &CExpr| matches!(e, CExpr::SessionUser | CExpr::SessionVisitor);
         crate::compile::any_query_all(&self.query, &user)
             || self.checks.iter().any(|c| crate::compile::any_expr_all(&c.cond, &user))
             || self.sorts.iter().any(|(_, v)| v.reads_session_user())
@@ -1866,6 +1883,8 @@ pub enum InsertValue {
     Now,
     Today,
     SessionUser,
+    /// `default session.visitor` (issue #5).
+    SessionVisitor,
     /// Colonne fournie par le `select`.
     FromSelect(usize),
 }
@@ -2176,17 +2195,25 @@ pub struct Download {
     pub through: Option<std::sync::Arc<ExtFn>>,
     /// `through f type "..."` (issue #7) : le type servi, pris dans
     /// `THROUGH_TYPES` ; `None` : le type reconnu au contenu.
-    pub through_type: Option<&'static str>,
+    pub through_type: Option<String>,
 }
 
 /// Types qu'un `download ... through f type "..."` peut déclarer, avec
 /// l'en-tête servi. Une liste fermée : des formats de données, jamais un
 /// type que le navigateur exécuterait (HTML, SVG, JavaScript). Le fichier
 /// part toujours en pièce jointe, `nosniff` et sous `sandbox`.
+/// Un type `text/...` peut nommer son jeu de caractères parmi
+/// `THROUGH_CHARSETS` (rapport n° 81, m5) : `text/csv; charset=windows-1252`
+/// pour un tableur qui l'attend.
+pub const THROUGH_CHARSETS: &[&str] = &["utf-8", "windows-1252", "iso-8859-1", "iso-8859-15"];
+
 pub const THROUGH_TYPES: &[(&str, &str)] = &[
     ("text/csv", "text/csv; charset=utf-8"),
     ("text/plain", "text/plain; charset=utf-8"),
     ("text/calendar", "text/calendar; charset=utf-8"),
+    ("text/tab-separated-values", "text/tab-separated-values; charset=utf-8"),
+    ("application/x-ndjson", "application/x-ndjson"),
+    ("application/vnd.ms-excel", "application/vnd.ms-excel"),
     ("application/json", "application/json"),
     ("application/xml", "application/xml"),
     ("application/pdf", "application/pdf"),
@@ -2599,6 +2626,8 @@ pub struct Program {
     /// Un gabarit porte `lingot-live` : le serveur sert le flux et le
     /// script de mise à jour en direct.
     pub live: bool,
+    /// La source lit `session.visitor` (issue #5).
+    pub uses_visitor: bool,
     pub config: Config,
     pub schema: Schema,
     pub views: Vec<View>,
@@ -2924,7 +2953,7 @@ impl Program {
             || page
                 .loads
                 .iter()
-                .any(|l| l.calls().all(|c| self.views[c.0].policy != Policy::Public))
+                .any(|l| l.calls().all(|c| !self.views[c.0].policy.admits_anonymous()))
     }
 
     /// Noms des secrets que lisent les effets, sans doublon, triés.

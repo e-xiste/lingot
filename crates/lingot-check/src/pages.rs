@@ -549,10 +549,11 @@ pub fn compile_pages(
             // réservée aux comptes peut le vouloir.
             if !alts.is_empty()
                 && matches!(view.policy, Policy::Expr(_))
+                && !view.policy.admits_anonymous()
                 && alts.iter().all(|a| {
                     views[a.view]
                         .as_ref()
-                        .is_some_and(|v| matches!(v.policy, Policy::Expr(_)))
+                        .is_some_and(|v| matches!(v.policy, Policy::Expr(_)) && !v.policy.admits_anonymous())
                 })
             {
                 let mut chain = vec![format!("`{}`", view.name)];
@@ -611,7 +612,7 @@ pub fn compile_pages(
         // Une page qui exige déjà un compte (`authenticated`, ou un autre
         // chargement dont aucune vue n'est `public`) ne perd rien de plus.
         if !p.authenticated {
-            let open = |v: usize| views[v].as_ref().is_some_and(|v| v.policy == Policy::Public);
+            let open = |v: usize| views[v].as_ref().is_some_and(|v| v.policy.admits_anonymous());
             for (at, note) in closed_ors {
                 let gated = loads
                     .iter()
@@ -1922,8 +1923,8 @@ fn through_download(
     // Issue #7 : le type servi se déclare, dans une liste fermée.
     let through_type = match &d.through_type {
         None => None,
-        Some((t, span)) => match crate::ir::THROUGH_TYPES.iter().find(|(name, _)| name == t) {
-            Some((_, served)) => Some(*served),
+        Some((t, span)) => match through_served(t) {
+            Some(served) => Some(served),
             None => {
                 let list: Vec<String> = crate::ir::THROUGH_TYPES
                     .iter()
@@ -1934,8 +1935,9 @@ fn through_download(
                     *span,
                     format!("download \"{}\" declares the type \"{t}\", which Lingot does not serve from a module", d.path),
                     format!(
-                        "write one of {}: a data format, served as an attachment; leave `type` out to keep the type read from the content (an image, a PDF) or `application/octet-stream`",
-                        list.join(", ")
+                        "write one of {}: a data format, served as an attachment; a `text/...` type may name its character set (`text/csv; charset=windows-1252`, among {}); leave `type` out to keep the type read from the content (an image, a PDF) or `application/octet-stream`",
+                        list.join(", "),
+                        crate::ir::THROUGH_CHARSETS.join(", ")
                     ),
                 );
                 ok = false;
@@ -2534,6 +2536,15 @@ fn view_args(
                     }
                     None => ok = false,
                 }
+            }
+            ExprKind::SessionVisitor => {
+                c.err(
+                    "E0212",
+                    ae.span,
+                    format!("a {what} argument is a {owner} parameter, a literal or `session.user_id`"),
+                    format!("drop the argument: view `{}` reads `session.visitor` itself", view.name),
+                );
+                ok = false;
             }
             _ => {
                 c.err(
@@ -4140,10 +4151,10 @@ fn cache_refusal(
             if view.reads_session() || srcs.iter().any(|a| matches!(a, ArgSrc::SessionUser)) {
                 return Some((
                     format!(
-                        "page \"{path}\" declares `cache`, but {what} view `{}`, which depends on the visitor (policy not `public`, or `session.user_id`)",
+                        "page \"{path}\" declares `cache`, but {what} view `{}`, which depends on the visitor (policy not `public`, or `session.user_id` or `session.visitor`)",
                         view.name
                     ),
-                    "a cached page is the same for every visitor: load only `public` views that do not read `session.user_id`, or remove `cache`".into(),
+                    "a cached page is the same for every visitor: load only `public` views that read neither `session.user_id` nor `session.visitor`, or remove `cache`".into(),
                 ));
             }
         }
@@ -5531,5 +5542,24 @@ fn compile_download(
             through: None,
             through_type: None,
         });
+    }
+}
+
+/// L'en-tête servi pour `through f type "<t>"`, ou `None` si le type n'est
+/// pas admis : un type de `THROUGH_TYPES`, écrit tel quel, et pour un type
+/// `text/...` un jeu de caractères de `THROUGH_CHARSETS` (rapport n° 81, m5).
+fn through_served(t: &str) -> Option<String> {
+    let (base, param) = match t.split_once(';') {
+        Some((b, p)) => (b, Some(p.trim())),
+        None => (t, None),
+    };
+    let (name, served) = crate::ir::THROUGH_TYPES.iter().find(|(name, _)| *name == base)?;
+    match param {
+        None => Some((*served).to_string()),
+        Some(p) => {
+            let cs = p.strip_prefix("charset=")?;
+            (name.starts_with("text/") && crate::ir::THROUGH_CHARSETS.contains(&cs))
+                .then(|| format!("{name}; charset={cs}"))
+        }
     }
 }

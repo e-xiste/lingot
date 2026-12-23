@@ -1024,6 +1024,7 @@ pub fn check(src: &SourceSet) -> Checked {
 
     let mut c = Compiler {
         files: &files,
+        uses_visitor: false,
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
         page_routes: link_routes(&decls).into_iter().filter(|r| r.1).map(|r| r.0).collect(),
         step_links: (0, false),
@@ -1478,6 +1479,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let program = match (errors.is_empty(), config) {
         (true, Some(config)) => Some(Program {
             live: src.templates.iter().any(|t| t.1.contains("lingot-live")),
+            uses_visitor: c.uses_visitor,
             config,
             views: views.into_iter().flatten().collect(),
             actions: {
@@ -2038,6 +2040,17 @@ fn column_default(c: &mut Compiler, e: &ast::Expr, ty: ColType, not_null: bool) 
                 );
             }
             DefaultKind::SessionUser
+        }
+        ExprKind::SessionVisitor => {
+            if ty != ColType::Text {
+                c.err(
+                    "E0215",
+                    e.span,
+                    "`session.visitor` is a default for `text` columns only",
+                    fix,
+                );
+            }
+            DefaultKind::SessionVisitor
         }
         ExprKind::Null => {
             if not_null {
@@ -2643,7 +2656,8 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             Some(act) => {
                 let k = site_of.iter().position(|s| s == i);
                 let climbs = k.map_or_else(Vec::new, |k| roles.climbs(k));
-                check_writes(c, a, act, p, &trust, &tokens, &guards, used, &climbs)
+                let visitor_ok = check_visitor_columns(c, a, act);
+                check_writes(c, a, act, p, &trust, &tokens, &guards, used, &climbs) && visitor_ok
             }
             None => true,
         };
@@ -3895,6 +3909,82 @@ fn launches(d: &Decls, action: &str) -> Vec<authority::Launch> {
     out
 }
 
+/// Issue #5 : une colonne `default session.visitor` porte le navigateur qui
+/// a écrit la ligne. Elle ne reçoit que `session.visitor` : sans quoi une
+/// règle `x.visitor = session.visitor` ne prouverait rien.
+fn check_visitor_columns(c: &mut Compiler, a: &ast::ActionDecl, act: &Action) -> bool {
+    let is_visitor_col =
+        |c: &Compiler, t: usize, col: usize| c.schema.tables[t].cols[col].default == DefaultKind::SessionVisitor;
+    let mut bad: Vec<(usize, usize)> = Vec::new();
+    for st in &act.stmts {
+        match st {
+            CStmt::InsertValues {
+                table, values, upsert, ..
+            } => {
+                for (col, v) in values.iter().enumerate() {
+                    let fine = matches!(
+                        v,
+                        InsertValue::SessionVisitor | InsertValue::Expr(CExpr::SessionVisitor)
+                    );
+                    if is_visitor_col(c, *table, col) && !fine {
+                        bad.push((*table, col));
+                    }
+                }
+                for (col, e) in upsert.iter().flat_map(|u| &u.sets) {
+                    if is_visitor_col(c, *table, *col) && *e != CExpr::SessionVisitor {
+                        bad.push((*table, *col));
+                    }
+                }
+            }
+            CStmt::InsertSelect {
+                table,
+                cols,
+                query,
+                upsert,
+                ..
+            } => {
+                for (i, col) in cols.iter().enumerate() {
+                    if is_visitor_col(c, *table, *col) && query.project.get(i) != Some(&CExpr::SessionVisitor) {
+                        bad.push((*table, *col));
+                    }
+                }
+                for (col, e) in upsert.iter().flat_map(|u| &u.sets) {
+                    if is_visitor_col(c, *table, *col) && *e != CExpr::SessionVisitor {
+                        bad.push((*table, *col));
+                    }
+                }
+            }
+            CStmt::Update { table, sets, .. } => {
+                for (col, e) in sets {
+                    if is_visitor_col(c, *table, *col) && *e != CExpr::SessionVisitor {
+                        bad.push((*table, *col));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    bad.dedup();
+    for (t, col) in &bad {
+        let (tn, cn) = (
+            c.schema.tables[*t].name.clone(),
+            c.schema.tables[*t].cols[*col].name.clone(),
+        );
+        c.err(
+            "E0305",
+            a.name.span,
+            format!(
+                "action `{}` writes another value than `session.visitor` into `{tn}.{cn}`, which defaults to `session.visitor`: that column holds the browser that wrote the row, and a rule `{cn} = session.visitor` relies on it",
+                a.name.name
+            ),
+            format!(
+                "write `session.visitor` into `{cn}`, or leave it out of the `insert` (its default fills it); to hand a row over to an account, write the account into a column of its own (`owner id references auth_user(id)`) and keep `{cn}`"
+            ),
+        );
+    }
+    bad.is_empty()
+}
+
 fn write_spans(a: &ast::ActionDecl) -> Vec<Span> {
     a.body
         .iter()
@@ -4169,6 +4259,7 @@ fn check_writes(
                 _ => continue,
             };
             let session = CExpr::SessionUser;
+            let visitor = CExpr::SessionVisitor;
             let key: Vec<(usize, Option<&CExpr>)> = c.schema.tables[table].indexes[upsert.index]
                 .cols
                 .iter()
@@ -4176,6 +4267,7 @@ fn check_writes(
                     let v = match &values[k.col] {
                         InsertValue::Expr(e) => Some(e),
                         InsertValue::SessionUser => Some(&session),
+                        InsertValue::SessionVisitor => Some(&visitor),
                         InsertValue::FromSelect(i) => query.and_then(|q| q.project.get(*i)),
                         InsertValue::Now | InsertValue::Today => None,
                     };
@@ -5493,7 +5585,8 @@ fn compile_schedules(
 /// tout le monde et ne retire rien.
 fn on_user(e: &CExpr) -> bool {
     match e {
-        CExpr::SessionUser => true,
+        // Issue #5 : le navigateur est un appelant comme le compte.
+        CExpr::SessionUser | CExpr::SessionVisitor => true,
         CExpr::Case(whens, els) => {
             !whens.is_empty()
                 && whens.iter().all(|(_, v)| on_user(v))

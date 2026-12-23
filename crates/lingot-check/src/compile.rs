@@ -148,6 +148,9 @@ pub struct Planned {
 
 pub struct Compiler<'a> {
     pub files: &'a [String],
+    /// Une expression ou un défaut lit `session.visitor` (issue #5) : le
+    /// serveur pose alors le cookie du navigateur dès la première page.
+    pub uses_visitor: bool,
     /// Noms des listes `columns` déclarées : pour dire où elles se
     /// reprennent quand l'une est appelée ailleurs.
     pub columns: Vec<String>,
@@ -446,6 +449,7 @@ pub fn any_child(e: &CExpr, f: &dyn Fn(&CExpr) -> bool, fq: &dyn Fn(&Query) -> b
         CExpr::Const(_)
         | CExpr::Param(_)
         | CExpr::SessionUser
+        | CExpr::SessionVisitor
         | CExpr::Col { .. }
         | CExpr::Now
         | CExpr::Today
@@ -546,6 +550,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Decimal(..)
         | CExpr::Param(_)
         | CExpr::SessionUser
+        | CExpr::SessionVisitor
         | CExpr::Now
         | CExpr::Today
         | CExpr::Agg(_)
@@ -1098,6 +1103,14 @@ impl<'a> Compiler<'a> {
                 e: CExpr::SessionUser,
                 ty: Some(ColType::Id),
                 nullable: !unit.authenticated,
+            }),
+            ExprKind::SessionVisitor => Some({
+                self.uses_visitor = true;
+                Typed {
+                    e: CExpr::SessionVisitor,
+                    ty: Some(ColType::Text),
+                    nullable: true,
+                }
             }),
             ExprKind::Column { table, name } => self.column(scopes, table.as_deref(), name, e.span),
             ExprKind::Call {
@@ -4138,7 +4151,7 @@ impl<'a> Compiler<'a> {
         // rien.
         let sort_reads_session = order.iter().any(|o| {
             o.e.as_ref()
-                .is_some_and(|e| any_expr_all(e, &|x| matches!(x, CExpr::SessionUser)))
+                .is_some_and(|e| any_expr_all(e, &|x| matches!(x, CExpr::SessionUser | CExpr::SessionVisitor)))
         });
         // Une suite rend ses valeurs en ordre croissant.
         let order_served = order.is_empty()
@@ -4958,6 +4971,12 @@ impl<'a> Compiler<'a> {
                     return None;
                 }
                 InsertValue::SessionUser
+            }
+            // Issue #5 : `null` sans navigateur (API par jeton, opérateur,
+            // planification) ; une colonne `not null` refuse alors l'écriture.
+            DefaultKind::SessionVisitor => {
+                self.uses_visitor = true;
+                InsertValue::SessionVisitor
             }
             DefaultKind::None => {
                 if col.not_null {
@@ -7076,6 +7095,7 @@ fn depends(e: &CExpr, series: bool) -> bool {
         CExpr::SeriesValue(_) => series,
         CExpr::Param(_)
         | CExpr::SessionUser
+        | CExpr::SessionVisitor
         | CExpr::Col { .. }
         | CExpr::EachValue(_)
         | CExpr::EachIndex(_)
@@ -7247,6 +7267,7 @@ pub fn input_only(e: &CExpr, nparams: usize, known: &[usize]) -> bool {
         CExpr::Param(i) => ok &= *i < nparams || known.contains(i),
         CExpr::Const(_)
         | CExpr::SessionUser
+        | CExpr::SessionVisitor
         | CExpr::Interval(_)
         | CExpr::Decimal(..)
         | CExpr::Lower(_)
@@ -7926,6 +7947,7 @@ pub fn param_uses(e: &Expr, out: &mut Vec<(String, Span, bool)>) {
         | ExprKind::Dec(..)
         | ExprKind::Str(_)
         | ExprKind::SessionUserId
+        | ExprKind::SessionVisitor
         | ExprKind::Column { .. }
         | ExprKind::Interval { .. } => {}
     }

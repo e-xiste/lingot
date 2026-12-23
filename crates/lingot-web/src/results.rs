@@ -95,16 +95,30 @@ impl Call<'_> {
             self.limit,
             self.params,
             with_caller.then_some(self.caller),
+            // Issue #5 : le navigateur compte avec l'appelant.
+            if with_caller {
+                lingot_exec::current_visitor()
+            } else {
+                None
+            }
+            .as_deref(),
         )
     }
 }
 
-fn key_of(view: usize, cursor: Option<&str>, limit: Option<u64>, params: &[Value], caller: Option<Caller>) -> Vec<u8> {
+fn key_of(
+    view: usize,
+    cursor: Option<&str>,
+    limit: Option<u64>,
+    params: &[Value],
+    caller: Option<Caller>,
+    visitor: Option<&str>,
+) -> Vec<u8> {
     use std::fmt::Write;
     let mut k = String::with_capacity(64);
     let _ = write!(k, "{view}|{cursor:?}|{limit:?}|{params:?}");
     if let Some(c) = caller {
-        let _ = write!(k, "|{c:?}");
+        let _ = write!(k, "|{c:?}|{visitor:?}");
     }
     k.into_bytes()
 }
@@ -305,15 +319,26 @@ mod tests {
     #[test]
     fn the_key_names_the_caller_only_when_it_counts() {
         let p = [Value::Text("sa".into()), Value::Null];
-        let key = |u: Option<u64>, with: bool| key_of(7, None, Some(25), &p, with.then_some(Caller::User(u)));
+        let key = |u: Option<u64>, with: bool| key_of(7, None, Some(25), &p, with.then_some(Caller::User(u)), None);
         assert_eq!(key(Some(1), false), key(Some(2), false));
         assert_ne!(key(Some(1), true), key(Some(2), true));
         assert_ne!(key(None, true), key(Some(2), true));
         assert_ne!(key(None, true), key(None, false));
         // Un texte qui contient le séparateur ne se confond pas.
         let q = [Value::Text("sa\"|".into()), Value::Null];
-        assert_ne!(key_of(7, None, Some(25), &q, None), key(None, false));
-        assert_ne!(key_of(7, Some("c"), Some(25), &p, None), key(None, false));
-        assert_ne!(key_of(8, None, Some(25), &p, None), key(None, false));
+        assert_ne!(key_of(7, None, Some(25), &q, None, None), key(None, false));
+        assert_ne!(key_of(7, Some("c"), Some(25), &p, None, None), key(None, false));
+        assert_ne!(key_of(8, None, Some(25), &p, None, None), key(None, false));
+        // Issue #5 : deux navigateurs sans compte, deux clés.
+        let anon = Some(Caller::User(None));
+        assert_ne!(
+            key_of(7, None, Some(25), &p, anon, Some("ana")),
+            key_of(7, None, Some(25), &p, anon, Some("bob"))
+        );
+        assert_eq!(
+            key_of(7, None, Some(25), &p, None, None),
+            key(None, false),
+            "without the caller, no browser either"
+        );
     }
 }

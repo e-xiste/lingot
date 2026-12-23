@@ -47,6 +47,20 @@ impl CursorKey {
         CursorKey(auth::hmac_sha256(&self.0, &m))
     }
 
+    /// La clé des curseurs d'un navigateur (issue #5) : un curseur d'une vue
+    /// qui dépend de l'appelant ne s'ouvre pas pour un autre navigateur.
+    pub fn for_visitor(&self, visitor: Option<&str>) -> CursorKey {
+        let mut m = b"lingot\0visitor\0".to_vec();
+        match visitor {
+            None => m.push(0),
+            Some(v) => {
+                m.push(1);
+                m.extend_from_slice(v.as_bytes());
+            }
+        }
+        CursorKey(auth::hmac_sha256(&self.0, &m))
+    }
+
     /// La clé des curseurs d'un lecteur (rapport n° 49, M1) : `None` pour un
     /// appelant anonyme (ou l'opérateur). Elle sert les vues dont le résultat
     /// dépend de la session (`View::reads_session`) : un curseur donné à un

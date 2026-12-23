@@ -321,7 +321,7 @@ fn a_through_route_declares_a_data_type() {
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     let p = res.program.unwrap();
     let d = p.downloads.iter().find(|d| d.path == "/exports/listings.csv").unwrap();
-    assert_eq!(d.through_type, Some("text/csv; charset=utf-8"));
+    assert_eq!(d.through_type.as_deref(), Some("text/csv; charset=utf-8"));
     let plain = check(&src(TOML, THROUGH)).program.unwrap();
     assert_eq!(
         plain
@@ -332,11 +332,27 @@ fn a_through_route_declares_a_data_type() {
             .through_type,
         None
     );
+    // Rapport n° 81, m5 : un type `text/...` nomme son jeu de caractères.
+    for (t, served) in [
+        ("text/csv; charset=windows-1252", "text/csv; charset=windows-1252"),
+        ("text/tab-separated-values", "text/tab-separated-values; charset=utf-8"),
+        ("application/x-ndjson", "application/x-ndjson"),
+    ] {
+        let res = check(&src(
+            TOML,
+            &format!("download \"/exports/listings.csv\" () from mine() through listings_csv type \"{t}\";"),
+        ));
+        assert!(res.errors.is_empty(), "{t}: {:#?}", res.errors);
+        let p = res.program.unwrap();
+        let d = p.downloads.iter().find(|d| d.path == "/exports/listings.csv").unwrap();
+        assert_eq!(d.through_type.as_deref(), Some(served));
+    }
     for t in [
         "text/html",
         "image/svg+xml",
         "text/javascript",
         "text/csv; charset=latin1",
+        "application/json; charset=utf-8",
         "",
     ] {
         let e = one(

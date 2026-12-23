@@ -705,13 +705,13 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
                     DefaultKind::Const(v) => v.clone(),
                     DefaultKind::Now => Value::Ts(now),
                     DefaultKind::Today => Value::Date(day_of(now)),
-                    DefaultKind::None | DefaultKind::SessionUser => Value::Null,
+                    DefaultKind::None | DefaultKind::SessionUser | DefaultKind::SessionVisitor => Value::Null,
                 };
                 if fill.is_null() && c.not_null && n > 0 {
-                    let why = if c.default == DefaultKind::SessionUser {
-                        " (`default session.user_id` has no user during a migration)"
-                    } else {
-                        ""
+                    let why = match c.default {
+                        DefaultKind::SessionUser => " (`default session.user_id` has no user during a migration)",
+                        DefaultKind::SessionVisitor => " (`default session.visitor` has no browser during a migration)",
+                        _ => "",
                     };
                     return Err(Refusal::new(
                         format!(
@@ -733,7 +733,7 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
                     DefaultKind::Const(v) => line.push_str(&format!(" default {}", literal(schema, c.ty, v))),
                     DefaultKind::Now => line.push_str(" default now()"),
                     DefaultKind::Today => line.push_str(" default today()"),
-                    DefaultKind::None | DefaultKind::SessionUser => {}
+                    DefaultKind::None | DefaultKind::SessionUser | DefaultKind::SessionVisitor => {}
                 }
                 lines.push(format!("{line} ({rows})"));
                 if reference.is_some() && !fill.is_null() {

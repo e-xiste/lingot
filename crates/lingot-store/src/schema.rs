@@ -95,6 +95,9 @@ pub enum DefaultKind {
     Now,
     Today,
     SessionUser,
+    /// `default session.visitor` (issue #5) : colonne `text` qui porte le
+    /// navigateur qui a écrit la ligne.
+    SessionVisitor,
 }
 
 /// Ce que devient une ligne enfant quand la ligne qu'elle référence est

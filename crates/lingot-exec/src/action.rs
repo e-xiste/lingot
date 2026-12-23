@@ -74,6 +74,9 @@ pub struct AuthInput {
     /// transaction (le budget restant si l'un échoue) : le serveur le
     /// compte à l'appelant (rapport n° 61, M1).
     pub ext_spent: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// `session.visitor` de l'appelant (issue #5), posé pour tout le corps
+    /// de l'action sur le fil d'écriture.
+    pub visitor: Option<std::sync::Arc<str>>,
 }
 
 /// Résultat d'une action réussie.
@@ -109,6 +112,7 @@ fn insert_value(
         InsertValue::Now => Value::Ts(ex.now.div_euclid(1_000_000) * 1_000_000),
         InsertValue::Today => Value::Date(day_of(ex.now)),
         InsertValue::SessionUser => ex.user.map_or(Value::Null, Value::Id),
+        InsertValue::SessionVisitor => crate::eval::session_visitor(),
         InsertValue::FromSelect(i) => row[*i].clone(),
     })
 }
@@ -505,6 +509,7 @@ fn run_body(
     auth: &AuthInput,
 ) -> Result<Done, ExecError> {
     let mut s = Slots::new(action.nslots);
+    let _visitor = crate::eval::enter_visitor(auth.visitor.clone());
     // Un seul budget de lecture pour la règle et toutes les instructions.
     let spent = std::cell::Cell::new(0u64);
     check_policy(
