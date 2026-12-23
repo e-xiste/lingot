@@ -1181,6 +1181,14 @@ pub fn upsert_fix(schema: &Schema, action: &str, rule: &str, unscoped: &[usize],
         .collect();
     let key = key.join(", ");
     let mut ways: Vec<String> = Vec::new();
+    // Rapport n° 82, M4 : la clé d'un navigateur, sans compte.
+    if let Some(v) = visitor_col(schema, table)
+        && !key.split(", ").any(|k| k == v)
+    {
+        ways.push(format!(
+            "if a row of `{tn}` belongs to the browser in `{tn}.{v}`, make the key the browser's: declare `unique ({v}, {key})` in `table {tn}`, leave `{v}` to its default, and write `on conflict ({v}, {key}) do update ...`"
+        ));
+    }
     match owner_col(schema, table) {
         Some(o) if !key.split(", ").any(|k| k == o) => ways.push(format!(
             "if a row of `{tn}` belongs to the user in `{tn}.{o}`, make the key the user's: declare `unique ({o}, {key})` in `table {tn}`, insert `session.user_id` into `{o}`, and write `on conflict ({o}, {key}) do update ...`"
@@ -1251,6 +1259,16 @@ pub(crate) fn owner_col(schema: &Schema, table: usize) -> Option<&str> {
         .map(|c| c.name.as_str())
 }
 
+/// Colonne de `table` qui porte le navigateur auteur : `text default
+/// session.visitor` (issue #5).
+pub(crate) fn visitor_col(schema: &Schema, table: usize) -> Option<&str> {
+    schema.tables[table]
+        .cols
+        .iter()
+        .find(|c| c.default == DefaultKind::SessionVisitor && c.ty == ColType::Text)
+        .map(|c| c.name.as_str())
+}
+
 /// Texte de la dérogation `unscoped (...)` qui ajoute `table` à celles déjà
 /// nommées.
 pub fn unscoped_with(schema: &Schema, rule: &str, unscoped: &[usize], table: usize) -> String {
@@ -1304,10 +1322,18 @@ pub fn fix(
     let t = &schema.tables[table];
     let tn = &t.name;
     let owner = owner_col(schema, table);
+    // Rapport n° 82, M4 : une ligne qui appartient à un navigateur se
+    // contrôle par sa colonne, sans compte ni table de membres.
+    let visitor = visitor_col(schema, table);
     let mut ways: Vec<String> = Vec::new();
     if let Some(o) = owner {
         ways.push(format!(
             "if a row of `{tn}` belongs to the user in `{tn}.{o}`, add `and {o} = session.user_id` to the `where`"
+        ));
+    }
+    if let Some(v) = visitor {
+        ways.push(format!(
+            "if a row of `{tn}` belongs to the browser in `{tn}.{v}`, add `and {v} = session.visitor` to the `where`"
         ));
     }
     let (cn, pn) = match why.by_param {
@@ -1324,7 +1350,20 @@ pub fn fix(
         .and_then(|(c, _)| domain(schema, table, c))
         .unwrap_or(table);
     let target_owner = owner_col(schema, target).filter(|_| target != table);
-    ways.push(match (owner, target_owner) {
+    let target_visitor = visitor_col(schema, target).filter(|_| target != table);
+    if let Some(v) = visitor {
+        ways.push(format!(
+            "{designated} make the policy check that it belongs to the browser: `policy {action}: exists (select 1 from {tn} x where x.{cn} = :{pn} and x.{v} = session.visitor);`"
+        ));
+    } else if let (None, Some(v)) = (target_owner, target_visitor) {
+        ways.push(format!(
+            "{designated} make the policy check that the row it references belongs to the browser: `policy {action}: exists (select 1 from {} x where x.id = :{pn} and x.{v} = session.visitor);`",
+            schema.tables[target].name
+        ));
+    }
+    let browser_only = owner.is_none() && target_owner.is_none() && (visitor.is_some() || target_visitor.is_some());
+    if !browser_only {
+        ways.push(match (owner, target_owner) {
         (Some(o), _) => format!(
             "{designated} make the policy check it on the same table: `policy {action}: exists (select 1 from {tn} x where x.{cn} = :{pn} and x.{o} = session.user_id);`"
         ),
@@ -1337,6 +1376,7 @@ pub fn fix(
             schema.tables[target].name, schema.tables[target].name
         ),
     });
+    }
     if !frees {
         ways.push(format!(
             "if this write is not tied to the user (a stock, a counter, a token), say so: `policy {action}: {};` (listed by `lingot access`; an administrator's action needs none: a proven global role covers it, `lingot://recettes/roles`)",

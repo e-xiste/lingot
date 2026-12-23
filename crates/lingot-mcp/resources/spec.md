@@ -172,7 +172,7 @@ Interface : `lingot://ui` (composants `ui="..."`, `[ui]`), puis les outils `ui_c
 
 Recettes, selon le besoin :
 
-- Comptes : `recettes/auth`, `recettes/comptes` (profil, rôle), `recettes/mot-de-passe`, `recettes/code`, `recettes/debit`, `recettes/oidc`.
+- Comptes : `recettes/auth`, `recettes/comptes` (profil, rôle), `recettes/mot-de-passe`, `recettes/code`, `recettes/debit`, `recettes/oidc`, `recettes/visiteur` (sans compte).
 - Partage : `recettes/partage` ; rôles : `recettes/roles` ; notifier d'autres comptes : `recettes/mentions`.
 - Listes : `recettes/pagination`, `recettes/listes` (`scan`, `contains`), `recettes/agregats`, `recettes/collections` (`array`), `recettes/fil`, `recettes/creneaux` (`generate_series`), `recettes/verifications` (`check` de vue).
 - Recherche : `recettes/recherche` (plein texte), `recettes/geo`.

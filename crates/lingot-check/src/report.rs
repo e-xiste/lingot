@@ -2404,6 +2404,18 @@ fn review_first(
             ),
         ),
         (
+            // Rapport n° 82, m7 : une règle sur `session.visitor` se juge
+            // pour tout appelant, compte ou non.
+            "browser (no account needed, the rule reads session.visitor)",
+            names(
+                entries
+                    .iter()
+                    .filter(reachable)
+                    .filter(|e| !e.policy.starts_with("public") && e.policy.contains("session.visitor"))
+                    .collect(),
+            ),
+        ),
+        (
             "views any signed-in user reads, not bounded by user",
             names(
                 entries
@@ -2792,6 +2804,9 @@ pub fn access_text(p: &Program) -> String {
                     s.by.join(", "),
                     free.join(", ")
                 ),
+                "conditional" if !s.conds.is_empty() && s.conds.iter().all(|c| c.contains("session.visitor")) => {
+                    format!("  scope:  scoped by browser: {}\n", conds())
+                }
                 "conditional" => format!("  scope:  not scoped by user in every case: {}\n", conds()),
                 _ => "  scope:  not scoped by user (all rows the rule admits)\n".to_string(),
             });
@@ -3703,6 +3718,18 @@ impl Ex<'_> {
             (None, Some(n)) => self.line(depth, format!("Limit {n}")),
             _ => {}
         }
+        // Issue #4 : le coût de la page N se dit d'avance.
+        if let (Some(nb), Some(n)) = (q.numbered, q.page) {
+            let size = q.page_max.unwrap_or(n);
+            self.line(
+                depth,
+                format!(
+                    "Page number 1 to {} (`page`): page N skips the (N − 1) × {size} matching rows before it, at most {} rows read and passed",
+                    nb.max,
+                    (nb.max - 1) * size
+                ),
+            );
+        }
     }
 }
 
@@ -3730,8 +3757,11 @@ fn bound(q: &Query) -> Option<u64> {
     let driving = if lead.single() {
         1
     } else if !q.grouped && q.sort.is_empty() && !filtered {
-        // La plus grande page que l'appelant peut demander.
-        q.page_max.or(q.page).or(q.limit)? + 1
+        // La plus grande page que l'appelant peut demander, et les pages
+        // qu'une page numérotée saute (issue #4).
+        let size = q.page_max.or(q.page).or(q.limit)?;
+        let skipped = q.numbered.map_or(0, |nb| (nb.max - 1) * size);
+        size + skipped + 1
     } else {
         return None;
     };

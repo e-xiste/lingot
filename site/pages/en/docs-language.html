@@ -72,6 +72,7 @@ view note_detail(note_id id) returns one as
 ```
 <ul>
 <li>Every view is bounded: <code>returns one</code> (an object, 404 without a row), <code>page n</code> (cursor pagination, the order ends with <code>id</code>) or <code>limit n</code> (1000 at most).</li>
+<li>Page N typed by hand, with or without a filter: <code>page 20 numbered 50</code>. The view receives <code>page int = 1</code>, and the page passes it with <code>page =&gt; :page</code>. Page N skips the (N − 1) × 20 rows that pass the filter; k × size is at most 100,000, and <code>lingot explain</code> writes that cost. The links of the <code>paginator</code> component then follow by cursor.</li>
 <li>Every column is written with its table alias (<code>n.title</code>); an expression carries <code>as name</code>.</li>
 <li><code>join</code> and <code>left join</code> on an equality between columns, or with a parameter (<code>on s.id = :service_id</code>). The <code>on</code> of a <code>left join</code> may add other conditions on the joined table.</li>
 <li><code>where</code>: comparisons, <code>between</code>, <code>in ('a', 'b')</code>, <code>is [not] null</code>, <code>[not] exists (...)</code> (nestable) and predicates. An optional filter has a single form: <code>(:p is null or ...)</code>.</li>

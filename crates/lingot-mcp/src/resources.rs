@@ -78,8 +78,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://spec",
-        12_000,
-        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence",
+        12_100,
+        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence. 23 décembre 2026 (issue #5) : l'index cite chaque recette, `recettes/visiteur` comprise",
     ),
     (
         "lingot://exemples/notes",
@@ -130,8 +130,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/listes",
-        2_300,
-        "15 décembre 2026 : la forme de `contains` que l'index de trigrammes sert et la note de `lingot check` ; sans elles un agent écrit une recherche qui lit toute la table (Réservations : 12 requêtes par seconde)",
+        2_500,
+        "15 décembre 2026 : la forme de `contains` que l'index de trigrammes sert et la note de `lingot check` ; sans elles un agent écrit une recherche qui lit toute la table (Réservations : 12 requêtes par seconde). 23 décembre 2026 (issue #4) : la page N d'une liste filtrée ; sans cette ligne un agent précalcule des positions qui ne valent que sans filtre (Atlas)",
     ),
     (
         "lingot://recettes/gabarits",

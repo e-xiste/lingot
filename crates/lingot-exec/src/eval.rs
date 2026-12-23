@@ -196,6 +196,9 @@ pub struct Exec<'a, R: Reader> {
     /// Page précédente (tranche 4) : la table menante d'une vue paginée se
     /// lit à rebours, avant le curseur.
     backward: Cell<bool>,
+    /// Page numérotée (issue #4) : lignes qui passent les conditions à
+    /// sauter avant la page, lues mais ni projetées ni rendues.
+    skip: Cell<u64>,
     /// Carburant qu'il reste à cette lecture pour ses appels d'extension
     /// par ligne (`[extensions] view_fuel`) ; `None` : aucun appel encore.
     ext_left: Cell<Option<u64>>,
@@ -883,6 +886,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             json_memo: RefCell::new(Vec::new()),
             pattern_memo: RefCell::new(Vec::new()),
             backward: Cell::new(false),
+            skip: Cell::new(0),
             ext_left: Cell::new(None),
             cpu: CpuMeter(std::cell::OnceCell::new()),
         }
@@ -2460,6 +2464,12 @@ impl<'a, R: Reader> Exec<'a, R> {
         if q.grouped {
             return self.grouped(q, s, pre);
         }
+        let mut skip = if q.page.is_some() && !backward {
+            self.skip.replace(0)
+        } else {
+            0
+        };
+        let skipped = skip > 0;
         let mut out: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
         let mut next_cursor = None;
         let mut prev_cursor = None;
@@ -2472,6 +2482,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                 q,
                 s,
                 &mut |ex, s| {
+                    if skip > 0 {
+                        skip -= 1;
+                        return Ok(true);
+                    }
                     if let Some(p) = page
                         && out.len() as u64 >= p
                     {
@@ -2516,8 +2530,9 @@ impl<'a, R: Reader> Exec<'a, R> {
                 if more {
                     next_cursor = Some(last_key);
                 }
-                // Une page lue après un curseur a des lignes avant elle.
-                if cursor.is_some() {
+                // Une page lue après un curseur, ou après des lignes
+                // sautées (page numérotée), a des lignes avant elle.
+                if cursor.is_some() || (skipped && first_key.is_some()) {
                     prev_cursor = first_key;
                 }
             }
@@ -2944,7 +2959,21 @@ fn view_admitted<R: Reader>(
         Some(l) if view.page_max().is_some_and(|m| (1..=m).contains(&l)) => Some(l),
         Some(_) => return Err(ExecError::Failed("invalid_param".into())),
     };
-    view_page(ex, s, view, cursor, page)
+    // Issue #4 : la page N saute (N − 1) pages ; N hors de 1..=k, ou N > 1
+    // avec un curseur, est un paramètre invalide.
+    if let (Some(nb), Some(size)) = (view.query.numbered, page) {
+        let n = match ex.eval(&CExpr::Param(nb.param), s)? {
+            Value::Int(n) if (1..=nb.max as i64).contains(&n) => n as u64,
+            _ => return Err(ExecError::Failed("invalid_param".into())),
+        };
+        if n > 1 && cursor.is_some() {
+            return Err(ExecError::Failed("invalid_param".into()));
+        }
+        ex.skip.set((n - 1).saturating_mul(size));
+    }
+    let out = view_page(ex, s, view, cursor, page);
+    ex.skip.set(0);
+    out
 }
 
 /// Un paquet d'un export CSV (`download ... as csv`) : la vue entière,

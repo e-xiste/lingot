@@ -124,5 +124,65 @@ fn session_visitor_is_a_text_default_and_never_reaches_a_cached_page() {
         .iter()
         .find(|e| e.code == "E0212")
         .unwrap_or_else(|| panic!("{:#?}", res.errors));
-    assert!(e.fix.contains("reads `session.visitor` itself"), "{e:?}");
+    // Rapport n° 82, m4 : la correction mène à une source qui compile.
+    assert!(e.fix.contains("write `session.visitor` where it reads `:v`"), "{e:?}");
+}
+
+/// Rapport n° 82, M4, m5, m6 : les corrections proposées pour une table
+/// d'un navigateur ne ramènent pas aux comptes, et compilent.
+#[test]
+fn the_fixes_for_a_browser_table_stay_with_the_browser() {
+    let res = check(&app(
+        "action ren(id id, t text) as begin update proposals set title = :t where id = :id; end;\npolicy ren: public;",
+    ));
+    let e = res
+        .errors
+        .iter()
+        .find(|e| e.code == "E0305")
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(
+        e.fix.contains(
+            "policy ren: exists (select 1 from proposals x where x.id = :id and x.visitor = session.visitor);"
+        ),
+        "{e:?}"
+    );
+    assert!(!e.fix.contains("<members>"), "{e:?}");
+    // La forme proposée compile.
+    let res = check(&app(
+        "action ren(id id, t text) as begin update proposals set title = :t where id = :id; end;\npolicy ren: exists (select 1 from proposals x where x.id = :id and x.visitor = session.visitor);",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+
+    // Upsert : la clé du navigateur.
+    let res = check(&app(
+        "table carts (id id primary key, visitor text not null default session.visitor, item text not null, qty int not null, unique (item));\naction add(item text) as begin insert into carts (item, qty) values (:item, 1) on conflict (item) do update set qty = carts.qty + 1; end;\npolicy add: public;",
+    ));
+    let e = res
+        .errors
+        .iter()
+        .find(|e| e.code == "E0305")
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(e.fix.contains("declare `unique (visitor, item)`"), "{e:?}");
+
+    // m5 : `session.visitor` écrit dans une colonne `not null`.
+    let res = check(&app(
+        "action again(title text) as begin insert into proposals (visitor, title) values (session.visitor, :title); end;\npolicy again: public;",
+    ));
+    let e = res
+        .errors
+        .iter()
+        .find(|e| e.code == "E0205")
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(
+        e.fix.contains("leave `visitor` out of the `insert`") && !e.fix.contains("coalesce"),
+        "{e:?}"
+    );
+
+    // m6 : un `or` de règles sur le navigateur refuse un navigateur neuf.
+    let res = check(&app(
+        "view byvisitor() as select p.id, p.title from proposals p where p.visitor = session.visitor order by p.id limit 5;\npolicy byvisitor: exists (select 1 from proposals x where x.visitor = session.visitor);\nview other() as select p.id, p.title from proposals p where p.visitor = session.visitor order by p.id limit 5;\npolicy other: exists (select 1 from proposals x where x.visitor = session.visitor and x.tag is null);\npage \"/\" () load mine = byvisitor() or other() render \"home.html\";",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let notes = res.program.unwrap().role_notes.join("\n");
+    assert!(notes.contains("refuses a new browser, which has no row yet"), "{notes}");
 }

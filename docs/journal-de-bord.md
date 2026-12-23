@@ -1667,3 +1667,5 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Contre-essai #8/#10 (rapport n° 80) : 2 majeurs corrigés (correction de la note #10 qui ne compilait pas ; nombres signés plus neutralisés dans le CSV), 4 mineurs corrigés, 2 gardés et documentés.
 - Contre-essai #7 (rapport n° 81) : M1 corrigé (code d'un `check` jamais renommé), m1 `internal`, m2 `why` retiré des refus, m4, m5 (jeu de caractères, TSV, NDJSON, vnd.ms-excel) ; m3, m6 gardés.
 - Issue #5 : `session.visitor` (HMAC du cookie de navigateur), colonne `text default session.visitor` gardée (E0305), règle qui le lit jugée pour tout appelant, cookie posé dès la première page, cache des résultats et curseurs par navigateur, refus en page `cache` (E0523).
+- Rapport n° 82 (contre-essai de #5) : 4 majeurs et 5 mineurs corrigés (cookie signé, API sans navigateur, fils bloquants, corrections d'E0305/E0205/E0212, note #10, `lingot access`, déconnexion). m3 documenté.
+- Issue #4 : `page n numbered k` (paramètre implicite `page`, saut borné à 100 000 lignes, curseur indépendant du numéro, liens du `paginator` sans `page`, coût dans `lingot explain`).

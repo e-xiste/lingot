@@ -937,6 +937,16 @@ impl<'a> Parser<'a> {
         if self.is_kw("limit") {
             return self.unexpected("`;`", "a view has either `limit n` or `page n`, not both");
         }
+        // `numbered k` (issue #4) : sauter à la page N, N ≤ k.
+        let mut numbered = None;
+        if page.is_some() && self.eat_kw("numbered") {
+            numbered = Some(self.uint("a highest page number")?);
+        } else if self.is_kw("numbered") {
+            return self.unexpected(
+                "`;`",
+                "`numbered k` follows a page size only: end the view with `page 20 numbered 50` to let the caller jump to pages 1 to 50 by `page`",
+            );
+        }
         if self.is_kw("max") {
             return self.unexpected(
                 "`;`",
@@ -991,6 +1001,7 @@ impl<'a> Parser<'a> {
             select,
             page,
             page_max,
+            numbered,
             scan,
             sort,
         })

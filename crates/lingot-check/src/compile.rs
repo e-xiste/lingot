@@ -4566,6 +4566,7 @@ impl<'a> Compiler<'a> {
             limit,
             page: None,
             page_max: None,
+            numbered: None,
         };
         Some(Planned {
             query,
@@ -5004,6 +5005,16 @@ impl<'a> Compiler<'a> {
             return false;
         }
         if col.not_null && t.nullable {
+            // Rapport n° 82, m5 : la colonne du navigateur ne reçoit que
+            // `session.visitor` ; `coalesce` y serait refusé (E0305).
+            let fix = if col.default == lingot_store::schema::DefaultKind::SessionVisitor {
+                format!(
+                    "`session.visitor` is null without a browser (API token, operator, `schedule`): leave `{}` out of the `insert` and of the `set`, its default fills it on insert; or declare the column without `not null`",
+                    col.name
+                )
+            } else {
+                "pass a parameter without a default, a non-null column, or `coalesce(value, <fallback>)`".to_string()
+            };
             self.err(
                 "E0205",
                 span,
@@ -5011,7 +5022,7 @@ impl<'a> Compiler<'a> {
                     "value for `{tn}.{}` may be null, but the column is `not null`",
                     col.name
                 ),
-                "pass a parameter without a default, a non-null column, or `coalesce(value, <fallback>)`",
+                fix,
             );
             return false;
         }

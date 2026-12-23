@@ -824,9 +824,44 @@ fn cookie_header(h: &HeaderMap) -> &[u8] {
     h.get(header::COOKIE).map_or(&[], |v| v.as_bytes())
 }
 
-/// Le cookie de navigateur d'une requête, s'il est bien formé.
-fn anon_cookie(h: &HeaderMap) -> Option<&str> {
-    cookie(cookie_header(h), ANON_COOKIE).filter(|c| c.len() == 43)
+/// Le cookie de navigateur d'une requête, s'il est de ce serveur
+/// (rapport n° 82, M3) : un aléa et son HMAC sous la clé du serveur. Un
+/// cookie choisi par le client ne vaut rien ; la page en pose un neuf.
+fn anon_cookie<'a>(secret: &[u8], h: &'a HeaderMap) -> Option<&'a str> {
+    cookie(cookie_header(h), ANON_COOKIE).filter(|c| anon_valid(secret, c))
+}
+
+const ANON_LEN: usize = 44;
+
+/// Un cookie de navigateur neuf : 128 bits d'aléa, puis 128 bits de leur
+/// HMAC, en base64url (44 caractères).
+fn mint_anon(secret: &[u8]) -> String {
+    let r = auth::b64_encode(&auth::random_bytes::<16>());
+    let tag = anon_tag(secret, &r);
+    format!("{r}{tag}")
+}
+
+fn anon_tag(secret: &[u8], r: &str) -> String {
+    let mut m = b"lingot\0anon\0".to_vec();
+    m.extend_from_slice(r.as_bytes());
+    auth::b64_encode(&auth::hmac_sha256(secret, &m)[..16])
+}
+
+fn anon_valid(secret: &[u8], c: &str) -> bool {
+    c.len() == ANON_LEN
+        && c.is_char_boundary(22)
+        && auth::ct_eq(anon_tag(secret, &c[..22]).as_bytes(), &c.as_bytes()[22..])
+}
+
+/// `session.visitor` d'une requête (rapport n° 82, M1) : jamais sur
+/// `/api/`, où les cookies sont ignorés (appels par jeton et de
+/// l'opérateur), ni pour une requête qui porte un jeton.
+fn request_visitor(secret: &[u8], req: &Request<Incoming>) -> Option<Arc<str>> {
+    let h = req.headers();
+    if req.uri().path().starts_with("/api/") || h.contains_key(header::AUTHORIZATION) {
+        return None;
+    }
+    anon_cookie(secret, h).map(|a| visitor_of(secret, a))
 }
 
 /// `session.visitor` pour le cookie de navigateur `anon` (issue #5) :
@@ -3412,6 +3447,16 @@ impl App {
         seen.open(key, user, &payload, lingot_store::value::now_micros() / 1_000_000)
     }
 
+    /// Rapport n° 82, m2 : à la connexion, le cookie du navigateur court
+    /// aussi longtemps que la session, et le navigateur reste le même.
+    fn renew_anon(&self, program: &Program, resp: &mut Resp, headers: &HeaderMap, secure: bool) {
+        if program.uses_visitor
+            && let Some(a) = anon_cookie(&self.secret, headers)
+        {
+            set_cookie(resp, ANON_COOKIE, a, auth::session_micros() / 1_000_000, secure);
+        }
+    }
+
     fn client<'a>(&self, r: &impl Reader, headers: &'a HeaderMap, now: i64) -> Result<Client<'a>, ExecError> {
         let cookies = cookie_header(headers);
         let session = cookie(cookies, SESSION_COOKIE);
@@ -3420,7 +3465,7 @@ impl App {
             None => None,
         };
         let session = session.filter(|_| user.is_some());
-        let binding = session.or_else(|| cookie(cookies, ANON_COOKIE).filter(|c| c.len() == 43));
+        let binding = session.or_else(|| cookie(cookies, ANON_COOKIE).filter(|c| anon_valid(&self.secret, c)));
         let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
         Ok(Client {
             user,
@@ -3517,7 +3562,7 @@ impl App {
             match client.binding {
                 Some(b) => self.csrf_masked(b),
                 None => {
-                    let a = auth::b64_encode(&auth::random_bytes::<32>());
+                    let a = mint_anon(&self.secret);
                     let token = self.csrf_masked(&a);
                     new_anon = Some(a);
                     token
@@ -3606,7 +3651,7 @@ impl App {
         let (resp, cpu_us) = if slow {
             self.in_lane(start, req, peer, client, budget).await
         } else {
-            let visitor = anon_cookie(req.headers()).map(|a| visitor_of(&self.secret, a));
+            let visitor = request_visitor(&self.secret, &req);
             metered(DEADLINE.scope(Some(budget), VISITOR.scope(visitor, self.handle_at(start, req, peer)))).await
         };
         if let Some(slot) = slot {
@@ -3668,7 +3713,7 @@ impl App {
         let rt = tokio::runtime::Handle::current();
         let done = self
             .lane_run(client, budget, move |budget| {
-                let visitor = anon_cookie(req.headers()).map(|a| visitor_of(&app.secret, a));
+                let visitor = request_visitor(&app.secret, &req);
                 rt.block_on(metered(
                     DEADLINE.scope(Some(budget), VISITOR.scope(visitor, app.handle_at(start, req, peer))),
                 ))
@@ -4357,8 +4402,8 @@ impl App {
         let mut minted = None;
         let _visitor = if page.cache.is_some() {
             Some(lingot_exec::enter_visitor(None))
-        } else if program.uses_visitor && anon_cookie(headers).is_none() {
-            let a = auth::b64_encode(&auth::random_bytes::<32>());
+        } else if program.uses_visitor && anon_cookie(&self.secret, headers).is_none() {
+            let a = mint_anon(&self.secret);
             let v = visitor_of(&self.secret, &a);
             minted = Some(a);
             Some(lingot_exec::enter_visitor(Some(v)))
@@ -4455,7 +4500,7 @@ impl App {
                         .map(|t| {
                             // Tranche 4 : ou un curseur de page précédente,
                             // signé pour une lecture à rebours.
-                            key.open_either(&declared.name, sort_key, &args, t)
+                            key.open_either(&declared.name, sort_key, &cursor_args(view, &args), t)
                                 .unwrap_or_else(|| BAD_CURSOR.to_string())
                         });
                     // `limit => :limit` d'une vue `page n max m` ; `null` : la
@@ -4507,7 +4552,7 @@ impl App {
                             })
                         });
                         trace.spent(fuel);
-                        (view, seal_next(res, &key, name, sort_key, &args))
+                        (view, seal_next(res, &key, name, sort_key, &cursor_args(view, &args)))
                     }
                     Err(_) if anon => return Err(self.login_redirect(live)),
                     Err(resp) => return Err(resp),
@@ -4536,7 +4581,7 @@ impl App {
                 });
                 trace.spent(fuel);
                 let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
-                (*view, seal_next(res, key, name, sort_key, args))
+                (*view, seal_next(res, key, name, sort_key, &cursor_args(view, args)))
             };
             match res {
                 Ok(mut res) => loads.push(if view.returns_one {
@@ -4742,7 +4787,7 @@ impl App {
                 (Some(b), _) => b.to_string(),
                 (None, Some(a)) => a.clone(),
                 (None, None) => {
-                    let a = auth::b64_encode(&auth::random_bytes::<32>());
+                    let a = mint_anon(&self.secret);
                     new_anon = Some(a.clone());
                     a
                 }
@@ -5245,7 +5290,10 @@ impl App {
             let mut held = self.ext_memory.hold(func.file_bytes);
             // L'échéance de la requête suit le travail sur le fil bloquant (rapport n° 71, m2).
             let deadline = current_deadline();
+            // Le navigateur aussi (rapport n° 82, M2).
+            let visitor = lingot_exec::current_visitor();
             tokio::task::spawn_blocking(move || {
+                let _visitor = lingot_exec::enter_visitor(visitor);
                 lingot_exec::with_cpu_budget(deadline, move || {
                     let program = &live.program;
                     let view = &program.views[program.downloads[idx].view];
@@ -6024,7 +6072,9 @@ impl App {
             let objects = self.store.objects();
             // L'échéance de la requête suit le travail sur le fil bloquant (rapport n° 71, m2).
             let deadline = current_deadline();
+            let visitor = lingot_exec::current_visitor();
             input.ext = tokio::task::spawn_blocking(move || {
+                let _visitor = lingot_exec::enter_visitor(visitor);
                 lingot_exec::with_cpu_budget(deadline, move || {
                     let done = lingot_exec::ext::prepare_with(
                         &program.schema,
@@ -6600,7 +6650,7 @@ impl App {
         let binding = match binding {
             Some(b) => b,
             None => {
-                let a = auth::b64_encode(&auth::random_bytes::<32>());
+                let a = mint_anon(&self.secret);
                 set_cookie(&mut resp, ANON_COOKIE, &a, auth::session_micros() / 1_000_000, secure);
                 a
             }
@@ -6796,6 +6846,7 @@ impl App {
                     auth::session_micros() / 1_000_000,
                     secure,
                 );
+                self.renew_anon(&live.program, &mut resp, headers, secure);
                 Self::oidc_cookie(&mut resp, "", secure);
                 resp
             }
@@ -7938,8 +7989,23 @@ impl App {
                         client.secure,
                     );
                 }
+                if written.session.is_some() {
+                    self.renew_anon(program, &mut resp, &headers, client.secure);
+                }
                 if action.builtin == Some(Builtin::Logout) {
                     set_cookie(&mut resp, SESSION_COOKIE, "", 0, client.secure);
+                    // Rapport n° 82, m1 : la personne suivante au même poste
+                    // n'est pas ce navigateur-là.
+                    if program.uses_visitor {
+                        let fresh = mint_anon(&self.secret);
+                        set_cookie(
+                            &mut resp,
+                            ANON_COOKIE,
+                            &fresh,
+                            auth::session_micros() / 1_000_000,
+                            client.secure,
+                        );
+                    }
                 } else if !payload.is_empty() {
                     self.flash(&mut resp, next_binding, &payload, client.secure);
                 }
@@ -8277,7 +8343,12 @@ impl App {
             let opened = |v: usize| {
                 cursor.map(|t| {
                     key_of(v)
-                        .open(&program.views[v].name, sort_key, &args, t)
+                        .open(
+                            &program.views[v].name,
+                            sort_key,
+                            &cursor_args(&program.views[v], &args),
+                            t,
+                        )
                         .unwrap_or_else(|| BAD_CURSOR.to_string())
                 })
             };
@@ -8314,7 +8385,7 @@ impl App {
                         &key_of(api.target),
                         &program.views[api.target].name,
                         sort_key,
-                        &args,
+                        &cursor_args(&program.views[api.target], &args),
                     )
                 }
                 // `or` : la première vue dont la règle admet l'appelant
@@ -8343,7 +8414,7 @@ impl App {
                         &key_of(targets[i]),
                         &program.views[targets[i]].name,
                         sort_key,
-                        &args,
+                        &cursor_args(&program.views[targets[i]], &args),
                     )
                 }
             };
@@ -8709,6 +8780,20 @@ mod tests {
         ] {
             assert_eq!(client_addr(1, &with(bad), peer), peer, "{bad}");
         }
+    }
+}
+
+/// Les arguments qui scellent un curseur : ceux de la vue, sauf le numéro
+/// de page d'une vue `page n numbered k` (issue #4). Un curseur rendu par
+/// la page 3 se suit sans répéter `page=3`.
+fn cursor_args<'a>(view: &View, args: &'a [Value]) -> std::borrow::Cow<'a, [Value]> {
+    match view.query.numbered {
+        Some(nb) if args.get(nb.param).is_some_and(|v| *v != Value::Int(1)) => {
+            let mut owned = args.to_vec();
+            owned[nb.param] = Value::Int(1);
+            std::borrow::Cow::Owned(owned)
+        }
+        _ => std::borrow::Cow::Borrowed(args),
     }
 }
 

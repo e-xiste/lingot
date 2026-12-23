@@ -6350,3 +6350,51 @@ Atlas attachait des propositions à un navigateur. Pour cela, son agent créait 
 - Rapidité et coût de développement : une colonne et une règle, au lieu d'un compte anonyme, d'une adresse fabriquée et de sa connexion.
 - Performance : un HMAC par requête qui porte le cookie (moins d'une microseconde). Aucun coût pour une application qui ne lit pas `session.visitor` : le cookie n'est posé que pour elle.
 - Coût humain retiré : aucun. Sécurité gardée : la valeur ne livre pas le cookie, la colonne est gardée, et une page `cache` ne voit aucun navigateur.
+
+## Contre-essai de #5 (rapport n° 82, 23 décembre 2026)
+
+Le testeur n'a trouvé aucun défaut critique. Le contrôle des écritures tient sur toutes les formes essayées. Corrigé :
+
+- **M1.** `session.visitor` était lu dans le cookie pour toute requête. Il est désormais nul sur `/api/` et pour une requête qui porte `Authorization`, comme le disait la spécification.
+- **M2.** Les exports `through` et CSV, ainsi que la préparation d'extension, recopient le navigateur sur le fil bloquant, comme ils recopient déjà l'échéance.
+- **M3.** Le cookie `lingot_anon` est maintenant un aléa de 128 bits suivi de son HMAC. Un cookie non signé est remplacé. Les cookies émis avant le changement le sont aussi, une fois : un formulaire ouvert pendant le déploiement répond `csrf` une fois.
+- **M4.** Les corrections d'E0305 et de l'upsert proposent la colonne du navigateur (`x.visitor = session.visitor`, `unique (visitor, …)`) au lieu d'une table de membres.
+- **m1, m2.** La déconnexion pose un cookie de navigateur neuf. La connexion renouvelle la durée du cookie.
+- **m4, m5.** Les corrections d'E0212 et d'E0205 mènent à une source qui compile.
+- **m6.** La note de l'issue #10 revient pour un `or` de règles sur le navigateur, car un navigateur neuf n'a aucune ligne. La décision « une règle sur le visiteur ne compte pas comme fermée » était fausse : elle se juge pour tout appelant, mais refuse celui qui n'a encore rien.
+- **m7.** `lingot access` liste les règles par navigateur et dit « scoped by browser ».
+
+**Gardés.**
+- m3 : la course entre deux premières pages est documentée. La lever demanderait un état côté serveur par connexion, pour un 403 qu'un rechargement règle.
+- « refused this user » ne change pas : des essais gelés citent ce texte.
+- Le code `no_browser` pour une action exposée qui remplit une colonne `not null default session.visitor` reste à faire, noté pour #5.
+
+**Face à l'objectif.**
+- Capacité : intacte.
+- Sécurité : le navigateur ne se choisit plus, et l'API ne le lit plus.
+- Rapidité de développement : chaque correction proposée pour une table de navigateur compile du premier coup, sans détour par les comptes.
+- Performance : un HMAC de plus par requête qui porte le cookie, moins d'une microseconde.
+
+## Sauter à la page N : `page n numbered k` (issue #4, 23 décembre 2026)
+
+Atlas devait servir `?q=…&page=N`. Sans `OFFSET`, son agent précalculait des positions à l'import, qui ne valaient que sans filtre. Avec `q`, la page N rendait zéro ligne (F2-18, F2-19, F10-02).
+
+**Décision.**
+- `numbered k` suit `page n [max m]`. La vue reçoit le paramètre implicite `page int = 1`.
+- La page N saute les (N − 1) × taille lignes qui passent les conditions, lues sans être projetées.
+- k × taille ≤ 100 000 (E0402) ; N hors de 1..k, ou N > 1 avec un curseur, donne 400 `invalid_param`.
+- Le curseur ne dépend pas du numéro : il est scellé avec `page` ramené à 1, si bien que « suivant » se suit sans répéter `page`.
+- Le composant `paginator` retire `page` de ses liens, et affiche « première » dès que N > 1.
+- `lingot explain` écrit le coût, et la borne des lignes lues l'inclut.
+
+**Pourquoi pas `OFFSET`.** Un `OFFSET` libre est une lecture non bornée qu'un visiteur choisit. `numbered k` en est la forme bornée et déclarée : l'auteur choisit k, et le coût le plus haut se lit avant le déploiement. Le saut reste linéaire. Une page profonde d'une liste filtrée coûte ses lignes sautées, au plus 100 000.
+
+**Pourquoi un paramètre implicite ordinaire.** `cursor` et `limit` passent par un canal à part. `page` est rangé parmi les paramètres de la vue, si bien que le passage par une page, l'API, la clé du cache des résultats et la vérification des arguments nommés le traitent sans code nouveau. Seuls le scellement des curseurs et les liens du composant le mettent à part.
+
+**Hors v0.** Ni total ni nombre de pages : une vue `count(*)` les donne, au prix d'une lecture complète du filtre.
+
+**Face à l'objectif.**
+- Capacité : gagnée. La pagination numérotée d'une liste filtrée s'écrit en un mot, là où Atlas n'avait aucune issue.
+- Rapidité et coût de développement : plus de positions précalculées ni de table auxiliaire.
+- Performance : bornée et lisible d'avance. Une vue sans `numbered` ne change pas, et les liens « suivant » restent par curseur, sans saut.
+- Coût humain retiré : aucun.

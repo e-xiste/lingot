@@ -2327,6 +2327,8 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
                 format!("parameter name `{}` is reserved here", p.name.name),
                 if p.name.name == "limit" {
                     "a `page n max m` view receives `limit` implicitly; do not declare it"
+                } else if p.name.name == "page" {
+                    "a `page n numbered k` view receives `page` (the page number, 1 to k) implicitly; do not declare it"
                 } else if p.name.name == "sort" {
                     "a view with `sort (...)` receives `sort` implicitly; do not declare it"
                 } else {
@@ -2967,15 +2969,35 @@ pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`,
 
 fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
     let policy_decl = policy;
-    let reserved: &[&str] = match (v.page, v.page_max, v.sort.is_empty()) {
-        (Some(_), Some(_), true) => &["cursor", "limit"],
-        (Some(_), None, true) => &["cursor"],
-        (_, _, true) => &[],
-        (Some(_), Some(_), false) => &["cursor", "limit", "sort"],
-        (Some(_), None, false) => &["cursor", "sort"],
-        (_, _, false) => &["sort"],
+    let mut reserved: Vec<&str> = Vec::new();
+    if v.page.is_some() {
+        reserved.push("cursor");
+    }
+    if v.page.is_some() && v.page_max.is_some() {
+        reserved.push("limit");
+    }
+    if !v.sort.is_empty() {
+        reserved.push("sort");
+    }
+    if v.page.is_some() && v.numbered.is_some() {
+        reserved.push("page");
+    }
+    let mut prm = params(c, &v.params, &reserved);
+    // Issue #4 : `page n numbered k` reçoit `page int = 1`, dernier de ses
+    // paramètres ; la requête le lit par son rang.
+    let numbered_param = match (&mut prm, v.page.and(v.numbered)) {
+        (Some(list), Some(_)) => {
+            list.push(ParamDef {
+                name: "page".into(),
+                ty: ColType::Int,
+                required: false,
+                nullable: false,
+                default: Value::Int(1),
+            });
+            Some(list.len() - 1)
+        }
+        _ => None,
     };
-    let prm = params(c, &v.params, reserved);
     let no_files = no_file_params(c, &v.params, "view") & no_else_params(c, &v.params, "view");
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
@@ -3169,6 +3191,26 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
                     ok = false;
                 }
                 p.query.page_max = Some(m);
+            }
+            if let Some((k, ksp)) = v.numbered {
+                // La page k se lit en sautant (k − 1) pages : au plus
+                // 100 000 lignes passées, à la plus grande taille de page.
+                let size = v.page_max.map_or(n, |m| m.0);
+                if k == 0 || k.saturating_mul(size) > NUMBERED_ROWS {
+                    c.err(
+                        "E0402",
+                        ksp,
+                        format!("highest page number {k} is out of range for pages of {size} rows"),
+                        format!(
+                            "write `numbered k` with k between 1 and {}: reaching page k reads the (k − 1) × {size} rows before it, at most {NUMBERED_ROWS}; past that, keep cursor links (`next_cursor`), or narrow the list with a filter",
+                            (NUMBERED_ROWS / size.max(1)).max(1)
+                        ),
+                    );
+                    ok = false;
+                }
+                if let Some(param) = numbered_param {
+                    p.query.numbered = Some(Numbered { max: k, param });
+                }
             }
             ok &= check_paged(c, v, &p.query);
             p.query.page = Some(n);
@@ -3978,7 +4020,7 @@ fn check_visitor_columns(c: &mut Compiler, a: &ast::ActionDecl, act: &Action) ->
                 a.name.name
             ),
             format!(
-                "write `session.visitor` into `{cn}`, or leave it out of the `insert` (its default fills it); to hand a row over to an account, write the account into a column of its own (`owner id references auth_user(id)`) and keep `{cn}`"
+                "write `session.visitor` itself into `{cn}` (not a variable or an expression that holds it), or leave it out of the `insert` (its default fills it); to hand a row over to an account, write the account into a column of its own (`owner id references auth_user(id)`) and keep `{cn}`"
             ),
         );
     }

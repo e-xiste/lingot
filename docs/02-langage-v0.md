@@ -128,7 +128,7 @@ view list_tasks(list_id id, done bool = null, tag_id id = null) as
   page 50;
 ```
 
-Forme : `view nom(param type [= défaut], ...) [returns one] as [check ...] <select> [page n [max m]];`
+Forme : `view nom(param type [= défaut], ...) [returns one] as [check ...] <select> [page n [max m] [numbered k]];`
 
 - Un paramètre sans défaut est obligatoire.
 - `returns one` : la vue rend un objet. Zéro ligne donne « introuvable » (404).
@@ -540,8 +540,11 @@ schedule run_jobs every interval '60 seconds';
 
 Un panier, des propositions ou des favoris s'attachent à un navigateur avant toute inscription. Atlas fabriquait pour cela un compte anonyme (adresse inventée, mot de passe constant).
 
-- **La valeur.** `session.visitor` est un `text` opaque de 22 caractères : 128 bits de HMAC, sous la clé du serveur, du cookie de navigateur `lingot_anon` (`HttpOnly`, `SameSite=Lax`, de la durée de `[auth] session_days`). Il ne révèle pas ce cookie : une page peut l'afficher sans livrer la session du navigateur. Personne ne le choisit sans tenir le cookie. Il vaut pour un visiteur avec ou sans compte, et il reste le même après la connexion.
-- **Le cookie.** Quand la source lit `session.visitor`, toute page (sauf `cache`) pose le cookie au navigateur qui n'en a pas. Ses vues le lisent dès cette première réponse. `null` sans navigateur : appel d'API par jeton, opérateur, `schedule`, page `cache`.
+- **La valeur.** `session.visitor` est un `text` opaque de 22 caractères : 128 bits de HMAC, sous la clé du serveur, du cookie de navigateur `lingot_anon` (`HttpOnly`, `SameSite=Lax`, de la durée de `[auth] session_days`). Il ne révèle pas ce cookie : une page peut l'afficher sans livrer la session du navigateur. Il vaut pour un visiteur avec ou sans compte.
+- **Seul le serveur émet le cookie (rapport n° 82, M3).** Le cookie est fait de 128 bits d'aléa suivis de leur HMAC. Un cookie que le serveur n'a pas signé ne vaut rien, et la page en pose un neuf. Reste un risque : un cookie réel volé, ou posé par un sous-domaine du même site, donne ce navigateur. La déconnexion en change, ce qui limite la durée du risque.
+- **Connexion et déconnexion (rapport n° 82, m1 et m2).** À la connexion, le navigateur reste le même, et son cookie repart pour la durée de la session. À la déconnexion, le serveur pose un cookie neuf : la personne suivante au même poste ne voit rien de ce qui était attaché au navigateur. Pour garder des lignes après la connexion, rattache-les au compte par une action (recette `visiteur`).
+- **Le cookie.** Quand la source lit `session.visitor`, toute page (sauf `cache`) pose le cookie au navigateur qui n'en a pas. Ses vues le lisent dès cette première réponse. `null` sans navigateur : tout appel sur `/api/` (les cookies y sont ignorés, que l'appel porte un jeton, l'en-tête de l'opérateur ou rien), une requête qui porte `Authorization`, `schedule`, page `cache` (rapport n° 82, M1). La valeur suit aussi le travail fait hors du fil de la requête : export `through`, export CSV paquet par paquet, préparation d'une extension (rapport n° 82, M2).
+- **Deux premières pages en même temps.** Deux onglets ouverts sans cookie tirent deux navigateurs ; le dernier posé l'emporte, et le formulaire de l'autre onglet répond 403 `csrf` une fois. Recharger la page suffit. La course existait déjà pour le jeton CSRF.
 - **La colonne.** `visitor text [not null] default session.visitor` porte le navigateur qui a écrit la ligne. Elle ne reçoit que `session.visitor`, par son défaut ou écrit tel quel (E0305 sinon, pour `insert`, `update` et `on conflict`). C'est ce qui rend sûre une règle `x.visitor = session.visitor`, comme `default session.user_id` pour un compte. Une règle sur une autre colonne de texte comparée à `session.visitor` ne lie rien (E0305). Écrit tel quel dans une colonne `not null`, `session.visitor` est refusé (E0205), puisqu'il peut être nul. Par le défaut, une écriture sans navigateur échoue sur la contrainte.
 - **Les règles.** Une règle qui lit `session.visitor` se juge pour tout appelant (voir « Règles d'accès »). La note de l'issue #10 ne la compte pas comme fermée aux visiteurs.
 - **Les lectures.** Une vue qui lit `session.visitor` dépend de l'appelant. Ses curseurs sont signés pour ce navigateur, son résultat gardé l'est pour lui seul, et une page `cache` ne la charge pas (E0523).
@@ -1148,6 +1151,28 @@ page "/staff/{staff_id}" (staff_id id, cursor text = null, limit int = null)
 - Lexique : `limit` reste un mot réservé, admis comme nom de paramètre comme les autres mots réservés (« Suites du premier jet de Réservations »). Une vue `page n max m` ne peut pas le déclarer elle-même (E0207) : elle le reçoit implicitement.
 - `lingot explain` écrit `Limit 50 per page, at most 100 (`limit`), cursor on the index key` et borne les lignes lues par la plus grande page. Sans `max`, la ligne est inchangée.
 - Coût : aucun pour une vue sans `max` (la taille reste lue dans le plan).
+
+### Sauter à la page N : `page n numbered k` (issue #4, 23 décembre 2026)
+
+Une liste filtrée se lit par curseur, donc page après page. Atlas devait servir `/cities?q=…&page=N` tapé à la main. Sans `OFFSET`, l'agent précalculait des positions à l'import, et elles ne valaient que sans filtre.
+
+```sql
+view cities(q text = null) as
+  select c.id, c.name from cities c
+  where :q is null or c.name contains :q
+  order by c.id page 20 numbered 50 scan (cities);
+
+page "/cities" (q text = null, page int = 1, cursor text = null)
+  load cities = cities(q => :q, page => :page, cursor => :cursor)
+  render "cities.html";
+```
+
+- **Forme.** `numbered k` suit `page n [max m]`. Ailleurs, c'est une E0101 avec sa place. k vaut au moins 1, et k × la plus grande taille de page (m, sinon n) vaut au plus 100 000 (E0402, avec la borne de k pour cette taille).
+- **Le paramètre.** La vue reçoit le paramètre implicite `page int = 1`, rangé après ses paramètres déclarés. Elle ne le déclare pas (E0207), mais peut le lire (`:page`). API : `?page=N`. Page : `page => :page`.
+- **La lecture.** La page N saute les (N − 1) × taille lignes qui passent les conditions, puis rend la page. Ces lignes sont lues sans être projetées. Au-delà des lignes, la page est vide. N hors de 1..k, ou N > 1 avec un curseur, donne 400 `invalid_param`.
+- **Curseurs.** La page N rend `next_cursor` et, en page, `prev_cursor`. Le curseur ne dépend pas du numéro, si bien que « suivant » se suit sans répéter `page`. Les liens du composant `paginator` retirent `page`, et « première » s'affiche dès que N > 1.
+- **Coût.** `lingot explain` l'écrit d'avance : `Page number 1 to 50 (`page`): page N skips the (N − 1) × 20 matching rows before it, at most 980 rows read and passed`. La borne des lignes lues l'inclut. Une vue sans `numbered` ne change pas.
+- **Hors v0.** Ni total de lignes ni nombre de pages : une vue `returns one` de `count(*)` les donne, au prix d'une lecture de toutes les lignes qui passent le filtre.
 
 ### Tri choisi par l'appelant : `sort (...)` (9 décembre 2026)
 

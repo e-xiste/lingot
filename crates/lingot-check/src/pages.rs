@@ -93,6 +93,10 @@ struct LoadList {
     /// Le plus de lignes qu'une page de la vue rend (`page n max m` : `m` ;
     /// `page n` : `n`), pour la borne d'un graphique (rapport n° 69, A-m1).
     page_most: Option<usize>,
+    /// Paramètre de la page qui porte le numéro de page d'une vue `page n
+    /// numbered k` (issue #4) : chaque lien du composant le retire, car un
+    /// curseur et une page > 1 ensemble sont refusés.
+    number: Option<usize>,
 }
 
 fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
@@ -116,6 +120,10 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
                 backward,
                 limit: v.query.limit.and_then(|n| usize::try_from(n).ok()),
                 page_most: v.query.page_max.or(v.query.page).and_then(|n| usize::try_from(n).ok()),
+                number: v.query.numbered.and_then(|nb| match l.args.get(nb.param) {
+                    Some(ArgSrc::Param(pi)) => Some(*pi),
+                    _ => None,
+                }),
             })
         })
         .collect()
@@ -549,11 +557,10 @@ pub fn compile_pages(
             // réservée aux comptes peut le vouloir.
             if !alts.is_empty()
                 && matches!(view.policy, Policy::Expr(_))
-                && !view.policy.admits_anonymous()
                 && alts.iter().all(|a| {
                     views[a.view]
                         .as_ref()
-                        .is_some_and(|v| matches!(v.policy, Policy::Expr(_)) && !v.policy.admits_anonymous())
+                        .is_some_and(|v| matches!(v.policy, Policy::Expr(_)))
                 })
             {
                 let mut chain = vec![format!("`{}`", view.name)];
@@ -565,8 +572,19 @@ pub fn compile_pages(
                 // un `or` (E0607), et la première répondrait toujours. La
                 // correction sort donc de l'`or`, ou le termine par une seule
                 // vue `public`.
+                // Rapport n° 82, m6 : une règle sur le navigateur ne
+                // ferme rien à un navigateur qui a des lignes, mais un
+                // navigateur neuf n'en a aucune.
+                let browser = std::iter::once(&view.policy)
+                    .chain(alts.iter().filter_map(|a| views[a.view].as_ref().map(|v| &v.policy)))
+                    .any(Policy::admits_anonymous);
+                let refused = if browser {
+                    "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403). A visitor without an account who is new gets none of them"
+                } else {
+                    "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`"
+                };
                 closed_ors.push((loads.len(), format!(
-                    "page \"{}\" loads `{}` from {}: each of these views has a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by one page per view",
+                    "page \"{}\" loads `{}` from {}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by one page per view",
                     p.path,
                     l.name.name,
                     chain.join(" or ")
@@ -612,7 +630,7 @@ pub fn compile_pages(
         // Une page qui exige déjà un compte (`authenticated`, ou un autre
         // chargement dont aucune vue n'est `public`) ne perd rien de plus.
         if !p.authenticated {
-            let open = |v: usize| views[v].as_ref().is_some_and(|v| v.policy.admits_anonymous());
+            let open = |v: usize| views[v].as_ref().is_some_and(|v| v.policy == Policy::Public);
             for (at, note) in closed_ors {
                 let gated = loads
                     .iter()
@@ -2542,7 +2560,11 @@ fn view_args(
                     "E0212",
                     ae.span,
                     format!("a {what} argument is a {owner} parameter, a literal or `session.user_id`"),
-                    format!("drop the argument: view `{}` reads `session.visitor` itself", view.name),
+                    format!(
+                        "in view `{v}`, write `session.visitor` where it reads `:{p}`, then drop its parameter `{p}` and this argument: a view reads the browser itself",
+                        v = view.name,
+                        p = an.name
+                    ),
                 );
                 ok = false;
             }
@@ -4827,9 +4849,22 @@ fn compile_nodes(
                         }
                         None => Cond::Const(false),
                     },
-                    ListTest::NotFirst => match info.cursor {
-                        Some(pi) => Cond::Truthy(Src::Param(pi)),
-                        None => Cond::Const(false),
+                    // Issue #4 : la page N > 1 d'une vue numérotée n'est
+                    // pas la première non plus.
+                    ListTest::NotFirst => match (info.cursor, info.number) {
+                        (Some(pi), Some(ni)) => Cond::Or(
+                            Box::new(Cond::Truthy(Src::Param(pi))),
+                            Box::new(Cond::Ord(
+                                Src::Param(ni),
+                                lingot_syntax::template::OrdOp::Gt,
+                                Value::Int(1),
+                            )),
+                        ),
+                        (Some(pi), None) => Cond::Truthy(Src::Param(pi)),
+                        (None, Some(ni)) => {
+                            Cond::Ord(Src::Param(ni), lingot_syntax::template::OrdOp::Gt, Value::Int(1))
+                        }
+                        (None, None) => Cond::Const(false),
                     },
                     ListTest::HasNext => Cond::Truthy(Src::LoadCursor { load: info.load }),
                     ListTest::HasPrev => Cond::Truthy(Src::LoadPrev { load: info.load }),
@@ -4849,7 +4884,7 @@ fn compile_nodes(
                     continue;
                 };
                 let name = |pi: Option<usize>| pi.map(|i| env.params[i].name.clone());
-                let mut drop: Vec<String> = name(info.cursor).into_iter().collect();
+                let mut drop: Vec<String> = name(info.cursor).into_iter().chain(name(info.number)).collect();
                 let mut set = Vec::new();
                 match link {
                     ListLink::Sort(k) => {

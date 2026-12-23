@@ -86,6 +86,7 @@ policy mine: public;
 view counted() returns one as
   select count(*) as n from proposals p where p.visitor = session.visitor;
 policy counted: public;
+expose view mine as get \"/api/mine\";
 action propose(title text) as begin
   insert into proposals (title) values (:title);
 end;
@@ -95,12 +96,14 @@ action withdraw(id id) as begin
 end;
 policy withdraw: exists (select 1 from proposals p where p.id = :id and p.visitor = session.visitor);
 page \"/login\" () render \"login.html\";
+page \"/signup\" () render \"signup.html\";
 page \"/\" () load mine = mine() render \"home.html\";
 page \"/count\" () load counted = counted() render \"count.html\";
 ";
 
 const HOME: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Mine</title></head><body><ul>{{#each mine.rows as p}}<li>{{p.title}}</li><form lingot-action=\"withdraw\"><input type=\"hidden\" name=\"id\" value=\"{{p.id}}\"><button>Withdraw</button></form>{{/each}}</ul><form lingot-action=\"propose\"><input name=\"title\"><button>Propose</button></form></body></html>";
 const COUNT: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Count</title></head><body><p>{{counted.n}}</p></body></html>";
+const SIGNUP: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Up</title></head><body><form lingot-action=\"auth_signup\"><input name=\"email\"><input name=\"password\" type=\"password\"><button>Sign up</button></form><form lingot-action=\"auth_logout\"><button>Sign out</button></form></body></html>";
 const LOGIN: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>In</title></head><body><h1>In</h1></body></html>";
 
 async fn start(name: &str) -> (u16, PathBuf) {
@@ -109,7 +112,12 @@ async fn start(name: &str) -> (u16, PathBuf) {
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
     std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
-    for (f, html) in [("home.html", HOME), ("count.html", COUNT), ("login.html", LOGIN)] {
+    for (f, html) in [
+        ("home.html", HOME),
+        ("count.html", COUNT),
+        ("login.html", LOGIN),
+        ("signup.html", SIGNUP),
+    ] {
         std::fs::write(dir.join("templates").join(f), html).unwrap();
     }
     let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -182,5 +190,71 @@ async fn a_browser_without_an_account_keeps_its_own_rows() {
     assert!(counted.body.contains("<p>1</p>"), "{}", counted.body);
     let counted = send(port, "GET", "/count", &[("cookie", &bob)], "").await;
     assert!(counted.body.contains("<p>0</p>"), "{}", counted.body);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rapport n° 82 : M3 (cookie choisi par le client), M1 (l'API ne lit pas
+/// le navigateur), m1 et m2 (déconnexion, connexion).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_server_names_a_browser_and_the_api_reads_none() {
+    let (port, dir) = start("forged").await;
+    let first = send(port, "GET", "/", &[], "").await;
+    let ana = first.anon().expect("browser cookie");
+    let token = first.csrf();
+    post(port, &ana, &token, "propose", "title=Ana+one").await;
+
+    // M3 : un cookie bien formé que le serveur n'a pas émis ne vaut rien ;
+    // la page en pose un neuf.
+    let forged = format!("lingot_anon={}", "A".repeat(44));
+    let r = send(port, "GET", "/", &[("cookie", &forged)], "").await;
+    assert!(r.titles().is_empty(), "{:?}", r.titles());
+    let fresh = r.anon().expect("a new cookie replaces the forged one");
+    assert_ne!(fresh, forged);
+    // Le cookie d'Ana, un caractère changé : refusé aussi.
+    let mut bent = ana.clone().into_bytes();
+    let last = bent.len() - 1;
+    bent[last] = if bent[last] == b'A' { b'B' } else { b'A' };
+    let bent = String::from_utf8(bent).unwrap();
+    let r = send(port, "GET", "/", &[("cookie", &bent)], "").await;
+    assert!(r.titles().is_empty() && r.anon().is_some(), "{}", r.head);
+
+    // M1 : l'API ignore le cookie, `session.visitor` y est nul.
+    let api = send(port, "GET", "/api/mine", &[("cookie", &ana)], "").await;
+    assert_eq!(api.status, 200, "{}", api.body);
+    assert!(api.body.contains("\"rows\":[]"), "{}", api.body);
+
+    // m2 : la connexion garde le navigateur et renouvelle son cookie.
+    let body = format!("_csrf={token}&_back=%2F&_then=%2F&email=ana%40example.org&password=motdepasse");
+    let r = send(port, "POST", "/_action/auth_signup", &[FORM, ("cookie", &ana)], &body).await;
+    assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
+    assert_eq!(r.anon().as_deref(), Some(ana.as_str()), "{}", r.head);
+    let session = r
+        .head
+        .lines()
+        .find_map(|l| l.strip_prefix("set-cookie: lingot_session="))
+        .and_then(|v| v.split(';').next())
+        .expect("session")
+        .to_string();
+    let both = format!("{ana}; lingot_session={session}");
+    let page = send(port, "GET", "/", &[("cookie", &both)], "").await;
+    assert_eq!(page.titles(), ["Ana one"]);
+    // m1 : la déconnexion change de navigateur.
+    let r = send(
+        port,
+        "POST",
+        "/_action/auth_logout",
+        &[FORM, ("cookie", &both)],
+        &format!("_csrf={}&_back=%2F", page.csrf()),
+    )
+    .await;
+    assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
+    let after = r.anon().expect("a new browser after sign-out");
+    assert_ne!(after, ana);
+    assert!(
+        send(port, "GET", "/", &[("cookie", &after)], "")
+            .await
+            .titles()
+            .is_empty()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

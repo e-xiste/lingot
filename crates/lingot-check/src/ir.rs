@@ -1351,6 +1351,21 @@ pub struct Query {
     /// demander par le paramètre implicite `limit`. `None` : la taille est
     /// fixe.
     pub page_max: Option<u64>,
+    /// `page n numbered k` (issue #4) : le plus grand numéro de page et le
+    /// rang du paramètre implicite `page` parmi ceux de la vue.
+    pub numbered: Option<Numbered>,
+}
+
+/// Lignes qu'une page numérotée peut sauter au plus : k × taille de page
+/// (issue #4).
+pub const NUMBERED_ROWS: u64 = 100_000;
+
+/// `page n numbered k` : la page N se lit en sautant (N − 1) pages de
+/// lignes qui passent les conditions ; N va de 1 à `max`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Numbered {
+    pub max: u64,
+    pub param: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]

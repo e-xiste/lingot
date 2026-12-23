@@ -23,7 +23,7 @@ policy withdraw: exists (select 1 from proposals p
   where p.id = :id and p.visitor = session.visitor);
 ```
 
-- `session.visitor` : `text`, opaque, stable tant que le cookie du navigateur vit (`[auth] session_days`). `null` sans navigateur : appel d'API par jeton, opérateur, `schedule`.
+- `session.visitor` : `text`, opaque, posé et signé par le serveur. Il reste le même à la connexion, et change à la déconnexion. `null` sur `/api/`, pour `schedule` et en page `cache`.
 - La colonne `default session.visitor` porte le navigateur auteur. Elle ne reçoit que `session.visitor` (E0305 sinon). Laisse-la hors de l'`insert`.
 - Une règle qui lit `session.visitor` se juge pour tout appelant : pas de renvoi à la connexion, 403 si elle refuse.
 - Une page `cache` ne charge pas une vue qui lit `session.visitor` (E0523).

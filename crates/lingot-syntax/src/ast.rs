@@ -155,6 +155,9 @@ pub struct ViewDecl {
     /// `page n max m` : la plus grande taille de page que l'appelant peut
     /// demander par le paramètre implicite `limit`.
     pub page_max: Option<(u64, Span)>,
+    /// `page n numbered k` (issue #4) : le plus grand numéro de page que
+    /// l'appelant peut demander par le paramètre implicite `page`.
+    pub numbered: Option<(u64, Span)>,
     /// `scan (t1, t2)` en fin de vue : tables que la vue déclare parcourir
     /// sans égalité qui les borne. Vide sans la déclaration.
     pub scan: Vec<Ident>,

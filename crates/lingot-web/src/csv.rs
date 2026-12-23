@@ -295,6 +295,9 @@ impl Drop for Finish {
 /// plus (`CHANNEL_CHUNKS`). Toute erreur interrompt la réponse ; un client
 /// parti arrête la lecture. La place `slot` est rendue à la fin.
 pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot, later: Later) {
+    // Le navigateur de la requête suit chaque paquet (rapport n° 82, M2) :
+    // ni la tâche ni le fil bloquant n'héritent de la variable de tâche.
+    let visitor = lingot_exec::current_visitor();
     tokio::spawn(async move {
         let _slot = slot;
         let mut end = Finish {
@@ -309,7 +312,9 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot,
                 return;
             }
             let worker = app.clone();
+            let visitor = visitor.clone();
             let read = tokio::task::spawn_blocking(move || {
+                let _visitor = lingot_exec::enter_visitor(visitor);
                 let r = job.next(&worker, max);
                 (job, r)
             })
