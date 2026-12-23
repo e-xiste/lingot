@@ -2657,6 +2657,33 @@ fn short_why(why: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// Rapport n° 83, M3 : une vue n'est « scoped by browser » que si chaque
+/// condition est exactement `x.<col> = session.visitor`, `<col>` étant une
+/// colonne `text default session.visitor` (la seule qui ne reçoit que le
+/// navigateur). Un `or`, une autre colonne ou `is not null` ne bornent
+/// rien.
+fn browser_scoped(p: &Program, conds: &[String]) -> bool {
+    let visitor_col = |c: &str| {
+        p.schema.tables.iter().any(|t| {
+            t.cols.iter().any(|col| {
+                col.name == c
+                    && col.ty == ColType::Text
+                    && col.default == lingot_store::schema::DefaultKind::SessionVisitor
+            })
+        })
+    };
+    !conds.is_empty()
+        && conds.iter().all(|c| {
+            c.strip_suffix(" = session.visitor")
+                .and_then(|lhs| lhs.split_once('.'))
+                .is_some_and(|(alias, col)| {
+                    !alias.is_empty()
+                        && alias.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                        && visitor_col(col)
+                })
+        })
+}
+
 pub fn access_text(p: &Program) -> String {
     let untrusted: Vec<AuthorityCol> = p.authority.iter().filter(|a| !a.trusted).cloned().collect();
     let modules = client_modules(p)
@@ -2804,7 +2831,7 @@ pub fn access_text(p: &Program) -> String {
                     s.by.join(", "),
                     free.join(", ")
                 ),
-                "conditional" if !s.conds.is_empty() && s.conds.iter().all(|c| c.contains("session.visitor")) => {
+                "conditional" if browser_scoped(p, &s.conds) => {
                     format!("  scope:  scoped by browser: {}\n", conds())
                 }
                 "conditional" => format!("  scope:  not scoped by user in every case: {}\n", conds()),
@@ -3720,11 +3747,18 @@ impl Ex<'_> {
         }
         // Issue #4 : le coût de la page N se dit d'avance.
         if let (Some(nb), Some(n)) = (q.numbered, q.page) {
+            // Rapport n° 83, m7 : les lignes sautées sont celles qui passent
+            // les conditions ; trouvées sous un filtre, les lignes lues en
+            // chemin comptent aussi dans le budget de lecture.
             let size = q.page_max.unwrap_or(n);
+            let times = match q.page_max {
+                Some(m) => format!("the page size ({n} by default, up to {m})"),
+                None => n.to_string(),
+            };
             self.line(
                 depth,
                 format!(
-                    "Page number 1 to {} (`page`): page N skips the (N − 1) × {size} matching rows before it, at most {} rows read and passed",
+                    "Page number 1 to {} (`page`): page N passes over the (N − 1) × {times} matching rows before it, at most {} matching rows; under a filter, the rows read to find them also count against the read budget",
                     nb.max,
                     (nb.max - 1) * size
                 ),

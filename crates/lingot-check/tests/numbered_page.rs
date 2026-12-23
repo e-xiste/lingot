@@ -33,7 +33,7 @@ fn a_numbered_page_receives_page_and_explains_what_it_reads() {
     assert_eq!(v.params[nb.param].name, "page");
     let plan = report::explain_text(&report::explain(&p, "list").unwrap());
     assert!(
-        plan.contains("Page number 1 to 50 (`page`)") && plan.contains("at most 980 rows read and passed"),
+        plan.contains("Page number 1 to 50 (`page`)") && plan.contains("at most 980 matching rows; under a filter"),
         "{plan}"
     );
     // Avec `max` : la plus grande taille compte.
@@ -77,4 +77,98 @@ fn a_numbered_page_is_bounded_and_its_place_is_named() {
         .find(|e| e.code == "E0101")
         .unwrap_or_else(|| panic!("{:#?}", res.errors));
     assert!(e.fix.contains("`numbered k` follows a page size only"), "{e:?}");
+}
+
+fn page_app(extra: &str) -> SourceSet {
+    let mut set = app(&format!(
+        "{LIST} page 3 numbered 5 scan (places);\npolicy list: public;\nview other(zone int = null) as select p.id, p.name from places p where :zone is null or p.zone = :zone order by p.id page 3 numbered 9 scan (places);\npolicy other: authenticated;\n{extra}"
+    ));
+    set.templates.push((
+        "home.html".into(),
+        "<h1>Places</h1><ul>{{#each places.rows as p}}<li>{{p.id}}</li>{{/each}}</ul>".into(),
+    ));
+    set
+}
+
+#[track_caller]
+fn refused(set: &SourceSet, code: &str, fix: &str) {
+    let res = check(set);
+    let e = res
+        .errors
+        .iter()
+        .find(|e| e.code == code)
+        .unwrap_or_else(|| panic!("{code}: {:#?}", res.errors));
+    assert!(e.fix.contains(fix), "{e:?}");
+}
+
+/// Rapport n° 83 : M4, M5, m1, m2, m4, m6.
+#[test]
+fn the_page_number_comes_from_the_query_and_alike_in_an_or() {
+    let fix = "declare `page int = 1` on the page and pass `page => :page`";
+    // M4 : littéral, segment de chemin ; m1 : `int = null` ; un autre nom.
+    for page in [
+        "page \"/\" (cursor text = null) load places = list(page => 2, cursor => :cursor) render \"home.html\";",
+        "page \"/p/{page}\" (page int, cursor text = null) load places = list(page => :page, cursor => :cursor) render \"home.html\";",
+        "page \"/\" (page int = null, cursor text = null) load places = list(page => :page, cursor => :cursor) render \"home.html\";",
+        "page \"/\" (p int = 1, cursor text = null) load places = list(page => :p, cursor => :cursor) render \"home.html\";",
+    ] {
+        refused(&page_app(page), "E0212", fix);
+    }
+    // La forme juste compile.
+    let res = check(&page_app(
+        "page \"/\" (page int = 1, cursor text = null) load places = list(page => :page, cursor => :cursor) render \"home.html\";",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    // M5 : `page` à une seule vue de l'`or`, ou sous deux bornes.
+    refused(
+        &page_app(
+            "page \"/\" (page int = 1, cursor text = null) load places = other(page => :page, cursor => :cursor) or list(cursor => :cursor) render \"home.html\";",
+        ),
+        "E0607",
+        "the same `numbered k`",
+    );
+    refused(
+        &page_app(
+            "page \"/\" (page int = 1, cursor text = null) load places = other(page => :page, cursor => :cursor) or list(page => :page, cursor => :cursor) render \"home.html\";",
+        ),
+        "E0607",
+        "the same `numbered k`",
+    );
+    // m4 : un export ne prend pas de numéro.
+    refused(
+        &page_app("download \"/places.csv\" (page int = 1) from list(page => :page) as csv;"),
+        "E0212",
+        "an export runs from the first row to the last",
+    );
+}
+
+#[test]
+fn numbered_is_placed_and_page_is_read_only_by_a_check() {
+    // m2 : la place de `numbered`.
+    refused(
+        &app(&format!(
+            "{LIST} page 3 numbered 5 max 10 scan (places);\npolicy list: public;"
+        )),
+        "E0101",
+        "write `page 20 max 100 numbered 50`",
+    );
+    for tail in ["sort (name) numbered 5", "scan (places) numbered 5"] {
+        refused(
+            &app(&format!("{LIST} page 3 {tail};\npolicy list: public;")),
+            "E0101",
+            "`numbered k` comes right after `page n [max m]`",
+        );
+    }
+    // m6 : `:page` dans la requête.
+    refused(
+        &app(
+            "view list() as select p.id from places p where p.zone >= :page order by p.id page 3 numbered 5 scan (places);\npolicy list: public;",
+        ),
+        "E0207",
+        "read `:page` only in a `check`",
+    );
+    let res = check(&app(
+        "view list() as check :page <= 3 else 'too_far' select p.id from places p order by p.id page 3 numbered 5 scan (places);\npolicy list: public;",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
 }

@@ -1025,6 +1025,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let mut c = Compiler {
         files: &files,
         uses_visitor: false,
+        no_browser: false,
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
         page_routes: link_routes(&decls).into_iter().filter(|r| r.1).map(|r| r.0).collect(),
         step_links: (0, false),
@@ -1304,6 +1305,19 @@ pub fn check(src: &SourceSet) -> Checked {
                 } else {
                     "deduced from the `where` and `order by` of a view or an action"
                 },
+            ));
+        }
+    }
+    // Issue #35 : une action exposée qui remplit une colonne `not null
+    // default session.visitor` échoue toujours sur `/api/`, où il n'y a
+    // pas de navigateur.
+    for api in apis.iter().filter(|a| !a.is_view) {
+        if let Some(act) = actions.get(api.target).and_then(Option::as_ref)
+            && act.error_codes.iter().any(|k| k == "no_browser")
+        {
+            c.role_notes.push(format!(
+                "action `{}` is exposed as `{}`, but it fills a `not null` column that defaults to `session.visitor`: on `/api/` there is no browser, so the call always fails with `no_browser`. Serve it from a page form, or declare the column without `not null` (the row then belongs to no browser)",
+                act.name, api.path
             ));
         }
     }
@@ -3210,6 +3224,19 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
                 }
                 if let Some(param) = numbered_param {
                     p.query.numbered = Some(Numbered { max: k, param });
+                    // Rapport n° 83, m6 : le curseur est scellé sans le
+                    // numéro ; une requête qui le lirait rendrait des pages
+                    // suivantes sous un autre filtre. `:page` se lit dans un
+                    // `check` seulement.
+                    if crate::compile::any_query_all(&p.query, &|e| *e == CExpr::Param(param)) {
+                        c.err(
+                            "E0207",
+                            ksp,
+                            format!("view `{}` reads `:page` in its query", v.name.name),
+                            "read `:page` only in a `check` (`check :page <= 20 else 'too_far'`): the page number chooses how many rows to skip, not which rows match; filter by another parameter",
+                        );
+                        ok = false;
+                    }
                 }
             }
             ok &= check_paged(c, v, &p.query);
@@ -3796,6 +3823,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         unit.secrets.push("password".to_string());
     }
     let stmts = c.statements(&mut unit, &a.body, nparams);
+    let no_browser = std::mem::take(&mut c.no_browser);
     let leaks = secret_leaks(c, a, decl, &unit.secrets);
     let (policy, mut policy_text) = pol?;
     let limit = limit.ok()?;
@@ -3836,6 +3864,9 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     }
     if unit.div {
         codes.push("division_by_zero".to_string());
+    }
+    if no_browser {
+        codes.push("no_browser".to_string());
     }
     // Contrôle des écritures (E0305) : la règle est énoncée dans `writes`.
     // Une unité `operator` n'a pas d'utilisateur : elle en est dispensée.

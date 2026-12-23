@@ -129,6 +129,16 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "20 décembre 2026 (issue #29) : l'index compté ; sans cette ligne un agent tient des compteurs à la main dans ses actions, et les désynchronise",
     ),
     (
+        "lingot://recettes/pagination",
+        2_400,
+        "23 décembre 2026 (issue #4, rapport n° 83) : la page N d'une liste filtrée et sa forme exacte ; sans elle l'agent du POC, qui n'a que le MCP, précalcule des positions (Atlas)",
+    ),
+    (
+        "lingot://recettes/api-contrat",
+        2_100,
+        "23 décembre 2026 (issue #35) : la liste entière des clés de `[api.errors]`, `no_browser` compris ; une clé absente de la recette, et l'agent la croit refusée ou en invente une",
+    ),
+    (
         "lingot://recettes/listes",
         2_500,
         "15 décembre 2026 : la forme de `contains` que l'index de trigrammes sert et la note de `lingot check` ; sans elles un agent écrit une recherche qui lit toute la table (Réservations : 12 requêtes par seconde). 23 décembre 2026 (issue #4) : la page N d'une liste filtrée ; sans cette ligne un agent précalcule des positions qui ne valent que sans filtre (Atlas)",

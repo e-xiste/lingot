@@ -23,8 +23,8 @@ policy withdraw: exists (select 1 from proposals p
   where p.id = :id and p.visitor = session.visitor);
 ```
 
-- `session.visitor` : `text`, opaque, posé et signé par le serveur. Il reste le même à la connexion, et change à la déconnexion. `null` sur `/api/`, pour `schedule` et en page `cache`.
+- `session.visitor` : `text`, opaque, posé et signé par le serveur. Il change à la connexion et à la déconnexion. `null` sur `/api/`, pour `schedule` et en page `cache`.
 - La colonne `default session.visitor` porte le navigateur auteur. Elle ne reçoit que `session.visitor` (E0305 sinon). Laisse-la hors de l'`insert`.
 - Une règle qui lit `session.visitor` se juge pour tout appelant : pas de renvoi à la connexion, 403 si elle refuse.
 - Une page `cache` ne charge pas une vue qui lit `session.visitor` (E0523).
-- Rattacher à un compte à l'inscription : `insert into favs (owner, item) select session.user_id, f.item from visitor_favs f where f.visitor = session.visitor;`.
+- Rattacher au compte : dans l'action qui appelle `auth_login` ou `auth_signup`, qui lit encore l'ancien navigateur : `let uid = auth_signup(:email, :password); insert into kept (owner, title) select :uid, p.title from proposals p where p.visitor = session.visitor;`.

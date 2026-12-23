@@ -130,8 +130,15 @@ async fn a_numbered_page_jumps_to_page_n_with_or_without_a_filter() {
     // Un curseur et une page > 1 ensemble : ambigu, refusé.
     let both = get(port, &format!("/api/places?zone=1&cursor={next}&page=2")).await;
     assert_eq!(both.status, 400, "{}", both.body);
+    // Rapport n° 83, m3 : le paramètre et l'attendu, comme `limit`.
+    assert!(both.body.contains("\"param\":\"page\""), "{}", both.body);
     let r = get(port, "/api/places?page=9").await;
     assert_eq!(r.status, 400, "{}", r.body);
+    assert!(
+        r.body.contains("\"param\":\"page\"") && r.body.contains("an integer from 1 to 5"),
+        "{}",
+        r.body
+    );
     // Les liens du composant retirent le numéro : « suivant » de la page 2
     // suit par curseur, sans `page=2` qui le ferait refuser.
     let html = get(port, "/?zone=1&page=2").await.body;

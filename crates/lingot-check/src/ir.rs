@@ -599,7 +599,7 @@ pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
 /// Codes d'erreur que le serveur produit lui-même dans les réponses JSON des
 /// routes `expose` : les seuls que `[api.errors]` renomme. Les codes des
 /// `check` de la source n'en font pas partie.
-pub const API_ERROR_CODES: [&str; 20] = [
+pub const API_ERROR_CODES: [&str; 21] = [
     "bad_path",
     "bad_query",
     "body_too_large",
@@ -612,6 +612,7 @@ pub const API_ERROR_CODES: [&str; 20] = [
     "invalid_param",
     "invalid_redirect",
     "method_not_allowed",
+    "no_browser",
     "not_found",
     "overflow",
     "password_too_short",

@@ -60,6 +60,7 @@ pub struct Unit {
     pub arith: bool,
     /// L'unité divise : elle peut échouer avec le code `division_by_zero`.
     pub div: bool,
+
     /// Unité `operator` : un accès peut n'être borné par aucune égalité.
     pub operator: bool,
     /// Appels `auth_*` de l'action.
@@ -151,6 +152,9 @@ pub struct Compiler<'a> {
     /// Une expression ou un défaut lit `session.visitor` (issue #5) : le
     /// serveur pose alors le cookie du navigateur dès la première page.
     pub uses_visitor: bool,
+    /// L'action compilée remplit une colonne `not null default
+    /// session.visitor` (issue #35) ; relevé et remis à zéro par action.
+    pub no_browser: bool,
     /// Noms des listes `columns` déclarées : pour dire où elles se
     /// reprennent quand l'une est appelée ailleurs.
     pub columns: Vec<String>,
@@ -4977,6 +4981,9 @@ impl<'a> Compiler<'a> {
             // planification) ; une colonne `not null` refuse alors l'écriture.
             DefaultKind::SessionVisitor => {
                 self.uses_visitor = true;
+                // Issue #35 : sans navigateur, l'action échoue avec
+                // `no_browser` ; l'action le relève dans ses codes.
+                self.no_browser |= col.not_null;
                 InsertValue::SessionVisitor
             }
             DefaultKind::None => {

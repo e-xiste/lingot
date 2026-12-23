@@ -941,6 +941,13 @@ impl<'a> Parser<'a> {
         let mut numbered = None;
         if page.is_some() && self.eat_kw("numbered") {
             numbered = Some(self.uint("a highest page number")?);
+            // Rapport n° 83, m2 : `max` avant `numbered`.
+            if self.is_kw("max") {
+                return self.unexpected(
+                    "`;`",
+                    "`max m` comes before `numbered k`: write `page 20 max 100 numbered 50`",
+                );
+            }
         } else if self.is_kw("numbered") {
             return self.unexpected(
                 "`;`",
@@ -991,6 +998,13 @@ impl<'a> Parser<'a> {
                     "`scan (...)` comes last: `... order by s.name, s.id limit 200 sort (name) scan (services);`",
                 );
             }
+        }
+        // Rapport n° 83, m2 : `numbered` après `sort` ou `scan`.
+        if self.is_kw("numbered") {
+            return self.unexpected(
+                "`;`",
+                "`numbered k` comes right after `page n [max m]`, before `sort (...)` and `scan (...)`: `... page 20 max 100 numbered 50 sort (name) scan (places);`",
+            );
         }
         self.end_decl("view")?;
         Ok(ViewDecl {

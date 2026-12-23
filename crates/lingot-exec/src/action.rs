@@ -112,7 +112,14 @@ fn insert_value(
         InsertValue::Now => Value::Ts(ex.now.div_euclid(1_000_000) * 1_000_000),
         InsertValue::Today => Value::Date(day_of(ex.now)),
         InsertValue::SessionUser => ex.user.map_or(Value::Null, Value::Id),
-        InsertValue::SessionVisitor => crate::eval::session_visitor(),
+        // Issue #35 : sans navigateur (API, `schedule`), une colonne `not
+        // null` du navigateur ne se remplit pas ; le code le dit.
+        InsertValue::SessionVisitor => match crate::eval::session_visitor() {
+            Value::Null if ex.schema.tables[at.0].cols[at.1].not_null => {
+                return Err(ExecError::Failed("no_browser".into()));
+            }
+            v => v,
+        },
         InsertValue::FromSelect(i) => row[*i].clone(),
     })
 }

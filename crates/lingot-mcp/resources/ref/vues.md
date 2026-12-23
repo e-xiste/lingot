@@ -4,7 +4,7 @@ Complète `lingot://spec` (deux vues d'exemple, forme, `from`, `where`, filtre o
 
 ## Forme
 
-- `page 20 max 100` : taille par `?limit=` (1 à 100). `sort (a, b)` : tri par `?sort=-a` (recette `tableau`).
+- `page 20 max 100` : taille par `?limit=` (1 à 100). `page 20 numbered 50` : page N par `?page=` (1 à 50), avec ou sans filtre (recette `pagination`). `sort (a, b)` : tri par `?sort=-a` (recette `tableau`).
 - Avant le `select`, sans `;` : `check <cond> else '<code>' [status 404]`, jugé après la règle, répond le code au lieu d'une liste vide (paramètres, `exists`, prédicats ; `null` échoue). Recette `verifications`.
 - Comparaison ou prédicat projeté : `b.user_id = session.user_id as mine` (`null` : anonyme).
 

@@ -184,5 +184,46 @@ fn the_fixes_for_a_browser_table_stay_with_the_browser() {
     ));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     let notes = res.program.unwrap().role_notes.join("\n");
-    assert!(notes.contains("refuses a new browser, which has no row yet"), "{notes}");
+    assert!(
+        notes.contains(
+            "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet"
+        ) && !notes.contains("session.user_id"),
+        "{notes}"
+    );
+}
+
+/// Issue #35 : une action exposée qui remplit la colonne `not null` du
+/// navigateur est notée, et son code est `no_browser`.
+#[test]
+fn an_exposed_write_without_a_browser_is_noted() {
+    let res = check(&app("expose action propose as post \"/api/propose\";"));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let a = p.actions.iter().find(|a| a.name == "propose").unwrap();
+    assert!(a.error_codes.iter().any(|c| c == "no_browser"), "{:?}", a.error_codes);
+    let notes = p.role_notes.join("\n");
+    assert!(notes.contains("the call always fails with `no_browser`"), "{notes}");
+}
+
+/// Rapport n° 83, M3 : « scoped by browser » seulement pour une égalité sur
+/// la colonne du navigateur.
+#[test]
+fn access_says_scoped_by_browser_only_for_the_column_of_the_browser() {
+    let res = check(&app(
+        "view leaky(t text = null) as select p.id, p.title from proposals p where p.visitor = session.visitor or p.title = :t order by p.id limit 5 scan (proposals);\npolicy leaky: public;\nview tagged() as select p.id, p.title from proposals p where p.tag = session.visitor order by p.id limit 5;\npolicy tagged: public;\nview nul() as select p.id, p.title from proposals p where session.visitor is not null order by p.id limit 5 scan (proposals);\npolicy nul: public;\npage \"/\" () load mine = mine() render \"home.html\";\npage \"/l\" () load mine = leaky() render \"home.html\";\npage \"/t\" () load mine = tagged() render \"home.html\";\npage \"/n\" () load mine = nul() render \"home.html\";",
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let text = lingot_check::report::access_text(&res.program.unwrap());
+    let scope_of = |v: &str| {
+        let at = text.find(&format!("view {v}\n")).unwrap_or_else(|| panic!("{text}"));
+        text[at..]
+            .lines()
+            .find(|l| l.trim_start().starts_with("scope:"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(scope_of("mine").contains("scoped by browser"), "{text}");
+    for v in ["leaky", "tagged", "nul"] {
+        assert!(!scope_of(v).contains("scoped by browser"), "{v}: {}", scope_of(v));
+    }
 }

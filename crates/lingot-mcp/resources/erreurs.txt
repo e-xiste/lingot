@@ -352,7 +352,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() limit 10;
 policy v: authenticated;
 # E0402 Vue sans `page` ni `limit`, ou borne invalide
-Une vue qui rend plusieurs lignes finit par `page n` ou `limit n` (n ≤ 1000), jamais les deux. `page n max m` (n ≤ m ≤ 1000) laisse l'appelant choisir la taille par `limit` ; `max` ne suit que `page n`.
+Une vue qui rend plusieurs lignes finit par `page n` ou `limit n` (n ≤ 1000), jamais les deux. `page n max m` (n ≤ m ≤ 1000) laisse l'appelant choisir la taille par `limit` ; `max` ne suit que `page n`. `page n [max m] numbered k` : page N par `page`, k × taille ≤ 100 000.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id;
 policy v: authenticated;

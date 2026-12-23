@@ -505,6 +505,7 @@ pub fn compile_pages(
             // `or` : les vues suivantes, de mêmes colonnes et de même forme.
             let mut alts = Vec::new();
             let mut names = vec![view.name.as_str()];
+            let first_nb = page_number_arg(view, &args);
             for (an, aargs) in &l.alts {
                 let Some(alt) = or_view(c, views, an, &names, view, false) else {
                     ok = false;
@@ -541,6 +542,24 @@ pub fn compile_pages(
                         ok = false;
                     }
                 }
+                // Rapport n° 83, M5 : le numéro de page aussi, et sous la
+                // même borne : sinon il est ignoré par une vue, ou un N
+                // admis par l'une est refusé par l'autre selon l'appelant.
+                let here_nb = page_number_arg(av, &args);
+                let first_given = first_nb.is_some_and(|n| n.1);
+                let here_given = here_nb.is_some_and(|n| n.1);
+                if ok && (first_given != here_given || (first_given && first_nb.map(|n| n.0) != here_nb.map(|n| n.0))) {
+                    c.err(
+                        "E0607",
+                        an.span,
+                        format!(
+                            "`page` is not passed alike to `{}` and `{}` in this `or`",
+                            view.name, av.name
+                        ),
+                        "end every view of the `or` with the same `numbered k` and pass `page => :page` to each, or to none: the view that answers must read the same page number under the same bound",
+                    );
+                    ok = false;
+                }
                 alts.push(LoadAlt {
                     view: alt,
                     args,
@@ -575,10 +594,13 @@ pub fn compile_pages(
                 // Rapport n° 82, m6 : une règle sur le navigateur ne
                 // ferme rien à un navigateur qui a des lignes, mais un
                 // navigateur neuf n'en a aucune.
-                let browser = std::iter::once(&view.policy)
+                let rules: Vec<&Policy> = std::iter::once(&view.policy)
                     .chain(alts.iter().filter_map(|a| views[a.view].as_ref().map(|v| &v.policy)))
-                    .any(Policy::admits_anonymous);
-                let refused = if browser {
+                    .collect();
+                let browser = rules.iter().filter(|r| r.admits_anonymous()).count();
+                let refused = if browser == rules.len() {
+                    "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet (403). A new visitor gets none of them"
+                } else if browser > 0 {
                     "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403). A visitor without an account who is new gets none of them"
                 } else {
                     "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`"
@@ -2209,6 +2231,14 @@ type LoadParams = (Option<usize>, Option<usize>, Option<usize>);
 /// `download`. `owner` : `page` ou `download`, pour les messages. Rend un
 /// argument par paramètre de la vue, les sources du curseur et de la taille
 /// de page, et faux si une erreur a été signalée.
+/// Rapport n° 83, M5 : la borne `numbered k` d'une vue, et si l'appel lui
+/// passe `page`.
+fn page_number_arg(v: &View, args: &[ArgSrc]) -> Option<(u64, bool)> {
+    v.query
+        .numbered
+        .map(|nb| (nb.max, matches!(args.get(nb.param), Some(ArgSrc::Param(_)))))
+}
+
 fn view_args(
     c: &mut Compiler,
     view: &View,
@@ -2291,6 +2321,46 @@ fn view_args(
                 }
             }
             continue;
+        }
+        // `page` d'une vue `page n numbered k` (rapport n° 83, M4) : un
+        // paramètre de requête `int` de la page, avec un défaut. Un segment
+        // de chemin ou un littéral ne se retirerait pas des liens du
+        // composant, et chaque « suivant » rendrait 400. Un export lit la
+        // liste entière : le numéro n'y a pas de sens (m4).
+        if an.name == "page" && view.query.numbered.is_some() {
+            let fix = "declare `page int = 1` on the page and pass `page => :page`: the paginator drops that parameter from its links; a path segment or a literal cannot be dropped, and every next link would answer 400";
+            let fine = owner == "page"
+                && matches!(&ae.kind, ExprKind::Param(pn) if params.iter().any(|x| {
+                    // Nommé `page`, comme `cursor` (rapport n° 49) : le
+                    // composant et `lingot.read` le retirent par son nom.
+                    x.name == *pn && x.name == "page" && x.ty == ColType::Int && !x.required && !x.nullable
+                }));
+            if owner != "page" {
+                c.err(
+                    "E0212",
+                    an.span,
+                    format!(
+                        "a download reads the whole of view `{}`: it takes no page number",
+                        view.name
+                    ),
+                    "remove `page => ...`: an export runs from the first row to the last",
+                );
+                ok = false;
+                continue;
+            }
+            if !fine {
+                c.err(
+                    "E0212",
+                    ae.span,
+                    format!(
+                        "`page` of view `{}` must come from a query parameter `page int = 1` of the page",
+                        view.name
+                    ),
+                    fix,
+                );
+                ok = false;
+                continue;
+            }
         }
         // `limit` : la taille de page, sauf si la vue (qui n'est alors pas
         // `page n max m`) déclare elle-même un paramètre de ce nom.

@@ -87,6 +87,22 @@ view counted() returns one as
   select count(*) as n from proposals p where p.visitor = session.visitor;
 policy counted: public;
 expose view mine as get \"/api/mine\";
+expose action propose as post \"/api/propose\";
+table kept (
+  id    id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  title text not null
+);
+action enroll(email text, password text) as begin
+  let uid = auth_signup(:email, :password);
+  insert into kept (owner, title)
+    select :uid, p.title from proposals p where p.visitor = session.visitor;
+  delete from proposals where visitor = session.visitor;
+end;
+policy enroll: public;
+view kept_mine() as select k.id, k.title from kept k where k.owner = session.user_id order by k.id limit 50;
+policy kept_mine: authenticated;
+page \"/kept\" () load mine = kept_mine() render \"home.html\";
 action propose(title text) as begin
   insert into proposals (title) values (:title);
 end;
@@ -103,7 +119,7 @@ page \"/count\" () load counted = counted() render \"count.html\";
 
 const HOME: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Mine</title></head><body><ul>{{#each mine.rows as p}}<li>{{p.title}}</li><form lingot-action=\"withdraw\"><input type=\"hidden\" name=\"id\" value=\"{{p.id}}\"><button>Withdraw</button></form>{{/each}}</ul><form lingot-action=\"propose\"><input name=\"title\"><button>Propose</button></form></body></html>";
 const COUNT: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Count</title></head><body><p>{{counted.n}}</p></body></html>";
-const SIGNUP: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Up</title></head><body><form lingot-action=\"auth_signup\"><input name=\"email\"><input name=\"password\" type=\"password\"><button>Sign up</button></form><form lingot-action=\"auth_logout\"><button>Sign out</button></form></body></html>";
+const SIGNUP: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Up</title></head><body><form lingot-action=\"auth_signup\"><input name=\"email\"><input name=\"password\" type=\"password\"><button>Sign up</button></form><form lingot-action=\"enroll\"><input name=\"email\"><input name=\"password\" type=\"password\"><button>Join</button></form><form lingot-action=\"auth_logout\"><button>Sign out</button></form></body></html>";
 const LOGIN: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>In</title></head><body><h1>In</h1></body></html>";
 
 async fn start(name: &str) -> (u16, PathBuf) {
@@ -222,12 +238,36 @@ async fn only_the_server_names_a_browser_and_the_api_reads_none() {
     let api = send(port, "GET", "/api/mine", &[("cookie", &ana)], "").await;
     assert_eq!(api.status, 200, "{}", api.body);
     assert!(api.body.contains("\"rows\":[]"), "{}", api.body);
+    // Issue #35 : une écriture sans navigateur le dit.
+    let w = send(
+        port,
+        "POST",
+        "/api/propose",
+        &[("content-type", "application/json"), ("cookie", &ana)],
+        "{\"title\":\"x\"}",
+    )
+    .await;
+    assert_eq!(w.status, 400, "{}", w.body);
+    assert!(w.body.contains("\"no_browser\""), "{}", w.body);
 
-    // m2 : la connexion garde le navigateur et renouvelle son cookie.
+    // Rapport n° 83, M2 : un proxy en authentification Basic envoie
+    // `Authorization` à chaque page ; le navigateur reste lu.
+    let basic = send(
+        port,
+        "GET",
+        "/",
+        &[("cookie", &ana), ("authorization", "Basic dXNlcjpwYXNz")],
+        "",
+    )
+    .await;
+    assert_eq!(basic.titles(), ["Ana one"]);
+
+    // Rapport n° 83, M1 : la connexion change de navigateur (fixation).
     let body = format!("_csrf={token}&_back=%2F&_then=%2F&email=ana%40example.org&password=motdepasse");
     let r = send(port, "POST", "/_action/auth_signup", &[FORM, ("cookie", &ana)], &body).await;
     assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
-    assert_eq!(r.anon().as_deref(), Some(ana.as_str()), "{}", r.head);
+    let renewed = r.anon().expect("a new browser at sign-in");
+    assert_ne!(renewed, ana);
     let session = r
         .head
         .lines()
@@ -235,9 +275,11 @@ async fn only_the_server_names_a_browser_and_the_api_reads_none() {
         .and_then(|v| v.split(';').next())
         .expect("session")
         .to_string();
-    let both = format!("{ana}; lingot_session={session}");
+    let both = format!("{renewed}; lingot_session={session}");
     let page = send(port, "GET", "/", &[("cookie", &both)], "").await;
-    assert_eq!(page.titles(), ["Ana one"]);
+    // Les lignes de l'ancien navigateur ne suivent que par une action de
+    // connexion qui les rattache (recette `visiteur`).
+    assert!(page.titles().is_empty(), "{:?}", page.titles());
     // m1 : la déconnexion change de navigateur.
     let r = send(
         port,
@@ -249,9 +291,50 @@ async fn only_the_server_names_a_browser_and_the_api_reads_none() {
     .await;
     assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
     let after = r.anon().expect("a new browser after sign-out");
-    assert_ne!(after, ana);
+    assert_ne!(after, renewed);
     assert!(
         send(port, "GET", "/", &[("cookie", &after)], "")
+            .await
+            .titles()
+            .is_empty()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rapport n° 83, M1 : la connexion change de navigateur ; l'action qui
+/// connecte lit encore l'ancien et rattache ses lignes au compte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sign_in_action_adopts_the_rows_of_the_browser() {
+    let (port, dir) = start("adopt").await;
+    let first = send(port, "GET", "/", &[], "").await;
+    let ana = first.anon().unwrap();
+    let token = first.csrf();
+    post(port, &ana, &token, "propose", "title=Cart+one").await;
+    post(port, &ana, &token, "propose", "title=Cart+two").await;
+    let body = format!("_csrf={token}&_back=%2F&_then=%2Fkept&email=bea%40example.org&password=motdepasse");
+    let r = send(port, "POST", "/_action/enroll", &[FORM, ("cookie", &ana)], &body).await;
+    assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
+    let renewed = r.anon().expect("new browser");
+    assert_ne!(renewed, ana);
+    let session = r
+        .head
+        .lines()
+        .find_map(|l| l.strip_prefix("set-cookie: lingot_session="))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_string();
+    let kept = send(
+        port,
+        "GET",
+        "/kept",
+        &[("cookie", &format!("{renewed}; lingot_session={session}"))],
+        "",
+    )
+    .await;
+    assert_eq!(kept.titles(), ["Cart one", "Cart two"]);
+    // L'ancien cookie, posé d'avance par un tiers, n'a plus rien.
+    assert!(
+        send(port, "GET", "/", &[("cookie", &ana)], "")
             .await
             .titles()
             .is_empty()

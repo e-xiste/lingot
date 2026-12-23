@@ -1186,7 +1186,7 @@ pub fn upsert_fix(schema: &Schema, action: &str, rule: &str, unscoped: &[usize],
         && !key.split(", ").any(|k| k == v)
     {
         ways.push(format!(
-            "if a row of `{tn}` belongs to the browser in `{tn}.{v}`, make the key the browser's: declare `unique ({v}, {key})` in `table {tn}`, leave `{v}` to its default, and write `on conflict ({v}, {key}) do update ...`"
+            "if a row of `{tn}` belongs to the browser in `{tn}.{v}`, make the key the browser's: declare `unique ({v}, {key})` in `table {tn}` in place of `unique ({key})` (kept, it would still refuse a key another browser holds), leave `{v}` to its default, and write `on conflict ({v}, {key}) do update ...`"
         ));
     }
     match owner_col(schema, table) {

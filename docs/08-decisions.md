@@ -6398,3 +6398,41 @@ Atlas devait servir `?q=…&page=N`. Sans `OFFSET`, son agent précalculait des 
 - Rapidité et coût de développement : plus de positions précalculées ni de table auxiliaire.
 - Performance : bornée et lisible d'avance. Une vue sans `numbered` ne change pas, et les liens « suivant » restent par curseur, sans saut.
 - Coût humain retiré : aucun.
+
+## Écriture sans navigateur : code `no_browser` (issue #35, 23 décembre 2026)
+
+Une action qui remplit une colonne `not null default session.visitor`, appelée sur `/api/` ou depuis `schedule`, répondait `400 invalid_param` sans qu'aucun paramètre soit en cause.
+
+**Décision.**
+- L'écriture échoue avec le code `no_browser`, qui entre dans les codes de l'action et dans `API_ERROR_CODES` (renommable par `[api.errors]`).
+- `lingot check` note toute action exposée dans ce cas : sur `/api/`, elle échoue toujours.
+
+**Face à l'objectif.**
+- Rapidité de développement : l'agent apprend la cause dès `lingot check`, pas en lisant un `invalid_param` trompeur.
+- Coût : un aller-retour de débogage en moins.
+- Capacité et performance : inchangées. Le test ne porte que sur l'insertion d'une colonne `not null` du navigateur.
+
+## Contre-essai de #4 et des corrections de #5 (rapport n° 83, 23 décembre 2026)
+
+Le testeur n'a trouvé aucun défaut critique. La page N est exacte sur toutes les formes de vue essayées, et sur 200 000 lignes. Corrigé :
+
+- **M1, fixation du navigateur.** La signature empêchait de forger un cookie, pas de réemployer un cookie réel posé chez la victime. La connexion pose désormais un cookie neuf, comme elle change de session. L'action qui connecte lit encore l'ancien `session.visitor` : c'est là qu'elle rattache au compte les lignes du navigateur, ce que montre un essai de bout en bout. Ce choix renverse « le navigateur reste le même après la connexion » (issue #5) : la sécurité l'emporte, et le rattachement reste possible.
+- **M2.** Un en-tête `Authorization` n'annule plus `session.visitor` hors de `/api/`, puisqu'un proxy en authentification Basic l'envoie à chaque page.
+- **M3.** `lingot access` ne dit « scoped by browser » que si chaque condition est exactement `x.<col> = session.visitor`, sur une colonne `default session.visitor`.
+- **M4, m1, m4.** `page =>` ne reçoit que le paramètre de requête `page int = 1` de la page (E0212), jamais un littéral, un segment de chemin ou un autre nom. Un `download` ne prend pas de numéro.
+- **M5.** E0607 couvre `page` dans un `load … or`, sous le même `numbered k`.
+- **m2.** La place de `numbered` est dite après `max`, `sort` ou `scan`.
+- **m3.** Sur l'API, l'erreur nomme `page` et donne l'attendu.
+- **m5.** `lingot.read` retire `page` quand il envoie un curseur.
+- **m6.** `:page` ne se lit que dans un `check` (E0207).
+- **m7.** `lingot explain` compte les lignes qui passent le filtre, et dit que les lignes lues pour les trouver comptent dans le budget.
+- **m8.** Spécification et ressources MCP à jour : recette `pagination`, `ref/vues`, fiche E0402.
+- **m9.** Formulation de la note #10 pour des règles toutes sur le navigateur. La correction de l'upsert dit de remplacer `unique (key)`. La spécification ne prétend plus qu'un cookie volé expire à la déconnexion.
+
+**Gardés.** Le cookie de navigateur ne porte pas de date. Un cookie volé vaut jusqu'à la prochaine connexion ou déconnexion de son porteur, comme une session tant qu'elle court. Le dater obligerait à en changer pendant une visite, donc à perdre les lignes du navigateur.
+
+**Face à l'objectif.**
+- Capacité : intacte. Rattacher les lignes à la connexion s'écrit dans l'action de connexion.
+- Sécurité : la fixation ne survit plus à la connexion.
+- Rapidité de développement : toute forme de `page` qui casserait la navigation est refusée à la compilation, avec la forme à écrire.
+- Performance : inchangée.

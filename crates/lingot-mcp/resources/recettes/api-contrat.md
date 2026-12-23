@@ -38,4 +38,4 @@ expose action create_booking as post "/api/bookings" status 201 returns booking(
 invalid_param = "invalid"
 ```
 
-JSON des `expose` ; statut et en-tête `X-Lingot-Error` gardés. Pas les codes des `check`. Clés : `bad_path bad_query body_too_large division_by_zero forbidden foreign_key_violation internal invalid_cursor invalid_json invalid_param invalid_redirect method_not_allowed not_found overflow password_too_short timeout too_costly unauthenticated unique_violation unsupported_media_type`.
+JSON des `expose` ; statut et en-tête `X-Lingot-Error` gardés. Pas les codes des `check`. Clés : `bad_path bad_query body_too_large division_by_zero forbidden foreign_key_violation internal invalid_cursor invalid_json invalid_param invalid_redirect method_not_allowed no_browser not_found overflow password_too_short timeout too_costly unauthenticated unique_violation unsupported_media_type`.

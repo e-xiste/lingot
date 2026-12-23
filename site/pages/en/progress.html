@@ -104,6 +104,7 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 23, 2026</dt>
+<dd><p><strong>Numbered pages and visitor, counter-tested.</strong> Signing in changes the browser, which ends fixation, and the sign-in action still adopts its rows; any form of <code>page</code> that would break the links is refused at compile time.</p></dd>
 <dd><p><strong>Jump to page N of a filtered list.</strong> <code>page 20 numbered 50</code> serves <code>?q=…&amp;page=N</code>, bounded and costed by <code>lingot explain</code>. Atlas could only do it without a filter.</p></dd>
 <dd><p><strong>Visitor without an account, counter-tested.</strong> The browser cookie is signed by the server, ignored by the API and changed at sign-out; the compiler's fixes stay on the browser's side.</p></dd>
 <dd><p><strong>Rows for a visitor without an account.</strong> <code>session.visitor</code> names the browser: a cart or proposals attach to it before any sign-up, guarded by a rule. Atlas had to fabricate an anonymous account for this.</p></dd>

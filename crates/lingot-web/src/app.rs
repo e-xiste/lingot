@@ -855,13 +855,14 @@ fn anon_valid(secret: &[u8], c: &str) -> bool {
 
 /// `session.visitor` d'une requête (rapport n° 82, M1) : jamais sur
 /// `/api/`, où les cookies sont ignorés (appels par jeton et de
-/// l'opérateur), ni pour une requête qui porte un jeton.
+/// l'opérateur). Ailleurs, un en-tête `Authorization` n'y change rien :
+/// un proxy en authentification Basic l'envoie à chaque page (rapport
+/// n° 83, M2).
 fn request_visitor(secret: &[u8], req: &Request<Incoming>) -> Option<Arc<str>> {
-    let h = req.headers();
-    if req.uri().path().starts_with("/api/") || h.contains_key(header::AUTHORIZATION) {
+    if req.uri().path().starts_with("/api/") {
         return None;
     }
-    anon_cookie(secret, h).map(|a| visitor_of(secret, a))
+    anon_cookie(secret, req.headers()).map(|a| visitor_of(secret, a))
 }
 
 /// `session.visitor` pour le cookie de navigateur `anon` (issue #5) :
@@ -3447,13 +3448,16 @@ impl App {
         seen.open(key, user, &payload, lingot_store::value::now_micros() / 1_000_000)
     }
 
-    /// Rapport n° 82, m2 : à la connexion, le cookie du navigateur court
-    /// aussi longtemps que la session, et le navigateur reste le même.
-    fn renew_anon(&self, program: &Program, resp: &mut Resp, headers: &HeaderMap, secure: bool) {
-        if program.uses_visitor
-            && let Some(a) = anon_cookie(&self.secret, headers)
-        {
-            set_cookie(resp, ANON_COOKIE, a, auth::session_micros() / 1_000_000, secure);
+    /// Rapport n° 83, M1 : la connexion change de navigateur, comme elle
+    /// change de session. Un cookie posé d'avance chez la victime (fixation)
+    /// ne la suit pas dans son compte. L'action de connexion lit encore
+    /// l'ancien `session.visitor` : c'est là qu'elle rattache au compte les
+    /// lignes du navigateur. Le cookie neuf court aussi longtemps que la
+    /// session (rapport n° 82, m2).
+    fn renew_anon(&self, program: &Program, resp: &mut Resp, secure: bool) {
+        if program.uses_visitor {
+            let fresh = mint_anon(&self.secret);
+            set_cookie(resp, ANON_COOKIE, &fresh, auth::session_micros() / 1_000_000, secure);
         }
     }
 
@@ -6846,7 +6850,7 @@ impl App {
                     auth::session_micros() / 1_000_000,
                     secure,
                 );
-                self.renew_anon(&live.program, &mut resp, headers, secure);
+                self.renew_anon(&live.program, &mut resp, secure);
                 Self::oidc_cookie(&mut resp, "", secure);
                 resp
             }
@@ -7990,7 +7994,7 @@ impl App {
                     );
                 }
                 if written.session.is_some() {
-                    self.renew_anon(program, &mut resp, &headers, client.secure);
+                    self.renew_anon(program, &mut resp, client.secure);
                 }
                 if action.builtin == Some(Builtin::Logout) {
                     set_cookie(&mut resp, SESSION_COOKIE, "", 0, client.secure);
@@ -8275,6 +8279,25 @@ impl App {
                         Err(b) => fault = fault.or(Some(b)),
                     }
                 }
+            }
+        }
+        // Rapport n° 83, m3 : un numéro de page hors bornes, ou avec un
+        // curseur, se dit comme `limit` : le paramètre et l'attendu.
+        if api.is_view
+            && fault.is_none()
+            && let Some(nb) = program.views[api.target].query.numbered
+            && let Some(Some(Value::Int(n))) = params.get(nb.param)
+        {
+            if !(1..=nb.max as i64).contains(n) {
+                fault = Some(BadParam {
+                    param: "page".into(),
+                    expected: format!("an integer from 1 to {}", nb.max),
+                });
+            } else if *n > 1 && cursor.is_some() {
+                fault = Some(BadParam {
+                    param: "page".into(),
+                    expected: "1 when `cursor` is given: a cursor already names its page".into(),
+                });
             }
         }
         // Un champ inconnu ne passe pas devant un paramètre absent ou mal formé.

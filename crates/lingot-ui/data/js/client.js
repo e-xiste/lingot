@@ -24,8 +24,10 @@ for (const host of document.querySelectorAll("[lingot-module]")) {
   const lingot = {
     // Relit le chargement de l'hôte : les paramètres de la page tels que
     // l'adresse les porte, ceux de `params` par-dessus (`null` en retire un).
+    // Avec un curseur, le numéro de page (`?page=N`) est retiré : un
+    // curseur nomme déjà sa page (rapport n° 83, m5).
     read: (params) =>
-      fetch(location.pathname + "?" + fill(new URLSearchParams(location.search), { ...params, _data: 1 }), {
+      fetch(location.pathname + "?" + fill(new URLSearchParams(location.search), { ...(params && params.cursor != null && !("page" in params) ? { page: null } : {}), ...params, _data: 1 }), {
         headers: { "X-Lingot-Data": host.getAttribute("lingot-data") || "" },
       }).then(json),
     // Appelle une action de `lingot-actions` ; rend ce qu'elle rend.
