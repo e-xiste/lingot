@@ -6274,3 +6274,28 @@ Atlas a relevé deux manques sur ses exports.
 - Rapidité et coût de développement : un mot (`type "text/csv"`) au lieu d'un contournement. Un client d'API lit l'erreur d'un export comme celle de l'API, sans analyser du HTML.
 - Performance : inchangée. Un en-tête de plus à lire, sur une réponse d'erreur seulement.
 - Capacité : gagnée. Un fichier produit sert maintenant un type de données exact. Un type exécutable reste refusé, et peut s'ajouter à la liste sur demande argumentée.
+
+## Contre-essai de #8 et #10 (rapport n° 80, 23 décembre 2026)
+
+Aucun défaut grave. Ont tenu :
+- les deux formes CSV dans les dix langues, la langue venant du cookie ou d'`Accept-Language` ;
+- les valeurs de tous les types, relues sans erreur par Python `csv` ;
+- `or … as csv local`, `HEAD`, et `local` employé comme nom ;
+- la note #10 pour un `or` de 2 à 4 vues, en texte et en JSON, conforme à l'exécution.
+
+Corrigé :
+- *M1.* La correction proposée par la note #10 (des règles `public` et la condition dans le `where`) ne compilait pas : deux vues `public` sont refusées dans un `or` (E0607), et la première répondrait toujours. La note propose maintenant de finir l'`or` par **une** vue `public`, ou de le remplacer par une seule vue `public` dont le `where` porte chaque choix, ou par une page par vue.
+- *M2.* La forme « pour les machines » ajoutait encore une apostrophe devant `-2` ou `+33 6…`. Un signe suivi seulement d'un nombre (chiffres, espaces, point, virgule) n'appelle rien dans un tableur : il reste tel quel, dans les deux formes. L'essai unitaire qui fixait `"'-5"` change, sciemment (règle changée, pas un défaut du code). Les autres textes à risque (`=`, `@`, un signe suivi d'autre chose) restent neutralisés, aussi dans la forme RFC : un fichier `as csv` s'ouvre aussi dans un tableur anglais, qui l'exécuterait. Le texte exact se lit par une route JSON.
+- *m1.* Une faute autour de `local` (`as csv lcoal`, `as local csv`, `as image local`) nomme maintenant `as csv local`.
+- *m2.* `as csv local` sans `[i18n]` est noté : il n'a pas d'effet.
+- *m3.* Pas de note #10 quand la page exige déjà un compte.
+- *m5, m6.* `ref/pages` cite `as csv local` ; `lingot access` écrit `csv local`.
+
+Gardé, et documenté :
+- *m4.* `download … or` et `expose … or` ont le même effet pour un anonyme, sans note pour l'instant. L'issue visait les pages, le cas qu'Atlas a rencontré. Étendre la note aux deux autres formes est noté pour la suite (issue à ouvrir).
+- *m7.* Les en-têtes suivent la langue même en forme RFC : un programme lit les colonnes par position, ou bien l'application traduit ses en-têtes à l'identique.
+
+**Face à l'objectif.**
+- Rapidité et coût de développement : la correction de la note compile du premier coup, et une faute autour de `local` nomme la bonne forme. On évite un aller-retour.
+- Performance : inchangée.
+- Capacité : un programme relit maintenant les nombres signés tels qu'ils sont rangés. La neutralisation des formules reste, et le texte exact reste lisible par JSON : rien n'est perdu.

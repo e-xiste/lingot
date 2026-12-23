@@ -345,3 +345,49 @@ fn header_messages_are_complete_plain_and_used() {
         res.errors
     );
 }
+
+/// Rapport n° 80, m1 : une faute autour de `local` nomme `as csv local`.
+#[test]
+fn a_misplaced_local_names_the_forms_of_an_export() {
+    for (src, word) in [
+        (
+            "download \"/e.csv\" () from top_entries() as csv lcoal;",
+            "as csv local",
+        ),
+        (
+            "download \"/e.csv\" () from top_entries() as local csv;",
+            "as csv local",
+        ),
+        (
+            "download \"/e.csv\" () from top_entries() as image local;",
+            "only follows `as csv`",
+        ),
+    ] {
+        let res = check(&app(src));
+        assert_eq!(res.errors.len(), 1, "{src}: {:#?}", res.errors);
+        let e = &res.errors[0];
+        assert!(e.fix.contains(word), "{src}: {e:?}");
+    }
+}
+
+/// Rapport n° 80, m2 : `as csv local` sans `[i18n]` n'a pas d'effet ; une
+/// note le dit.
+#[test]
+fn a_local_export_without_languages_is_noted() {
+    let p = program(&app("download \"/e.csv\" () from top_entries() as csv local;"));
+    assert!(
+        p.role_notes
+            .iter()
+            .any(|n| n.contains("\"/e.csv\"") && n.contains("no `[i18n]`")),
+        "{:?}",
+        p.role_notes
+    );
+    let text = lingot_check::report::access_text(&p);
+    assert!(text.contains("csv local get /e.csv"), "{text}");
+    let p = program(&app("download \"/e.csv\" () from top_entries() as csv;"));
+    assert!(
+        !p.role_notes.iter().any(|n| n.contains("\"/e.csv\"")),
+        "{:?}",
+        p.role_notes
+    );
+}

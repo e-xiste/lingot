@@ -376,6 +376,9 @@ pub fn compile_pages(
         }
         // Chargements.
         let mut loads: Vec<Load> = Vec::new();
+        // Issue #10 : notes d'un `or` fermé aux visiteurs, gardées jusqu'à ce
+        // que tous les chargements soient connus (rapport n° 80, m3).
+        let mut closed_ors: Vec<(usize, String)> = Vec::new();
         let mut load_tys: Vec<(String, LoadTy)> = Vec::new();
         // Un chargement en erreur : les chemins du gabarit qui en dépendent
         // ne sont pas signalés en plus.
@@ -557,12 +560,16 @@ pub fn compile_pages(
                     alts.iter()
                         .filter_map(|a| views[a.view].as_ref().map(|v| format!("`{}`", v.name))),
                 );
-                c.role_notes.push(format!(
-                    "page \"{}\" loads `{}` from {}: each of these views has a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`. To choose a view by a parameter for every visitor, make the rules `public` and move the condition into each view's `where` (`where :sort = 'name' and ...`: a false condition on parameters reads nothing), or end the `or` with a `public` view",
+                // Rapport n° 80, M1 : deux vues `public` ne se suivent pas dans
+                // un `or` (E0607), et la première répondrait toujours. La
+                // correction sort donc de l'`or`, ou le termine par une seule
+                // vue `public`.
+                closed_ors.push((loads.len(), format!(
+                    "page \"{}\" loads `{}` from {}: each of these views has a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by one page per view",
                     p.path,
                     l.name.name,
                     chain.join(" or ")
-                ));
+                )));
             }
             // Banc n° 4 : deux listes paginées d'une page ne partagent pas
             // leur curseur (« suivant » de l'une rendrait 400 pour l'autre).
@@ -600,6 +607,20 @@ pub fn compile_pages(
                 alts,
                 optional,
             });
+        }
+        // Une page qui exige déjà un compte (`authenticated`, ou un autre
+        // chargement dont aucune vue n'est `public`) ne perd rien de plus.
+        if !p.authenticated {
+            let open = |v: usize| views[v].as_ref().is_some_and(|v| v.policy == Policy::Public);
+            for (at, note) in closed_ors {
+                let gated = loads
+                    .iter()
+                    .enumerate()
+                    .any(|(j, ld)| j != at && !ld.optional && !open(ld.view) && ld.alts.iter().all(|a| !open(a.view)));
+                if !gated {
+                    c.role_notes.push(note);
+                }
+            }
         }
         // Gabarit.
         let mut env = TEnv {
@@ -2042,6 +2063,14 @@ fn csv_download(
             None => f.name.clone(),
         })
         .collect();
+    // Rapport n° 80, m2 : sans traduction, la forme de la langue est celle
+    // de l'anglais, la même que `as csv`.
+    if d.csv_local && !matches!(c.messages, crate::i18n::Keys::Ready(_)) {
+        c.role_notes.push(format!(
+            "download \"{}\" is written `as csv local`, but the application declares no `[i18n]` languages: the file is written with commas and a decimal point, as `as csv` writes it. Write `as csv`, or declare the languages whose form the file should follow",
+            d.path
+        ));
+    }
     let mut headers = Vec::with_capacity(names.len());
     match &c.messages {
         crate::i18n::Keys::Ready(i18n) => {

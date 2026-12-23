@@ -86,12 +86,23 @@ impl Format {
 /// Le texte serait lu comme une formule par un tableur (OWASP, « CSV
 /// Injection », plus strict : saut de ligne, blancs en tête et formes
 /// pleine chasse compris).
+///
+/// Rapport n° 80, M2 : un signe ASCII suivi seulement d'un nombre (chiffres,
+/// espaces, point, virgule : `-2`, `+33 6 12 34 56 78`, `-1,5`) n'appelle
+/// rien ; un tableur le lit comme un nombre ou un texte. Il reste tel quel,
+/// pour qu'un programme relise la valeur rangée.
 pub fn formula_risk(s: &str) -> bool {
     if s.starts_with(['\t', '\r', '\n']) {
         return true;
     }
-    s.trim_start()
-        .starts_with(['=', '+', '-', '@', '\u{FF1D}', '\u{FF0B}', '\u{FF0D}', '\u{FF20}'])
+    let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix(['+', '-'])
+        && rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest.chars().all(|c| c.is_ascii_digit() || matches!(c, ' ' | '.' | ','))
+    {
+        return false;
+    }
+    t.starts_with(['=', '+', '-', '@', '\u{FF1D}', '\u{FF0B}', '\u{FF0D}', '\u{FF20}'])
 }
 
 /// Une cellule de texte : entre guillemets si elle porte le séparateur, un
@@ -518,16 +529,36 @@ mod tests {
             "\u{FF0D}1",
             "\u{FF20}x",
             "=cmd|' /C calc'!A0",
+            "+1+cmd",
+            "-1)",
+            "+33(0)6",
+            "- 2",
+            "-",
+            "+\u{0663}",
         ] {
             assert!(formula_risk(s), "{s:?}");
             let c = cell(s, Format::RFC);
             assert!(c.starts_with("\"'"), "{s:?} -> {c:?}");
             assert!(c.ends_with('"'), "{c:?}");
         }
-        for s in ["", "a=b", "x-1", "café", "1+1", "'quoted", " a"] {
+        for s in [
+            "",
+            "a=b",
+            "x-1",
+            "café",
+            "1+1",
+            "'quoted",
+            " a",
+            "-2",
+            "+33 6 12 34 56 78",
+            "-1,5",
+            "+0.25",
+            "  -40",
+        ] {
             assert!(!formula_risk(s), "{s:?}");
         }
         assert_eq!(cell("=1+1", Format::RFC), "\"'=1+1\"");
+        assert_eq!(cell("-2", Format::RFC), "-2");
         // Le guillemet est doublé après l'apostrophe.
         assert_eq!(cell("=\"a\"", Format::RFC), "\"'=\"\"a\"\"\"");
     }
@@ -570,7 +601,10 @@ mod tests {
         assert_eq!(one(Value::Enum(0), ColType::Enum(0), fr), "in");
         // Une valeur d'énumération passe par la même protection.
         assert_eq!(one(Value::Enum(1), ColType::Enum(0), fr), "\"'=out\"");
-        assert_eq!(one(Value::text("-5"), ColType::Json, fr), "\"'-5\"");
+        // Règle changée le 23 décembre 2026 (rapport n° 80, M2) : un nombre
+        // signé n'est plus précédé d'une apostrophe ; une formule l'est.
+        assert_eq!(one(Value::text("-5"), ColType::Json, fr), "-5");
+        assert_eq!(one(Value::text("-5+1"), ColType::Json, fr), "\"'-5+1\"");
         assert_eq!(
             one(Value::text("{\"a\":1}"), ColType::Json, Format::RFC),
             "\"{\"\"a\"\":1}\""

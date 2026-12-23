@@ -2797,9 +2797,29 @@ page \"/list\" (q text = null) load notes = first_notes(q => :q) or other_notes(
     let note = noted("exists (select 1 from notes m where m.owner = session.user_id)").expect("noted");
     assert!(note.contains("`first_notes` or `other_notes`"), "{note}");
     assert!(
-        note.contains("implies `authenticated`") && note.contains("make the rules `public`"),
+        note.contains("implies `authenticated`") && note.contains("end the `or` with one `public` view"),
         "{note}"
     );
+    // Rapport n° 80, M1 : la correction ne propose plus deux vues `public`
+    // dans un `or` (E0607).
+    assert!(!note.contains("make the rules `public`"), "{note}");
     assert_eq!(noted("public"), None);
     assert_eq!(noted("authenticated"), None);
+    // Rapport n° 80, m3 : pas de note quand la page exige déjà un compte.
+    let cond = "exists (select 1 from notes m where m.owner = session.user_id)";
+    for gate in [
+        views(cond).replace(
+            "page \"/list\" (q text = null)",
+            "page \"/list\" (q text = null) authenticated",
+        ),
+        views(cond).replace(
+            "render \"home.html\";",
+            "load more = first_notes(q => :q) render \"home.html\";",
+        ),
+    ] {
+        let res = check(&app(&gate, HOME, TOML));
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        let notes = res.program.unwrap().role_notes;
+        assert!(!notes.iter().any(|n| n.contains("page \"/list\"")), "{notes:?}");
+    }
 }

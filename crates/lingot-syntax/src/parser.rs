@@ -1741,10 +1741,20 @@ impl<'a> Parser<'a> {
             } else {
                 self.expect_kw(
                     "image",
-                    "a download ends with `as image` (an image shown in the page: `download \"/avatars/{id}\" (id id) from avatar_file(id => :id) as image;`) or `as csv` (the rows of a list view: `download \"/exports/posts.csv\" () from my_posts() as csv;`)",
+                    "a download ends with `as image` (an image shown in the page: `download \"/avatars/{id}\" (id id) from avatar_file(id => :id) as image;`), `as csv` (the rows of a list view, for programs: `download \"/exports/posts.csv\" () from my_posts() as csv;`) or `as csv local` (the same rows in the form of the language, for a spreadsheet: `;` and a decimal comma in French)",
                 )?;
                 image = true;
             }
+        }
+        // Rapport n° 80, m1 : un mot de trop après `as csv` ou `as image`
+        // (`as csv lcoal`, `as image local`) nomme les formes admises.
+        if (csv || image) && matches!(self.peek(), Tok::Word { .. }) && !self.is_kw("limit") {
+            let fix = if csv {
+                "write `as csv;` (comma and decimal point, for programs) or `as csv local;` (the form of the language, for a spreadsheet); `local` is the only word allowed after `as csv`"
+            } else {
+                "write `as image;`: nothing follows it; `local` only follows `as csv`"
+            };
+            return self.unexpected("`;`", fix);
         }
         if self.is_kw("limit") {
             let v = view.name.clone();

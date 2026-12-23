@@ -1133,8 +1133,9 @@ pub fn routes(p: &Program) -> Vec<Route> {
             path: d.path.clone(),
             via: if d.image {
                 "image"
-            } else if d.csv.is_some() {
-                "csv"
+            } else if let Some(c) = &d.csv {
+                // Rapport n° 80, m6 : la forme de la langue se voit.
+                if c.local { "csv local" } else { "csv" }
             } else if d.through.is_some() {
                 "extension"
             } else {
