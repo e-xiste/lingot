@@ -1,6 +1,6 @@
 //! Exécution des actions : une transaction, tout ou rien.
 
-use crate::eval::{Exec, ExecError, Slots, check_policy};
+use crate::eval::{Exec, ExecError, Slots};
 use lingot_check::ir::*;
 use lingot_store::rows::{check_row, conflict_id, id_key};
 use lingot_store::schema::{TREE_JOURNAL, TREE_META};
@@ -519,12 +519,13 @@ fn run_body(
     let _visitor = crate::eval::enter_visitor(auth.visitor.clone());
     // Un seul budget de lecture pour la règle et toutes les instructions.
     let spent = std::cell::Cell::new(0u64);
-    check_policy(
+    crate::eval::check_rule(
         &Exec::new(schema, w, params, user, now)
             .as_operator(operator)
             .foreign_json(foreign)
             .sharing(&spent),
         &action.policy,
+        action.not_found,
         &mut s,
     )?;
     let mut out = Vec::new();

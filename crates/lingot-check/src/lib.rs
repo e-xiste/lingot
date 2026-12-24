@@ -2894,7 +2894,12 @@ fn compile_policy(
                 );
                 return None;
             }
-            Some((Policy::Expr(t.e), report::fmt_expr(e)))
+            let text = if p.else_not_found {
+                format!("{} else not_found", report::fmt_expr(e))
+            } else {
+                report::fmt_expr(e)
+            };
+            Some((Policy::Expr(t.e), text))
         }
     }
 }
@@ -3273,6 +3278,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         policy,
         limit,
         policy_text,
+        not_found: policy_decl.is_some_and(|d| d.else_not_found),
         user_conds: report::user_conds(&v.select, &c.predicates),
         checks,
         query: p.query,
@@ -3928,6 +3934,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         policy,
         limit,
         policy_text,
+        not_found: decl.is_some_and(|d| d.else_not_found),
         stmts,
         returns,
         builtin: None,
@@ -5185,6 +5192,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         },
         policy,
         limit: None,
+        not_found: false,
         stmts: Vec::new(),
         returns,
         builtin: Some(b),

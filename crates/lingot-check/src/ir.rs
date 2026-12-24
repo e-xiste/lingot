@@ -1454,6 +1454,8 @@ pub struct View {
     pub limit: Option<Limit>,
     /// Texte de la règle, pour `lingot access`.
     pub policy_text: String,
+    /// `else not_found` (issue #11) : un refus de la condition répond 404.
+    pub not_found: bool,
     /// Conditions du `where` (et des `join ... on`) qui dépendent de
     /// `session.user_id`, directement ou par un prédicat : texte source, pour
     /// `lingot access`.
@@ -1917,6 +1919,8 @@ pub struct Action {
     /// Débit déclaré dans la règle (`limit ...`).
     pub limit: Option<Limit>,
     pub policy_text: String,
+    /// `else not_found` (issue #11) : un refus de la condition répond 404.
+    pub not_found: bool,
     pub stmts: Vec<CStmt>,
     pub returns: Vec<(String, ColType)>,
     pub builtin: Option<Builtin>,

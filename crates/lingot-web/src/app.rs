@@ -2658,6 +2658,7 @@ fn refuses<R: Reader>(
     user: Option<u64>,
     now: i64,
     spent: &std::cell::Cell<u64>,
+    not_found: bool,
 ) -> Option<ExecError> {
     if user.is_none() || !matches!(policy, Policy::Expr(_)) {
         return None;
@@ -2673,7 +2674,11 @@ fn refuses<R: Reader>(
     // `spent` : le budget de la requête, partagé par les règles d'un `or` de
     // vues (rapport n° 33, B1).
     let ex = Exec::new(schema, r, &vals, user, now).sharing(spent);
-    check_policy(&ex, policy, &mut Slots::new(nslots)).err()
+    // Issue #11 : `else not_found` refuse comme une ligne absente.
+    match check_policy(&ex, policy, &mut Slots::new(nslots)).err() {
+        Some(ExecError::Forbidden) if not_found => Some(ExecError::NotFound),
+        e => e,
+    }
 }
 
 fn json_bad_param(live: &Live, b: &BadParam) -> Resp {
@@ -6545,6 +6550,7 @@ impl App {
                             user,
                             self.clock.now(),
                             &std::cell::Cell::new(0),
+                            action.not_found,
                         )
                         .is_none()
                     })
@@ -7051,11 +7057,16 @@ impl App {
                     client.user,
                     self.clock.now(),
                     &std::cell::Cell::new(0),
+                    action.not_found,
                 )
             });
-            if refusal.is_some() {
+            if let Some(e) = refusal {
                 return error_why(
-                    StatusCode::FORBIDDEN,
+                    if matches!(e, ExecError::NotFound) {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::FORBIDDEN
+                    },
                     "policy",
                     "the rule of this action refuses this upload",
                 );
@@ -7568,6 +7579,7 @@ impl App {
                 client.user,
                 self.clock.now(),
                 &std::cell::Cell::new(0),
+                action.not_found,
             )?;
             Some(match e {
                 ExecError::Failed(code) => fail(&code, None, ""),
@@ -8308,8 +8320,19 @@ impl App {
                 // Un seul budget pour la requête, quel que soit le nombre de
                 // vues de l'`or` jugées.
                 let spent = std::cell::Cell::new(0);
-                let judge = |policy: &Policy, nvals: usize, nslots: usize| {
-                    refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now, &spent)
+                let judge = |policy: &Policy, nvals: usize, nslots: usize, not_found: bool| {
+                    refuses(
+                        &program.schema,
+                        &r,
+                        policy,
+                        nvals,
+                        nslots,
+                        &params,
+                        user,
+                        now,
+                        &spent,
+                        not_found,
+                    )
                 };
                 let refusal = if api.is_view {
                     // `or` : refusé si toutes les vues refusent ; le budget
@@ -8320,8 +8343,9 @@ impl App {
                         .map(|v| &program.views[v]);
                     let mut verdict = Some(ExecError::Forbidden);
                     for v in views {
-                        match judge(&v.policy, v.params.len(), v.nslots) {
-                            Some(ExecError::Forbidden) => {}
+                        match judge(&v.policy, v.params.len(), v.nslots, v.not_found) {
+                            // Le refus de la dernière vue jugée fait la réponse.
+                            Some(e @ (ExecError::Forbidden | ExecError::NotFound)) => verdict = Some(e),
                             Some(e @ ExecError::Failed(_)) if exec_code(&e) == "too_costly" => {
                                 verdict = Some(e);
                                 break;
@@ -8336,7 +8360,7 @@ impl App {
                 } else {
                     let a = &program.actions[api.target];
                     if a.builtin.is_none() {
-                        judge(&a.policy, a.params.len() + a.nlets, a.nslots)
+                        judge(&a.policy, a.params.len() + a.nlets, a.nslots, a.not_found)
                     } else {
                         None
                     }

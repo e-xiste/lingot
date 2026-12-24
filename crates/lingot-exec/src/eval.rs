@@ -2739,6 +2739,20 @@ pub struct ViewResult {
     pub rows_read: u64,
 }
 
+/// Vérifie une règle d'accès ; avec `else not_found` (issue #11), un refus
+/// de la condition se dit comme une ligne absente.
+pub fn check_rule<R: Reader>(
+    ex: &Exec<'_, R>,
+    policy: &Policy,
+    not_found: bool,
+    s: &mut Slots,
+) -> Result<(), ExecError> {
+    match check_policy(ex, policy, s) {
+        Err(ExecError::Forbidden) if not_found => Err(ExecError::NotFound),
+        r => r,
+    }
+}
+
 /// Vérifie une règle d'accès.
 pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots) -> Result<(), ExecError> {
     if !matches!(policy, Policy::Public) {
@@ -2871,7 +2885,7 @@ fn view_as<R: Reader>(
     }
     let mut s = Slots::new(view.nslots);
     // La règle d'abord : un refus ne révèle rien des conditions d'entrée.
-    check_policy(&ex, &view.policy, &mut s)?;
+    check_rule(&ex, &view.policy, view.not_found, &mut s)?;
     view_admitted(&ex, &mut s, view, cursor, limit)
 }
 
@@ -2909,7 +2923,7 @@ pub fn run_view_first<R: Reader>(
             .as_operator(operator)
             .sharing(spent);
         let mut s = Slots::new(call.view.nslots);
-        match check_policy(&ex, &call.view.policy, &mut s) {
+        match check_rule(&ex, &call.view.policy, call.view.not_found, &mut s) {
             Ok(()) => return (i, view_admitted(&ex, &mut s, call.view, call.cursor, call.limit)),
             // La règle refuse : la vue suivante est essayée.
             Err(e @ (ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound)) => last = (i, Err(e)),
@@ -2933,7 +2947,7 @@ pub fn view_admits<R: Reader>(
 ) -> Result<bool, ExecError> {
     let ex = Exec::new(schema, r, params, user, now);
     let mut s = Slots::new(view.nslots);
-    match check_policy(&ex, &view.policy, &mut s) {
+    match check_rule(&ex, &view.policy, view.not_found, &mut s) {
         Ok(()) => Ok(true),
         Err(ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound) => Ok(false),
         Err(e) => Err(e),
@@ -2993,7 +3007,7 @@ pub fn run_view_export<R: Reader>(
 ) -> Result<ViewResult, ExecError> {
     let ex = Exec::new(schema, r, params, user, now);
     let mut s = Slots::new(view.nslots);
-    check_policy(&ex, &view.policy, &mut s)?;
+    check_rule(&ex, &view.policy, view.not_found, &mut s)?;
     for k in &view.checks {
         if !matches!(ex.eval(&k.cond, &mut s)?, Value::Bool(true)) {
             return Err(ExecError::Failed(k.code.clone()));

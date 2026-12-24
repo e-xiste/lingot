@@ -296,6 +296,9 @@ pub struct PolicyDecl {
     /// `limit n [failures] per interval '...' [by account]` (banc n° 4,
     /// 14 décembre 2026) : débit déclaré de la vue ou de l'action.
     pub limit: Option<PolicyLimit>,
+    /// `else not_found` (issue #11, 24 décembre 2026) : un refus de la
+    /// condition répond comme une ligne absente (404), pas 403.
+    pub else_not_found: bool,
 }
 
 /// Débit déclaré dans une règle : au plus `count` appels (ou appels

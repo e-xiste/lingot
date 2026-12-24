@@ -4,7 +4,7 @@ Complète `lingot://spec` (forme d'une règle, règle des écritures en une phra
 
 ## Refus
 
-Écriture refusée par sa règle : 403 même sans ligne (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit.
+Écriture refusée par sa règle : 403 même sans ligne (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit. `policy a: <condition> else not_found;` répond 404 `not_found` à la place, comme une ligne absente.
 
 ## Écritures (E0305)
 

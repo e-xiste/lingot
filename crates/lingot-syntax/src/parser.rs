@@ -1429,6 +1429,7 @@ impl<'a> Parser<'a> {
             && !self.is_kw_at(1, "unscoped")
             && !self.is_kw_at(1, "unguarded")
             && !self.is_kw_at(1, "limit")
+            && !self.is_kw_at(1, "else")
         {
             self.bump();
             return self.unexpected(
@@ -1440,7 +1441,8 @@ impl<'a> Parser<'a> {
         let alone = matches!(self.peek_at(1), Tok::Semi)
             || self.is_kw_at(1, "unscoped")
             || self.is_kw_at(1, "unguarded")
-            || self.is_kw_at(1, "limit");
+            || self.is_kw_at(1, "limit")
+            || self.is_kw_at(1, "else");
         let rule = if self.is_kw("public") && alone {
             self.bump();
             PolicyRule::Public
@@ -1453,6 +1455,31 @@ impl<'a> Parser<'a> {
         } else {
             PolicyRule::Expr(self.expr()?)
         };
+        // `else not_found` (issue #11) : juste après la condition.
+        let mut else_not_found = false;
+        if self.is_kw("else") {
+            let at = self.span();
+            if !matches!(rule, PolicyRule::Expr(_)) {
+                return self.fail(
+                    "E0101",
+                    at,
+                    "unexpected `else`: only a condition refuses a signed-in caller".into(),
+                    "remove `else not_found`, or write the rule as a condition: `policy name: exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else not_found;` (`public` refuses nobody, `authenticated` sends a visitor without an account to the login page, `operator` already answers 404)".into(),
+                );
+            }
+            self.bump();
+            if !self.is_kw("not_found") {
+                let at = self.span();
+                return self.fail(
+                    "E0101",
+                    at,
+                    "expected `not_found` after `else` in a policy".into(),
+                    "write `else not_found` after the condition: a refusal then answers 404, as if the row did not exist; without it, a refusal answers 403".into(),
+                );
+            }
+            self.bump();
+            else_not_found = true;
+        }
         // `limit n [failures] per interval '...' [by account]` (banc n° 4) :
         // après la règle, avant les dérogations.
         let rule_to = self.pos;
@@ -1526,6 +1553,7 @@ impl<'a> Parser<'a> {
             unscoped,
             unguarded,
             limit,
+            else_not_found,
         })
     }
 

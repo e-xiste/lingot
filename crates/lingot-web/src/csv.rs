@@ -337,7 +337,9 @@ pub fn spawn(app: Arc<App>, mut job: Job, max: u64, tx: ChunkSender, slot: Slot,
                         Stop::TooLarge => "export_too_large".to_string(),
                         Stop::View(ExecError::Failed(c)) => c.clone(),
                         Stop::View(ExecError::Bound(c, _)) => (*c).to_string(),
-                        Stop::View(ExecError::Forbidden | ExecError::Unauthenticated) => "policy".into(),
+                        Stop::View(ExecError::Forbidden | ExecError::NotFound | ExecError::Unauthenticated) => {
+                            "policy".into()
+                        }
                         Stop::View(_) => "export_failed".into(),
                     };
                     let _ = tokio::time::timeout(SEND_IDLE, tx.send(Err(crate::live::Cut))).await;

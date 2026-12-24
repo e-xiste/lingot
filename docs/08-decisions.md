@@ -6451,3 +6451,15 @@ La note de l'issue #10 couvre désormais un `download … or` et un `expose view
 `a_successor_that_does_not_confirm_is_killed` échouait une fois sur trois, même seul. Il écrit un script puis le lance, pendant qu'un essai voisin forke : l'enfant hérite du descripteur d'écriture jusqu'à son `exec`, et le noyau refuse alors de lancer le script (`Text file busy`). L'essai relance le `spawn` jusqu'à 50 fois à 20 ms d'intervalle, comme Cargo pour le même cas. Le serveur n'est pas en cause : il ne lance jamais un fichier qu'il vient d'écrire.
 
 **Face à l'objectif.** Une suite qui échoue au hasard coûte des allers-retours à chaque agent. Ni capacité ni performance en jeu.
+
+## `policy … else not_found` (issue #11, 24 décembre 2026)
+
+L'agent de Notes voulait répondre 404 pour une note d'autrui, comme pour une note absente. Il devait écrire un `check` de tête et déclarer `unscoped`, donc affaiblir le contrôle des écritures pour un simple code de réponse. `else not_found`, écrit après une condition, fait répondre un refus comme une ligne absente : 404 et `not_found`, sur une page, un formulaire, l'API et un export. Le jugement de la règle ne change pas ; seule la réponse change. Un visiteur sans compte reste renvoyé à la connexion, ce qui ne révèle rien. Dans un `or`, la réponse est celle de la dernière vue jugée.
+
+*Écarté* : un 404 automatique pour toute règle qui désigne une ligne. Il changerait la réponse de toutes les applications existantes, et 403 dit utilement à un collaborateur qu'il lui manque un droit.
+
+**Face à l'objectif.**
+- Rapidité et coût : trois mots au lieu d'un `check` et d'un `unscoped` à justifier.
+- Sécurité : meilleure. L'existence d'une ligne ne fuit plus, et on ne contourne plus le contrôle des écritures pour l'obtenir.
+- Capacité : gagnée.
+- Performance : inchangée, une branche à la réponse.

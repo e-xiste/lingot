@@ -256,3 +256,35 @@ fn a_closed_or_is_noted_for_a_download_and_an_exposed_view() {
     );
     assert!(!open.contains("each of these views"), "{open}");
 }
+
+/// Issue #11 : `else not_found` suit une condition, et seulement elle.
+#[test]
+fn else_not_found_follows_a_condition_only() {
+    let rule = "exists (select 1 from proposals p where p.id = :id and p.visitor = session.visitor)";
+    let res = check(&app(&format!(
+        "view one(id id) returns one as select p.id, p.title from proposals p where p.id = :id;\npolicy one: {rule} else not_found limit 10 per interval '1 minute';"
+    )));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let one = &p.views[p.view("one").unwrap()];
+    assert!(
+        one.not_found && one.policy_text.ends_with(" else not_found"),
+        "{}",
+        one.policy_text
+    );
+    assert!(!p.actions.iter().find(|a| a.name == "withdraw").unwrap().not_found);
+    for (policy, fix) in [
+        ("public else not_found", "only a condition refuses"),
+        (&format!("{rule} else forbidden") as &str, "expected `not_found`"),
+    ] {
+        let res = check(&app(&format!(
+            "view one(id id) returns one as select p.id, p.title from proposals p where p.id = :id;\npolicy one: {policy};"
+        )));
+        let e = res
+            .errors
+            .iter()
+            .find(|e| e.code == "E0101")
+            .unwrap_or_else(|| panic!("{:#?}", res.errors));
+        assert!(e.message.contains(fix), "{e:?}");
+    }
+}
