@@ -490,6 +490,9 @@ pub struct EffectDecl {
     pub json: Option<(Vec<EffectPair>, Span)>,
     /// `retry n` : nombre total de tentatives.
     pub retry: Option<(u64, Span)>,
+    /// Issue #12 : `retry n every interval '30 seconds'`, un délai constant
+    /// entre deux tentatives (microsecondes, position).
+    pub retry_every: Option<(i64, Span)>,
     pub then: Option<EffectCall>,
     pub els: Option<EffectCall>,
 }

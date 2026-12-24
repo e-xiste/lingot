@@ -42,6 +42,29 @@ action edit(id id, title text = absent, remind_on date = absent) as begin
 end;
 policy edit: public unscoped (notes);
 expose action edit as patch \"/api/notes/{id}\";
+table tags (
+  id    id primary key,
+  name  text not null,
+  color text not null,
+  label text,
+  unique (name)
+);
+action tag(name text, color text = absent, label text = absent) as begin
+  insert into tags (name, color, label) values (:name, coalesce(:color, 'grey'), :label)
+    on conflict (name) do update set color = :color, label = :label;
+end;
+policy tag: public unscoped (tags);
+expose action tag as put \"/api/tags\";
+view tag_of(name text) returns one as select t.color, t.label from tags t where t.name = :name;
+policy tag_of: public;
+expose view tag_of as get \"/api/tags\";
+table pages (id id primary key, title text not null, body text not null max_bytes 200000);
+action page(title text, body text) as begin insert into pages (title, body) values (:title, :body); end;
+policy page: public;
+expose action page as post \"/api/pages\";
+view find(q text) as select p.id from pages p where contains_all(p.title || ' ' || p.body, :q) order by p.id limit 5 scan (pages);
+policy find: public;
+expose view find as get \"/api/find\";
 view note(id id) returns one as select n.title, n.remind_on from notes n where n.id = :id;
 policy note: public;
 expose view note as get \"/api/notes/{id}\";
@@ -136,5 +159,50 @@ async fn try_reads_a_missing_field_as_absent_like_a_form() {
         call(port, "GET", "/api/notes/1", "").await.1,
         "{\"title\":\"c\",\"remind_on\":null}"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Rapport n° 84, M2 et M4 : l'upsert garde la colonne d'un paramètre omis,
+/// et `null` envoyé pour une colonne `not null` est refusé, le champ nommé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upsert_keeps_an_omitted_column_and_null_is_named() {
+    let (port, dir) = start("upsert").await;
+    let tag = |q: &'static str| call(port, "GET", q, "");
+    assert_eq!(
+        call(
+            port,
+            "PUT",
+            "/api/tags",
+            "{\"name\":\"a\",\"color\":\"red\",\"label\":\"L\"}"
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(port, "PUT", "/api/tags", "{\"name\":\"a\",\"label\":\"M\"}")
+            .await
+            .0,
+        200
+    );
+    assert_eq!(tag("/api/tags?name=a").await.1, "{\"color\":\"red\",\"label\":\"M\"}");
+    let (s, b) = call(port, "PUT", "/api/tags", "{\"name\":\"a\",\"color\":null}").await;
+    assert_eq!(s, 400, "{b}");
+    assert!(b.contains("\"param\":\"color\""), "{b}");
+    let (s, b) = call(port, "PATCH", "/api/notes/1", "{\"title\":null}").await;
+    assert!(s == 400 && b.contains("\"param\":\"title\""), "{s} {b}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Rapport n° 84, M3 : chercher dans `title || ' ' || body` ne casse pas
+/// sur une ligne de plus de 64 Kio que la colonne admet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn searching_a_joined_text_reads_long_rows() {
+    let (port, dir) = start("search").await;
+    let long = format!("{{\"title\":\"t\",\"body\":\"{} secret\"}}", "x".repeat(70_000));
+    assert_eq!(call(port, "POST", "/api/pages", &long).await.0, 200);
+    let (s, b) = call(port, "GET", "/api/find?q=t%20secret", "").await;
+    assert_eq!(s, 200, "{b}");
+    assert!(b.contains("\"id\":1"), "{b}");
     let _ = std::fs::remove_dir_all(dir);
 }

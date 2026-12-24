@@ -94,13 +94,16 @@ impl File {
     }
 
     /// The form Lingot reads: the name on the first line, then the content.
-    /// The name line keeps the last 255 characters of the name (its end
-    /// carries the extension): Lingot keeps no more, and refuses a name
-    /// line longer than 4096 bytes.
+    /// The name line keeps the last 1024 characters of the name (its end
+    /// carries the extension), within 4096 bytes: Lingot keeps no more, and
+    /// refuses a longer name line. Report 84, m8: 1024, as the runtime.
     pub fn framed(self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.name.len().min(1024) + 1 + self.bytes.len());
         let kept: Vec<char> = self.name.chars().filter(|c| *c != '\n' && *c != '\r').collect();
-        let from = kept.len().saturating_sub(255);
+        let mut from = kept.len().saturating_sub(1024);
+        while kept[from..].iter().map(|c| c.len_utf8()).sum::<usize>() > 4096 {
+            from += 1;
+        }
         out.extend(kept[from..].iter().collect::<String>().bytes());
         out.push(b'\n');
         out.extend_from_slice(&self.bytes);
@@ -337,15 +340,18 @@ mod tests {
     }
 
     /// Report 63, m1: a name longer than Lingot keeps is cut here, to its
-    /// last 255 characters, instead of failing the call.
+    /// last characters, instead of failing the call. Changed on December 24,
+    /// 2026 (report 84, m8): 1024 characters within 4096 bytes, not 255.
     #[test]
-    fn a_long_name_keeps_its_last_255_characters() {
-        let name = "\u{1F600}".repeat(300) + ".csv";
+    fn a_long_name_keeps_its_last_1024_characters() {
+        let name = "\u{1F600}".repeat(1100) + ".csv";
         let framed = File::new(name, "x").framed();
         let line = std::str::from_utf8(&framed[..framed.len() - 2]).unwrap();
-        assert_eq!(line.chars().count(), 255);
+        assert_eq!(line.chars().count(), 1024);
         assert!(line.ends_with(".csv"));
-        assert!(framed.len() < 4096);
+        assert!(line.len() <= 4096);
+        let short = File::new("a".repeat(300), "x").framed();
+        assert_eq!(short.len(), 300 + 2);
     }
 
     fn read(doc: &[u8]) -> Option<Json> {

@@ -579,6 +579,10 @@ fn group_bytes(v: &Value, out: &mut Vec<u8>) {
 
 /// Débordement d'un calcul : l'exécution s'arrête avec ce code, comme un
 /// `check` raté. Jamais de panique ni d'enroulement.
+/// Rapport n° 84, M3 : plafond du texte où `contains`, `contains_all` et
+/// `starts_with` cherchent (une concaténation de colonnes).
+const HAYSTACK_MAX_BYTES: usize = 64 << 20;
+
 fn overflow() -> ExecError {
     ExecError::Failed("overflow".into())
 }
@@ -996,9 +1000,19 @@ impl<'a, R: Reader> Exec<'a, R> {
     /// une fois par exécution et se prête sans copie ; une colonne se lit
     /// dans la ligne, sans copie (#27 : le compte d'une recherche lit un
     /// million de lignes).
+    /// Rapport n° 84, M3 : le texte où l'on cherche n'est que lu ; un
+    /// `title || ' ' || body` y prend la place de ses parties, déjà bornées
+    /// par leurs colonnes, sans la borne des textes calculés.
+    fn haystack(&self, a: &CExpr, s: &mut Slots) -> Result<Value, ExecError> {
+        let before = self.text_cap.replace(self.text_cap.get().max(HAYSTACK_MAX_BYTES));
+        let v = self.eval(a, s);
+        self.text_cap.set(before);
+        v
+    }
+
     fn text_test(&self, a: &CExpr, b: &CExpr, s: &mut Slots, test: fn(&str, &str) -> bool) -> Result<Value, ExecError> {
         if !row_free_text(b) {
-            return Ok(match (self.eval(a, s)?, self.eval(b, s)?) {
+            return Ok(match (self.haystack(a, s)?, self.eval(b, s)?) {
                 (Value::Text(t), Value::Text(p)) => Value::Bool(test(&t, &p)),
                 _ => Value::Null,
             });
@@ -1022,7 +1036,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         }
         // Le texte d'abord (il peut lui-même calculer un motif), puis le
         // motif prêté.
-        let t = self.eval(a, s)?;
+        let t = self.haystack(a, s)?;
         let memo = self.pattern_memo.borrow();
         Ok(match (t, memo.iter().find(|(k, _)| *k == key).map(|(_, v)| v)) {
             (Value::Text(t), Some(Value::Text(p))) => Value::Bool(test(&t, p)),

@@ -2843,7 +2843,9 @@ fn bound_why(dev: bool, e: &ExecError) -> Option<String> {
 fn exec_page(e: &ExecError, name: &str) -> Resp {
     let hint = match e {
         ExecError::Forbidden => format!("the policy of `{name}` refused this user"),
-        ExecError::NotFound => format!("view `{name}` returned no row"),
+        // Rapport n° 84, m5 : le même texte pour une ligne absente et pour un
+        // refus `else not_found`, et juste pour une action.
+        ExecError::NotFound => format!("`{name}`: not found"),
         ExecError::BadCursor => "the cursor does not belong to this view and these filters".to_string(),
         _ => String::new(),
     };
@@ -6441,6 +6443,12 @@ impl App {
                         "the rule of the action refuses this account for these parameters (`lingot access` shows the rule)"
                             .to_string()
                     }
+                    // Rapport n° 84, m6 : l'essai est un outil de
+                    // développement ; il dit la cause du 404.
+                    ExecError::NotFound if action.not_found => {
+                        "the rule of the action refuses this account for these parameters, or the row is absent (`else not_found` answers 404 to both; `lingot access` shows the rule)"
+                            .to_string()
+                    }
                     // Rapport n° 63, m5 : la borne passée est écrite au
                     // journal du serveur, pas dans la réponse (l'appelant
                     // d'une application n'a pas à la lire) ; l'essai dit
@@ -7747,6 +7755,14 @@ impl App {
                 }
                 continue;
             }
+            // Rapport n° 84, M4 : un champ texte vidé d'un paramètre
+            // `= absent` écrit `''`, comme l'API ; son défaut `null` le
+            // ferait refuser par une colonne `not null`.
+            let absent_param = action.absent.iter().any(|&k| std::ptr::eq(&action.params[k], def));
+            if absent_param && def.ty == ColType::Text && last(&pairs, &def.name).is_some_and(str::is_empty) {
+                params.push(Value::text(""));
+                continue;
+            }
             match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
                 Err(b) => {
@@ -7761,11 +7777,33 @@ impl App {
                 }
             }
         }
+        // Rapport n° 84, M4 : un champ envoyé vide pour un paramètre
+        // `= absent` (non texte) qu'un `set` écrit dans une colonne
+        // `not null` : refusé, le champ nommé.
+        for &i in &action.absent_not_null {
+            let name = &action.params[i].name;
+            if params[i].is_null() && pairs.iter().any(|(k, _)| k == name) {
+                if let Some(resp) = verdict() {
+                    return resp;
+                }
+                return fail(
+                    "invalid_param",
+                    Some(name),
+                    &format!("field `{name}`: a value is required, its column is `not null`"),
+                );
+            }
+        }
         // Issue #11 : le drapeau de chaque paramètre `= absent`, vrai quand
         // le formulaire n'envoie pas son champ (un champ vide est envoyé).
         for &i in &action.absent {
             let name = &action.params[i].name;
-            let sent = pairs.iter().any(|(k, _)| k == name) || files.iter().any(|f| f.name == *name);
+            // Rapport n° 84, M1 : la partie vide qu'un navigateur envoie pour
+            // un champ fichier laissé vide (`filename=""`, aucun octet) n'est
+            // pas un envoi.
+            let sent = pairs.iter().any(|(k, _)| k == name)
+                || files.iter().any(|f| {
+                    f.name == *name && !(f.data.is_empty() && f.filename.as_deref().is_none_or(str::is_empty))
+                });
             params.push(Value::Bool(!sent));
         }
         // Réduction des images (`file as image(n)`) : la règle d'abord, pour
@@ -8321,6 +8359,23 @@ impl App {
                 fault = Some(BadParam {
                     param: "page".into(),
                     expected: "1 when `cursor` is given: a cursor already names its page".into(),
+                });
+            }
+        }
+        // Rapport n° 84, M4 : `null` envoyé pour un paramètre `= absent` qu'un
+        // `set` écrit dans une colonne `not null` : refusé, le champ nommé.
+        if !api.is_view && fault.is_none() {
+            let action = &program.actions[api.target];
+            if let Some(&i) = action
+                .absent_not_null
+                .iter()
+                .find(|&&i| taken[i] && matches!(params.get(i), Some(Some(Value::Null))))
+            {
+                fault = Some(BadParam {
+                    param: action.params[i].name.clone(),
+                    expected:
+                        "a value, not `null`: its column is `not null`; leave the key out to keep the stored value"
+                            .into(),
                 });
             }
         }

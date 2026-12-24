@@ -16,8 +16,9 @@
 
 /// Longueur maximale d'une frontière (RFC 2046).
 pub const MAX_BOUNDARY: usize = 70;
-/// Taille maximale des en-têtes d'une partie.
-pub const MAX_PART_HEAD: usize = 1024;
+/// Taille maximale des en-têtes d'une partie. Rapport n° 84, m9 : 8 Kio,
+/// pour qu'un nom de fichier de 1 024 caractères de 4 octets passe.
+pub const MAX_PART_HEAD: usize = 8 << 10;
 
 /// Une partie du corps.
 #[derive(Debug, PartialEq, Eq)]
@@ -215,7 +216,7 @@ fn walk<'a>(body: &'a [u8], boundary: &str, max_parts: usize, prefix: bool) -> R
             if window.len() < MAX_PART_HEAD + 4 {
                 return if prefix { Ok((parts, None)) } else { Err(truncated) };
             }
-            return Err("the headers of a part are longer than 1024 bytes");
+            return Err("the headers of a part are longer than 8192 bytes");
         };
         let (name, filename) = part_head(&body[at..at + head_len])?;
         if parts.iter().any(|p| p.name == name) {
@@ -757,7 +758,8 @@ mod tests {
         }
         let long = format!(
             "--b\r\nContent-Disposition: form-data; name=\"a\"; filename=\"{}\"\r\n\r\n1\r\n--b--\r\n",
-            "n".repeat(1100)
+            // Borne relevée à 8 Kio le 24 décembre 2026 (rapport n° 84, m9).
+            "n".repeat(9000)
         );
         let cases: Vec<Vec<u8>> = vec![
             b"".to_vec(),

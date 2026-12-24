@@ -15,6 +15,7 @@ pub mod compile;
 pub mod config;
 mod derived;
 pub(crate) mod effects;
+pub use effects::resolve_origin;
 pub mod ext;
 mod formrules;
 mod forms;
@@ -1028,6 +1029,7 @@ pub fn check(src: &SourceSet) -> Checked {
         uses_visitor: false,
         no_browser: false,
         allow_absent: false,
+        absent_not_null: Vec::new(),
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
         page_routes: link_routes(&decls).into_iter().filter(|r| r.1).map(|r| r.0).collect(),
         step_links: (0, false),
@@ -2177,12 +2179,13 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
                 );
             }
             seen.push(&prm.name.name);
-            if prm.default.is_some() {
+            // Rapport n° 84, m7 : `= absent` non plus.
+            if prm.default.is_some() || prm.absent.is_some() {
                 c.err(
                     "E0215",
                     prm.name.span,
                     format!("a {kind} parameter has no default"),
-                    "remove the default",
+                    "remove the default (`= absent` only exists on an action parameter)",
                 );
             }
         }
@@ -3819,6 +3822,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
 
 fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<(Action, Pending)> {
     c.allow_absent = true;
+    c.absent_not_null.clear();
     let prm = params(c, &a.params, &[]);
     c.allow_absent = false;
     no_else_params(c, &a.params, "action");
@@ -3971,6 +3975,11 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     secrets.sort_unstable();
     secrets.dedup();
     let fields = error_fields(&c.schema, &stmts, &unit.auth, prm.len());
+    let absent_not_null: Vec<usize> = absent
+        .iter()
+        .copied()
+        .filter(|&i| c.absent_not_null.contains(&prm[i].name))
+        .collect();
     Some(Action {
         name: a.name.name.clone(),
         params: prm,
@@ -3980,6 +3989,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         limit,
         policy_text,
         not_found: decl.is_some_and(|d| d.else_not_found),
+        absent_not_null,
         absent,
         stmts,
         returns,
@@ -5240,6 +5250,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         limit: None,
         not_found: false,
         absent: Vec::new(),
+        absent_not_null: Vec::new(),
         stmts: Vec::new(),
         returns,
         builtin: Some(b),

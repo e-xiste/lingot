@@ -311,6 +311,17 @@ fn absent_belongs_to_an_action_parameter() {
             "E0203",
             "declared `= absent`",
         ),
+        // Rapport n° 84, m7 et m12.
+        (
+            "predicate p(id id, q text = absent) as exists (select 1 from proposals x where x.id = :id);",
+            "E0215",
+            "has no default",
+        ),
+        (
+            "view v() as select p.id from proposals p where contains_all(p.title, 'a b c d e f g h i j k l m n o p q') order by p.id limit 5 scan (proposals);\npolicy v: public;",
+            "E0110",
+            "at most 16 words",
+        ),
     ] {
         let res = check(&app(src));
         let e = res

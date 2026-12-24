@@ -157,6 +157,9 @@ pub struct Compiler<'a> {
     pub no_browser: bool,
     /// Issue #11 : `= absent` admis (paramètres d'une action).
     pub allow_absent: bool,
+    /// Rapport n° 84, M4 : les paramètres `= absent` écrits par `set` dans
+    /// une colonne `not null` ; `null` envoyé y est refusé avant l'exécution.
+    pub absent_not_null: Vec<String>,
     /// Noms des listes `columns` déclarées : pour dire où elles se
     /// reprennent quand l'une est appelée ailleurs.
     pub columns: Vec<String>,
@@ -2458,6 +2461,20 @@ impl<'a> Compiler<'a> {
                         self.mismatch(x.span, &format!("{what} argument of `{f}`"), ColType::Text, got);
                         return None;
                     }
+                }
+                // Rapport n° 84, m12 : un littéral de plus de seize mots
+                // échouerait à chaque appel.
+                if all
+                    && let CExpr::Const(Value::Text(w)) = &b.e
+                    && w.split_whitespace().count() > 16
+                {
+                    self.err(
+                        "E0110",
+                        args[1].span,
+                        "`contains_all` searches at most 16 words, and this literal has more",
+                        "keep at most 16 words in the literal, or pass the search as a parameter",
+                    );
+                    return None;
                 }
                 Some(Typed {
                     e: if all {
@@ -6270,7 +6287,26 @@ impl<'a> Compiler<'a> {
             // (rapport n° 33, M1).
             // `excluded.id` passe d'abord : son E0216 (plus bas) dit la vraie
             // cause, avant le type ou le domaine (rapport n° 33, B7).
-            match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none) {
+            // Rapport n° 84, M2 : `do update set c = :p`, `p` déclaré
+            // `= absent`, garde la colonne quand il manque, comme `update`.
+            let flag = match &e.kind {
+                ExprKind::Param(p) => unit.params.iter().position(|x| x.name == absent_flag(p)),
+                _ => None,
+            };
+            if flag.is_some()
+                && t.cols[c].not_null
+                && let ExprKind::Param(p) = &e.kind
+            {
+                self.absent_not_null.push(p.clone());
+            }
+            let v = self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none);
+            let v = v.map(|mut v| {
+                if flag.is_some() {
+                    v.nullable = false;
+                }
+                v
+            });
+            match v {
                 Some(v) if any_expr(&v.e, &|x| matches!(x, CExpr::Col { slot, col: 0 } if *slot == excluded)) => {
                     exprs.push((e.span, v.e));
                 }
@@ -6279,7 +6315,13 @@ impl<'a> Compiler<'a> {
                         && self.same_domain(out, &[(cur, ti), (excluded, ti)], &[], ti, c, &v.e, e.span) =>
                 {
                     exprs.push((e.span, v.e.clone()));
-                    sets.push((c, v.e));
+                    let set = match flag {
+                        Some(f) => {
+                            CExpr::Case(vec![(CExpr::Param(f), CExpr::Col { slot: cur, col: c })], Box::new(v.e))
+                        }
+                        None => v.e,
+                    };
+                    sets.push((c, set));
                 }
                 _ => ok = false,
             }
@@ -6839,6 +6881,12 @@ impl<'a> Compiler<'a> {
                         // la colonne ; `null` envoyé est refusé par le
                         // contrôle de la ligne (`invalid_param`).
                         let absent_set = matches!(&e.kind, ExprKind::Param(p) if unit.params.iter().any(|x| x.name == absent_flag(p)));
+                        if absent_set
+                            && self.schema.tables[ti].cols[c].not_null
+                            && let ExprKind::Param(p) = &e.kind
+                        {
+                            self.absent_not_null.push(p.clone());
+                        }
                         let t = t.map(|mut t| {
                             if absent_set {
                                 t.nullable = false;

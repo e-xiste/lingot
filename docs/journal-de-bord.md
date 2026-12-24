@@ -1677,3 +1677,5 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #11 : `contains_all(texte, mots)` ; `limit` vide gardé comme absent (décision).
 - Issue #11 : un corps relevé ne prend une place d'envoi qu'au-delà de 64 Kio.
 - Issue #11 : `patch` et paramètres `= absent` (modification partielle) ; #11 complète.
+- Issue #12 : origine d'effet lue dans l'environnement (`{origin:NOM}`), reprises constantes (`retry n every interval`).
+- Rapport n° 84 : 4 majeurs et 14 mineurs corrigés (absent par formulaire, upsert, planification ; recherche sur texte joint ; notes et messages).

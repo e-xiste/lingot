@@ -299,7 +299,14 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                     ..Default::default()
                 });
             }
-            let params = a.params.iter().map(|p| p.default.clone()).collect();
+            // Rapport n° 84, m14 : une planification ne passe aucun
+            // paramètre ; ceux qui sont déclarés `= absent` sont absents.
+            let params = a
+                .params
+                .iter()
+                .map(|p| p.default.clone())
+                .chain(a.absent.iter().map(|_| Value::Bool(true)))
+                .collect();
             let done = run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default())?;
             Written {
                 values: done.values,

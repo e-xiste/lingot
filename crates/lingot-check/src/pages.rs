@@ -1311,6 +1311,21 @@ pub fn compile_pages(
                 ));
             }
         }
+        // Rapport n° 84, m2 : une vue seule exposée dont la règle lit
+        // `session.visitor` n'admet personne sur l'API.
+        if ok
+            && alts.is_empty()
+            && !operator
+            && e.is_view
+            && let Some(v) = views[target].as_ref()
+            && matches!(v.policy, Policy::Expr(_))
+            && v.policy.admits_anonymous()
+        {
+            c.role_notes.push(format!(
+                "exposed path \"{}\" reads `{}`, whose rule is a condition on `session.visitor`: `session.visitor` is null under `/api/`, so the route admits no caller, with or without a token (403). Expose a view whose rule reads `session.user_id`, or serve these rows on a page",
+                e.path, v.name
+            ));
+        }
         if ok {
             apis.push(Api {
                 rows_only: e.rows_only.is_some(),
@@ -5715,15 +5730,19 @@ fn closed_or_note(subject: &str, rules: &[&Policy], site: OrSite) -> String {
     let refused = if site == OrSite::Api {
         // `session.visitor` est nul sur `/api/` : une règle qui le lit n'y
         // admet personne sans compte.
-        if browser > 0 {
-            "a rule written as a condition, and `session.visitor` is null under `/api/`, so a caller without an account gets none of them (401)"
+        // Rapport n° 84, m1 : une règle sur `session.visitor` répond 403 sur
+        // l'API, à tout appelant.
+        if browser == rules.len() {
+            "a rule written as a condition on `session.visitor`, which is null under `/api/`, so the route admits no caller, with or without a token (403); expose a view whose rule reads `session.user_id`, or serve these rows on a page"
+        } else if browser > 0 {
+            "a rule written as a condition, and `session.visitor` is null under `/api/`, so a caller without an account gets none of them (403)"
         } else {
             "a rule written as a condition, which implies `authenticated`, so a caller without an account gets none of them (401)"
         }
     } else if browser == rules.len() {
-        "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet (403). A new visitor gets none of them"
+        "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet (403, or 404 with `else not_found`). A new visitor gets none of them"
     } else if browser > 0 {
-        "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403). A visitor without an account who is new gets none of them"
+        "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403, or 404 with `else not_found`). A visitor without an account who is new gets none of them"
     } else if site == OrSite::Page {
         "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`"
     } else {

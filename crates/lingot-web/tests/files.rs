@@ -986,7 +986,8 @@ async fn forged_or_malformed_bodies_are_refused() {
     let extra_header = String::from_utf8_lossy(&multipart(&[("_csrf", None, t), id]))
         .replace("name=\"booking_id\"", "name=\"booking_id\"\r\nX-Extra: 1")
         .into_bytes();
-    let long_header = multipart(&[("_csrf", None, t), id, ("doc", Some(&"n".repeat(1100)), PNG)]);
+    // Borne relevée à 8 Kio le 24 décembre 2026 (rapport n° 84, m9).
+    let long_header = multipart(&[("_csrf", None, t), id, ("doc", Some(&"n".repeat(9000)), PNG)]);
     for (what, body) in [
         ("empty", b"--".to_vec()),
         ("truncated", truncated),

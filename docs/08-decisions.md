@@ -6545,3 +6545,58 @@ L'agent de Notes ne pouvait pas distinguer `"remind_on": null` (retirer le rappe
 - Rapidité et coût : une déclaration et une ligne `update`, au lieu de paramètres sentinelles et de `case`.
 - Performance : un booléen par paramètre `= absent`.
 - Sécurité : inchangée. Le drapeau ne lie rien hors des paramètres déclarés, et le contrôle d'écriture juge le `set` comme avant.
+
+## Effets : origine lue dans l'environnement, reprises constantes (issue #12, 24 décembre 2026)
+
+L'agent de Fil a rencontré deux manques sur les effets :
+- **L'URL du service de courrier ne pouvait pas changer d'un déploiement à l'autre.** Son `run.sh` recopiait l'application pour réécrire l'URL.
+- **Les reprises s'allongeaient jusqu'à 2 h.** L'e-mail arrivait 5 minutes après le retour du service. L'agent a contourné cela par une table `outbox` et une planification toutes les 2 s, qui journalisait `idle` à chaque passage.
+
+Deux ajouts :
+- **`post "{origin:MAIL}/v1/messages"`.** L'origine (schéma, hôte, port, préfixe de chemin éventuel) est lue au démarrage dans `LINGOT_ORIGIN_MAIL`, et contrôlée comme une URL littérale : `https://`, ou `http://` vers la boucle locale, sans paramètre, requête ni fragment. Le chemin reste littéral, avec ses `{param}` encodés. Si l'origine est absente ou refusée, `lingot serve` ne démarre pas, comme pour un secret manquant, et `lingot dev` prévient.
+- **`retry n every interval '30 seconds'`.** L'attente entre deux tentatives devient constante, de 1 s à 2 h (E0110 hors de ces bornes). Un `Retry-After` plus long l'emporte toujours, plafonné à 2 h.
+
+*Écartés.*
+- Une URL entière calculée, par exemple `secret('URL') || '/x'` : elle ouvrirait la porte à un hôte venu d'une donnée.
+- Une section `[effects.origins]` dans lingot.toml : elle ne règle pas le changement d'hôte par déploiement, qui est le besoin.
+- Une suite d'attentes réglable terme à terme : une attente constante suffit au besoin relevé, et se lit d'un coup d'œil.
+
+**Face à l'objectif.**
+- Capacité : gagnée. Une même application se déploie en préproduction et en production sans copie ; un service à reprendre vite se déclare.
+- Rapidité et coût : le contournement de Fil (table `outbox`, planification, `run.sh` qui réécrit la source) disparaît.
+- Performance : inchangée. L'origine est lue une fois, au démarrage.
+- Sécurité : l'hôte reste fixé par l'exploitant, jamais par une donnée, et il est contrôlé avant le démarrage.
+
+## Rapport n° 84 : corrections (24 décembre 2026)
+
+Contre-essai des livraisons du 24 décembre : 0 critique, 4 majeurs, 14 mineurs.
+
+**Majeurs, tous corrigés :**
+- **M1.** La partie vide qu'un navigateur envoie pour un champ fichier laissé vide n'est plus un envoi : un paramètre `file = absent` garde le fichier.
+- **M2.** `do update set c = :p` garde la colonne quand le paramètre `= absent` manque, comme `update`.
+- **M3.** Le texte où cherchent `contains`, `contains_all` et `starts_with` n'est que lu : il échappe à la borne de 64 Kio des textes calculés, jusqu'à 64 Mio. Auparavant, une seule ligne longue cassait `contains_all(n.title || ' ' || n.body, :q)` pour tous.
+- **M4.** Un champ texte vidé dans un formulaire vaut `''`, comme l'API. Le vérificateur note les paramètres `= absent` qu'un `set` écrit dans une colonne `not null` : `null` envoyé y est refusé avant l'exécution, en nommant le champ.
+
+**Mineurs corrigés :**
+- **m1 à m3.** Notes justes : 403 sur l'API, une note pour une vue seule exposée sur `session.visitor`, « 404 with `else not_found` ».
+- **m4.** Un `else not_found` mal placé dit où le mettre.
+- **m5.** Page 404 neutre : « `nom`: not found ».
+- **m6.** `lingot try` dit la cause d'un 404 `else not_found`.
+- **m7.** E0215 pour `= absent` dans un prédicat ou une fonction.
+- **m8.** Le kit garde 1 024 caractères de nom, dans 4 096 octets.
+- **m9.** Les en-têtes d'une partie `multipart` passent de 1 Kio à 8 Kio.
+- **m10, m13.** Spécification à jour sur l'export et sur la borne des parties.
+- **m11.** `patch` figure dans les méthodes d'effet.
+- **m12.** Un littéral de plus de 16 mots dans `contains_all` est refusé à la compilation (E0110).
+- **m14.** Une planification ou une suite d'effet qui ne nomme pas un paramètre `= absent` le passe absent : sa colonne est gardée.
+
+*Essais changés.* Les changements sont datés dans le code :
+- `contract.rs` : texte de la page 404 ;
+- `files.rs` et `multipart.rs` : borne des en-têtes ;
+- test du kit : 1 024 caractères.
+
+**Face à l'objectif.**
+- Capacité : M1 à M4 rendent la modification partielle sûre par formulaire, par upsert et par planification. M3 rend une recherche publique robuste.
+- Rapidité et coût : les erreurs nomment leur champ, et les notes disent le vrai statut.
+- Performance : inchangée. Le plafond de 64 Mio ne coûte que ce que la ligne pèse déjà.
+- Sécurité : la page 404 ne trahit pas plus qu'avant, et l'hôte, le corps et la mémoire restent bornés.

@@ -99,6 +99,54 @@ pub(crate) struct Url {
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) path: Vec<EffectSeg>,
+    /// Issue #12 : le nom de l'origine lue dans l'environnement.
+    pub(crate) origin: Option<String>,
+}
+
+/// L'URL d'un effet : littérale, ou `{origin:NOM}` suivi d'un chemin
+/// littéral. L'origine se lit au démarrage (`resolve_origin`).
+pub(crate) fn parse_effect_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, String)> {
+    let Some(rest) = url.strip_prefix("{origin:") else {
+        return parse_url(url, params);
+    };
+    let form = "write `\"{origin:MAIL}/v1/messages\"`: an upper-case name, then a literal path; set `LINGOT_ORIGIN_MAIL=https://mail.example.com` (scheme, host, optional port and path prefix) where the server runs";
+    let Some((name, path)) = rest.split_once('}') else {
+        return Err((
+            format!("effect URL `{url}` has a malformed `{{origin:NAME}}`"),
+            form.to_string(),
+        ));
+    };
+    let name_ok = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    if !name_ok || !(path.is_empty() || path.starts_with('/')) {
+        return Err((
+            format!("effect URL `{url}` has a malformed `{{origin:NAME}}`"),
+            form.to_string(),
+        ));
+    }
+    let mut u = parse_url(&format!("https://origin.invalid{path}"), params)?;
+    u.host = String::new();
+    u.port = 0;
+    u.origin = Some(name.to_string());
+    Ok(u)
+}
+
+/// Issue #12 : l'origine lue dans l'environnement, `https://hôte[:port][/préfixe]`
+/// (ou `http://` vers la boucle locale), sans paramètre, requête ni
+/// fragment. Rend (https, hôte, port, préfixe sans `/` final).
+pub fn resolve_origin(value: &str) -> Result<(bool, String, u16, String), String> {
+    let u = parse_url(value.trim_end_matches('/'), &[]).map_err(|(m, _)| m)?;
+    let mut prefix = String::new();
+    for seg in &u.path {
+        match seg {
+            EffectSeg::Lit(l) => prefix.push_str(l),
+            EffectSeg::Param(_) => return Err(format!("origin `{value}` has a `{{param}}`")),
+        }
+    }
+    Ok((u.https, u.host, u.port, prefix.trim_end_matches('/').to_string()))
 }
 
 const URL_FORM: &str = "write a literal URL such as `\"https://api.example.com/v1/items/{id}\"`: `https://`, a host name, an optional port, then a path whose `{name}` segments are parameters of the effect";
@@ -120,7 +168,7 @@ pub(crate) fn parse_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, 
     if authority.contains(['@', '{', '}', '?', '#']) || authority.is_empty() {
         return Err((
             format!("effect URL `{url}` has no fixed host"),
-            "the host is written in full in the source and never comes from a parameter: `\"https://api.example.com/users/{id}\"`; no `user:password@`, no `{param}` before the first `/` of the path".to_string(),
+            "the host is written in full in the source and never comes from a parameter: `\"https://api.example.com/users/{id}\"`; no `user:password@`, no `{param}` before the first `/` of the path; for a host set where the server runs, write `\"{origin:MAIL}/v1/messages\"` and `LINGOT_ORIGIN_MAIL`".to_string(),
         ));
     }
     let (host, port_text) = if let Some(r) = authority.strip_prefix("[::1]") {
@@ -237,6 +285,7 @@ pub(crate) fn parse_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, 
         host,
         port,
         path: segs,
+        origin: None,
     })
 }
 
@@ -567,7 +616,14 @@ fn call_args(
         }
         given[ai] = Some(arg);
     }
-    let mut out = Vec::with_capacity(given.len());
+    // Rapport n° 84, m14 : un paramètre `= absent` que l'appel ne nomme pas
+    // est absent ; son drapeau suit les paramètres déclarés.
+    let flags: Vec<EffectArg> = action
+        .absent
+        .iter()
+        .map(|&i| EffectArg::Const(Value::Bool(given[i].is_none())))
+        .collect();
+    let mut out = Vec::with_capacity(given.len() + flags.len());
     for ((p, g), faulty) in action.params.iter().zip(given).zip(faulty) {
         match g {
             Some(a) => out.push(a),
@@ -584,6 +640,7 @@ fn call_args(
             None => out.push(EffectArg::Const(p.default.clone())),
         }
     }
+    out.extend(flags);
     ok.then_some(out)
 }
 
@@ -611,7 +668,7 @@ pub(crate) fn compile(
         };
         let Some(params) = &sig.params else { continue };
         let mut ok = true;
-        let url = match parse_url(&e.url.0, params) {
+        let url = match parse_effect_url(&e.url.0, params) {
             Ok(u) => {
                 let mut fit = true;
                 for seg in &u.path {
@@ -671,7 +728,7 @@ pub(crate) fn compile(
                     "E0801",
                     *span,
                     format!("a `{}` effect has no body", e.method.word()),
-                    "remove `json (...)`, pass the values with `query (...)`, or use `post` or `put`",
+                    "remove `json (...)`, pass the values with `query (...)`, or use `post`, `put` or `patch`",
                 );
                 None
             }
@@ -718,9 +775,11 @@ pub(crate) fn compile(
             headers,
             json,
             retry,
+            retry_every: e.retry_every.map(|(m, _)| (m / 1_000_000) as u64),
             then,
             els,
             secrets,
+            origin: url.origin,
         });
     }
     // Les indices des `perform` suivent `sigs` : un effet écarté rend le
@@ -862,6 +921,28 @@ mod tests {
             assert!(got.is_err(), "{url} must be refused");
             let (msg, fix) = got.err().unwrap();
             assert!(!msg.is_empty() && !fix.is_empty(), "{url}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_url_is_read_from_its_name_then_a_literal_path() {
+        let u = parse_effect_url("{origin:MAIL_1}/v1/send", &[]).unwrap();
+        assert_eq!((u.origin.as_deref(), u.host.as_str()), (Some("MAIL_1"), ""));
+        for bad in ["{origin:mail}/x", "{origin:}/x", "{origin:A}x", "{origin:A"] {
+            assert!(parse_effect_url(bad, &[]).is_err(), "{bad}");
+        }
+        assert_eq!(
+            resolve_origin("http://127.0.0.1:8099/mail/").unwrap(),
+            (false, "127.0.0.1".into(), 8099, "/mail".into())
+        );
+        assert_eq!(resolve_origin("https://api.example.com").unwrap().3, "");
+        for bad in ["http://example.com", "https://a.b/x?y", "ftp://a", "https://a.b/{p}"] {
+            assert!(resolve_origin(bad).is_err(), "{bad}");
         }
     }
 }

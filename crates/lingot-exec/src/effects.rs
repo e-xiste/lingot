@@ -147,6 +147,10 @@ pub fn build(
     if params.len() != effect.params.len() {
         return Err("parameters do not match the effect".into());
     }
+    if effect.host.is_empty() {
+        let name = effect.origin.as_deref().unwrap_or("");
+        return Err(format!("origin `{name}` is not set (LINGOT_ORIGIN_{name})"));
+    }
     let target = target(effect, params, enums)?;
     let mut headers = Vec::with_capacity(effect.headers.len());
     for (name, parts) in &effect.headers {
@@ -213,10 +217,17 @@ const DELAYS: [u64; 4] = [10, 60, 300, 1800];
 /// de 1) : 10 s, 1 min, 5 min, 30 min, puis 2 h. `Retry-After`, en secondes,
 /// l'emporte s'il est plus long, sans dépasser 2 h.
 pub fn retry_delay(attempts: u32, retry_after: Option<u64>) -> u64 {
-    let base = DELAYS
-        .get(attempts.saturating_sub(1) as usize)
-        .copied()
-        .unwrap_or(DELAY_MAX_SECONDS);
+    retry_delay_every(attempts, retry_after, None)
+}
+
+/// Issue #12 : `every`, l'attente constante déclarée, remplace la suite.
+pub fn retry_delay_every(attempts: u32, retry_after: Option<u64>, every: Option<u64>) -> u64 {
+    let base = every.unwrap_or_else(|| {
+        DELAYS
+            .get(attempts.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or(DELAY_MAX_SECONDS)
+    });
     base.max(retry_after.unwrap_or(0)).min(DELAY_MAX_SECONDS)
 }
 
@@ -273,10 +284,12 @@ pub fn call_params(
     body: &str,
     json: Option<&str>,
 ) -> Vec<Value> {
+    // Les paramètres déclarés, puis les drapeaux `= absent` (rapport n° 84,
+    // m14).
     call.args
         .iter()
-        .zip(&action.params)
-        .map(|(arg, _)| match arg {
+        .take(action.params.len() + action.absent.len())
+        .map(|arg| match arg {
             EffectArg::Const(v) => v.clone(),
             EffectArg::Param(i) => params.get(*i).cloned().unwrap_or(Value::Null),
             EffectArg::Status => Value::Int(i64::from(status)),
@@ -358,6 +371,8 @@ mod tests {
             then: None,
             els: None,
             secrets: vec!["KEY".into()],
+            origin: None,
+            retry_every: None,
         }
     }
 
@@ -477,6 +492,10 @@ mod tests {
         assert_eq!(retry_delay(3, Some(100)), 300);
         assert_eq!(retry_delay(1, Some(86_400)), 7200);
         assert_eq!(retry_delay(0, None), 10);
+        // Issue #12 : une attente constante ; `Retry-After` plus long l'emporte.
+        assert_eq!(retry_delay_every(5, None, Some(30)), 30);
+        assert_eq!(retry_delay_every(1, Some(120), Some(30)), 120);
+        assert_eq!(retry_delay_every(1, Some(86_400), Some(30)), 7200);
         assert_eq!(parse_retry_after(" 120 "), Some(120));
         for bad in ["", "-1", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT", "99999999999999999999"] {
             assert_eq!(parse_retry_after(bad), None, "{bad}");
@@ -537,6 +556,8 @@ mod tests {
                 ("rate".into(), EffectValue::Param(1)),
             ]),
             secrets: Vec::new(),
+            origin: None,
+            retry_every: None,
             ..effect()
         };
         let params = [Value::Int(-1250), Value::Int(550)];

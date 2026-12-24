@@ -1269,6 +1269,22 @@ fn effect_declaration() {
         let Decl::Effect(e) = &d[0] else { panic!() };
         assert_eq!(e.method, m);
     }
+    // Rapport n° 84, m4 : `else not_found` mal placé dit où le mettre.
+    let e = err("policy a: session.user_id = 1 unscoped (t) else not_found;");
+    assert!(
+        e.code == "E0101" && e.fix.contains("right after the condition"),
+        "{e:?}"
+    );
+    // Issue #12 : une attente constante entre les tentatives, de 1 s à 2 h.
+    let d = ok("effect e() as post \"https://example.com/\" retry 20 every interval '30 seconds';");
+    let Decl::Effect(e) = &d[0] else { panic!() };
+    assert_eq!(e.retry_every.map(|r| r.0), Some(30_000_000));
+    for bad in ["'0 seconds'", "'3 hours'", "'soon'"] {
+        let e = err(&format!(
+            "effect e() as post \"https://example.com/\" retry 2 every interval {bad};"
+        ));
+        assert_eq!(e.code, "E0110", "{bad}: {e:?}");
+    }
 }
 
 #[test]

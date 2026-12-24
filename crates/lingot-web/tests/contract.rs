@@ -1085,7 +1085,8 @@ async fn a_download_answers_the_error_page_of_a_view_check() {
         get_as(port, "/docs/1?v=1", &session).await,
         (
             404,
-            error_html("Not Found", "not_found", "view `doc_file` returned no row")
+            // Texte changé le 24 décembre 2026 (rapport n° 84, m5).
+            error_html("Not Found", "not_found", "`doc_file`: not found")
         )
     );
 }
@@ -1165,7 +1166,8 @@ async fn server_error_codes_are_renamed_in_api_answers() {
         get(port, "/bookings/999").await,
         (
             404,
-            error_html("Not Found", "not_found", "view `booking` returned no row")
+            // Texte changé le 24 décembre 2026 (rapport n° 84, m5).
+            error_html("Not Found", "not_found", "`booking`: not found")
         )
     );
     let r = send(port, "GET", &format!("/agenda/{staff}?limit=abc"), &[], "").await;

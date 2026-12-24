@@ -18,7 +18,7 @@
 use crate::app::{App, Live};
 use crate::client::Client;
 use crate::writer::{JobWrite, Write};
-use lingot_exec::effects::{Verdict, body_json, body_text, build, classify, retry_delay, wants_json};
+use lingot_exec::effects::{Verdict, body_json, body_text, build, classify, retry_delay_every, wants_json};
 use lingot_exec::jobs::{self, Job, State};
 use lingot_store::value::{ColType, Value, write_text};
 use lingot_syntax::diag::json_str;
@@ -216,7 +216,7 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
                 id,
                 attempts,
                 status,
-                delay_micros: (retry_delay(attempts, retry_after) * 1_000_000) as i64,
+                delay_micros: (retry_delay_every(attempts, retry_after, effect.retry_every) * 1_000_000) as i64,
             }
         }
         _ => {

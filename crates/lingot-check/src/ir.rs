@@ -595,6 +595,8 @@ pub const BATCHES_RESERVED_PER_RUN: u64 = 4;
 pub const BATCHES_PENDING_HARD_MAX: u64 = 20_000;
 /// Préfixe de la variable d'environnement d'un `secret('NOM')`.
 pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
+/// Issue #12 : l'origine d'un effet `"{origin:NOM}/chemin"`.
+pub const ORIGIN_ENV_PREFIX: &str = "LINGOT_ORIGIN_";
 
 /// Codes d'erreur que le serveur produit lui-même dans les réponses JSON des
 /// routes `expose` : les seuls que `[api.errors]` renomme. Les codes des
@@ -1927,6 +1929,9 @@ pub struct Action {
     /// Issue #11 : rangs des paramètres déclarés `= absent`. Le k-ième a son
     /// drapeau (vrai quand il manque) au rang `params.len() + k`.
     pub absent: Vec<usize>,
+    /// Rapport n° 84, M4 : ceux qu'un `set` écrit dans une colonne
+    /// `not null` ; `null` envoyé est refusé, le champ nommé.
+    pub absent_not_null: Vec<usize>,
     pub stmts: Vec<CStmt>,
     pub returns: Vec<(String, ColType)>,
     pub builtin: Option<Builtin>,
@@ -2772,10 +2777,17 @@ pub struct Effect {
     pub json: Option<Vec<(String, EffectValue)>>,
     /// Nombre total de tentatives.
     pub retry: u32,
+    /// Issue #12 : `retry n every interval '…'`, l'attente constante entre
+    /// deux tentatives, en secondes ; `None` : 10 s, 1 min, 5 min, 30 min, 2 h.
+    pub retry_every: Option<u64>,
     pub then: Option<EffectCall>,
     pub els: Option<EffectCall>,
     /// Noms des secrets lus par les en-têtes (`secret('NOM')`).
     pub secrets: Vec<String>,
+    /// Issue #12 : `"{origin:NOM}/chemin"`, l'origine (schéma, hôte, port,
+    /// préfixe de chemin) lue au démarrage dans `LINGOT_ORIGIN_<NOM>`.
+    /// Tant qu'elle ne l'est pas, `host` est vide.
+    pub origin: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2983,6 +2995,20 @@ impl Program {
     }
 
     /// Noms des secrets que lisent les effets, sans doublon, triés.
+    /// Issue #12 : les origines d'effet que l'environnement n'a pas
+    /// données (variable absente ou URL refusée).
+    pub fn missing_origins(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .effects
+            .iter()
+            .filter(|e| e.host.is_empty())
+            .filter_map(|e| e.origin.as_deref())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     pub fn secret_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self
             .effects

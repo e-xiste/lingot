@@ -1553,6 +1553,17 @@ impl<'a> Parser<'a> {
                 format!("write the limit after the rule, before the exemptions: `{line}`"),
             );
         }
+        // Rapport n° 84, m4 : `else not_found` après `limit`, `unscoped` ou
+        // `unguarded` : dire où le placer.
+        if self.is_kw("else") && matches!(self.peek_at(1), Tok::Word { text, .. } if text == "not_found") {
+            let at = self.span();
+            return self.fail(
+                "E0101",
+                at,
+                "unexpected `else not_found` at the end of the policy".into(),
+                "`else not_found` comes right after the condition, before `limit`, `unscoped` and `unguarded`: `policy a: <condition> else not_found limit 5 per interval '1 minute' unscoped (t);`".into(),
+            );
+        }
         self.end_decl("policy")?;
         Ok(PolicyDecl {
             target,
@@ -1698,7 +1709,7 @@ impl<'a> Parser<'a> {
     /// viennent dans un seul ordre.
     fn effect_decl(&mut self) -> PResult<EffectDecl> {
         self.bump();
-        let fix = "write `effect name(params) as post \"https://host/path\" [query (k => :p)] [header \"Name\" = <text>] [json (k => :p)] [retry 5] [then action(p => :p)] [else action(p => :p)];`, clauses in this order";
+        let fix = "write `effect name(params) as post \"https://host/path\" [query (k => :p)] [header \"Name\" = <text>] [json (k => :p)] [retry 5 [every interval '30 seconds']] [then action(p => :p)] [else action(p => :p)];`, clauses in this order";
         let name = self.ident("an effect name")?;
         let params = self.params()?;
         self.expect_kw("as", fix)?;
@@ -1745,6 +1756,30 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        // Issue #12 : `every interval '<n> <unité>'`, lu sans réserver le mot.
+        let retry_every = if retry.is_some() && self.eat_kw("every") {
+            let span = self.span();
+            if !self.is_kw("interval") || !matches!(self.peek_at(1), Tok::Str(_)) {
+                return self.unexpected("`interval '<n> <unit>'`", "write `retry 20 every interval '30 seconds'`: a constant wait between two attempts, from 1 second to 2 hours");
+            }
+            self.bump();
+            let Tok::Str(text) = self.bump().tok else {
+                return Err(Abort);
+            };
+            match interval_micros(&text) {
+                Some(m) if (1_000_000..=7_200_000_000).contains(&m) => Some((m, span)),
+                _ => {
+                    return self.fail(
+                        "E0110",
+                        span,
+                        format!("retry interval '{text}' is not between 1 second and 2 hours"),
+                        "write one whole number and one unit, from `interval '1 second'` to `interval '2 hours'`, for example `retry 20 every interval '30 seconds'`".into(),
+                    );
+                }
+            }
+        } else {
+            None
+        };
         let then = self.effect_call("then")?;
         let els = self.effect_call("else")?;
         if matches!(self.peek(), Tok::Word { text, .. } if ["query", "header", "json", "retry", "then"].contains(&text.as_str()))
@@ -1761,6 +1796,7 @@ impl<'a> Parser<'a> {
             headers,
             json,
             retry,
+            retry_every,
             then,
             els,
         })

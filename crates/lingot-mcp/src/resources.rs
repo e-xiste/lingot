@@ -129,6 +129,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "20 décembre 2026 (issue #29) : l'index compté ; sans cette ligne un agent tient des compteurs à la main dans ses actions, et les désynchronise",
     ),
     (
+        "lingot://recettes/effets",
+        2_400,
+        "24 décembre 2026 (issue #12) : l'origine lue dans l'environnement et les reprises constantes ; sans elles l'agent de Fil a recopié l'application pour changer d'URL et contourné les reprises par une table et une planification",
+    ),
+    (
         "lingot://recettes/api",
         2_150,
         "24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",

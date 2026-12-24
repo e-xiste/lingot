@@ -166,6 +166,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             lingot_exec::set_row_budget(p.config.max_rows_read);
             lingot_exec::set_budget_source(app::current_deadline);
             lingot_exec::set_visitor_source(app::current_visitor);
+            resolve_origins(&mut p);
             Ok(p)
         }
         None => Err(lingot_syntax::diag::errors_text(&res.errors)),
@@ -382,6 +383,39 @@ pub(crate) fn stamp(app_dir: &Path) -> Stamp {
     Some((print, count))
 }
 
+/// Issue #12 : l'origine de chaque effet `"{origin:NOM}/chemin"`, lue dans
+/// `LINGOT_ORIGIN_<NOM>`. Seul endroit où elle est lue. Absente ou refusée,
+/// l'effet garde un hôte vide : `serve` ne démarre pas, `dev` prévient.
+fn resolve_origins(p: &mut Program) {
+    for e in &mut p.effects {
+        let Some(name) = &e.origin else { continue };
+        let var = format!("{}{name}", lingot_check::ir::ORIGIN_ENV_PREFIX);
+        let Ok(value) = std::env::var(&var) else { continue };
+        match lingot_check::resolve_origin(&value) {
+            Ok((https, host, port, prefix)) => {
+                e.https = https;
+                e.host = host;
+                e.port = port;
+                if !prefix.is_empty() {
+                    e.path.insert(0, lingot_check::ir::EffectSeg::Lit(prefix));
+                }
+            }
+            Err(why) => eprintln!("lingot: `{var}` is refused: {why}"),
+        }
+    }
+}
+
+fn missing_origins(missing: &[&str]) -> String {
+    let vars: Vec<String> = missing
+        .iter()
+        .map(|n| format!("`{}{n}`", lingot_check::ir::ORIGIN_ENV_PREFIX))
+        .collect();
+    format!(
+        "missing origin(s) for the effects: set the environment variable(s) {} to `https://host[:port][/prefix]` (`http://` only for `localhost`, `127.0.0.1`, `[::1]`)",
+        vars.join(", ")
+    )
+}
+
 /// Le secret de l'opérateur : la valeur de la variable d'environnement que
 /// nomme `[operator] token_env`. Seul endroit où elle est lue.
 pub fn operator_token(program: &Program) -> Option<String> {
@@ -556,6 +590,16 @@ pub fn prepare_program(program: Program, mode: Mode) -> Result<Arc<App>, String>
     let token = operator_token(&program);
     // Un effet sans son secret ne peut qu'échouer : `serve` ne démarre pas,
     // `dev` prévient et laisse échouer le travail.
+    let origins = program.missing_origins();
+    if !origins.is_empty() {
+        if mode == Mode::Serve {
+            return Err(missing_origins(&origins));
+        }
+        eprintln!(
+            "lingot: {}; the effects that use them will fail",
+            missing_origins(&origins)
+        );
+    }
     let (secrets, missing) = effect_secrets(&program);
     if !missing.is_empty() {
         if mode == Mode::Serve {
