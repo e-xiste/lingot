@@ -149,6 +149,7 @@ fn request(out: &Outgoing, job: u64) -> Result<Request<Full<Bytes>>, NoAnswer> {
         Verb::Post => Method::POST,
         Verb::Put => Method::PUT,
         Verb::Delete => Method::DELETE,
+        Verb::Patch => Method::PATCH,
     };
     let mut req = Request::builder()
         .method(method)

@@ -1924,6 +1924,9 @@ pub struct Action {
     pub policy_text: String,
     /// `else not_found` (issue #11) : un refus de la condition répond 404.
     pub not_found: bool,
+    /// Issue #11 : rangs des paramètres déclarés `= absent`. Le k-ième a son
+    /// drapeau (vrai quand il manque) au rang `params.len() + k`.
+    pub absent: Vec<usize>,
     pub stmts: Vec<CStmt>,
     pub returns: Vec<(String, ColType)>,
     pub builtin: Option<Builtin>,

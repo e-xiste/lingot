@@ -349,7 +349,9 @@ fn any_ast(e: &Expr, f: &dyn Fn(&Expr) -> bool) -> bool {
         | ExprKind::Cmp(_, a, b)
         | ExprKind::Arith(_, a, b)
         | ExprKind::Concat(a, b) => any_ast(a, f) || any_ast(b, f),
-        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => any_ast(expr, f),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } | ExprKind::IsAbsent { expr, .. } => {
+            any_ast(expr, f)
+        }
         ExprKind::Between(a, b, c) => any_ast(a, f) || any_ast(b, f) || any_ast(c, f),
         ExprKind::InList(a, xs) => any_ast(a, f) || xs.iter().any(|x| any_ast(x, f)),
         ExprKind::Exists { select, .. } | ExprKind::Array(select) | ExprKind::Scalar(select) => sel(select),
@@ -407,7 +409,9 @@ fn rename(e: &mut Expr, scope: &mut Vec<Vec<String>>) {
             rename(a, scope);
             rename(b, scope);
         }
-        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => rename(expr, scope),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } | ExprKind::IsAbsent { expr, .. } => {
+            rename(expr, scope)
+        }
         ExprKind::Between(a, b, c) => {
             rename(a, scope);
             rename(b, scope);

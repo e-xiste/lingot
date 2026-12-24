@@ -206,7 +206,9 @@ fn rename(e: &mut Expr, map: &[(&str, &str)], hidden: &mut Vec<String>) {
             rename(a, map, hidden);
             rename(b, map, hidden);
         }
-        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => rename(expr, map, hidden),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } | ExprKind::IsAbsent { expr, .. } => {
+            rename(expr, map, hidden)
+        }
         ExprKind::Between(a, b, c) => {
             rename(a, map, hidden);
             rename(b, map, hidden);
@@ -280,7 +282,9 @@ fn subselects<'a>(e: &'a Expr, out: &mut Vec<&'a Select>) {
             subselects(a, out);
             subselects(b, out);
         }
-        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => subselects(expr, out),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } | ExprKind::IsAbsent { expr, .. } => {
+            subselects(expr, out)
+        }
         ExprKind::Between(a, b, c) => {
             subselects(a, out);
             subselects(b, out);

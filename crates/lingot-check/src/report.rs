@@ -77,6 +77,9 @@ pub fn fmt_expr(e: &Expr) -> String {
         ExprKind::IsNull { expr, negated } => {
             format!("{} is {}null", fmt_expr(expr), if *negated { "not " } else { "" })
         }
+        ExprKind::IsAbsent { expr, negated } => {
+            format!("{} is {}absent", fmt_expr(expr), if *negated { "not " } else { "" })
+        }
         ExprKind::InList(x, items) => format!(
             "{} in ({})",
             fmt_expr(x),
@@ -359,7 +362,7 @@ fn mentions_user(e: &Expr, preds: &HashMap<String, &PredicateDecl>, depth: usize
                         .is_some_and(|p| mentions_user(&p.body, preds, depth + 1)))
         }
         ExprKind::Not(a) | ExprKind::Neg(a) => m(a),
-        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => m(expr),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } | ExprKind::IsAbsent { expr, .. } => m(expr),
         ExprKind::And(a, b)
         | ExprKind::Or(a, b)
         | ExprKind::Cmp(_, a, b)

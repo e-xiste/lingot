@@ -106,6 +106,9 @@ pub struct Param {
     /// `as image(n)` après `file` : côté du carré de réduction, en pixels.
     pub image: Option<(u32, Span)>,
     pub default: Option<Expr>,
+    /// `= absent` (issue #11) : le paramètre d'action peut manquer ; il vaut
+    /// alors `null`, `:p is absent` le dit, et `set c = :p` garde la colonne.
+    pub absent: Option<Span>,
     /// `else '<code>'` après le défaut : sur une page, une valeur mal formée
     /// de la chaîne de requête donne le défaut et ce code dans
     /// `request.error`, au lieu d'une page 400.
@@ -418,10 +421,12 @@ pub enum Method {
     Post,
     Put,
     Delete,
+    /// Issue #11 (24 décembre 2026) : modification partielle.
+    Patch,
 }
 
 impl Method {
-    pub const ALL: [Method; 4] = [Method::Get, Method::Post, Method::Put, Method::Delete];
+    pub const ALL: [Method; 5] = [Method::Get, Method::Post, Method::Put, Method::Delete, Method::Patch];
 
     /// Le mot de la source.
     pub fn word(self) -> &'static str {
@@ -430,6 +435,7 @@ impl Method {
             Method::Post => "post",
             Method::Put => "put",
             Method::Delete => "delete",
+            Method::Patch => "patch",
         }
     }
 }
@@ -667,6 +673,11 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     Between(Box<Expr>, Box<Expr>, Box<Expr>),
     IsNull {
+        expr: Box<Expr>,
+        negated: bool,
+    },
+    /// `:p is [not] absent` (issue #11).
+    IsAbsent {
         expr: Box<Expr>,
         negated: bool,
     },

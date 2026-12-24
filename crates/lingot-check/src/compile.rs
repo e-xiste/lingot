@@ -155,6 +155,8 @@ pub struct Compiler<'a> {
     /// L'action compilée remplit une colonne `not null default
     /// session.visitor` (issue #35) ; relevé et remis à zéro par action.
     pub no_browser: bool,
+    /// Issue #11 : `= absent` admis (paramètres d'une action).
+    pub allow_absent: bool,
     /// Noms des listes `columns` déclarées : pour dire où elles se
     /// reprennent quand l'une est appelée ailleurs.
     pub columns: Vec<String>,
@@ -1280,6 +1282,29 @@ impl<'a> Compiler<'a> {
                     ]),
                     ty: Some(ColType::Bool),
                     nullable: a.nullable || l.nullable || h.nullable,
+                })
+            }
+            ExprKind::IsAbsent { expr, negated } => {
+                // Issue #11 : le drapeau caché `<p> is absent`, rangé après
+                // les paramètres déclarés d'une action.
+                let found = match (&expr.kind, penv) {
+                    (ExprKind::Param(p), PEnv::Unit) => unit.params.iter().position(|x| x.name == absent_flag(p)),
+                    _ => None,
+                };
+                let Some(i) = found else {
+                    self.err(
+                        "E0203",
+                        expr.span,
+                        "`is absent` tests an action parameter declared `= absent`",
+                        "declare the parameter `name type = absent` in the action and write `:name is absent` (or `is not absent`); elsewhere, test the value with `is null`",
+                    );
+                    return None;
+                };
+                let flag = CExpr::Param(i);
+                Some(Typed {
+                    e: if *negated { CExpr::Not(Box::new(flag)) } else { flag },
+                    ty: Some(ColType::Bool),
+                    nullable: false,
                 })
             }
             ExprKind::IsNull { expr, negated } => {
@@ -6809,12 +6834,35 @@ impl<'a> Compiler<'a> {
                         self.file_ok = hint == ColType::File && Self::file_source(unit, nparams, e);
                         let t = self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none);
                         self.file_ok = false;
+                        // Issue #11 : `set c = :p`, `p` déclaré `= absent`,
+                        // vaut pour une colonne `not null` : omis, il garde
+                        // la colonne ; `null` envoyé est refusé par le
+                        // contrôle de la ligne (`invalid_param`).
+                        let absent_set = matches!(&e.kind, ExprKind::Param(p) if unit.params.iter().any(|x| x.name == absent_flag(p)));
+                        let t = t.map(|mut t| {
+                            if absent_set {
+                                t.nullable = false;
+                            }
+                            t
+                        });
                         match t {
                             Some(t)
                                 if self.assignable(ti, c, &t, e.span)
                                     && self.same_domain(&out, &[(slot, ti)], &[], ti, c, &t.e, e.span) =>
                             {
-                                csets.push((c, t.e))
+                                // Issue #11 : `set c = :p`, `p` déclaré
+                                // `= absent` et non envoyé, garde la colonne.
+                                let flag = match &e.kind {
+                                    ExprKind::Param(p) => unit.params.iter().position(|x| x.name == absent_flag(p)),
+                                    _ => None,
+                                };
+                                let v = match flag {
+                                    Some(f) => {
+                                        CExpr::Case(vec![(CExpr::Param(f), CExpr::Col { slot, col: c })], Box::new(t.e))
+                                    }
+                                    None => t.e,
+                                };
+                                csets.push((c, v))
                             }
                             _ => ok = false,
                         }
@@ -7050,9 +7098,11 @@ pub(crate) fn has_aggregate(e: &Expr) -> bool {
         ExprKind::Call { name, args, .. } => {
             matches!(name.as_str(), "count" | "sum" | "min" | "max") || args.iter().any(has_aggregate)
         }
-        ExprKind::Not(a) | ExprKind::Neg(a) | ExprKind::Extract { expr: a, .. } | ExprKind::IsNull { expr: a, .. } => {
-            has_aggregate(a)
-        }
+        ExprKind::Not(a)
+        | ExprKind::Neg(a)
+        | ExprKind::Extract { expr: a, .. }
+        | ExprKind::IsNull { expr: a, .. }
+        | ExprKind::IsAbsent { expr: a, .. } => has_aggregate(a),
         ExprKind::And(a, b)
         | ExprKind::Or(a, b)
         | ExprKind::Cmp(_, a, b)
@@ -7949,9 +7999,11 @@ pub fn param_uses(e: &Expr, out: &mut Vec<(String, Span, bool)>) {
             args.iter().for_each(&mut each);
             filter.iter().for_each(|f| each(f));
         }
-        ExprKind::Not(a) | ExprKind::Neg(a) | ExprKind::Extract { expr: a, .. } | ExprKind::IsNull { expr: a, .. } => {
-            each(a)
-        }
+        ExprKind::Not(a)
+        | ExprKind::Neg(a)
+        | ExprKind::Extract { expr: a, .. }
+        | ExprKind::IsNull { expr: a, .. }
+        | ExprKind::IsAbsent { expr: a, .. } => each(a),
         ExprKind::And(a, b)
         | ExprKind::Or(a, b)
         | ExprKind::Cmp(_, a, b)
@@ -8046,4 +8098,11 @@ pub struct RoleMiss {
     pub span: lingot_syntax::Span,
     /// Nom de l'action : une entrée par action dans l'erreur (rapport n° 66).
     pub action: String,
+}
+
+/// Nom du drapeau caché d'un paramètre `= absent` (issue #11) : vrai quand
+/// l'appelant ne l'a pas envoyé. Une espace : aucun nom de la source ne le
+/// rejoint.
+pub fn absent_flag(param: &str) -> String {
+    format!("{param} is absent")
 }

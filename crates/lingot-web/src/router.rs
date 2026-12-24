@@ -75,7 +75,7 @@ struct Node {
     lits: Vec<(String, Node)>,
     param: Option<Box<Node>>,
     /// Une cible par méthode, dans l'ordre de `Method::ALL`.
-    routes: [Option<Target>; 4],
+    routes: [Option<Target>; 5],
     /// Méthodes réservées à l'opérateur (un bit par méthode).
     hidden: u8,
 }
@@ -86,14 +86,15 @@ fn slot(m: Method) -> usize {
         Method::Post => 1,
         Method::Put => 2,
         Method::Delete => 3,
+        Method::Patch => 4,
     }
 }
 
 /// Valeur de l'en-tête `Allow` pour un ensemble de méthodes (`HEAD` suit
 /// `GET`).
 pub fn allow(mask: u8) -> String {
-    let names = ["GET, HEAD", "POST", "PUT", "DELETE"];
-    let list: Vec<&str> = (0..4).filter(|i| mask & (1 << i) != 0).map(|i| names[i]).collect();
+    let names = ["GET, HEAD", "POST", "PUT", "DELETE", "PATCH"];
+    let list: Vec<&str> = (0..5).filter(|i| mask & (1 << i) != 0).map(|i| names[i]).collect();
     list.join(", ")
 }
 
@@ -353,7 +354,7 @@ impl Router {
             Some(node) => match method.and_then(|m| node.routes[slot(m)]) {
                 Some(t) => Found::Hit(t, params),
                 None => {
-                    let all = (0..4).filter(|i| node.routes[*i].is_some()).fold(0, |m, i| m | 1 << i);
+                    let all = (0..5).filter(|i| node.routes[*i].is_some()).fold(0, |m, i| m | 1 << i);
                     Found::WrongMethod {
                         open: all & !node.hidden,
                         all,

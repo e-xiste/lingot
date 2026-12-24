@@ -1103,7 +1103,7 @@ pub fn compile_pages(
         let (allowed, rule): (&[Method], &str) = match (e.is_view, builtin) {
             (true, _) => (
                 &[Method::Get],
-                "views are exposed with `get`, actions with `post`, `put` or `delete`",
+                "views are exposed with `get`, actions with `post`, `put`, `patch` or `delete`",
             ),
             (false, Some(Builtin::ClockRead)) => (&[Method::Get], "`clock_read` is exposed with `get`"),
             (false, Some(Builtin::ClockSet)) => (
@@ -1111,8 +1111,8 @@ pub fn compile_pages(
                 "`clock_set` is exposed with `put` or `post`",
             ),
             (false, _) => (
-                &[Method::Post, Method::Put, Method::Delete],
-                "views are exposed with `get`, actions with `post`, `put` or `delete`",
+                &[Method::Post, Method::Put, Method::Patch, Method::Delete],
+                "views are exposed with `get`, actions with `post`, `put`, `patch` or `delete`",
             ),
         };
         if !allowed.contains(&e.method) {

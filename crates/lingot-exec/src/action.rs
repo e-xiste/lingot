@@ -515,6 +515,16 @@ fn run_body(
     now: i64,
     auth: &AuthInput,
 ) -> Result<Done, ExecError> {
+    // Issue #11 : un drapeau d'absence que l'appelant n'a pas rempli vaut
+    // faux (le paramètre est tenu pour envoyé : planification, suite d'un
+    // effet, appel d'une autre action).
+    for k in 0..action.absent.len() {
+        if let Some(v) = params.get_mut(action.params.len() + k)
+            && v.is_null()
+        {
+            *v = Value::Bool(false);
+        }
+    }
     let mut s = Slots::new(action.nslots);
     let _visitor = crate::eval::enter_visitor(auth.visitor.clone());
     // Un seul budget de lecture pour la règle et toutes les instructions.

@@ -362,6 +362,7 @@ fn lane_slot(live: &Live, req: &Request<Incoming>) -> Option<usize> {
         Method::POST => Verb::Post,
         Method::PUT => Verb::Put,
         Method::DELETE => Verb::Delete,
+        Method::PATCH => Verb::Patch,
         _ => return None,
     };
     lane_slot_at(live, verb, req.uri().path())
@@ -3815,6 +3816,7 @@ impl App {
             Method::POST => ("POST", Some(Verb::Post)),
             Method::PUT => ("PUT", Some(Verb::Put)),
             Method::DELETE => ("DELETE", Some(Verb::Delete)),
+            Method::PATCH => ("PATCH", Some(Verb::Patch)),
             _ => ("OTHER", None),
         };
         // `Allow` dit ce que ce chemin accepte.
@@ -6390,6 +6392,12 @@ impl App {
                 }
             }
         }
+        // Issue #11 : comme un formulaire, un paramètre `= absent` non
+        // nommé est absent.
+        for &i in &action.absent {
+            let name = &action.params[i].name;
+            params.push(Value::Bool(!pairs.iter().any(|(k, _)| k == name)));
+        }
         // Le débit déclaré se juge comme pour un formulaire.
         let done = match self.limit_action(action, user, false, conn).await {
             Err(_) => Err(ExecError::Failed("rate_limited".into())),
@@ -7753,6 +7761,13 @@ impl App {
                 }
             }
         }
+        // Issue #11 : le drapeau de chaque paramètre `= absent`, vrai quand
+        // le formulaire n'envoie pas son champ (un champ vide est envoyé).
+        for &i in &action.absent {
+            let name = &action.params[i].name;
+            let sent = pairs.iter().any(|(k, _)| k == name) || files.iter().any(|f| f.name == *name);
+            params.push(Value::Bool(!sent));
+        }
         // Réduction des images (`file as image(n)`) : la règle d'abord, pour
         // qu'un compte qu'elle écarte ne fasse rien décoder ; puis chaque
         // image, hors des fils du serveur. L'image réduite respecte
@@ -8368,7 +8383,14 @@ impl App {
             }
             return json_bad_param(live, &b);
         }
-        let args: Vec<Value> = params.into_iter().flatten().collect();
+        let mut args: Vec<Value> = params.into_iter().flatten().collect();
+        // Issue #11 : le drapeau de chaque paramètre `= absent`, vrai quand
+        // le corps (ou la requête) ne le nomme pas ; `null` envoyé le nomme.
+        if !api.is_view {
+            for &i in &program.actions[api.target].absent {
+                args.push(Value::Bool(!taken[i]));
+            }
+        }
         if api.is_view {
             // La variante du tri demandé (la clé a été vérifiée plus haut ;
             // les vues d'un `or` déclarent les mêmes).

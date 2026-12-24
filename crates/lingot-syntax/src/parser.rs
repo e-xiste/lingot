@@ -761,8 +761,14 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
+            let mut absent = None;
             let default = if self.eat(&Tok::Eq) {
-                Some(self.primary()?)
+                if self.is_kw("absent") {
+                    absent = Some(self.bump().span);
+                    None
+                } else {
+                    Some(self.primary()?)
+                }
             } else if self.is_kw("default") {
                 return self.unexpected("`,` or `)`", "write the default with `=`: `name type = value`");
             } else {
@@ -780,6 +786,7 @@ impl<'a> Parser<'a> {
                 ty,
                 image,
                 default,
+                absent,
                 else_code,
             });
             if !self.eat(&Tok::Comma) {
@@ -1988,8 +1995,8 @@ impl<'a> Parser<'a> {
         self.expect_kw("as", fix)?;
         let Some(method) = Method::ALL.into_iter().find(|m| self.is_kw(m.word())) else {
             return self.unexpected(
-                "`get`, `post`, `put` or `delete`",
-                "views are exposed with `get`, actions with `post`, `put` or `delete` (no patch)",
+                "`get`, `post`, `put`, `patch` or `delete`",
+                "views are exposed with `get`, actions with `post`, `put`, `patch` or `delete`",
             );
         };
         self.bump();
@@ -2679,7 +2686,19 @@ impl<'a> Parser<'a> {
             if self.is_kw("true") || self.is_kw("false") {
                 return self.unexpected("`null`", "compare booleans with `=`: `col = true`");
             }
-            self.expect_kw("null", "write `is null` or `is not null`")?;
+            if self.eat_kw("absent") {
+                return Ok(Expr {
+                    kind: ExprKind::IsAbsent {
+                        expr: Box::new(left),
+                        negated,
+                    },
+                    span,
+                });
+            }
+            self.expect_kw(
+                "null",
+                "write `is null` or `is not null` (`is absent` for an action parameter declared `= absent`)",
+            )?;
             return Ok(Expr {
                 kind: ExprKind::IsNull {
                     expr: Box::new(left),

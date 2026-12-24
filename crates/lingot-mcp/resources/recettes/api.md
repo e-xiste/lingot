@@ -6,7 +6,7 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-Une vue s'expose en `get`, une action en `post`, `put` ou `delete`, sous sa règle (`policy`). `expose view a or b as get "..."` : la première vue dont la règle admet l'appelant répond (E0607).
+Une vue s'expose en `get`, une action en `post`, `put`, `patch` ou `delete`, sous sa règle (`policy`). `expose view a or b as get "..."` : la première vue dont la règle admet l'appelant répond (E0607).
 
 Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (`lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`. Révoquer : formulaire `auth_revoke_tokens` (`label` vide : tous ses jetons).
 
@@ -33,3 +33,5 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 | 401 | `unauthenticated` | jeton absent (jugé avant toute validation) ou invalide |
 | 403 | `forbidden` | règle refusée |
 | 404 | `not_found` | `returns one` sans ligne |
+
+Modification partielle (`patch`, paramètres `= absent`) : `lingot://ref/actions`.

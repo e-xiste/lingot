@@ -100,6 +100,7 @@
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>24 décembre 2026</dt>
+<dd><p><strong>Modification partielle.</strong> <code>expose action … as patch</code> et les paramètres <code>= absent</code> : un champ omis garde sa colonne, <code>null</code> l'efface, et <code>:p is absent</code> le dit.</p></dd>
 <dd><p><strong>Envois moins rigides.</strong> Un champ en trop est ignoré, un nom de fichier arrive entier (1 024 caractères) pour que l'action décide, et une action relevée par <code>max_bytes</code> ne répond plus <code>busy</code> aux petits envois simultanés.</p></dd>
 <dd><p><strong>Recherche à plusieurs mots.</strong> <code>contains_all(texte, mots)</code> trouve les lignes qui contiennent chaque mot cherché, même au milieu d'un mot, sans module d'extension.</p></dd>
 <dd><p><strong>Refus déguisé en absence.</strong> <code>policy note: … else not_found;</code> répond 404 à qui n'a pas le droit, comme pour une ligne qui n'existe pas : l'existence d'une note d'autrui ne fuit plus.</p></dd>

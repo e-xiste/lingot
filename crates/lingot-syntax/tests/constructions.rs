@@ -922,8 +922,12 @@ fn operator_constructions() {
         })
         .collect();
     assert_eq!(methods, [Method::Put, Method::Delete, Method::Get]);
-    let e = err("expose action a as patch \"/x\";");
-    assert!(e.code == "E0101" && e.fix.contains("put"), "{e:?}");
+    // Règle changée le 24 décembre 2026 (issue #11) : `patch` s'expose ;
+    // une autre méthode reste refusée, et la correction les nomme.
+    let d = ok("expose action a as patch \"/x\";");
+    assert!(matches!(&d[0], Decl::Expose(e) if e.method == Method::Patch), "{d:?}");
+    let e = err("expose action a as head \"/x\";");
+    assert!(e.code == "E0101" && e.fix.contains("patch"), "{e:?}");
     // `schedule`.
     let d = ok("schedule run_jobs every interval '60 seconds';");
     let Decl::Schedule(s) = &d[0] else { panic!() };
@@ -1274,7 +1278,8 @@ fn effect_syntax_errors() {
         "effect e(u text) as get :u;",
         "effect e() as get 'https://example.com/';",
         "effect e() as get \"https://example.com/\" || 'x';",
-        "effect e() as patch \"https://example.com/\";",
+        // Règle changée le 24 décembre 2026 (issue #11) : `patch` est admis.
+        "effect e() as head \"https://example.com/\";",
         "effect e() \"https://example.com/\";",
         // Les clauses viennent dans un seul ordre, une fois.
         "effect e() as post \"https://example.com/\" json (a => 1) header \"X\" = 'y';",

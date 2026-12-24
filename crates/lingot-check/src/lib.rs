@@ -1027,6 +1027,7 @@ pub fn check(src: &SourceSet) -> Checked {
         files: &files,
         uses_visitor: false,
         no_browser: false,
+        allow_absent: false,
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
         page_routes: link_routes(&decls).into_iter().filter(|r| r.1).map(|r| r.0).collect(),
         step_links: (0, false),
@@ -2357,6 +2358,26 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
             ok = false;
             continue;
         };
+        if let Some(at) = p.absent {
+            if !c.allow_absent {
+                c.err(
+                    "E0215",
+                    at,
+                    format!("parameter `{}` is declared `= absent` outside an action", p.name.name),
+                    "`= absent` declares an action parameter the caller may leave out (a partial update); a view or a page reads `= null` instead",
+                );
+                ok = false;
+                continue;
+            }
+            out.push(ParamDef {
+                name: p.name.name.clone(),
+                ty,
+                required: false,
+                nullable: true,
+                default: Value::Null,
+            });
+            continue;
+        }
         let (required, nullable, default) = match &p.default {
             None => (true, false, Value::Null),
             Some(e) => {
@@ -3797,12 +3818,35 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
 }
 
 fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<(Action, Pending)> {
+    c.allow_absent = true;
     let prm = params(c, &a.params, &[]);
+    c.allow_absent = false;
     no_else_params(c, &a.params, "action");
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
     };
+    // Issue #11 : un drapeau caché par paramètre `= absent`, juste après
+    // les paramètres déclarés ; vrai quand l'appelant ne l'a pas envoyé.
+    let absent: Vec<usize> = match &prm {
+        Some(defs) => a
+            .params
+            .iter()
+            .filter(|p| p.absent.is_some())
+            .filter_map(|p| defs.iter().position(|d| d.name == p.name.name))
+            .collect(),
+        None => Vec::new(),
+    };
+    for &i in &absent {
+        let name = compile::absent_flag(&unit.params[i].name);
+        unit.params.push(ParamDef {
+            name,
+            ty: ColType::Bool,
+            required: false,
+            nullable: false,
+            default: Value::Bool(false),
+        });
+    }
     let pol = compile_policy(c, &mut unit, &a.name, "action", decl);
     let limit = declared_limit(c, decl, "action", &a.name.name);
     let prm = prm?;
@@ -3936,6 +3980,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         limit,
         policy_text,
         not_found: decl.is_some_and(|d| d.else_not_found),
+        absent,
         stmts,
         returns,
         builtin: None,
@@ -5194,6 +5239,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         policy,
         limit: None,
         not_found: false,
+        absent: Vec::new(),
         stmts: Vec::new(),
         returns,
         builtin: Some(b),

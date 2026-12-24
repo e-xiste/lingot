@@ -6521,3 +6521,27 @@ L'agent de Notes a renoncé à `notes.body max_bytes` : dès quelques écritures
 - Rapidité et coût : `max_bytes` redevient le seul geste, sans contournement.
 - Performance : un petit corps ne touche plus au verrou du budget des envois.
 - Sécurité : inchangée. La mémoire des gros corps reste bornée par envoyeur et au total.
+
+## Modification partielle : `patch` et `= absent` (issue #11, 24 décembre 2026)
+
+L'agent de Notes ne pouvait pas distinguer `"remind_on": null` (retirer le rappel) d'un champ omis (le garder). Un paramètre facultatif vaut son défaut dans les deux cas, et `PATCH` n'existait pas. Trois éléments s'ajoutent :
+- **`expose action … as patch`**, qui lit un corps JSON comme `put`. Un effet sortant peut aussi appeler en `patch`.
+- **`nom type = absent`**, sur un paramètre d'action seulement. Il vaut `null` partout où il est lu, et `:nom is [not] absent` dit si l'appelant l'a nommé.
+- **`update … set c = :nom`** garde la colonne quand le paramètre est absent. Un PATCH de cinq champs s'écrit donc en une instruction, sans `case`. Pour une colonne `not null`, omettre le champ la garde, et `null` envoyé est refusé (`invalid_param`) par le contrôle de la ligne.
+
+*Mise en œuvre.* Un drapeau caché par paramètre `= absent`, rangé juste après les paramètres déclarés, sous un nom qu'aucune source ne peut écrire (`<nom> is absent`). L'API, le formulaire et `lingot try` le remplissent. Toute autre source le laisse faux (« envoyé »), pour qu'une planification ou une suite d'effet n'ait rien à savoir.
+
+*Écartés.*
+- Une valeur `Absent` dans le magasin : elle se serait propagée dans toutes les expressions, et aurait pu atteindre une colonne.
+- `coalesce(:p, c)` : il ne permet pas d'effacer.
+- Une règle implicite pour tout paramètre facultatif : elle changerait le sens des applications existantes.
+
+*Essais changés.* Deux essais de `constructions.rs` refusaient `patch` : ils vérifient désormais qu'il est admis, et qu'une autre méthode (`head`) reste refusée. Les changements sont datés.
+
+*Piège documenté.* Une case à cocher décochée n'est pas envoyée par le navigateur : déclarée `= absent`, elle serait absente, pas `false`. Pour une case, on écrit `bool = false`.
+
+**Face à l'objectif.**
+- Capacité : gagnée. Les API REST à modification partielle s'écrivent.
+- Rapidité et coût : une déclaration et une ligne `update`, au lieu de paramètres sentinelles et de `case`.
+- Performance : un booléen par paramètre `= absent`.
+- Sécurité : inchangée. Le drapeau ne lie rien hors des paramètres déclarés, et le contrôle d'écriture juge le `set` comme avant.

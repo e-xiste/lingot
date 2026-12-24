@@ -288,3 +288,36 @@ fn else_not_found_follows_a_condition_only() {
         assert!(e.message.contains(fix), "{e:?}");
     }
 }
+
+/// Issue #11 : `= absent` se déclare sur un paramètre d'action, et
+/// `is absent` ne teste que lui.
+#[test]
+fn absent_belongs_to_an_action_parameter() {
+    let ok = check(&app(
+        "action retitle(id id, title text = absent) as begin\n  check :title is not absent else 'nothing_to_change';\n  update proposals set title = :title where id = :id;\nend;\npolicy retitle: exists (select 1 from proposals p where p.id = :id and p.visitor = session.visitor);\nexpose action retitle as patch \"/api/proposals/{id}\";",
+    ));
+    assert!(ok.errors.is_empty(), "{:#?}", ok.errors);
+    let p = ok.program.unwrap();
+    let a = p.actions.iter().find(|a| a.name == "retitle").unwrap();
+    assert_eq!(a.absent, [1]);
+    for (src, code, says) in [
+        (
+            "view v(t text = absent) as select p.id from proposals p where p.title = :t order by p.id limit 5;\npolicy v: public;",
+            "E0215",
+            "outside an action",
+        ),
+        (
+            "action a(id id, t text = null) as begin check :t is not absent else 'x'; delete from proposals where id = :id; end;\npolicy a: exists (select 1 from proposals p where p.id = :id and p.visitor = session.visitor);",
+            "E0203",
+            "declared `= absent`",
+        ),
+    ] {
+        let res = check(&app(src));
+        let e = res
+            .errors
+            .iter()
+            .find(|e| e.code == code)
+            .unwrap_or_else(|| panic!("{:#?}", res.errors));
+        assert!(e.message.contains(says), "{e:?}");
+    }
+}

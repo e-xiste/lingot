@@ -119,7 +119,7 @@ expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), jeton `Authorization: Bearer <jeton>`. Réponses, erreurs : `ref/api`.
+API JSON sous `/api/` (vue en `get`, action en `post`, `put`, `patch` ou `delete`), jeton `Authorization: Bearer <jeton>`. Réponses, erreurs : `ref/api`.
 
 ## Gabarits
 

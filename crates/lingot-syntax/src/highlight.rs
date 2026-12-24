@@ -86,6 +86,7 @@ const KEYWORDS: &[&str] = &[
     "false",
     "array",
     "put",
+    "patch",
     "case",
     "when",
     "then",

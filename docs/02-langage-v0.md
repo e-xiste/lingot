@@ -506,7 +506,22 @@ expose action rename as put "/api/items/{id}";
 expose action remove as delete "/api/items/{id}";
 ```
 
-Toute action s'expose en `post`, `put` ou `delete`. `put` lit un corps JSON, comme `post` ; un corps vide vaut `{}` (« Suites du premier jet de Réservations »). `delete` ne demande ni corps ni `Content-Type` : ses paramètres viennent du chemin et de la chaîne de requête.
+Toute action s'expose en `post`, `put`, `patch` ou `delete`. `put` et `patch` lisent un corps JSON, comme `post` ; un corps vide vaut `{}` (« Suites du premier jet de Réservations »). `delete` ne demande ni corps ni `Content-Type` : ses paramètres viennent du chemin et de la chaîne de requête.
+
+### Modification partielle : `= absent` (issue #11, 24 décembre 2026)
+
+```sql
+action edit_note(id id, title text = absent, remind_on date = absent) as begin
+  check :title is not absent or :remind_on is not absent else 'nothing_to_change';
+  update notes set title = :title, remind_on = :remind_on where id = :id;
+end;
+expose action edit_note as patch "/api/notes/{id}";
+```
+
+- **Déclaration.** `nom type = absent`, sur un paramètre d'**action** seulement (E0215 ailleurs). Le paramètre peut manquer ; il vaut alors `null` partout où il est lu.
+- **Le test.** `:nom is absent` / `:nom is not absent` dit si l'appelant l'a nommé (E0203 pour un paramètre qui n'est pas déclaré `= absent`). Un `null` envoyé le nomme : `{"remind_on": null}` n'est pas absent.
+- **La mise à jour.** Dans `update … set c = :nom`, un paramètre absent laisse la colonne telle quelle ; envoyé, il l'écrit, `null` compris. Pour une colonne `not null`, omettre le champ la garde, et `null` envoyé est refusé (`invalid_param`). Ailleurs (`insert`, calcul, `where`), le paramètre absent vaut `null`.
+- **Qui le dit absent.** L'API (clé absente du corps JSON, ou de la chaîne de requête d'un `delete`), un formulaire (champ non envoyé ; un champ vide est envoyé) et `lingot try` (champ non nommé). Une case à cocher décochée n'est pas envoyée : elle est absente, pas `false` ; pour une case, déclarer `bool = false`. Toute autre source (planification, suite d'un effet) passe le paramètre comme envoyé.
 
 ### L'horloge
 
