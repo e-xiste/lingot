@@ -151,8 +151,8 @@ fn alive(pid: u32) -> bool {
 
 impl Server {
     fn start(app: &AppDir, env: &[(&str, &str)]) -> Server {
-        let mut child = Command::new(app.binary())
-            .args(["serve", "app"])
+        let mut cmd = Command::new(app.binary());
+        cmd.args(["serve", "app"])
             .current_dir(&app.dir)
             .env("TEST_TOKEN", SECRET)
             .env("LINGOT_LOG", "off")
@@ -161,9 +161,22 @@ impl Server {
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        // Défaut de l'essai (24 décembre 2026) : le script vient d'être
+        // écrit, et un essai voisin peut forker pendant que le descripteur
+        // d'écriture est ouvert ; l'enfant le garde jusqu'à son `exec`, et
+        // lancer le script rend `ETXTBSY` (une fois sur trois, seul). On
+        // relance quelques fois, comme le fait Cargo pour le même cas.
+        let mut tries = 0;
+        let mut child = loop {
+            match cmd.spawn() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                r => break r.unwrap(),
+            }
+        };
         let stderr = Arc::new(Mutex::new(String::new()));
         let pipe = child.stderr.take().unwrap();
         let sink = stderr.clone();

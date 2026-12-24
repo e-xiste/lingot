@@ -227,3 +227,32 @@ fn access_says_scoped_by_browser_only_for_the_column_of_the_browser() {
         assert!(!scope_of(v).contains("scoped by browser"), "{v}: {}", scope_of(v));
     }
 }
+
+/// Issue #34 : la note d'un `or` fermé vaut pour `download` et `expose`.
+#[test]
+fn a_closed_or_is_noted_for_a_download_and_an_exposed_view() {
+    let views = "table owned (id id primary key, owner id not null, title text not null);\nview byowner() as select o.id, o.title from owned o where o.owner = session.user_id order by o.id limit 50;\npolicy byowner: exists (select 1 from owned o where o.owner = session.user_id);\nview byvisitor() as select p.id, p.title from proposals p where p.visitor = session.visitor order by p.id limit 50;\npolicy byvisitor: exists (select 1 from proposals p where p.visitor = session.visitor);\n";
+    let notes = |extra: &str| {
+        let res = check(&app(&format!("{views}{extra}")));
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        res.program.unwrap().role_notes.join("\n")
+    };
+    let dl = notes("download \"/mine.csv\" () from byvisitor() or byowner() as csv;");
+    assert!(
+        dl.contains("download \"/mine.csv\" reads `byvisitor` or `byowner`: each of these views has a rule written as a condition: one on `session.user_id`")
+            && dl.contains("or by one route per view"),
+        "{dl}"
+    );
+    let api = notes("expose view byowner or byvisitor as get \"/api/mine\";");
+    assert!(
+        api.contains("exposed path \"/api/mine\" reads `byowner` or `byvisitor`")
+            && api.contains("`session.visitor` is null under `/api/`")
+            && api.contains("end the `or` with one `public` view"),
+        "{api}"
+    );
+    // Une vue `public` en fin d'`or` : plus de note.
+    let open = notes(
+        "download \"/mine.csv\" () from byvisitor() or mine() as csv;\nexpose view byowner or mine as get \"/api/mine\";",
+    );
+    assert!(!open.contains("each of these views"), "{open}");
+}

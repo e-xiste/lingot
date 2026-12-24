@@ -6436,3 +6436,18 @@ Le testeur n'a trouvé aucun défaut critique. La page N est exacte sur toutes l
 - Sécurité : la fixation ne survit plus à la connexion.
 - Rapidité de développement : toute forme de `page` qui casserait la navigation est refusée à la compilation, avec la forme à écrire.
 - Performance : inchangée.
+
+## Note d'un `or` fermé pour `download` et `expose` (issue #34, 24 décembre 2026)
+
+La note de l'issue #10 couvre désormais un `download … or` et un `expose view … or` dont chaque vue a une règle écrite comme condition. La correction est la même, avec une route par vue au lieu d'une page par vue. Sur l'API, la note dit que `session.visitor` y est nul : une règle sur le navigateur n'y admet personne sans compte (401). La note se tait si une vue `operator` est exposée, puisque ce chemin n'a pas de visiteur.
+
+**Face à l'objectif.**
+- Rapidité et coût : l'agent apprend à la compilation ce qu'il découvrait à l'essai, sur trois formes au lieu d'une.
+- Capacité : intacte, c'est une note et non une erreur. Une route réservée aux comptes reste possible.
+- Performance : inchangée.
+
+## Défaut d'essai : `ETXTBSY` dans `upgrade_56` (24 décembre 2026)
+
+`a_successor_that_does_not_confirm_is_killed` échouait une fois sur trois, même seul. Il écrit un script puis le lance, pendant qu'un essai voisin forke : l'enfant hérite du descripteur d'écriture jusqu'à son `exec`, et le noyau refuse alors de lancer le script (`Text file busy`). L'essai relance le `spawn` jusqu'à 50 fois à 20 ms d'intervalle, comme Cargo pour le même cas. Le serveur n'est pas en cause : il ne lance jamais un fichier qu'il vient d'écrire.
+
+**Face à l'objectif.** Une suite qui échoue au hasard coûte des allers-retours à chaque agent. Ni capacité ni performance en jeu.

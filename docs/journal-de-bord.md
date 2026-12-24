@@ -1670,3 +1670,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Rapport n° 82 (contre-essai de #5) : 4 majeurs et 5 mineurs corrigés (cookie signé, API sans navigateur, fils bloquants, corrections d'E0305/E0205/E0212, note #10, `lingot access`, déconnexion). m3 documenté.
 - Issue #4 : `page n numbered k` (paramètre implicite `page`, saut borné à 100 000 lignes, curseur indépendant du numéro, liens du `paginator` sans `page`, coût dans `lingot explain`).
 - Rapport n° 83 (contre-essai de #4 et des corrections de #5) : 5 majeurs et 9 mineurs corrigés (cookie neuf à la connexion contre la fixation, Basic, `lingot access`, `page =>` réservé au paramètre de requête `page`, E0607, `:page` dans un `check`, erreurs de l'API, `lingot.read`, `explain`, MCP). Issue #35 : code `no_browser`.
+- Issue #34 : la note d'un `or` fermé vaut aussi pour `download … or` et `expose view … or`.

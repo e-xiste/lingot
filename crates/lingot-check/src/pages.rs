@@ -597,20 +597,19 @@ pub fn compile_pages(
                 let rules: Vec<&Policy> = std::iter::once(&view.policy)
                     .chain(alts.iter().filter_map(|a| views[a.view].as_ref().map(|v| &v.policy)))
                     .collect();
-                let browser = rules.iter().filter(|r| r.admits_anonymous()).count();
-                let refused = if browser == rules.len() {
-                    "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet (403). A new visitor gets none of them"
-                } else if browser > 0 {
-                    "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403). A visitor without an account who is new gets none of them"
-                } else {
-                    "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`"
-                };
-                closed_ors.push((loads.len(), format!(
-                    "page \"{}\" loads `{}` from {}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by one page per view",
-                    p.path,
-                    l.name.name,
-                    chain.join(" or ")
-                )));
+                closed_ors.push((
+                    loads.len(),
+                    closed_or_note(
+                        &format!(
+                            "page \"{}\" loads `{}` from {}",
+                            p.path,
+                            l.name.name,
+                            chain.join(" or ")
+                        ),
+                        &rules,
+                        OrSite::Page,
+                    ),
+                ));
             }
             // Banc n° 4 : deux listes paginées d'une page ne partagent pas
             // leur curseur (« suivant » de l'une rendrait 400 pour l'autre).
@@ -925,6 +924,22 @@ pub fn compile_pages(
                     }
                 }
             }
+        }
+    }
+    // Issue #34 : la note de l'issue #10 vaut pour un `download … or`.
+    for d in downloads.iter().filter(|d| !d.alts.is_empty()) {
+        let found: Vec<&View> = std::iter::once(&d.view)
+            .chain(d.alts.iter().map(|(v, _)| v))
+            .filter_map(|n| views.iter().flatten().find(|v| v.name == n.name))
+            .collect();
+        if found.len() == d.alts.len() + 1 && found.iter().all(|v| matches!(v.policy, Policy::Expr(_))) {
+            let chain: Vec<String> = found.iter().map(|v| format!("`{}`", v.name)).collect();
+            let rules: Vec<&Policy> = found.iter().map(|v| &v.policy).collect();
+            c.role_notes.push(closed_or_note(
+                &format!("download \"{}\" reads {}", d.path, chain.join(" or ")),
+                &rules,
+                OrSite::Download,
+            ));
         }
     }
     // Rang du téléchargement de la première vue du `or` en cours.
@@ -1278,6 +1293,22 @@ pub fn compile_pages(
                     "remove `rows only`: it drops `next_cursor` from the answer of a view with `limit`; a `page` view needs its cursor, a `returns one` view and an action answer with an object",
                 );
                 continue;
+            }
+        }
+        // Issue #34 : la note de l'issue #10 vaut pour un `expose view … or`.
+        if ok && !alts.is_empty() && !operator {
+            let found: Vec<&View> = std::iter::once(target)
+                .chain(alts.iter().copied())
+                .filter_map(|v| views[v].as_ref())
+                .collect();
+            if found.iter().all(|v| matches!(v.policy, Policy::Expr(_))) {
+                let chain: Vec<String> = found.iter().map(|v| format!("`{}`", v.name)).collect();
+                let rules: Vec<&Policy> = found.iter().map(|v| &v.policy).collect();
+                c.role_notes.push(closed_or_note(
+                    &format!("exposed path \"{}\" reads {}", e.path, chain.join(" or ")),
+                    &rules,
+                    OrSite::Api,
+                ));
             }
         }
         if ok {
@@ -5667,4 +5698,42 @@ fn through_served(t: &str) -> Option<String> {
                 .then(|| format!("{name}; charset={cs}"))
         }
     }
+}
+
+/// Où se trouve un `or` dont chaque vue a une règle écrite comme condition.
+#[derive(Clone, Copy, PartialEq)]
+enum OrSite {
+    Page,
+    Download,
+    Api,
+}
+
+/// Issues #10 et #34 : la note d'un `or` fermé à un visiteur sans compte, ou
+/// à un navigateur neuf quand les règles lisent `session.visitor`.
+fn closed_or_note(subject: &str, rules: &[&Policy], site: OrSite) -> String {
+    let browser = rules.iter().filter(|r| r.admits_anonymous()).count();
+    let refused = if site == OrSite::Api {
+        // `session.visitor` est nul sur `/api/` : une règle qui le lit n'y
+        // admet personne sans compte.
+        if browser > 0 {
+            "a rule written as a condition, and `session.visitor` is null under `/api/`, so a caller without an account gets none of them (401)"
+        } else {
+            "a rule written as a condition, which implies `authenticated`, so a caller without an account gets none of them (401)"
+        }
+    } else if browser == rules.len() {
+        "a rule written as a condition on `session.visitor`, which refuses a new browser: it has no row yet (403). A new visitor gets none of them"
+    } else if browser > 0 {
+        "a rule written as a condition: one on `session.user_id` implies `authenticated`, and one on `session.visitor` refuses a new browser, which has no row yet (403). A visitor without an account who is new gets none of them"
+    } else if site == OrSite::Page {
+        "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them and is sent to `login_page`"
+    } else {
+        "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them"
+    };
+    let split = match site {
+        OrSite::Page => "one page per view",
+        OrSite::Download | OrSite::Api => "one route per view",
+    };
+    format!(
+        "{subject}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by {split}"
+    )
 }
