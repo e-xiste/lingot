@@ -7378,7 +7378,6 @@ impl App {
         };
         // Champs texte, et parties fichier d'un corps `multipart`.
         let mut files: Vec<multipart::Part> = Vec::new();
-        let mut stray_part = false;
         // Corps coupé à la borne : le paramètre `file` dont la partie dépasse.
         let mut too_large: Option<String> = None;
         let pairs = match &boundary {
@@ -7415,9 +7414,6 @@ impl App {
                 }
                 let mut pairs = Vec::with_capacity(parts.len());
                 for part in parts {
-                    if stray_part {
-                        break;
-                    }
                     let file_param = action
                         .params
                         .iter()
@@ -7425,9 +7421,9 @@ impl App {
                     let known = file_param
                         || matches!(part.name.as_str(), "_csrf" | "_back" | "_then" | "_form")
                         || action.params.iter().any(|p| p.name == part.name);
+                    // Issue #11 : une partie inconnue est ignorée, comme un
+                    // champ inconnu (voir plus bas).
                     if !known {
-                        // Signalée après le jeton et la règle.
-                        stray_part = true;
                         continue;
                     }
                     match (file_param, part.filename.is_some()) {
@@ -7587,29 +7583,11 @@ impl App {
                 e => refused(exec_page(&e, &action.name)),
             })
         };
-        if stray_part {
-            return verdict().unwrap_or_else(|| {
-                error_why(
-                    StatusCode::BAD_REQUEST,
-                    "bad_body",
-                    "a part is not a field of this form",
-                )
-            });
-        }
-        // Paramètres. Un champ inconnu est une requête forgée.
-        let known =
-            |k: &str| matches!(k, "_csrf" | "_back" | "_then" | "_form") || action.params.iter().any(|p| p.name == k);
-        if let Some((k, _)) = pairs.iter().find(|(k, _)| !known(k)) {
-            if let Some(resp) = verdict() {
-                return resp;
-            }
-            let name: String = k
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .take(40)
-                .collect();
-            return fail("invalid_param", None, &format!("unknown field `{name}`"));
-        }
+        // Paramètres. Issue #11 (24 décembre 2026) : un champ inconnu est
+        // ignoré, comme le fait tout serveur web. `lingot check` refuse déjà
+        // un champ de gabarit qui n'est pas un paramètre ; à l'exécution, un
+        // champ en trop vient d'une requête faite à la main, et ne se lie à
+        // rien. L'API, contrat strict, le refuse toujours.
         // Corps coupé : le fichier dépasse, quels que soient les champs qui
         // le suivaient (jetés sans être lus). Rien n'est exécuté.
         if let Some(name) = &too_large {

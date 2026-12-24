@@ -47,6 +47,9 @@ pub struct Exported {
     /// Parmi eux, ceux dont le nom d'origine ne pouvait pas être un nom de
     /// fichier, écrits sous le nom `file`.
     pub renamed: u64,
+    /// Ceux dont le nom dépassait 255 octets, écrits raccourcis, extension
+    /// gardée (issue #11).
+    pub shortened: u64,
     /// Format de données de la base lue.
     pub format: u64,
 }
@@ -311,10 +314,21 @@ fn write_file(
     content: Content<'_>,
     done: &mut Exported,
 ) -> Result<String, BackupError> {
-    let seg = export_segment(name).unwrap_or_else(|| {
-        done.renamed += 1;
-        FALLBACK_NAME
-    });
+    let short;
+    let seg = match export_segment(name) {
+        Some(s) => s,
+        None => match crate::filedir::shortened_segment(name) {
+            Some(s) => {
+                done.shortened += 1;
+                short = s;
+                short.as_str()
+            }
+            None => {
+                done.renamed += 1;
+                FALLBACK_NAME
+            }
+        },
+    };
     let files = dir.join(FILES_DIR);
     if done.files == 0 {
         private_dir(&files)?;

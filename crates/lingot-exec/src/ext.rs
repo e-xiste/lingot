@@ -478,14 +478,14 @@ fn file_content(
 
 /// Un résultat `file` : la première ligne est le nom, le reste le contenu.
 /// Rien n'est cru : le nom est nettoyé comme celui d'un envoi (dernier
-/// segment, sans caractère de contrôle, 255 caractères), le type vient des
+/// segment, sans caractère de contrôle, 1 024 caractères), le type vient des
 /// premiers octets du contenu, la taille est bornée.
 fn file_result(func: &ExtFn, bytes: Vec<u8>) -> Result<Value, Failure> {
     let head = &bytes[..bytes.len().min(lingot_ext::FILE_NAME_LINE_MAX + 1)];
     let Some(cut) = head.iter().position(|b| *b == b'\n') else {
         // Rapport n° 63, m1 : un nom trop long n'est pas un nom absent.
         return Err(failed(&format!(
-            "the `file` result has no line feed in its first {} bytes: return the file name (255 characters are kept), a line feed, then the content",
+            "the `file` result has no line feed in its first {} bytes: return the file name (1024 characters are kept), a line feed, then the content",
             lingot_ext::FILE_NAME_LINE_MAX
         )));
     };

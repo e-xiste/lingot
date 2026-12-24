@@ -754,7 +754,9 @@ async fn the_policy_is_judged_before_a_stray_field_is_refused() {
     // Formulaire : la page 403 pour le compte écarté, le détail pour l'autre.
     let (client_session, _) = member(port, "cy@example.org", "client").await;
     let (staff_session, _) = member(port, "di@example.org", "staff").await;
-    for fields in ["n=x", "n=1&zzz=1", ""] {
+    // Règle changée le 24 décembre 2026 (issue #11) : un champ en trop est
+    // ignoré ; `zzz=1` sans `n` reste une erreur de paramètre (`n` manque).
+    for fields in ["n=x", "zzz=1", ""] {
         for (session, refused) in [(&client_session, true), (&staff_session, false)] {
             let page = send(port, "GET", "/tokens", &[("cookie", session)], "").await;
             let body = format!("_csrf={}&_back=%2Ftokens&{fields}", page.hidden("_csrf"));

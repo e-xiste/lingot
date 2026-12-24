@@ -581,13 +581,15 @@ async fn hostile_names_are_only_text() {
             "a; filename=b".into(),
             "filename=\"a__filename_b\"; filename*=UTF-8''a%3B%20filename%3Db".into(),
         ),
+        // Règle changée le 24 décembre 2026 (issue #11) : le nom n'est plus
+        // tronqué à 255 caractères, l'action le reçoit entier.
         (
             long.as_str(),
-            "é".repeat(255),
+            "é".repeat(300),
             format!(
                 "filename=\"{}\"; filename*=UTF-8''{}",
                 "_".repeat(100),
-                "%C3%A9".repeat(255)
+                "%C3%A9".repeat(300)
             ),
         ),
     ];
@@ -998,15 +1000,6 @@ async fn forged_or_malformed_bodies_are_refused() {
             "duplicate token",
             multipart(&[("_csrf", None, t), ("_csrf", None, t), id, doc]),
         ),
-        // Une partie qui n'est pas un champ du formulaire.
-        (
-            "unknown part",
-            multipart(&[("_csrf", None, t), id, doc, ("other", None, b"1")]),
-        ),
-        (
-            "unknown file",
-            multipart(&[("_csrf", None, t), id, doc, ("other", Some("a.png"), PNG)]),
-        ),
         // Un fichier là où un texte est attendu, et l'inverse.
         (
             "file for a text field",
@@ -1025,6 +1018,27 @@ async fn forged_or_malformed_bodies_are_refused() {
         assert_eq!((r.status, r.error()), (400, Some("bad_body")), "{what}: {}", r.head);
     }
     assert_eq!(blobs(&s.store).len(), 1);
+    // Règle changée le 24 décembre 2026 (issue #11) : une partie qui n'est
+    // pas un champ du formulaire est ignorée, texte ou fichier, et le
+    // fichier qu'elle porte n'est pas rangé.
+    for body in [
+        multipart(&[("_csrf", None, t), id, doc, ("other", None, b"1")]),
+        multipart(&[
+            ("_csrf", None, t),
+            id,
+            doc,
+            ("other", Some("b.png"), b"\x89PNG\r\n\x1a\nother"),
+        ]),
+    ] {
+        let r = raw(body, MULTIPART).await;
+        assert_eq!(r.status, 303, "{}", r.head);
+    }
+    assert!(
+        blobs(&s.store)
+            .iter()
+            .all(|(_, b)| !b.windows(5).any(|w| w == b"other")),
+        "an ignored part is never stored"
+    );
 }
 
 /// Le contenu vit et meurt avec sa ligne, dans la transaction de l'action.
@@ -1375,8 +1389,10 @@ async fn a_refused_account_learns_nothing_from_a_faulty_upload() {
     );
     let done = post(port, &ana, "attach", cases[1]).await;
     assert_eq!((done.status, done.error()), (303, Some("file_empty")), "{}", done.head);
+    // Règle changée le 24 décembre 2026 (issue #11) : le champ en trop est
+    // ignoré, l'envoi réussit.
     let done = post(port, &ana, "attach", cases[2]).await;
-    assert_eq!(done.status, 400, "{}", done.head);
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
     let done = post(port, &ana, "attach", cases[3]).await;
     assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
 }

@@ -521,9 +521,15 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
             done.files
         );
     }
+    if done.shortened > 0 {
+        eprintln!(
+            "lingot: warning: {} uploaded file name(s) are longer than 255 bytes, the limit of a file name on disk: written shortened to 255 bytes (extension kept), and imported back under the shortened name",
+            done.shortened
+        );
+    }
     if done.renamed > 0 {
         eprintln!(
-            "lingot: warning: {} uploaded file name(s) cannot be a file name on disk (empty, `.`, `..` or longer than 255 bytes): written as `file`, and imported back under that name",
+            "lingot: warning: {} uploaded file name(s) cannot be a file name on disk (empty, `.` or `..`): written as `file`, and imported back under that name",
             done.renamed
         );
     }

@@ -710,11 +710,14 @@ fn try_binds_a_field_as_the_form_does() {
         assert!(len(1).contains("\"len\":3"), "{}", len(1));
         assert!(len(2).contains("\"len\":3"), "{}", len(2));
     }
-    // Un champ que l'action n'a pas : refusé par les deux, rien n'est écrit.
+    // Un champ que l'action n'a pas. Règle changée le 24 décembre 2026
+    // (issue #11) : le formulaire l'ignore, comme tout serveur web ; `try`,
+    // que l'agent tape, le refuse encore pour lui signaler une faute de
+    // frappe dans un nom de paramètre.
     let (status, body) = try_memo("body=x&extra=1");
     assert_eq!((status, body.contains("unknown_param")), (400, true), "{body}");
     let form = post_memo_form(app.port, "body=x&extra=1");
-    assert!(form.contains("x-lingot-error: invalid_param"), "{form}");
+    assert!(!form.contains("x-lingot-error"), "{form}");
     // Un texte vide pour un `text` exigé : les deux l'écrivent vide.
     let (status, _) = try_memo("body=");
     let form = post_memo_form(app.port, "body=");

@@ -187,8 +187,12 @@ impl FileKind {
     }
 }
 
-/// Nombre maximal de caractères du nom d'un fichier.
-pub const FILE_NAME_MAX_CHARS: usize = 255;
+/// Nombre maximal de caractères du nom d'un fichier. 1 024 depuis le
+/// 24 décembre 2026 (issue #11) : à 255, un nom plus long arrivait tronqué à
+/// l'action, qui ne pouvait pas le refuser ; elle décide désormais
+/// (`check length(file_name(:f)) <= 255 else 'name_too_long'`). Seul
+/// l'export, qui écrit sur disque, raccourcit à 255 octets.
+pub const FILE_NAME_MAX_CHARS: usize = 1024;
 
 /// Nom d'affichage d'un fichier : le dernier segment du nom d'origine (tout ce
 /// qui précède le dernier `/` ou `\` est retiré), sans caractère de contrôle
@@ -608,7 +612,9 @@ mod tests {
         ] {
             assert_eq!(clean_file_name(raw), clean, "{raw:?}");
         }
-        assert_eq!(clean_file_name(&"é".repeat(300)).chars().count(), 255);
+        // Règle changée le 24 décembre 2026 (issue #11) : 1 024 caractères.
+        assert_eq!(clean_file_name(&"é".repeat(300)).chars().count(), 300);
+        assert_eq!(clean_file_name(&"é".repeat(1100)).chars().count(), 1024);
         let f = FileValue::received("x/../y.pdf", b"\x89PNG\r\n\x1a\n");
         assert_eq!((&*f.name, f.size, f.kind, f.blob), ("y.pdf", 8, FileKind::Png, 0));
     }

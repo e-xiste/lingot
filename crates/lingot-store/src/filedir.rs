@@ -222,6 +222,31 @@ pub fn export_segment(name: &str) -> Option<&str> {
     plain.then_some(name)
 }
 
+/// Un nom trop long pour un disque (plus de 255 octets), sinon valable :
+/// raccourci à 255 octets, extension gardée quand elle est courte (issue #11).
+pub fn shortened_segment(name: &str) -> Option<String> {
+    if name.len() <= 255 || name.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e)
+        .filter(|e| !e.is_empty() && e.len() <= 16);
+    let room = 255 - ext.map_or(0, |e| e.len() + 1);
+    let mut out = String::new();
+    for ch in name.chars() {
+        if out.len() + ch.len_utf8() > room {
+            break;
+        }
+        out.push(ch);
+    }
+    if let Some(e) = ext {
+        out.push('.');
+        out.push_str(e);
+    }
+    (export_segment(&out) == Some(out.as_str())).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +304,9 @@ mod tests {
         }
         assert_eq!(export_segment(&"é".repeat(128)), None);
         assert!(export_segment(&"e".repeat(255)).is_some());
+        let long = format!("{}.pdf", "é".repeat(300));
+        let short = shortened_segment(&long).unwrap();
+        assert!(short.len() <= 255 && short.ends_with("é.pdf"), "{short}");
+        assert_eq!(shortened_segment("a.pdf"), None);
     }
 }

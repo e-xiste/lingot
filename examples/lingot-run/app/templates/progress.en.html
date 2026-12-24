@@ -100,6 +100,8 @@
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 24, 2026</dt>
+<dd><p><strong>Extra field ignored.</strong> A form ignores a field that is not a parameter of the action instead of answering 400; the API keeps its strict contract.</p></dd>
+<dd><p><strong>Whole file names.</strong> The action receives the uploaded name up to 1,024 characters and can refuse one that is too long; only the export shortens it, keeping the extension.</p></dd>
 <dd><p><strong>Refusal that looks like absence.</strong> <code>policy note: … else not_found;</code> answers 404 to a caller without the right, as for a row that does not exist: the existence of someone else's note no longer leaks.</p></dd>
 <dd><p><strong>Closed <code>or</code> noted everywhere.</strong> <code>lingot check</code> also flags a <code>download … or</code> or an <code>expose view … or</code> that no visitor without an account can read, with the same fix.</p></dd>
 <dt>December 23, 2026</dt>

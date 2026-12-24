@@ -178,7 +178,17 @@ async fn a_browser_without_an_account_keeps_its_own_rows() {
     let token = first.csrf();
     let r = post(port, &ana, &token, "propose", "title=Ana+one").await;
     assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
-    post(port, &ana, &token, "propose", "title=Ana+two").await;
+    // Issue #11 : un champ en trop est ignoré, sans effet (`visitor` est
+    // la colonne du navigateur, jamais un paramètre).
+    let r = post(
+        port,
+        &ana,
+        &token,
+        "propose",
+        "title=Ana+two&visitor=forged&author_id=7",
+    )
+    .await;
+    assert_eq!(r.status, 303, "{}\n{}", r.head, r.body);
     let page = send(port, "GET", "/", &[("cookie", &ana)], "").await;
     assert_eq!(page.titles(), ["Ana one", "Ana two"]);
     assert!(page.anon().is_none(), "the cookie is set once: {}", page.head);

@@ -6463,3 +6463,23 @@ L'agent de Notes voulait répondre 404 pour une note d'autrui, comme pour une no
 - Sécurité : meilleure. L'existence d'une ligne ne fuit plus, et on ne contourne plus le contrôle des écritures pour l'obtenir.
 - Capacité : gagnée.
 - Performance : inchangée, une branche à la réponse.
+
+## Nom de fichier gardé jusqu'à 1 024 caractères (issue #11, 24 décembre 2026)
+
+Un nom reçu de plus de 255 caractères était tronqué avant l'action. Le cahier des charges de Notes demandait de le refuser, et l'agent ne le pouvait pas. Le nom est désormais gardé jusqu'à 1 024 caractères, soit environ la borne des en-têtes d'un corps multipart (plus haut, la requête est déjà refusée). L'action décide : `check length(file_name(:f)) <= 255 else 'name_too_long'`. Seul `lingot export`, qui écrit sur un disque limité à 255 octets par nom, raccourcit un nom plus long en gardant son extension, et le dit (avant : nom de repli `file`). Trois essais changent de règle, datés : `value.rs`, `files.rs` et `images.rs`.
+
+**Face à l'objectif.**
+- Capacité : gagnée. L'application choisit de refuser, de garder ou de raccourcir.
+- Rapidité et coût : un `check` d'une ligne au lieu d'un contournement impossible.
+- Performance : au plus 1 024 caractères par nom, en mémoire comme en base.
+- Le nom reste un texte d'affichage, nettoyé comme avant ; jamais un chemin.
+
+## Champ de formulaire inconnu ignoré (issue #11, 24 décembre 2026)
+
+Un formulaire refusait tout champ qui n'est pas un paramètre (`invalid_param`), au motif qu'il signale une requête forgée. L'agent de Notes a dû déclarer en paramètres facultatifs, inutilisés, chaque champ qu'un essai ajoutait (`author_id`, `created_at`…), parce que ces requêtes devaient réussir sans effet, comme sur tout serveur web. Le refus ne protégeait rien : un champ en trop ne se lie à rien. Les fautes de frappe d'un gabarit sont déjà trouvées à la compilation (E0503). Un formulaire ignore donc désormais un champ ou une partie inconnus, et le fichier d'une partie ignorée n'est pas rangé. L'API garde son contrat strict : un champ inconnu y est refusé et nommé, ce qui sert un client écrit par un agent. `lingot try`, que l'agent tape, le refuse aussi, pour lui signaler une faute de frappe dans un nom de paramètre. Des essais changent de règle, datés : deux dans `files.rs`, un dans `suites.rs`, un dans `rapport_62.rs`. La suite gelée s04 juge à l'effet et reste juste.
+
+**Face à l'objectif.**
+- Rapidité et coût : plus de paramètres fantômes à déclarer.
+- Capacité : gagnée, pour les clients qui ajoutent des champs (bibliothèques de formulaires, tests).
+- Sécurité : inchangée. Rien ne se lie hors des paramètres déclarés, et le corps reste borné.
+- Performance : inchangée.

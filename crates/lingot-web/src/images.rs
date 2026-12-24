@@ -336,18 +336,19 @@ mod tests {
         assert_eq!(reduced_name("a.b.c.png", Format::Jpeg), "a.b.c.jpg");
     }
 
-    /// Rapport n° 45 (D9) : un nom de 300 caractères perdait son extension,
-    /// coupée après coup par `FileValue::received`.
+    /// Rapport n° 45 (D9) : un nom trop long perdait son extension, coupée
+    /// après coup par `FileValue::received`. 24 décembre 2026 (issue #11) :
+    /// la borne passe à 1 024 caractères, l'essai l'allonge d'autant.
     #[test]
     fn a_long_name_keeps_its_extension() {
-        let long = format!("{}.HEIC", "x".repeat(300));
+        let long = format!("{}.HEIC", "x".repeat(1100));
         let name = reduced_name(&long, Format::Jpeg);
         assert!(name.ends_with(".jpg"), "{name}");
         assert_eq!(name.chars().count(), lingot_store::value::FILE_NAME_MAX_CHARS);
         let stored = lingot_store::value::FileValue::received(&name, b"\xFF\xD8\xFF");
         assert!(stored.name.ends_with(".jpg"), "{}", stored.name);
         // Plusieurs octets par caractère : compté en caractères.
-        let wide = format!("{}.png", "é".repeat(400));
+        let wide = format!("{}.png", "é".repeat(1100));
         let name = reduced_name(&wide, Format::Png);
         assert!(name.ends_with(".png"));
         assert_eq!(name.chars().count(), lingot_store::value::FILE_NAME_MAX_CHARS);

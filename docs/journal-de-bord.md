@@ -1672,3 +1672,5 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Rapport n° 83 (contre-essai de #4 et des corrections de #5) : 5 majeurs et 9 mineurs corrigés (cookie neuf à la connexion contre la fixation, Basic, `lingot access`, `page =>` réservé au paramètre de requête `page`, E0607, `:page` dans un `check`, erreurs de l'API, `lingot.read`, `explain`, MCP). Issue #35 : code `no_browser`.
 - Issue #34 : la note d'un `or` fermé vaut aussi pour `download … or` et `expose view … or`.
 - Issue #11 : `policy … else not_found` (refus en 404).
+- Issue #11 : nom de fichier gardé jusqu'à 1 024 caractères ; l'export raccourcit à 255 octets.
+- Issue #11 : champ de formulaire inconnu ignoré (l'API le refuse toujours).
