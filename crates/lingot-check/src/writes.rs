@@ -404,6 +404,7 @@ fn walk<'q>(e: &'q CExpr, pol: Pol, operand: bool, out: &mut Pool<'q>, access: &
                 | CExpr::Arith(_, a, b)
                 | CExpr::Round(_, a, b)
                 | CExpr::Contains(a, b)
+                | CExpr::ContainsAll(a, b)
                 | CExpr::StartsWith(a, b)
                 | CExpr::Only(a, b) => {
                     sub(a);

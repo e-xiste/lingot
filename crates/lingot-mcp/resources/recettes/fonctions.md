@@ -20,7 +20,7 @@ Autres :
 - `decimal` : `round(d, s)`, `json_decimal(j, '/p', 2)` ; `json` : `json_get` ; `id` : `json_id` ;
 - le type de l'argument : `coalesce(a, b)`, `sum`, `min`, `max`, `case`.
 
-Noms pris, refusés pour une `function`, un `predicate`, une `extern function`, une liste `columns` (E0207) : `round matches within inside json_text json_int json_decimal json_bool json_get json_id contains starts_with only file_name file_size file_type now today date extract lower upper trim lpad length coalesce count sum min max random_token secret decimal`. Préfixe ton nom : `app_extract`.
+Noms pris, refusés pour une `function`, un `predicate`, une `extern function`, une liste `columns` (E0207) : `round matches within inside json_text json_int json_decimal json_bool json_get json_id contains contains_all starts_with only file_name file_size file_type now today date extract lower upper trim lpad length coalesce count sum min max random_token secret decimal`. Préfixe ton nom : `app_extract`.
 
 Mots réservés, refusés comme nom de table, colonne, alias (E0101) : liste de `lingot://spec`, section Lexique.
 

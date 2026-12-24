@@ -252,6 +252,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             expr_scans(p, a, out);
@@ -3314,6 +3315,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             collect_expr_slots(a, slots);
@@ -3381,6 +3383,7 @@ impl Ex<'_> {
             CExpr::EachIndex(_) => "json_each.index".into(),
             CExpr::Distance(_) => "distance".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::ContainsAll(a, b) => format!("contains_all({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
@@ -3499,6 +3502,7 @@ impl Ex<'_> {
             CExpr::Coalesce(a, b)
             | CExpr::Cmp(_, a, b)
             | CExpr::Contains(a, b)
+            | CExpr::ContainsAll(a, b)
             | CExpr::StartsWith(a, b)
             | CExpr::Only(a, b) => {
                 self.sub(a, params, depth);

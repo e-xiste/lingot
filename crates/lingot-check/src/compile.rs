@@ -445,6 +445,7 @@ pub fn any_child(e: &CExpr, f: &dyn Fn(&CExpr) -> bool, fq: &dyn Fn(&Query) -> b
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => f(a) || f(b),
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(f),
@@ -535,6 +536,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             slots_of(a, out);
@@ -600,6 +602,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             expr_tables(a, out);
@@ -2410,8 +2413,14 @@ impl<'a> Compiler<'a> {
                     }
                 })
             }
-            "contains" => {
-                if !arity(self, 2, "contains(text, pattern)") {
+            "contains" | "contains_all" => {
+                let all = name == "contains_all";
+                let shape = if all {
+                    "contains_all(text, words)"
+                } else {
+                    "contains(text, pattern)"
+                };
+                if !arity(self, 2, shape) {
                     return None;
                 }
                 let a = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs);
@@ -2420,12 +2429,17 @@ impl<'a> Compiler<'a> {
                 for (t, x, what) in [(&a, &args[0], "first"), (&b, &args[1], "second")] {
                     if t.ty != Some(ColType::Text) || matches!(t.e, CExpr::Const(Value::Null)) {
                         let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
-                        self.mismatch(x.span, &format!("{what} argument of `contains`"), ColType::Text, got);
+                        let f = if all { "contains_all" } else { "contains" };
+                        self.mismatch(x.span, &format!("{what} argument of `{f}`"), ColType::Text, got);
                         return None;
                     }
                 }
                 Some(Typed {
-                    e: CExpr::Contains(Box::new(a.e), Box::new(b.e)),
+                    e: if all {
+                        CExpr::ContainsAll(Box::new(a.e), Box::new(b.e))
+                    } else {
+                        CExpr::Contains(Box::new(a.e), Box::new(b.e))
+                    },
                     ty: Some(ColType::Bool),
                     nullable: a.nullable || b.nullable,
                 })
@@ -7136,6 +7150,9 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Col { .. } | CExpr::SeriesValue(_) | CExpr::EachValue(_) | CExpr::EachIndex(_) | CExpr::Distance(_) => {
             return None;
         }
+        CExpr::ContainsAll(a, b) => {
+            CExpr::ContainsAll(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?))
+        }
         CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::StartsWith(a, b) => CExpr::StartsWith(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Only(a, b) => CExpr::Only(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
@@ -7255,6 +7272,7 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             visit_expr_ref(a, f);
@@ -7291,6 +7309,7 @@ pub fn input_only(e: &CExpr, nparams: usize, known: &[usize]) -> bool {
         | CExpr::Lower(_)
         | CExpr::Length(_)
         | CExpr::Contains(..)
+        | CExpr::ContainsAll(..)
         | CExpr::StartsWith(..)
         | CExpr::Only(..)
         | CExpr::Coalesce(..)
@@ -7343,6 +7362,7 @@ pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         | CExpr::Arith(_, a, b)
         | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             visit_expr(a, f);

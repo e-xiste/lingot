@@ -147,7 +147,7 @@ Sous-ensemble de `select` accepté :
 | Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
 | `group by` | colonnes ou expressions sans agrégat ni sous-requête (section « Requêtes ») |
 | `order by` | colonnes, expressions sans sous-requête ou alias d'une colonne projetée ; `asc` ou `desc`, `nulls first` ou `nulls last` (section « Requêtes ») |
-| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(x, n, 'c')`, `length(text)` (un nombre de caractères), `contains(text, motif)`, `coalesce(a, b)` |
+| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(x, n, 'c')`, `length(text)` (un nombre de caractères), `contains(text, motif)`, `contains_all(text, mots)`, `coalesce(a, b)` |
 | Fin de vue | `page n` ou `limit n`, puis `scan (<table>)` facultatif (section « Requêtes ») |
 
 `today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
@@ -1063,6 +1063,8 @@ policy all_bookings: is_staff();
 ### `contains`
 
 `contains(texte, motif)` rend un `bool` : vrai si `motif` est une sous-chaîne de `texte`. La comparaison est exacte, octet pour octet : aucun caractère n'est spécial (`%`, `_`, `*`, `\` sont littéraux), les accents et la casse comptent. Un motif vide est toujours présent ; un opérande `null` donne `null`. Les deux arguments sont des `text` ; un `null` littéral est refusé (E0205). Le nom est réservé : aucun prédicat ne s'appelle `contains`.
+
+**`contains_all(texte, mots)`** (issue #11, 24 décembre 2026) rend vrai si chaque mot de `mots` est une sous-chaîne de `texte`, avec les mêmes règles que `contains`. Les mots se découpent aux blancs (espace, tabulation, saut de ligne, blancs Unicode). Sans aucun mot, le résultat est vrai, comme un motif vide pour `contains` ; un opérande `null` donne `null`. Plus de 16 mots : `too_costly`. Pour chercher dans deux colonnes, joindre leurs textes par une espace, qui ne peut être dans aucun mot : `contains_all(lower(n.title || ' ' || n.body), lower(:q))`. L'index de trigrammes ne le sert pas : la vue borne sa lecture autrement (égalité sur le carnet, `scan` déclaré). Ce n'est pas `matches`, qui cherche des mots entiers ou leur début.
 
 Pour ignorer la casse : `contains(lower(c.name), lower(:q))`. `lower` et `upper` suivent Unicode (`'É'` devient `'é'`) et ne retirent pas les accents : `'e'` ne trouve pas `'é'`.
 

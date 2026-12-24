@@ -375,7 +375,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 35] = [
+const BUILTIN_FUNCS: [&str; 36] = [
     "round",
     "matches",
     "within",
@@ -387,6 +387,7 @@ const BUILTIN_FUNCS: [&str; 35] = [
     "json_get",
     "json_id",
     "contains",
+    "contains_all",
     "starts_with",
     "only",
     "file_name",

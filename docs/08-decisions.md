@@ -6483,3 +6483,29 @@ Un formulaire refusait tout champ qui n'est pas un paramètre (`invalid_param`),
 - Capacité : gagnée, pour les clients qui ajoutent des champs (bibliothèques de formulaires, tests).
 - Sécurité : inchangée. Rien ne se lie hors des paramètres déclarés, et le corps reste borné.
 - Performance : inchangée.
+
+## `limit` vide : gardé comme absent (issue #11, 24 décembre 2026)
+
+L'agent de Notes relevait que `?limit=` vaut la taille par défaut, alors que son cahier des charges attendait 400. C'est gardé. Dans Lingot, un paramètre facultatif vide vaut son défaut, sur l'API comme dans un formulaire (`bind.rs`), et les liens « suivant » qu'écrit le `paginator` portent `limit=` vide quand l'appelant n'a pas choisi de taille. Faire de `limit` seul une exception rendrait 400 sur ces liens et créerait un cas à part à retenir. Une application qui veut refuser le vide déclare sa propre taille, `size int`, obligatoire et bornée par un `check`, au lieu de `page n max m`.
+
+La borne de 1 000 lignes par appel reste aussi. Une liste complète plus longue se lit par pages (curseur), ou s'exporte d'un seul fichier par `download … as csv` (`[server] max_export_rows`).
+
+**Face à l'objectif.**
+- Rapidité et coût : une règle unique pour le vide.
+- Capacité : intacte. Le refus du vide reste possible, et une liste longue se lit par pages ou par export.
+- Performance : la borne par appel protège la mémoire du serveur.
+
+## `contains_all(texte, mots)` : la recherche à plusieurs mots (issue #11, 24 décembre 2026)
+
+Le cahier des charges de Notes demande qu'une note réponde si chaque mot cherché est contenu dans son titre ou son texte, au milieu d'un mot s'il le faut (`ois` trouve « oiseaux »). `matches` cherche des mots entiers ou leur début, et `contains` un seul motif. L'agent a dû découper le terme dans un module wasm, puis rediriger vers une adresse à cinq paramètres `w1` à `w5` ; la recherche par adresse directe et par l'API restait impossible. `contains_all(texte, mots)` découpe `mots` aux blancs et rend vrai si chacun est une sous-chaîne de `texte`. Deux colonnes se joignent par une espace, qui ne peut être dans aucun mot.
+
+*Écartés.*
+- `split(t)` rendant une liste pour `json_each` : plus général, mais une requête imbriquée pour un besoin courant, et un coût de lecture plus dur à borner.
+- Étendre `matches` à la sous-chaîne : son index inversé ne sert que des mots entiers ou leur début.
+
+*Limite.* L'index de trigrammes ne sert pas `contains_all`. Une vue qui l'emploie borne sa lecture autrement : égalité sur le carnet, ou `scan` déclaré. Seize mots au plus (`too_costly` au-delà), comme `matches`.
+
+**Face à l'objectif.**
+- Capacité : gagnée. Recherche à plusieurs mots par page, par adresse et par l'API, sans module.
+- Rapidité et coût : une fonction au lieu d'un module wasm, d'une action et d'une redirection.
+- Performance : au plus 16 recherches de sous-chaîne par ligne lue ; la lecture reste bornée par la vue.

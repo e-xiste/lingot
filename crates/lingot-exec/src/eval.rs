@@ -1103,6 +1103,21 @@ impl<'a, R: Reader> Exec<'a, R> {
             // Sous-chaîne exacte, octet pour octet : aucun caractère n'est
             // spécial, un motif vide est toujours présent.
             CExpr::Contains(a, b) => self.text_test(a, b, s, |t, p| t.contains(p))?,
+            CExpr::ContainsAll(a, b) => {
+                // Issue #11 : seize mots au plus, comme `matches`.
+                if row_free_text(b)
+                    && let Value::Text(p) = self.eval(b, s)?
+                    && p.split_whitespace().nth(CONTAINS_ALL_MAX_WORDS).is_some()
+                {
+                    return Err(ExecError::Bound(
+                        "too_costly",
+                        format!(
+                            "`contains_all` received more than {CONTAINS_ALL_MAX_WORDS} words: ask for fewer words"
+                        ),
+                    ));
+                }
+                self.text_test(a, b, s, |t, p| p.split_whitespace().all(|w| t.contains(w)))?
+            }
             // Sensible à la casse, comme `=` ; un préfixe vide commence tout
             // texte.
             CExpr::StartsWith(a, b) => self.text_test(a, b, s, |t, p| t.starts_with(p))?,
@@ -2738,6 +2753,9 @@ pub struct ViewResult {
     pub prev_cursor: Option<String>,
     pub rows_read: u64,
 }
+
+/// Mots que `contains_all` accepte au plus (issue #11).
+pub const CONTAINS_ALL_MAX_WORDS: usize = 16;
 
 /// Vérifie une règle d'accès ; avec `else not_found` (issue #11), un refus
 /// de la condition se dit comme une ligne absente.

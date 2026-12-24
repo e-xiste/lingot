@@ -833,6 +833,9 @@ pub enum CExpr {
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
     /// octet pour octet. Un opérande nul donne nul.
     Contains(Box<CExpr>, Box<CExpr>),
+    /// `contains_all(texte, motifs)` (issue #11) : chaque mot de `motifs`,
+    /// découpé aux blancs, est une sous-chaîne de `texte`.
+    ContainsAll(Box<CExpr>, Box<CExpr>),
     /// `starts_with(texte, préfixe)` : `texte` commence par `préfixe`, octet
     /// pour octet. Un opérande nul donne nul ; un préfixe vide donne vrai.
     StartsWith(Box<CExpr>, Box<CExpr>),
