@@ -104,9 +104,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>24 décembre 2026</dt>
+<dd><p><strong>Envois moins rigides.</strong> Un champ en trop est ignoré, un nom de fichier arrive entier (1 024 caractères) pour que l'action décide, et une action relevée par <code>max_bytes</code> ne répond plus <code>busy</code> aux petits envois simultanés.</p></dd>
 <dd><p><strong>Recherche à plusieurs mots.</strong> <code>contains_all(texte, mots)</code> trouve les lignes qui contiennent chaque mot cherché, même au milieu d'un mot, sans module d'extension.</p></dd>
-<dd><p><strong>Champ en trop ignoré.</strong> Un formulaire ignore un champ qui n'est pas un paramètre de l'action, au lieu de répondre 400 ; l'API garde son contrat strict.</p></dd>
-<dd><p><strong>Noms de fichier entiers.</strong> L'action reçoit le nom envoyé jusqu'à 1 024 caractères et peut refuser un nom trop long ; l'export seul le raccourcit, extension gardée.</p></dd>
 <dd><p><strong>Refus déguisé en absence.</strong> <code>policy note: … else not_found;</code> répond 404 à qui n'a pas le droit, comme pour une ligne qui n'existe pas : l'existence d'une note d'autrui ne fuit plus.</p></dd>
 <dd><p><strong>Note d'un <code>or</code> fermé, partout.</strong> <code>lingot check</code> signale aussi un <code>download … or</code> ou un <code>expose view … or</code> qu'aucun visiteur sans compte ne peut lire, avec la même correction.</p></dd>
 <dt>23 décembre 2026</dt>

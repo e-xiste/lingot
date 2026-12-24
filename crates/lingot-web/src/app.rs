@@ -5663,9 +5663,19 @@ impl App {
         if announced.is_some_and(|n| n > limit as u64) {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        let Some(mut upload) = self.uploads.start(user, peer, limit) else {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        };
+        // Issue #11 (24 décembre 2026) : le budget des envois ne compte que
+        // le corps qui dépasse `MAX_BODY`. Avant, toute requête vers une
+        // action relevée prenait une des deux places d'envoi du compte :
+        // vingt créations simultanées de quelques octets donnaient dix-huit
+        // `busy`. Jusqu'à `MAX_BODY`, le corps est lu comme celui de toute
+        // requête ; au-delà (ou annoncé au-delà), il prend sa place.
+        let mut upload: Option<crate::uploads::Upload<'_>> = None;
+        if announced.is_some_and(|n| n > MAX_BODY as u64) {
+            match self.uploads.start(user, peer, limit) {
+                Some(u) => upload = Some(u),
+                None => return Err(StatusCode::SERVICE_UNAVAILABLE),
+            }
+        }
         let started = tokio::time::Instant::now();
         let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
         let mut body = Limited::new(req.into_body(), limit);
@@ -5682,12 +5692,21 @@ impl App {
                     if let Some(phase) = phase {
                         phase.received();
                     }
-                    return Ok((Bytes::from(out), Some(upload)));
+                    return Ok((Bytes::from(out), upload));
                 }
                 Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
                 Ok(Some(Ok(frame))) => {
                     if let Ok(data) = frame.into_data() {
-                        if upload.grow(out.len() + data.len()).await.is_err() {
+                        let total = out.len() + data.len();
+                        if upload.is_none() && total > MAX_BODY {
+                            match self.uploads.start(user, peer, limit) {
+                                Some(u) => upload = Some(u),
+                                None => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                            }
+                        }
+                        if let Some(u) = upload.as_mut()
+                            && u.grow(total).await.is_err()
+                        {
                             return Err(StatusCode::SERVICE_UNAVAILABLE);
                         }
                         out.extend_from_slice(&data);

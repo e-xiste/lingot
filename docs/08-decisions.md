@@ -6509,3 +6509,15 @@ Le cahier des charges de Notes demande qu'une note réponde si chaque mot cherch
 - Capacité : gagnée. Recherche à plusieurs mots par page, par adresse et par l'API, sans module.
 - Rapidité et coût : une fonction au lieu d'un module wasm, d'une action et d'une redirection.
 - Performance : au plus 16 recherches de sous-chaîne par ligne lue ; la lecture reste bornée par la vue.
+
+## Corps relevé : seul un corps de plus de 64 Kio prend une place d'envoi (issue #11, 24 décembre 2026)
+
+L'agent de Notes a renoncé à `notes.body max_bytes` : dès quelques écritures simultanées d'un même compte, il recevait `503 busy` (2 à 5 succès sur 20). Toute requête vers une action relevée par `max_bytes` passait par le budget des envois de fichiers, qui admet deux envois en cours par envoyeur, même pour un corps de quelques octets. Désormais, le corps n'y entre qu'en dépassant 64 Kio, reçu ou annoncé. En dessous, il est lu comme celui de toute requête, borné de même. La protection de la mémoire reste entière pour les gros corps, et le `503 busy` qu'ils peuvent recevoir est documenté.
+
+*Écartée* : une borne par route (`expose … max_body 256k`). Elle aurait ajouté une clé de plus, sans corriger la cause : le rationnement des petits corps.
+
+**Face à l'objectif.**
+- Capacité : gagnée. Une colonne longue s'écrit sans perdre la concurrence.
+- Rapidité et coût : `max_bytes` redevient le seul geste, sans contournement.
+- Performance : un petit corps ne touche plus au verrou du budget des envois.
+- Sécurité : inchangée. La mémoire des gros corps reste bornée par envoyeur et au total.

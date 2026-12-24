@@ -1675,3 +1675,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #11 : nom de fichier gardé jusqu'à 1 024 caractères ; l'export raccourcit à 255 octets.
 - Issue #11 : champ de formulaire inconnu ignoré (l'API le refuse toujours).
 - Issue #11 : `contains_all(texte, mots)` ; `limit` vide gardé comme absent (décision).
+- Issue #11 : un corps relevé ne prend une place d'envoi qu'au-delà de 64 Kio.

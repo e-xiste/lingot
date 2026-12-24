@@ -237,3 +237,23 @@ async fn a_computed_text_follows_the_column_it_is_written_into() {
         "{why}"
     );
 }
+
+/// Issue #11 (24 décembre 2026) : une action relevée par `max_bytes` ne
+/// rationne que les corps qui dépassent 64 Kio. Avant, vingt créations
+/// simultanées de quelques octets d'un même client donnaient dix-huit
+/// `503 busy` (deux places d'envoi par envoyeur).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn small_bodies_to_a_raised_action_are_not_rationed() {
+    let s = start("many", DOCS, false).await;
+    let port = s.port;
+    let calls: Vec<_> = (0..20)
+        .map(|_| tokio::spawn(async move { post(port, "/api/mid", &doc("mid", 2_000)).await.status }))
+        .collect();
+    let mut statuses = Vec::new();
+    for c in calls {
+        statuses.push(c.await.unwrap());
+    }
+    assert!(statuses.iter().all(|s| *s == 200), "{statuses:?}");
+    // Un corps au-delà de 64 Kio passe toujours, par sa place d'envoi.
+    assert_eq!(post(port, "/api/mid", &doc("mid", 200_000)).await.status, 200);
+}
