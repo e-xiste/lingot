@@ -66,7 +66,7 @@ impl From<StoreError> for ExecError {
 }
 
 /// Une ligne liée à un emplacement, encodée telle que lue.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SlotRow {
     present: bool,
     table: usize,
@@ -139,6 +139,50 @@ pub struct Rows {
 }
 
 type Leaf<'l, R> = dyn FnMut(&Exec<'_, R>, &mut Slots) -> Result<bool, ExecError> + 'l;
+
+/// Page fusionnée : premier morceau lu dans chaque intervalle, et plus
+/// grand morceau (issue #12). Petit d'abord : une page de 20 lignes tirées
+/// de 5 000 comptes suivis ne lit guère plus de 5 000 entrées d'index.
+const MERGE_FIRST_CHUNK: usize = 4;
+const MERGE_MAX_CHUNK: usize = 256;
+
+/// Un intervalle de page fusionnée : la ligne qui l'ouvre, ses bornes, sa
+/// position (clé, exclue ?) et le morceau déjà lu.
+struct MergeRun {
+    row: SlotRow,
+    /// Longueur du préfixe d'égalités : la fin de clé commence là.
+    cut: usize,
+    start: Vec<u8>,
+    end: Option<Vec<u8>>,
+    pos: Option<(Vec<u8>, bool)>,
+    buf: std::collections::VecDeque<(Vec<u8>, Vec<u8>)>,
+    done: bool,
+    chunk: usize,
+}
+
+/// Fin de clé rangée pour le tas (le plus grand sort d'abord) : inversée à
+/// l'endroit, telle quelle à rebours.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum MergeKey {
+    Forward(std::cmp::Reverse<Vec<u8>>),
+    Backward(Vec<u8>),
+}
+
+impl MergeKey {
+    fn new(k: &[u8], back: bool) -> MergeKey {
+        if back {
+            MergeKey::Backward(k.to_vec())
+        } else {
+            MergeKey::Forward(std::cmp::Reverse(k.to_vec()))
+        }
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        match self {
+            MergeKey::Forward(std::cmp::Reverse(k)) | MergeKey::Backward(k) => k,
+        }
+    }
+}
 
 pub struct Exec<'a, R: Reader> {
     pub schema: &'a Schema,
@@ -1510,6 +1554,9 @@ impl<'a, R: Reader> Exec<'a, R> {
         if i == q.steps.len() {
             return leaf(self, s);
         }
+        if q.page.is_some() && q.merge_source() == Some(i) {
+            return self.merge_step(q, i, s, leaf, cursor);
+        }
         let st = &q.steps[i];
         let t = &self.schema.tables[st.table];
         let mut matched = false;
@@ -1812,6 +1859,196 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
         }
         Ok(go)
+    }
+
+    /// Page fusionnée (issue #12, `Query::merge`). La table `i` rend ses
+    /// lignes (« ceux que je suis ») ; chacune ouvre un intervalle de
+    /// l'index de la table menante `i + 1` (« leurs messages »), dans
+    /// l'ordre de la vue. Les intervalles sont lus par morceaux et
+    /// fusionnés par la fin de leurs clés, sans le préfixe d'égalités qui
+    /// les distingue : c'est aussi le curseur. Une ligne atteinte par deux
+    /// intervalles n'est rendue qu'une fois. Coût d'une page : une lecture
+    /// d'index par ligne de la table `i`, puis les lignes de la page.
+    fn merge_step(
+        &self,
+        q: &Query,
+        i: usize,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        cursor: Option<&[u8]>,
+    ) -> Result<bool, ExecError> {
+        let li = i + 1;
+        let (src_slot, st) = (q.steps[i].slot, &q.steps[li]);
+        let Access::Range {
+            index,
+            eq,
+            lo,
+            hi,
+            prefix: starts,
+            ..
+        } = &st.access
+        else {
+            return Err(ExecError::BadCursor);
+        };
+        let t = &self.schema.tables[st.table];
+        let idx = &t.indexes[*index];
+        let back = self.backward.get();
+        // Les intervalles : la table `i` lue seule, sans page.
+        let mut head = q.clone();
+        head.steps.truncate(li);
+        head.page = None;
+        head.merge = false;
+        let mut runs: Vec<MergeRun> = Vec::new();
+        self.step(
+            &head,
+            i,
+            s,
+            &mut |ex, s| {
+                if let Some((prefix, start, end)) = ex.bounds(idx, eq, lo, hi, starts, s)? {
+                    // Position de départ : le curseur, sous le préfixe de cet
+                    // intervalle, ou son bord.
+                    let pos = match cursor {
+                        None if back => end.clone().map(|e| (e, true)),
+                        None => Some((start.clone(), false)),
+                        Some(c) => {
+                            let mut k = prefix.clone();
+                            k.extend_from_slice(c);
+                            if back {
+                                Some(match &end {
+                                    Some(e) if k >= *e => (e.clone(), true),
+                                    _ => (k, true),
+                                })
+                            } else if k < start {
+                                Some((start.clone(), false))
+                            } else {
+                                Some((k, true))
+                            }
+                        }
+                    };
+                    runs.push(MergeRun {
+                        row: s.rows[src_slot].clone(),
+                        cut: prefix.len(),
+                        start,
+                        end,
+                        pos,
+                        buf: std::collections::VecDeque::new(),
+                        done: false,
+                        chunk: MERGE_FIRST_CHUNK,
+                    });
+                }
+                Ok(true)
+            },
+            None,
+        )?;
+        // Tas des têtes d'intervalle, par fin de clé : la plus petite d'abord
+        // à l'endroit, la plus grande à rebours.
+        let mut heap: std::collections::BinaryHeap<(MergeKey, usize)> = std::collections::BinaryHeap::new();
+        for (n, run) in runs.iter_mut().enumerate() {
+            self.merge_fill(idx, run, back)?;
+            if let Some((k, _)) = run.buf.front() {
+                heap.push((MergeKey::new(&k[run.cut..], back), n));
+            }
+        }
+        let mut last: Option<Vec<u8>> = None;
+        let mut matched = false;
+        while let Some((key, n)) = heap.pop() {
+            let run = &mut runs[n];
+            let Some((k, v)) = run.buf.pop_front() else { continue };
+            if run.buf.is_empty() && !run.done {
+                self.merge_fill(idx, run, back)?;
+            }
+            if let Some((k2, _)) = run.buf.front() {
+                heap.push((MergeKey::new(&k2[run.cut..], back), n));
+            }
+            let suffix = key.into_bytes();
+            if last.as_deref() == Some(suffix.as_slice()) {
+                continue;
+            }
+            let src = if idx.unique {
+                v.as_slice()
+            } else {
+                &k[k.len().saturating_sub(8)..]
+            };
+            let Ok(idb) = <[u8; 8]>::try_from(src) else {
+                continue;
+            };
+            if !self.admit() {
+                return Ok(false);
+            }
+            s.rows[src_slot] = runs[n].row.clone();
+            let row = &mut s.rows[st.slot];
+            if st.index_only {
+                if row.vals.len() != t.cols.len() {
+                    row.vals.clear();
+                    row.vals.resize(t.cols.len(), Value::Null);
+                }
+                if !lingot_store::codec::decode_key(&idx.cols, &k, &mut row.vals) {
+                    continue;
+                }
+                row.vals[0] = Value::Id(u64::from_be_bytes(idb));
+                row.decoded = true;
+            } else {
+                row.decoded = false;
+                if !self.r.get(t.tree, &idb, &mut row.buf)? {
+                    continue;
+                }
+            }
+            row.present = true;
+            row.table = st.table;
+            row.id = u64::from_be_bytes(idb);
+            self.read_one()?;
+            s.lead_key.clear();
+            s.lead_key.extend_from_slice(&suffix);
+            last = Some(suffix);
+            if !self.bound_row(q, li, s, leaf, &mut matched, None)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Lit le morceau suivant d'un intervalle de page fusionnée ; le morceau
+    /// d'après est deux fois plus grand, jusqu'à `MERGE_MAX_CHUNK`.
+    fn merge_fill(&self, idx: &IndexDef, run: &mut MergeRun, back: bool) -> Result<(), ExecError> {
+        let Some((pos, excl)) = run.pos.take() else {
+            run.done = true;
+            return Ok(());
+        };
+        let want = run.chunk;
+        run.chunk = (run.chunk * 2).min(MERGE_MAX_CHUNK);
+        let mut got = 0usize;
+        let buf = &mut run.buf;
+        let mut collect = |k: &[u8], v: &[u8]| {
+            buf.push_back((k.to_vec(), if idx.unique { v.to_vec() } else { Vec::new() }));
+            got += 1;
+            Ok(got < want)
+        };
+        if back {
+            let upper = if excl {
+                Bound::Excluded(pos.as_slice())
+            } else {
+                Bound::Included(pos.as_slice())
+            };
+            self.r
+                .scan_rev(idx.tree, Bound::Included(run.start.as_slice()), upper, &mut collect)?;
+        } else {
+            let lower = if excl {
+                Bound::Excluded(pos.as_slice())
+            } else {
+                Bound::Included(pos.as_slice())
+            };
+            let upper = match &run.end {
+                Some(e) => Bound::Excluded(e.as_slice()),
+                None => Bound::Unbounded,
+            };
+            self.r.scan(idx.tree, lower, upper, &mut collect)?;
+        }
+        if got < want {
+            run.done = true;
+        } else if let Some((k, _)) = run.buf.back() {
+            run.pos = Some((k.clone(), true));
+        }
+        Ok(())
     }
 
     /// Présélection par trigrammes de la table `i` (`Step::prefilter`) : les

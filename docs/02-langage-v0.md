@@ -1026,9 +1026,29 @@ Septième tranche après le POC. Elle sert cinq besoins d'une application de ré
 `order by` prend toute expression sans sous-requête, ou l'alias d'une colonne projetée : `order by b.price * b.duration_min desc`, `order by total desc`. Un alias ne désigne que l'alias écrit par `as`, jamais le nom d'une colonne nue. Sont refusés (E0403) : une clé qui ne lit aucune colonne (`order by 1`, `order by :p`, `order by now()`), un agrégat écrit dans le tri (`order by count(*)` : projette-le et trie par son alias), une sous-requête, l'alias d'un `array(...)` ou d'un agrégat par ligne.
 
 - Vue non groupée : si toutes les clés sont des colonnes de la première table (directement ou par alias), l'index sert le tri comme avant. Sinon le tri se fait en mémoire, sur toutes les lignes que la vue lit ; la vue porte alors `limit` (ou `returns one`), jamais `page`. `limit` borne le résultat, pas la lecture : rien ne change à ce que la vue lit.
-- Vue `page` : le tri reste limité à ce qu'un index sert, des colonnes de la première table, et finit par son `id` écrit avec son alias de table (`x.id`). Une expression y est une E0403.
+- Vue `page` : le tri reste limité à ce qu'un index sert, des colonnes de la première table, et finit par son `id` écrit avec son alias de table (`x.id`). Une expression y est une E0403. Exception : la page fusionnée, ci-dessous.
 - Vue groupée : chaque clé est une expression du `group by` (ou un calcul sur elles), ou l'alias d'un agrégat projeté. Autre chose est une E0214.
 - `insert ... select` : un tri en mémoire sur une expression exige `limit` (E0403). `let ... = select` refuse toujours `order by`.
+
+### Page fusionnée (issue #12, 25 décembre 2026)
+
+« Les messages de ceux que je suis » se pagine par jointure, sans fil écrit à la publication :
+
+```sql
+view feed() as
+  select p.id, p.body, p.created_at, a.handle
+  from follows f
+  join posts p on p.author_id = f.followee_id
+  join profiles a on a.user_id = p.author_id
+  where f.follower_id = session.user_id
+  order by p.created_at desc, p.id desc
+  page 20;
+```
+
+- Forme : une seule table de la vue rend plusieurs lignes avant la table triée (ici `follows`, bornée par sa propre égalité) ; la table triée est atteinte par une égalité avec une colonne de celle-là, qui ne couvre pas un index `unique` ; le tri est fait de colonnes de la table triée et finit par son `id` ; les tables jointes après elle rendent une ligne au plus. Ni `left join`, ni recherche, ni `sort (...)`.
+- Plan : l'index déduit `(author_id, created_at desc, id desc)` ; chaque ligne de `follows` ouvre un intervalle de cet index, lu par petits morceaux, et les intervalles sont fusionnés dans l'ordre de la vue. Une page lit une entrée d'index par compte suivi, puis ses lignes : 300 comptes suivis, 6 000 messages, une page de 20 lit environ 330 lignes. Le budget `max_rows_read` s'applique comme ailleurs.
+- Curseur : la position dans le tri (la clé sans son préfixe d'égalités), commune à tous les intervalles. Page précédente et page numérotée comme pour toute vue `page`. Une ligne atteinte par deux lignes de la première table (deux abonnements au même compte sans `unique`) n'est rendue qu'une fois.
+- Coût à l'écriture : aucun. Publier écrit une ligne ; suivre ou ne plus suivre un compte écrit une ligne d'abonnement, effet immédiat sur la page. Le fil écrit à la publication (recette `fil`) reste possible ; il ne vaut que pour un fil que la lecture ne sait pas recomposer (classement calculé à la publication).
 
 ### `generate_series`
 

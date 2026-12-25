@@ -3802,7 +3802,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
             "E0403",
             span,
             format!("paged view `{name}` joins a table that can return several rows per row"),
-            "join only by `id` or by all columns of a `unique` constraint; move one-to-many data into `array(select ...)` or `exists (...)`",
+            "join only by `id` or by all columns of a `unique` constraint; move one-to-many data into `array(select ...)` or `exists (...)`; to page the rows of a joined table (the posts of the accounts I follow), sort by its columns only, ending with its `id`: a merged page",
         );
         return false;
     }

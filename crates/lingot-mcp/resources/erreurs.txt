@@ -360,7 +360,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id limit 100;
 policy v: authenticated;
 # E0403 Tri invalide, ou tri paginé non servi par un index
-`order by` prend des colonnes, des expressions sans sous-requête ou l'alias d'une colonne projetée (un agrégat se trie par son alias) ; ni position (`order by 1`) ni constante. Une vue `page` ne trie que sur des colonnes de sa première table et finit par son `id`. Un tri sur une expression ou une table jointe se fait en mémoire : utilise `limit`.
+`order by` prend des colonnes, des expressions sans sous-requête ou l'alias d'une colonne projetée (un agrégat se trie par son alias) ; ni position (`order by 1`) ni constante. Une vue `page` ne trie que sur des colonnes de sa première table et finit par son `id` (sauf page fusionnée, `recettes/fil`). Un tri sur une expression ou une table jointe se fait en mémoire : utilise `limit`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title page 10;
 policy v: authenticated;

@@ -684,7 +684,7 @@ const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "fil",
-        "Fil d'actualité paginé : lignes écrites à la publication, rattrapage, refiltre ; colonnes reprises (columns)",
+        "Fil d'actualité paginé : page fusionnée (messages de ceux que je suis, sans écriture à la publication), refiltre ; colonnes reprises (columns)",
         include_str!("../resources/recettes/fil.md"),
     ),
 ];

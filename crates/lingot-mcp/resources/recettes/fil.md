@@ -1,14 +1,13 @@
-# Recette : fil d'actualité (écrit à la publication), colonnes reprises
+# Recette : fil d'actualité (page fusionnée), colonnes reprises
 
-Une vue `page` trie par sa table filtrée : « les messages de ceux que je suis » ne se pagine pas par jointure. Écris une ligne par lecteur à la publication.
+« Les messages de ceux que je suis » se pagine par jointure : rien n'est écrit à la publication.
 
 ```sql
-table timeline (
+table follows (
   id id primary key,
-  owner id not null references auth_user(id) on delete cascade,
-  post_id id not null references posts(id) on delete cascade,
-  author_id id not null references auth_user(id) on delete cascade,
-  unique (owner, post_id)
+  follower id not null references auth_user(id) on delete cascade,
+  followee id not null references auth_user(id) on delete cascade,
+  unique (follower, followee)
 );
 
 columns card(p, a) as
@@ -16,29 +15,19 @@ columns card(p, a) as
 
 view feed() as
   select card(p, a)
-  from timeline t
-  join posts p on p.id = t.post_id
+  from follows f
+  join posts p on p.author_id = f.followee
   join profiles a on a.user_id = p.author_id
-  where t.owner = session.user_id and can_see(p.author_id)
-  order by t.post_id desc, t.id desc
+  where f.follower = session.user_id and can_see(p.author_id)
+  order by p.created_at desc, p.id desc
   page 20;
 policy feed: authenticated;
 ```
 
-Dans `publish`, après `let post_id = insert into posts ...` :
-
-```sql
-insert into timeline (owner, post_id, author_id)
-  values (session.user_id, :post_id, session.user_id);
-insert into timeline (owner, post_id, author_id)
-  select f.follower, :post_id, session.user_id from follows f
-  where f.followee = session.user_id
-  on conflict do nothing;
-```
-
-- Rattrapage, dans `follow` : `insert into timeline (owner, post_id, author_id) select session.user_id, p.id, p.author_id from posts p where p.author_id = :user_id order by p.id desc limit 50 on conflict do nothing;`.
-- Ne plus suivre, bloquer : `delete from timeline where owner = session.user_id and author_id = :user_id;`.
-- Refiltre à la lecture (`can_see`) : compte devenu privé, blocage, effet immédiat.
-- **Tout ce qui dérive des messages porte le même prédicat** : recherche, mots-dièse, tendances, compteurs, réponses. Une réponse publique à un message privé, comptée dans les tendances ou listée sous un mot-dièse, révèle ce message : la vue joint `posts` et écrit `can_see(p.author_id)`, et pour une réponse `can_see` de l'auteur du message d'origine. `lingot check` note la vue qui l'oublie (`notes`), sous-requêtes comprises (`exists`, `(select count(*) ...)`), ou qui l'appelle avec un littéral ; `lingot access` la détaille : lis-les avant d'essayer. Une vue qui lit tout à dessein le déclare : `policy stats: is_admin() unguarded (posts);` (la note se tait, `lingot access` le rapporte). La note ne lit ni le corps du prédicat, ni les actions.
-- Beaucoup d'abonnés : `in batches` (recette `lots`).
+- Forme : `from` la table qui rend « ceux que je suis » (bornée par sa propre égalité), puis la table triée, atteinte par une égalité avec elle ; tri sur la table triée seule, fini par son `id` ; les jointures suivantes rendent une ligne au plus. Une page lit une entrée d'index par compte suivi, puis ses lignes.
+- Ses propres messages : à l'inscription, après `let uid = auth_signup(...)`, `insert into follows (follower, followee) values (:uid, :uid);` ; cache cette ligne de la liste « abonnements ».
+- Publier, suivre, ne plus suivre, bloquer : une ligne écrite, effet immédiat ; aucun `in batches`.
+- Refiltre à la lecture (`can_see`) : compte devenu privé, blocage.
+- **Tout ce qui dérive des messages porte le même prédicat** : recherche, mots-dièse, tendances, compteurs, réponses. `lingot check` note la vue qui l'oublie (`notes`).
+- Fil écrit à la publication (une ligne par lecteur, `in batches`) : seulement pour un ordre que la lecture ne recompose pas (classement calculé à la publication).
 - `columns nom(alias...) as <colonnes>;` : recopiée par `select nom(p, a), ...` (seule, sans `as`) dans toute vue, alias dans l'ordre.

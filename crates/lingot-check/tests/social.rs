@@ -259,22 +259,16 @@ rows read at most: 7
 
 #[test]
 fn a_joined_table_that_may_give_several_rows_still_refuses_the_page() {
-    // Une colonne qui n'est pas unique : plusieurs profils, donc plusieurs
-    // parcours ; aucun index ne rend leur réunion triée.
-    let several = "the table this view reads row by row (`posts`, written after `from`, is reached from it)";
-    refused(
-        &joined("v", "city text", "a.city = :city", "page 20"),
-        "E0403",
-        "cannot be served by an index",
-        several,
-    );
-    // Une partie seulement de la contrainte `unique (org, slug)`.
-    refused(
-        &joined("v", "org text", "a.org = :org", "page 20"),
-        "E0403",
-        "cannot be served by an index",
-        "order only by columns of `profiles`",
-    );
+    // Règle changée le 25 décembre 2026 (issue #12, docs/08 « Page
+    // fusionnée ») : une colonne qui n'est pas unique (plusieurs profils,
+    // donc plusieurs parcours), ou une partie seulement de `unique (org,
+    // slug)`, donne une page fusionnée : les parcours de `posts` sont
+    // fusionnés dans l'ordre de la vue. Avant, E0403.
+    for (params, cond) in [("city text", "a.city = :city"), ("org text", "a.org = :org")] {
+        let p = prog(&joined("v", params, cond, "page 20"));
+        assert!(p.views[0].query.merge, "{cond}");
+        assert!(plan(&p, "v").contains("Merge (one range per row above"), "{cond}");
+    }
     // Une inégalité sur la clé n'est pas une égalité.
     refused(
         &joined("v", "handle text", "a.handle >= :handle", "page 20"),

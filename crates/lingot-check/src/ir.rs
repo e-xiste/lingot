@@ -1360,6 +1360,13 @@ pub struct Query {
     /// `page n numbered k` (issue #4) : le plus grand numéro de page et le
     /// rang du paramètre implicite `page` parmi ceux de la vue.
     pub numbered: Option<Numbered>,
+    /// Page fusionnée (issue #12) : la table lue juste avant la table
+    /// menante rend plusieurs lignes (« ceux que je suis »), et chacune
+    /// ouvre un intervalle de l'index de la table menante (« leurs
+    /// messages »), rangé dans l'ordre de la vue. Les intervalles sont
+    /// fusionnés ; le curseur est la clé d'index sans son préfixe
+    /// d'égalités, commun à tous.
+    pub merge: bool,
 }
 
 /// Lignes qu'une page numérotée peut sauter au plus : k × taille de page
@@ -1512,7 +1519,15 @@ impl Query {
     /// parcourue dans l'ordre de son index, qui porte le tri et le curseur
     /// d'une vue paginée. 0 si toutes rendent une ligne au plus.
     pub fn lead(&self) -> usize {
-        self.steps.iter().position(|s| !s.single()).unwrap_or(0)
+        let first = self.steps.iter().position(|s| !s.single()).unwrap_or(0);
+        first + usize::from(self.merge && first + 1 < self.steps.len())
+    }
+
+    /// Page fusionnée : rang de la table dont chaque ligne ouvre un
+    /// intervalle de la table menante.
+    pub fn merge_source(&self) -> Option<usize> {
+        let li = self.lead();
+        (self.merge && li > 0).then(|| li - 1)
     }
 
     /// Sa table menante se lit-elle à rebours (page précédente, tranche 4) ?

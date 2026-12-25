@@ -3851,6 +3851,8 @@ impl<'a> Compiler<'a> {
         let mut steps: Vec<Step> = Vec::new();
         let mut step_of_slot: HashMap<usize, usize> = HashMap::new();
         let mut order_tail_used = false;
+        // Page fusionnée (issue #12) : voir `Query::merge`.
+        let mut merge = false;
         while !remaining.is_empty() {
             let pick = {
                 let cand_score = |this: &Self, si: usize, bound: &[usize]| -> u8 {
@@ -4059,7 +4061,38 @@ impl<'a> Compiler<'a> {
                     && order
                         .iter()
                         .all(|o| matches!(o.e, Some(CExpr::Col { slot, .. }) if slot == src.slot));
-                if leads_order {
+                // Page fusionnée (issue #12) : une seule table lue avant
+                // celle-ci rend plusieurs lignes, et chacune borne celle-ci
+                // par une égalité. Ses intervalles d'index, rangés dans
+                // l'ordre de la vue, se fusionnent : « les messages de ceux
+                // que je suis », paginés sans fil écrit à la publication.
+                let merges = !leads_order
+                    && paged_view
+                    && search.is_none()
+                    && !src.left
+                    && series.is_none()
+                    && !order.is_empty()
+                    && !eq_set.is_empty()
+                    && !t
+                        .indexes
+                        .iter()
+                        .any(|ix| ix.unique && ix.cols.iter().all(|k| eq_set.contains(&k.col)))
+                    && steps.iter().all(|s| !s.left)
+                    && steps.iter().filter(|s| !s.single()).count() == 1
+                    && steps.last().is_some_and(|s| !s.single())
+                    && eqs.iter().filter(|e| eq_set.contains(&e.0)).any(|e| {
+                        any_expr_all(
+                            &e.2,
+                            &|x| matches!(x, CExpr::Col { slot, .. } if steps.last().is_some_and(|l| l.slot == *slot)),
+                        )
+                    })
+                    && order
+                        .iter()
+                        .all(|o| matches!(o.e, Some(CExpr::Col { slot, .. }) if slot == src.slot));
+                if merges {
+                    merge = true;
+                }
+                if leads_order || merges {
                     for o in &order {
                         if let Some(CExpr::Col { col, .. }) = o.e
                             && !eq_set.contains(&col)
@@ -4627,6 +4660,7 @@ impl<'a> Compiler<'a> {
             page: None,
             page_max: None,
             numbered: None,
+            merge,
         };
         Some(Planned {
             query,

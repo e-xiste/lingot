@@ -99,6 +99,8 @@
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>25 décembre 2026</dt>
+<dd><p><strong>Fil fusionné.</strong> « Les messages de ceux que je suis » se paginent par jointure, sans fil recopié chez chaque abonné : publier n'écrit qu'une ligne, même pour 50 000 abonnés, et une page ne lit qu'une entrée d'index par compte suivi.</p></dd>
 <dt>24 décembre 2026</dt>
 <dd><p><strong>Effets plus souples.</strong> L'origine d'un appel sortant se lit dans l'environnement (<code>"&#123;origin:MAIL&#125;/v1/messages"</code>, <code>LINGOT_ORIGIN_MAIL</code>), et <code>retry 20 every interval '30 seconds'</code> rend les reprises constantes.</p></dd>
 <dd><p><strong>Modification partielle.</strong> <code>expose action … as patch</code> et les paramètres <code>= absent</code> : un champ omis garde sa colonne, <code>null</code> l'efface, et <code>:p is absent</code> le dit.</p></dd>

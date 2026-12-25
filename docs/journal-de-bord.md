@@ -1679,3 +1679,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #11 : `patch` et paramètres `= absent` (modification partielle) ; #11 complète.
 - Issue #12 : origine d'effet lue dans l'environnement (`{origin:NOM}`), reprises constantes (`retry n every interval`).
 - Rapport n° 84 : 4 majeurs et 14 mineurs corrigés (absent par formulaire, upsert, planification ; recherche sur texte joint ; notes et messages).
+- Issue #12 : page fusionnée (« les messages de ceux que je suis » paginés par jointure, sans fil écrit à la publication). Grand jeu de Fil : publication à 64 connexions p50 53 → 16 ms, compte aux 50 000 abonnés sans aucun lot (3 à 10 s de diffusion avant), fil de 3 000 comptes suivis en ~6 ms.

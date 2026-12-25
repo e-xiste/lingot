@@ -103,6 +103,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 25, 2026</dt>
+<dd><p><strong>Merged feed.</strong> “Posts of the accounts I follow” page through a join, with no feed copied to each follower: publishing writes one row, even for 50,000 followers, and a page reads one index entry per followed account.</p></dd>
 <dt>December 24, 2026</dt>
 <dd><p><strong>More flexible effects.</strong> An outgoing call reads its origin from the environment (<code>"{origin:MAIL}/v1/messages"</code>, <code>LINGOT_ORIGIN_MAIL</code>), and <code>retry 20 every interval '30 seconds'</code> makes retries constant.</p></dd>
 <dd><p><strong>Partial update.</strong> <code>expose action … as patch</code> and <code>= absent</code> parameters: an omitted field keeps its column, <code>null</code> clears it, and <code>:p is absent</code> tells which.</p></dd>

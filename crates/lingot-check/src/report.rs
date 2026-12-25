@@ -3577,6 +3577,9 @@ impl Ex<'_> {
             let t = &self.p.schema.tables[s.table];
             // Sous une suite, toute table est lue pour chaque valeur.
             let prefix = match (i > 0 || q.series.is_some(), s.left) {
+                // Page fusionnée (issue #12) : un intervalle par ligne de la
+                // table d'avant, fusionnés dans l'ordre de la vue.
+                _ if q.merge && i == q.lead() => "Merge (one range per row above, in the view's order) ",
                 (false, _) => "",
                 (_, true) => "Lookup (left) ",
                 (_, false) => "Lookup ",
@@ -3789,6 +3792,11 @@ fn bound(q: &Query) -> Option<u64> {
     // Sous une suite, chaque table est lue une fois par valeur. Une
     // recherche lit selon les mots cherchés.
     if q.series.is_some() || q.steps.iter().any(|s| matches!(s.access, Access::Search { .. })) {
+        return None;
+    }
+    // Page fusionnée : une lecture d'index par ligne de la table qui
+    // l'ouvre, sans borne connue d'avance.
+    if q.merge {
         return None;
     }
     // La table menante ; celles qui la précèdent sont lues une fois chacune.

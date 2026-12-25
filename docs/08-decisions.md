@@ -6600,3 +6600,24 @@ Contre-essai des livraisons du 24 décembre : 0 critique, 4 majeurs, 14 mineurs.
 - Rapidité et coût : les erreurs nomment leur champ, et les notes disent le vrai statut.
 - Performance : inchangée. Le plafond de 64 Mio ne coûte que ce que la ligne pèse déjà.
 - Sécurité : la page 404 ne trahit pas plus qu'avant, et l'hôte, le corps et la mémoire restent bornés.
+
+## Page fusionnée (issue #12, 25 décembre 2026)
+
+**Problème.** Une vue `page` ne triait que sur sa première table. « Les messages de ceux que je suis » ne se paginait donc pas par jointure. La recette `fil` imposait un fil écrit à la publication : une ligne par abonné, `in batches`. Sur le grand jeu de Fil (30 millions de lignes de fil), le compte aux 50 000 abonnés diffusait chaque message en 3 à 10 s. La publication à 64 connexions tombait à 53 ms au p50.
+
+**Décision.** Une vue `page` accepte une forme de plus : une seule table rend plusieurs lignes avant la table triée (`follows f`, bornée par sa propre égalité), et la table triée est atteinte par une égalité avec elle, sans couvrir un index `unique`. Le tri est fait de colonnes de la table triée et finit par son `id`. Les jointures suivantes rendent une ligne au plus. Pas de `left join`, de recherche ni de `sort (...)`.
+- Le plan lit l'index déduit `(author_id, created_at desc, id desc)`. Chaque ligne de `follows` y ouvre un intervalle, lu par morceaux de 4 entrées, puis 8, jusqu'à 256. Un tas fusionne les intervalles par la fin de clé, sans le préfixe d'égalités. Cette fin de clé est aussi le curseur, commun à tous les intervalles.
+- La page précédente lit à rebours. Une ligne atteinte deux fois n'est rendue qu'une fois.
+- `lingot explain` écrit `Merge`. La borne de lecture est « data dependent ».
+- La recette `fil` passe à la page fusionnée. Pour avoir ses propres messages dans le fil, on se suit soi-même à l'inscription. Le fil écrit reste possible pour un ordre que la lecture ne recompose pas.
+
+**Mesures**, grand jeu de Fil, 4 cœurs, client Python :
+- Fil de 21 comptes suivis : 0,8 ms après une écriture. Fil de 3 000 comptes suivis : 6 à 7 ms. Ensuite, le cache sert la page en 0,6 ms.
+- Publication à 64 connexions : 1 628/s, p50 16 ms, p99 42 ms. Avant : 779/s, p50 53 ms, p99 316 ms.
+- Compte aux 50 000 abonnés : aucun lot, contre 3,2 à 9,6 s de diffusion avant.
+
+**Face à l'objectif.**
+- Capacité : un réseau social se pagine sans table recopiée. C'était le dernier manque de modèle de #12.
+- Rapidité et coût : la recette perd la table `timeline`, son rattrapage au suivi, sa purge et ses lots. L'agent écrit la jointure qu'il aurait écrite en SQL.
+- Performance : l'écriture devient constante. La lecture coûte une entrée d'index par compte suivi, bornée par `max_rows_read` comme toute vue, et 6 ms pour 3 000 comptes suivis.
+- Limite : au-delà de quelques dizaines de milliers de comptes suivis, la page coûte cher. Le fil écrit, ou un mélange des deux, reste alors la voie, et `lingot explain` le laisse voir.
