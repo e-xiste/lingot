@@ -372,8 +372,15 @@ fn flood(
                     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
                     s.write_all(req.as_bytes()).await.unwrap();
                     let error = read(s).await.0.error().to_string();
-                    if error == "rate_limited" && started.elapsed() < std::time::Duration::from_millis(200) {
-                        *seen.entry("rate_limited at once".to_string()).or_insert(0) += 1;
+                    if error == "rate_limited" {
+                        // Refus de la limite par client : tout de suite. Refus
+                        // de la file : après l'attente d'une seconde.
+                        let waited = started.elapsed();
+                        if waited < std::time::Duration::from_millis(200) {
+                            *seen.entry("rate_limited at once".to_string()).or_insert(0) += 1;
+                        } else if waited >= std::time::Duration::from_millis(950) {
+                            *seen.entry("rate_limited after the wait".to_string()).or_insert(0) += 1;
+                        }
                     }
                     *seen.entry(error).or_insert(0) += 1;
                 }
@@ -503,9 +510,20 @@ async fn a_full_hash_queue_makes_a_visitor_wait() {
     // limite fautive refuserait l'essentiel des envois au-delà des places ; seule une attente
     // de plus d'une seconde dans la file, sur une machine lente (intégration continue à deux
     // cœurs), peut refuser quelques envois.
+    // Essai corrigé le 25 décembre 2026 (issue #36) : il comptait tous les
+    // refus. Dans la suite complète, sur 4 cœurs chargés, l'attente dans la
+    // file dépasse parfois la seconde, et la file refuse alors comme prévu
+    // (`limiter::tests::a_full_queue_waits_then_gives_up`) : 9 à 10 refus sur
+    // environ 165 envois, aucun « at once ». Le défaut que l'essai garde est
+    // une limite par client qui refuserait un client dans ses places : ce
+    // refus-là part tout de suite. Les refus après l'attente ne comptent donc
+    // pas ; les autres restent sous 5 %.
     let total: usize = seen.values().sum();
     let refused = seen.get("rate_limited").copied().unwrap_or(0);
-    assert!(refused * 20 <= total, "{seen:?}");
+    let at_once = seen.get("rate_limited at once").copied().unwrap_or(0);
+    let waited = seen.get("rate_limited after the wait").copied().unwrap_or(0);
+    assert_eq!(at_once, 0, "a client within its places was refused at once: {seen:?}");
+    assert!((refused - waited) * 20 <= total, "{seen:?}");
 }
 
 /// Une inscription depuis le client `client`. Rend la réponse.
