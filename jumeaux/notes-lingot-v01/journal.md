@@ -10,7 +10,7 @@ Début : 2026-12-26 15:48:28 heure locale (UTC+1), soit 14:48 UTC.
 - ref/donnees 2 949 ; ref/vues 5 763 ; ref/expressions 3 156 ; ref/actions 3 355 ; ref/acces 7 167 ; ref/pages 1 728 ; ref/gabarits 3 128 ; ref/api 1 338
 - recettes : historique 1 991, recherche 2 028, fichiers 1 989, api 2 092, api-contrat 2 009, pagination 2 341, partage 3 076, exploitation 4 109, auth 2 092, comptes 1 789, formulaires 2 151, gabarit-commun 1 991, verifications 1 857, listes 2 457, fil 1 939, fonctions 1 947, agregats 2 273, collections 1 438, json 1 967, flux 1 939, mentions 1 832, extensions 3 084, extensions-kit 3 225, extensions-vues 3 532, upsert 2 033, stockage 2 103, operateur 1 996
 - lingot://ui 6 101
-(15:48 → 16:10 : lecture, environ 20 min)
+(15:48 → 15:53 : lecture, environ 5 min ; heures locales CET)
 
 ## Décisions de conception (premier jet)
 - Recherche : `matches` cherche des mots entiers ; le cahier veut une sous-chaîne au milieu d'un mot → `contains_all(lower(titre || ' ' || texte), lower(:q))`, jointure membres → notes (fusion par carnet), `max_rows_read` relevé.
@@ -34,7 +34,7 @@ Début : 2026-12-26 15:48:28 heure locale (UTC+1), soit 14:48 UTC.
 20. échec : le fix proposé `policy x: is_member(:id) else not_found and owns(:id);` **ne compile pas** (E0101 `unexpected and`). 21. réussi.
 
 ## Blocages
-- 16:20 → 16:35 (15 min) : texte de 20 000 caractères de 4 octets refusé (`body_too_large`, puis `overflow`) : un `let`, un `check` ou une comparaison sur `trim(:body)` est borné à 64 Kio ; seule l'écriture dans la colonne (`set body = trim(:body)`) suit `max_bytes`. Contournement : l'extension ne normalise plus le texte (Lingot `trim` + `\r\n` lu `\n` par les formulaires), longueur vérifiée après écriture (`let blen = select length(n.body)...`), détection de changement par comparaison de colonnes (version courante recopiée par upsert dans `note_versions`).
-- 16:25 (10 min) : un `kill` semblait sans effet : la sortie de `ps` passe par RTK, qui la tronque ; le premier serveur tournait encore et gardait la base (`data_file_in_use`). `rtk proxy ps` le montre.
-- 16:45 (15 min) : un refus de rôle par `check ... status 403` répond 303 + `form-error` par un formulaire, pas 403 ; l'API, elle, doit distinguer 404 (non-membre) et 403 (rôle). Une règle ne sait pas faire les deux (le fix « `else not_found and ...` » ne compile pas) → actions `f_*` pour les formulaires (règle de rôle : 403), actions de l'API avec `... else not_found` puis `check` 403. Duplication d'environ 170 lignes.
+- 16:01 → 16:05 (4 min) : texte de 20 000 caractères de 4 octets refusé (`body_too_large`, puis `overflow`) : un `let`, un `check` ou une comparaison sur `trim(:body)` est borné à 64 Kio ; seule l'écriture dans la colonne (`set body = trim(:body)`) suit `max_bytes`. Contournement : l'extension ne normalise plus le texte (Lingot `trim` + `\r\n` lu `\n` par les formulaires), longueur vérifiée après écriture (`let blen = select length(n.body)...`), détection de changement par comparaison de colonnes (version courante recopiée par upsert dans `note_versions`).
+- 16:03 (2 min) : un `kill` semblait sans effet : la sortie de `ps` passe par RTK, qui la tronque ; le premier serveur tournait encore et gardait la base (`data_file_in_use`). `rtk proxy ps` le montre.
+- 16:06 (3 min) : un refus de rôle par `check ... status 403` répond 303 + `form-error` par un formulaire, pas 403 ; l'API, elle, doit distinguer 404 (non-membre) et 403 (rôle). Une règle ne sait pas faire les deux (le fix « `else not_found and ...` » ne compile pas) → actions `f_*` pour les formulaires (règle de rôle : 403), actions de l'API avec `... else not_found` puis `check` 403. Duplication d'environ 170 lignes.
 

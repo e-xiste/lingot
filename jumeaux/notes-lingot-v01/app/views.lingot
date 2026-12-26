@@ -212,3 +212,34 @@ view search_none(q text = null) as
   order by n.pinned desc, n.updated_at desc, n.id desc
   page 20 max 100;
 policy search_none: authenticated;
+
+-- Membre d'un très grand carnet, terme d'un seul mot : parcours de toutes les
+-- notes par date, présélectionné par l'index de trigrammes, filtré par
+-- l'appartenance. Les autres cas passent par la fusion de mes carnets.
+predicate in_big_notebook() as
+  exists (select 1 from members bm join notebooks bb on bb.id = bm.notebook_id
+          where bm.user_id = session.user_id and bb.note_count >= 20000);
+
+view search_big(q text = null) as
+  check length(trim(coalesce(:q, ''))) between 2 and 100 else 'invalid'
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and is_member(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_big: in_big_notebook() and not contains(trim(coalesce(:q, '')), ' ');
+
+view search_big_page(q text = null) as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and is_member(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_big_page: in_big_notebook() and not contains(trim(coalesce(:q, '')), ' ')
+  and length(trim(coalesce(:q, ''))) between 2 and 100;

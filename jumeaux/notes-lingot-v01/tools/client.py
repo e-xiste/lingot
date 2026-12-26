@@ -5,7 +5,8 @@ from html.parser import HTMLParser
 
 import requests
 
-BASE = "http://127.0.0.1:8100"
+import os
+BASE = os.environ.get("BASE", "http://127.0.0.1:8100")
 
 
 class Doc(HTMLParser):

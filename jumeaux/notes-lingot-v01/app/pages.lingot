@@ -38,7 +38,8 @@ page "/notes/{note_id}/versions/{version}" (note_id id, version int)
 
 page "/search" (q text = null, cursor text = null)
   load status = search_status(q => :q)
-  load found = search_page(q => :q, cursor => :cursor) or search_none(q => :q, cursor => :cursor)
+  load found = search_big_page(q => :q, cursor => :cursor) or search_page(q => :q, cursor => :cursor)
+           or search_none(q => :q, cursor => :cursor)
   render "search.html" layout "base.html";
 
 page "/reminders" (cursor text = null)
@@ -78,5 +79,5 @@ expose action delete_note as delete "/api/notes/{note_id}" status 204;
 expose view note_versions_api as get "/api/notes/{note_id}/versions";
 expose action restore_version as post "/api/notes/{note_id}/versions/{version}/restore"
   returns note_api(note_id => note_id);
-expose view search_api as get "/api/search";
+expose view search_big or search_api as get "/api/search";
 expose view reminders_api as get "/api/reminders";
