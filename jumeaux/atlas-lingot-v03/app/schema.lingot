@@ -22,8 +22,16 @@ table cities (
   rank       int not null default 0,   -- rang dans le pays (population, puis id)
   share      decimal(2) not null default 0, -- part de la population urbaine, en %
   name_lc    text not null default '', -- nom en minuscules (préfixe des suggestions)
-  top        bool not null default false, -- parmi les 10 000 premières d'un des quatre tris (export sans filtre)
-  world      int not null default 1      -- toujours 1 : relie les villes à totals (API)
+  world      int not null default 1,     -- toujours 1 : relie les villes à totals (API)
+  -- Positions (1, 2, ...) dans les quatre tris, au monde (g_) et au pays (c_ ; c_pd est rank) :
+  -- pd population décroissante, pa croissante, na nom croissant, nd décroissant.
+  g_pd       int not null default 0,
+  g_pa       int not null default 0,
+  g_na       int not null default 0,
+  g_nd       int not null default 0,
+  c_pa       int not null default 0,
+  c_na       int not null default 0,
+  c_nd       int not null default 0
 );
 
 table totals (

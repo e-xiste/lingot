@@ -33,10 +33,32 @@
     </tr>
   </thead>
   <tbody>
+    {{#if params.q}}
     {{#if params.country}}
     {{#each bycountry.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
     {{else}}
     {{#each all.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{/if}}
+    {{else if params.country}}
+    {{#if params.sort == 'name'}}
+    {{#each k_na.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else if params.sort == '-name'}}
+    {{#each k_nd.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else if params.sort == 'population'}}
+    {{#each k_pa.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else}}
+    {{#each k_pd.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{/if}}
+    {{else}}
+    {{#if params.sort == 'name'}}
+    {{#each w_na.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else if params.sort == '-name'}}
+    {{#each w_nd.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else if params.sort == 'population'}}
+    {{#each w_pa.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else}}
+    {{#each w_pd.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{/if}}
     {{/if}}
   </tbody>
 </table>

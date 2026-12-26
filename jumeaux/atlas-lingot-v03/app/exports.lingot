@@ -12,7 +12,10 @@ view export_rows(q text = null, country text = null, sort text = null) as
   from cities c
   where (:country is null or c.country = :country)
     and (:q is null or contains(lower(c.name), lower(trim(:q))))
-    and (:q is not null or :country is not null or c.top = true)
+    -- sans filtre de nom : seulement les 10 000 premières de chaque tri (positions précalculées)
+    and (:q is not null
+         or (:country is null and (c.g_pd <= 10000 or c.g_pa <= 10000 or c.g_na <= 10000 or c.g_nd <= 10000))
+         or (:country is not null and (c.rank <= 10000 or c.c_pa <= 10000 or c.c_na <= 10000 or c.c_nd <= 10000)))
   order by c.population desc, c.id
   page 1000 scan (cities);
 policy export_rows: public;

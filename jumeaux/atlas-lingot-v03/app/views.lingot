@@ -55,12 +55,13 @@ view country_top(code text) as
   limit 10;
 policy country_top: public;
 
--- Villes : deux vues selon le filtre de pays (index (country, tri) ou index de tri).
+-- Villes filtrées par nom : deux vues selon le filtre de pays (index (country, tri) ou index de tri).
+-- Sans filtre de nom : positions.lingot.
 view all_cities(q text = null, country text = null) as
   select c.id, c.name, c.country, c.population, k.name as country_name
   from cities c join countries k on k.code = c.country
-  where :country is null
-    and (:q is null or contains(lower(c.name), lower(trim(:q))))
+  where :country is null and :q is not null
+    and contains(lower(c.name), lower(trim(:q)))
   order by c.population desc, c.id
   page 25 max 100 numbered 40000 sort (name, population)
   scan (cities);
@@ -69,8 +70,8 @@ policy all_cities: public;
 view country_cities(q text = null, country text = null) as
   select c.id, c.name, c.country, c.population, k.name as country_name
   from cities c join countries k on k.code = c.country
-  where c.country = :country
-    and (:q is null or contains(lower(c.name), lower(trim(:q))))
+  where c.country = :country and :q is not null
+    and contains(lower(c.name), lower(trim(:q)))
   order by c.population desc, c.id
   page 25 max 100 numbered 40000 sort (name, population);
 policy country_cities: public;
