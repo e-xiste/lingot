@@ -1,12 +1,12 @@
-{{#each q_pd25.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_pd50.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_pd100.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_pa25.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_pa50.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_pa100.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_na25.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_na50.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_na100.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_nd25.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_nd50.rows as c}}{{> row c=c}}{{/each}}
-{{#each q_nd100.rows as c}}{{> row c=c}}{{/each}}
+{{#if flags.page == 1 or params.q_pd25_cursor}}{{#each q_pd25.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_pd50_cursor}}{{#each q_pd50.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_pd100_cursor}}{{#each q_pd100.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_pa25_cursor}}{{#each q_pa25.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_pa50_cursor}}{{#each q_pa50.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_pa100_cursor}}{{#each q_pa100.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_na25_cursor}}{{#each q_na25.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_na50_cursor}}{{#each q_na50.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_na100_cursor}}{{#each q_na100.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_nd25_cursor}}{{#each q_nd25.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_nd50_cursor}}{{#each q_nd50.rows as c}}{{> row c=c}}{{/each}}{{/if}}
+{{#if flags.page == 1 or params.q_nd100_cursor}}{{#each q_nd100.rows as c}}{{> row c=c}}{{/each}}{{/if}}

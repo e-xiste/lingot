@@ -1,143 +1,131 @@
 -- Généré par tools/gen_q.py : filtre q, 4 tris x 3 tailles, un curseur par vue.
 
-view q_pd25(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pd25(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-population' and coalesce(:size, 25) = 25
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population desc, c.id
   page 25 scan (cities);
 policy q_pd25: public;
 
-view q_pd50(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pd50(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-population' and coalesce(:size, 25) = 50
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population desc, c.id
   page 50 scan (cities);
 policy q_pd50: public;
 
-view q_pd100(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pd100(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-population' and coalesce(:size, 25) = 100
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population desc, c.id
   page 100 scan (cities);
 policy q_pd100: public;
 
-view q_pa25(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pa25(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'population' and coalesce(:size, 25) = 25
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population, c.id
   page 25 scan (cities);
 policy q_pa25: public;
 
-view q_pa50(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pa50(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'population' and coalesce(:size, 25) = 50
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population, c.id
   page 50 scan (cities);
 policy q_pa50: public;
 
-view q_pa100(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_pa100(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'population' and coalesce(:size, 25) = 100
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.population, c.id
   page 100 scan (cities);
 policy q_pa100: public;
 
-view q_na25(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_na25(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'name' and coalesce(:size, 25) = 25
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name, c.id
   page 25 scan (cities);
 policy q_na25: public;
 
-view q_na50(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_na50(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'name' and coalesce(:size, 25) = 50
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name, c.id
   page 50 scan (cities);
 policy q_na50: public;
 
-view q_na100(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_na100(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = 'name' and coalesce(:size, 25) = 100
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name, c.id
   page 100 scan (cities);
 policy q_na100: public;
 
-view q_nd25(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_nd25(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-name' and coalesce(:size, 25) = 25
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name desc, c.id
   page 25 scan (cities);
 policy q_nd25: public;
 
-view q_nd50(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_nd50(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-name' and coalesce(:size, 25) = 50
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name desc, c.id
   page 50 scan (cities);
 policy q_nd50: public;
 
-view q_nd100(q text = null, country text = null, s text = null, size int = null, pg int = null, via int = null) as
+view q_nd100(q text = null, country text = null, s text = null, size int = null) as
   select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
   from cities c
   where coalesce(:s, '-population') = '-name' and coalesce(:size, 25) = 100
     and length(trim(:q)) between 2 and 50
-    and (coalesce(:pg, 1) = 1 or :via = 1)
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by c.name desc, c.id

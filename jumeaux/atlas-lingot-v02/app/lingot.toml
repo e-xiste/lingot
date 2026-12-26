@@ -17,4 +17,5 @@ bad_query = "invalid"
 
 [extensions]
 fuel = 10000000000
-file_bytes = 67108864
+file_bytes = 33554432
+memory_bytes = 268435456
