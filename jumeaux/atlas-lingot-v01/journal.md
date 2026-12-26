@@ -48,7 +48,7 @@
 - `/api/cities?q=` : `too_costly` (lecture de toute la portée via `ord`) : `max_rows_read` relevé à 12 M ; 3 s sur le grand jeu (non mesuré par le banc).
 - Suggestions : préfixes très partagés (> 1 000 villes) précalculés (`hot_prefixes`, 10 380 lignes), choisis par la règle (`or`) ; p99 15,8 ms à 64 connexions (client sur la même machine).
 
-### 12:00 – 13:20 : bornes, exports, finitions
+### 12:00 – 13:05 : bornes, exports, finitions
 - Exports réécrits dans l'extension (`rows_csv`, `rows_json`) pour borner à 10 000 lignes : `too_costly` (`[extensions] fuel`) au premier essai, `fuel` relevé (le message disait quoi relever).
 - Onglet « Propositions » montré après un refus (sinon `form-error` restait dans un panneau masqué).
 - Titres de page par `{{#head}}`.
@@ -58,7 +58,7 @@
 
 ## Bilan
 
-- Fin : 2026-12-26 13:20 (≈ 2 h 25).
+- Fin : 2026-12-26 13:03 (≈ 2 h 10 depuis 10:55).
 - `lingot check` : ≈ 37 exécutions, 15 en échec (E0207, E0402, E0203, E0508, E0212, E0205, E0607 ×3, E0120, E0505, E0401, E0204, E0403/E0506, E0101/E0509/E0540). Corrections proposées appliquées telles quelles et compilées : E0207, E0402, E0212, E0205, E0401, E0204, E0403, E0101, E0509, E0540 ; les autres signalaient une impasse de conception (E0607, E0203) ou un choix (E0508 : `login_page = "/"`).
 - Documentation lue : ≈ 128 Ko (liste en tête) + ≈ 200 Ko parcourus par grep pour deux recherches ciblées.
 - Lignes écrites (fichiers suivis, hors code généré du kit d'extension) :
