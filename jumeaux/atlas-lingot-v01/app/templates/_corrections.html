@@ -33,9 +33,7 @@
     {{#if k.comment}}<p class="comment whitespace">{{k.comment}}</p>{{/if}}
     <p class="muted small"><time datetime="{{k.created_at}}">{{k.created_at}}</time>{{#if k.observed}} · constaté le {{k.observed}}{{/if}}</p>
     {{#if k.mine}}
-    <form method="get" action="/cities/{{city.id}}/corrections/{{k.id}}/withdraw" class="inline">
-      <button class="btn small" data-testid="withdraw" data-cid="{{k.id}}">Retirer</button>
-    </form>
+    <a class="btn small" role="button" data-testid="withdraw" data-cid="{{k.id}}" href="/cities/{{city.id}}/corrections/{{k.id}}/withdraw">Retirer</a>
     {{/if}}
   </li>
   {{else}}

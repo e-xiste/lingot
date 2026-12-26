@@ -86,3 +86,5 @@ dialog::backdrop{background:rgb(0 0 0/.5)}
 .faq details{border:1px solid var(--line);border-radius:6px;margin:.5rem 0;padding:.25rem .75rem}
 .faq summary{cursor:pointer;font-weight:600;padding:.35rem 0}
 .lead{font-size:1.05rem}
+th[aria-sort=ascending] a::after{content:" ▲";font-size:.75em}
+th[aria-sort=descending] a::after{content:" ▼";font-size:.75em}

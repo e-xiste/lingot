@@ -49,6 +49,9 @@ export default function () {
       wd.querySelector("[data-cid]").value = b.dataset.cid;
       openDialog(wd, b);
     }));
+    $$("[data-testid=withdraw]").forEach((b) => b.addEventListener("keydown", (e) => {
+      if (e.key === " ") { e.preventDefault(); b.click(); }
+    }));
   }
 
   // Onglets : flèches qui bouclent, Début, Fin ; activation automatique.

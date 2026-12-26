@@ -15,3 +15,6 @@ path = "data/atlas.redb"
 invalid_param = "invalid"
 invalid_cursor = "invalid"
 bad_query = "invalid"
+
+[extensions]
+file_bytes = 16777216
