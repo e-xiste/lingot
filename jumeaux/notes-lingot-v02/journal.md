@@ -38,23 +38,39 @@ Ressources MCP lues (taille en octets du texte rendu) :
 | lingot://ui | 6 100 |
 | lingot://recettes/interface | 2 290 |
 | lingot://recettes/fil | 1 938 |
-| lingot://recettes/flux | 1 876 |
-| lingot://recettes/collections | 3 083 |
-| lingot://recettes/extensions | 3 224 |
-| lingot://recettes/extensions-kit | 2 948 |
-| lingot://recettes/extensions-vues | 4 035 |
-| lingot://recettes/upsert | 2 150 |
+| lingot://recettes/flux | 1 938 |
+| lingot://recettes/collections | 1 876 |
+| lingot://recettes/extensions | 3 083 |
+| lingot://recettes/extensions-kit | 3 224 |
+| lingot://recettes/extensions-vues | 3 531 |
+| lingot://recettes/upsert | 2 032 |
 | lingot://recettes/production | 1 899 |
+| lingot://recettes/migrations | 1 938 |
+| **Total** | **119 641** |
+
+(Tailles mesurées après coup par `resources/read` ; lecture une fois chacune.)
 
 Outils MCP employés : aucun en dehors de `resources/read` (le binaire en ligne de commande a servi pour `check`, `explain`, `access`, `ext new`, `ext build`, `import`, `serve`).
 
-## Fil des travaux
+## Fil des travaux (heures du serveur)
 
-- 20:35 – 20:55 : lecture du cahier, du cœur, de l'exemple (une application « carnets partagés » très proche), des références et des recettes utiles.
-- 20:55 : conception (voir « Décisions »), module d'extension `textes` (Rust → wasm), schéma, vues, `lingot explain` sur chaque liste.
-- 21:15 : actions, pages, API, gabarits ; `lingot check` vert au 16e passage.
-- 21:35 : `run.sh`, `outils/convertir.py` (annexe C → un CSV par table), `outils/generer.py` (jeu d'essai), `outils/client.py` + `outils/verifier.py` (174 contrôles HTTP de bout en bout).
-- 21:45 : premier passage de la vérification : 1 échec réel (texte de 20 000 « é » refusé en 413, voir blocages), corrigé ; puis 174/174.
+- 20:35 – 20:38 : lecture du cahier, du cœur, de l'exemple (une application « carnets partagés » très proche du cahier), des références et recettes utiles.
+- 20:38 – 20:42 : conception, module d'extension `textes` (Rust → wasm, `lingot ext new/build`, tests `cargo test`), schéma, prédicats, vues ; `lingot explain` sur chaque liste.
+- 20:42 – 20:46 : actions, pages, API, gabarits ; `lingot check` vert.
+- 20:46 – 20:51 : `run.sh`, `outils/convertir.py`, `outils/generer.py`, `outils/client.py`, `outils/verifier.py` (174 contrôles HTTP).
+- 20:51 : premier passage de la vérification : un défaut réel (texte de 20 000 « é » refusé en 413), corrigé ; 174/174.
+- 20:52 – 20:56 : grand jeu généré (1 min 49 s) et importé (3 min 18 s).
+- 20:57 – 21:02 : mesures sous charge ; recherche lente (360 ms) pour un membre du gros carnet → vue `search_dense` (1 à 2 ms) ; écritures : arrêts périodiques, expérience sans index de trigrammes sur une copie de la base (pas mieux : manque de Lingot).
+- 21:02 – 21:04 : Chrome headless avec et sans JavaScript (`outils/navigateur.py`), captures relues ; contrôles de bords (adresses, longueurs en caractères accentués, API).
+- 21:04 – 21:06 : copie propre du dépôt, `run.sh import` + `run.sh start`, 174/174 ; `LIVRAISON.md`.
+
+## Blocages et contournements
+
+- 413 `body_too_large` pour un texte de 20 000 « é » (6 octets par caractère en formulaire encodé) : `max_bytes 131072` sur les colonnes de texte, puis passer `trim(:body)` directement dans l'écriture (un `let` garde la borne de 64 Kio). 3 minutes.
+- E0409 (`json_each` joint `notes`) et E0305 (valeur de `notebook_id` recopiée) : relecture par `let`, `notebook_id` sans `references` dans `note_keywords`, `notebook_id` relu de `notes` jointe pour les compteurs. Les corrections proposées (colonne de compte, `unscoped (notebooks)`) ne convenaient pas. 4 minutes.
+- Recherche dans le gros carnet : la présélection par trigrammes de la jointure fusionnée ne sert pas (360 ms quel que soit le mot) ; elle sert dans une vue `scan`. Deux vues choisies par la règle (`load a or b`). 5 minutes.
+- p99 des écritures à 1,2 s sous 64 connexions : arrêts périodiques du stockage, même sans index de trigrammes. Non contourné. 4 minutes.
+- Pas de bibliothèque de navigateur (ni Playwright ni Selenium) : petit client du protocole DevTools en bibliothèque standard. 3 minutes.
 
 ## Décisions de conception
 
@@ -69,3 +85,49 @@ Outils MCP employés : aucun en dehors de `resources/read` (le binaire en ligne 
 - Module d'extension `textes` (Rust, 4 fonctions) pour ce que les expressions de Lingot n'écrivent pas : lettre Unicode d'un mot-clé, liste JSON de mots-clés (minuscules, doublons fusionnés, 10 au plus), nom de fichier sans chemin, mots de 2 caractères au moins d'un terme de recherche (page `/search`).
 - Champs de formulaire sans `type="email"`, `type="date"`, `maxlength` ni `required` : la validation du navigateur empêcherait la requête et donc l'affichage de `form-error`.
 - Mots de passe importés : `[auth] import_password_cost = "reduced"` (40 fois plus rapide ; refait au coût entier à la première connexion).
+
+## `lingot check`
+
+25 passages, 13 en échec (détail ci-dessous), le dernier vert.
+
+| N° | Résultat | Codes | La correction proposée a-t-elle compilé telle quelle ? |
+|---|---|---|---|
+| 1 | échec | E0130 ×2, E0101 | oui (E0101 : `on delete restrict`) ; E0130 : valeur prise au plafond (1 000) plutôt que la proposée |
+| 2 | échec | E0207, E0403 | oui |
+| 3 | échec | E0403 | oui (`k.id` en fin de tri) |
+| 4 | vert | | |
+| 5 | échec | E0130 ×2 (`[extensions]`) | valeur prise au plafond (100 000) |
+| 6 | échec | E0205 ×7, E0305 ×4, E0223 ×3 | oui : `coalesce`, `unscoped (members)` (le rôle survit à son donneur, voulu), `unscoped (notebook_keywords)` (compteur), `json_get` |
+| 7 | échec | E0409 | non : contourné par `let ... = select` |
+| 8 | échec | E0305 | non : contourné (copie de `notebook_id` sans `references`) |
+| 9 | échec | E0305 ×4 | non : contourné (`notebook_id` relu de `notes` jointe) |
+| 10 | échec | E0305 (`unscoped` inutile) | oui |
+| 11 | échec | E0305 ×4 | essai volontaire de retirer `unscoped (notebook_keywords)` : bien nécessaire, remis |
+| 12 | vert | | |
+| 13 | échec | E0506 ×13 | oui (gabarits pas encore écrits) |
+| 14 | échec | E0517 ×5 | oui |
+| 15 | échec | E0517 | non : `ui="form"` proposé, remplacé par des classes |
+| 16 – 25 | verts | | (dont 7 notes « reads `notes` without `is_member` », faux positifs) |
+
+## Bilan
+
+Fin : 2026-12-26 21:06 (durée : 31 minutes d'horloge du serveur).
+
+Écrit par moi :
+
+| Sorte | Fichiers | Lignes |
+|---|---|---|
+| `.lingot` | 5 | 684 |
+| Gabarits HTML | 12 | 376 |
+| Configuration (`lingot.toml`, `.gitignore`) | 2 | 40 |
+| SVG (icône) | 1 | 1 |
+| Rust (module d'extension) | 1 | 121 |
+| Shell (`run.sh`) | 1 | 24 |
+| Python (conversion, jeu d'essai, client, vérification, charge, navigateur) | 7 | 1 008 |
+| CSS, JavaScript | 0 | 0 |
+
+Le reste de `app/ext-src/textes/` (kit, `Cargo.toml`) est écrit par `lingot ext new`.
+
+`unscoped` : 7.
+- `unscoped (members)` ×3 (`invite_member`, `change_role`, `transfer_owner`) : Lingot veut lier le rôle donné à la ligne de celui qui le donne (suppression en cascade) ; or un membre invité doit rester quand l'owner qui l'a invité cède la propriété puis quitte le carnet.
+- `unscoped (notebook_keywords)` ×4 (`patch_note`, `add_keyword`, `remove_keyword`, `delete_note`) : compteur de notes par mot-clé, partagé par le carnet ; la clé `(notebook_id, word)` est relue de la note que la règle contrôle.
