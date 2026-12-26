@@ -1699,3 +1699,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - #39 fermée : `login_page` exigée seulement avec des comptes (page `authenticated`, vue ou action de l'auteur refusée à l'anonyme) ou quand `lingot.toml` la nomme.
 - `404.html` sans page de connexion : mise en page de la première page qui en a une. Cookie de visiteur documenté (`session_days`). Atlas v03, agent neuf sur 72f58cc : 1re passe 142/144 et 7/8.
 - Fonction d'extension dans le `check` d'une vue (un appel par lecture). Issue #42 ouverte (écritures sous charge, relevé de Notes v0.2).
+- #42 : index de trigrammes versé par tranche, insertion en un passage dans les listes encodées. Modifications réalistes sur la base de Notes (1 M notes) : 123 → 222 écr./s, arrêts 7,7 s → 0,4–0,7 s ; créations 2,5× plus rapides. Reste la validation avec `fsync` d'un versement (~18 Mo de listes).

@@ -104,6 +104,7 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 26, 2026</dt>
+<dd><p><strong>Concurrent writes on searched text.</strong> On a million notes edited over 64 connections, throughput doubles and stalls drop from 7.7 s to under 0.7 s; creations run 2.5 times faster.</p></dd>
 <dd><p><strong>Page N in a nested list.</strong> <code>array(select ... limit :size max 100 offset ...)</code> serves a <code>{count, page, rows}</code> API contract for any page, filter included, without one view per size.</p></dd>
 <dd><p><strong>Numbers and refused pages.</strong> <code>{{number x}}</code> writes a number grouped by thousands in the language of the page. A refused page number or sort follows the parameter's <code>else</code>, and a page past the end is empty rather than an error.</p></dd>
 <dd><p><strong>Responses true to the write.</strong> A <code>returns</code> view is read in the action's transaction: under concurrency, each update returns its own version number. A search in a large list, on one word or several, reuses the trigram index of a global search.</p></dd>

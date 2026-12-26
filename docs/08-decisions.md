@@ -6800,3 +6800,28 @@ Tous deux ont échoué à F1-05 et F2-03.
 **Changement.** La condition d'un `check` de vue peut appeler une fonction d'extension, à toute place de l'expression. La condition s'évalue une fois par lecture, avant la requête, sous le carburant (`view_fuel`) et le débit des lectures. Le résultat `null` (argument absent) refuse, comme toute condition non vraie. Une panique répond `extension_failed`.
 
 **Face à l'objectif.** Une capacité de plus, au coût d'un appel par lecture. Il n'y a pas d'appel par ligne : les raisons qui excluent `where` et `order by` (un appel par ligne lue, aucun index) ne valent pas ici. La même règle sert désormais à la page et à l'API, sans dupliquer de vue.
+
+## Index de trigrammes : versement par tranche et insertion en un passage (26 décembre 2026, #42)
+
+**Constat.** Sous 64 connexions qui modifient des notes, les écritures s'arrêtaient par moments. Le relevé de l'agent neuf de Notes v0.2 donnait un p99 de 1,2 s. La cause n'était ni le journal d'écriture ni ses points de reprise. Toutes les 1 024 modifications, une seule écriture versait les textes récents dans les listes de trigrammes, et elle réécrivait chaque liste touchée, dans toutes les tranches de 65 536 `id`.
+
+- Une liste courante d'une tranche compte des dizaines de milliers de rangs.
+- La réécrire coûtait un décodage, un tri et un encodage, pour y ajouter un ou deux rangs.
+- Sur une copie de la base de Notes (un million de notes), avec des modifications de notes du carnet de 200 000 notes, éparses sur 16 tranches : arrêts de 7,7 s, 123 écritures par seconde.
+
+**Changement.**
+- Un versement ne prend plus que les textes de la tranche qui en compte le plus. Le travail total est le même ; les arrêts sont autant de fois plus courts qu'il y a de tranches touchées. Des créations tombent dans une seule tranche : rien ne change pour elles.
+- Chaque liste reçoit ses nouveaux rangs en un passage sur sa forme encodée : le début et la fin se recopient sans décodage ni tri. Une liste qui porte déjà tous les rangs ne se réécrit pas.
+- Une liste illisible repasse par l'ancien chemin (décodage, tri). Le format sur disque ne change pas : aucune migration.
+
+**Mesures** (même base, même machine, 64 connexions, avant → après) :
+
+| Charge | Avant | Après |
+|---|---|---|
+| Modifications réalistes (textes réels, notes éparses) | 123 écr./s, arrêts de 7,7 s | 222 écr./s, arrêts de 0,4 à 0,7 s |
+| Modifications à vocabulaire fixe | 2 036 écr./s, p99 310 ms | 3 021 écr./s, p99 140 ms |
+| 30 000 créations | 16,4 s | 6,5 s |
+
+**Reste.** Un versement réécrit encore environ 18 Mo de listes, ce qui dépasse la borne d'une entrée du journal (4 Mio) et force une validation avec `fsync` : c'est l'essentiel des arrêts restants. Le retirer demande un autre format de listes, par blocs ou par générations fusionnées plus tard. Suite dans #42.
+
+**Face à l'objectif.** Performance de l'application : sous écritures concurrentes, le débit double et les arrêts sont divisés par dix, sans rien changer à la source des applications ni au format sur disque. Aucune capacité retirée, aucun réglage nouveau pour l'agent. Le coût est un passage de plus à maintenir dans `grams.rs`, couvert par un essai qui le compare au décodage, au tri et à l'encodage sur 3 000 listes tirées au hasard.

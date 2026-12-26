@@ -104,6 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>26 décembre 2026</dt>
+<dd><p><strong>Écritures concurrentes sur un texte cherché.</strong> Sur un million de notes modifiées par 64 connexions, le débit double et les arrêts passent de 7,7 s à moins de 0,7 s ; les créations vont 2,5 fois plus vite.</p></dd>
 <dd><p><strong>Page N dans une liste imbriquée.</strong> <code>array(select ... limit :size max 100 offset ...)</code> sert un contrat d'API <code>{count, page, rows}</code> pour toute page, filtre compris, sans une vue par taille.</p></dd>
 <dd><p><strong>Nombres et pages refusées.</strong> <code>{{number x}}</code> écrit un nombre groupé par milliers dans la langue de la page. Un numéro de page ou un tri refusé suit le <code>else</code> du paramètre, et une page au-delà de la fin est vide plutôt qu'en erreur.</p></dd>
 <dd><p><strong>Réponse fidèle à l'écriture.</strong> La vue d'un <code>returns</code> se lit dans la transaction de l'action : sous concurrence, chaque modification rend son propre numéro de version. Une recherche dans une grande liste, sur un ou plusieurs mots, reprend l'index de trigrammes d'une recherche globale.</p></dd>

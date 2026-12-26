@@ -11,7 +11,8 @@
 //!   nombre de trigrammes.
 //!
 //! Quand `MERGE_AT` textes récents attendent, la transaction qui pose le
-//! dernier les verse tous dans les listes. Une mesure (Réservations, 200 000
+//! dernier verse dans les listes ceux de la tranche qui en compte le plus
+//! (26 décembre 2026, #42). Une mesure (Réservations, 200 000
 //! lignes) a donné la raison : tenir les listes à chaque écriture touchait
 //! une page par trigramme, vingt à trente par ligne, et divisait le débit
 //! des créations par trois.
@@ -71,6 +72,96 @@ fn encode(lows: &[u16], out: &mut Vec<u8>) {
     }
 }
 
+fn push_gap(out: &mut Vec<u8>, mut gap: u32) {
+    while gap >= 0x80 {
+        out.push(gap as u8 | 0x80);
+        gap >>= 7;
+    }
+    out.push(gap as u8);
+}
+
+/// Ajoute à la liste encodée `old` les rangs `new` (croissants, doublons
+/// permis), dans `out`, en un passage : la partie d'avant la première
+/// insertion et celle d'après la dernière sont recopiées telles quelles,
+/// sans décoder ni trier (#42 : une liste courante d'une tranche compte des
+/// dizaines de milliers de rangs, et une modification en ajoute un ou deux).
+/// `Some(false)` : tous y étaient déjà, `out` est sans objet. `None` : liste
+/// illisible, à refaire par `decode`.
+fn insert(old: &[u8], new: &[u16], out: &mut Vec<u8>) -> Option<bool> {
+    out.clear();
+    let (mut i, mut at) = (0usize, 0usize);
+    // `out` tient déjà le début de `old` et des insertions.
+    let mut live = false;
+    // Dernier rang de la sortie (ou du début recopié), s'il y en a un.
+    let mut tail: Option<u32> = None;
+    let mut prev: Option<u32> = None;
+    let emit = |out: &mut Vec<u8>, tail: &mut Option<u32>, n: u32| {
+        push_gap(out, n - tail.unwrap_or(0));
+        *tail = Some(n);
+    };
+    while at < old.len() {
+        let start = at;
+        let (mut acc, mut shift) = (0u32, 0u32);
+        loop {
+            let b = *old.get(at)?;
+            at += 1;
+            acc |= u32::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+            if shift > 21 {
+                return None;
+            }
+        }
+        let v = match prev {
+            None => acc,
+            Some(p) => p.checked_add(acc)?,
+        };
+        // `encode` n'écrit d'écart nul que pour un premier rang nul.
+        if v > u32::from(u16::MAX) || (prev.is_some() && acc == 0) {
+            return None;
+        }
+        prev = Some(v);
+        while let Some(&n) = new.get(i)
+            && u32::from(n) < v
+        {
+            let n = u32::from(n);
+            if tail != Some(n) {
+                if !live {
+                    out.extend_from_slice(&old[..start]);
+                    live = true;
+                }
+                emit(out, &mut tail, n);
+            }
+            i += 1;
+        }
+        while new.get(i).is_some_and(|&n| u32::from(n) == v) {
+            i += 1;
+        }
+        if live {
+            emit(out, &mut tail, v);
+            if i == new.len() {
+                out.extend_from_slice(&old[at..]);
+                return Some(true);
+            }
+        } else {
+            tail = Some(v);
+        }
+    }
+    for &n in &new[i..] {
+        let n = u32::from(n);
+        if tail != Some(n) {
+            if !live {
+                out.extend_from_slice(old);
+                live = true;
+            }
+            emit(out, &mut tail, n);
+        }
+    }
+    Some(live)
+}
+
 /// Relit une liste écrite par `encode`. Une valeur abîmée s'arrête où elle
 /// cesse d'être lisible.
 pub fn decode(val: &[u8], out: &mut Vec<u16>) {
@@ -103,7 +194,16 @@ fn text_of<'a>(def: &SearchDef, vals: &'a [crate::Value]) -> Option<&'a str> {
 }
 
 /// Pose le texte d'une ligne nouvelle ou modifiée parmi les textes récents ;
-/// verse le tout dans les listes quand `MERGE_AT` attendent.
+/// quand `MERGE_AT` attendent, verse ceux de la tranche la plus fournie.
+///
+/// Verser une tranche réécrit ses listes, chacune jusqu'à une valeur par
+/// ligne de la tranche (dizaines de Kio pour un trigramme courant). Des
+/// créations tombent dans une tranche : rien ne change pour elles. Des
+/// modifications de lignes éparses touchent toutes les tranches : tout
+/// verser d'un coup réécrivait les listes de chacune dans une seule
+/// écriture, 250 ms toutes les 1 024 modifications sur 200 000 notes, 0,5 à
+/// 1,7 s sur un million (#42). Une tranche à la fois fait le même travail
+/// en tout, en arrêts autant de fois plus courts qu'il y a de tranches.
 pub fn put_row(w: &WriteTx, def: &SearchDef, vals: &[crate::Value], id: u64) -> Result<(), StoreError> {
     let tree = recent_tree(def);
     let Some(text) = text_of(def, vals) else {
@@ -120,9 +220,31 @@ pub fn put_row(w: &WriteTx, def: &SearchDef, vals: &[crate::Value], id: u64) -> 
     }
     w.put(tree, &id.to_be_bytes(), &val)?;
     if w.len(tree)? >= MERGE_AT {
-        merge(w, def)?;
+        merge_slice(w, def, fullest_slice(w, tree)?)?;
     }
     Ok(())
+}
+
+/// La tranche qui compte le plus de textes récents (la plus basse à
+/// égalité).
+fn fullest_slice(w: &WriteTx, tree: usize) -> Result<u64, StoreError> {
+    let (mut best, mut best_n) = (0u64, 0u64);
+    let (mut cur, mut n) = (u64::MAX, 0u64);
+    w.scan(tree, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+        if let Ok(id) = <[u8; 8]>::try_from(k) {
+            let s = slice_of(u64::from_be_bytes(id));
+            if s != cur {
+                cur = s;
+                n = 0;
+            }
+            n += 1;
+            if n > best_n {
+                (best, best_n) = (s, n);
+            }
+        }
+        Ok(true)
+    })?;
+    Ok(best)
 }
 
 /// Retire une ligne supprimée des textes récents. Ses entrées dans les
@@ -155,10 +277,20 @@ fn add(lists: &mut Lists, id: u64, val: &[u8]) -> usize {
 
 /// Ajoute des listes en mémoire à celles de l'arbre, dans l'ordre des clés.
 fn write(w: &WriteTx, tree: usize, lists: &mut Lists) -> Result<(), StoreError> {
-    let (mut key, mut val, mut old) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut key, mut val, mut old, mut out) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for ((slice, gram), mut lows) in std::mem::take(lists) {
         list_key(slice, &gram, &mut key);
         if w.get(tree, &key, &mut val)? {
+            lows.sort_unstable();
+            match insert(&val, &lows, &mut out) {
+                // Une ligne modifiée qui garde ce trigramme : rien à écrire.
+                Some(false) => continue,
+                Some(true) => {
+                    w.put(tree, &key, &out)?;
+                    continue;
+                }
+                None => {}
+            }
             decode(&val, &mut old);
             lows.extend_from_slice(&old);
         }
@@ -170,18 +302,25 @@ fn write(w: &WriteTx, tree: usize, lists: &mut Lists) -> Result<(), StoreError> 
     Ok(())
 }
 
-/// Verse les textes récents dans les listes.
-pub fn merge(w: &WriteTx, def: &SearchDef) -> Result<(), StoreError> {
+/// Verse dans les listes les textes récents de la tranche `slice`.
+fn merge_slice(w: &WriteTx, def: &SearchDef, slice: u64) -> Result<(), StoreError> {
     let recent = recent_tree(def);
     let mut lists = Lists::new();
     let mut keys: Vec<Vec<u8>> = Vec::new();
-    w.scan(recent, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
-        if let Ok(id) = <[u8; 8]>::try_from(k) {
-            add(&mut lists, u64::from_be_bytes(id), v);
-        }
-        keys.push(k.to_vec());
-        Ok(true)
-    })?;
+    let lo = (slice << SLICE_BITS).to_be_bytes();
+    let hi = ((slice + 1) << SLICE_BITS).to_be_bytes();
+    w.scan(
+        recent,
+        Bound::Included(&lo[..]),
+        Bound::Excluded(&hi[..]),
+        &mut |k, v| {
+            if let Ok(id) = <[u8; 8]>::try_from(k) {
+                add(&mut lists, u64::from_be_bytes(id), v);
+            }
+            keys.push(k.to_vec());
+            Ok(true)
+        },
+    )?;
     write(w, def.tree, &mut lists)?;
     // Clé par clé, sous le journal d'annulation : l'action qui verse peut
     // encore échouer et se défaire.
@@ -344,5 +483,58 @@ mod tests {
         assert!(a < b && b < c);
         assert_eq!(slice_of(65535), 0);
         assert_eq!(slice_of(65536), 1);
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use super::*;
+
+    fn reference(old: &[u16], new: &[u16]) -> Vec<u16> {
+        let mut all: Vec<u16> = old.iter().chain(new).copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    #[test]
+    fn insert_matches_decode_sort_encode() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        let (mut enc, mut out, mut back) = (Vec::new(), Vec::new(), Vec::new());
+        for round in 0..3000 {
+            let span = [8u64, 300, 65_536][round % 3];
+            let mut old: Vec<u16> = (0..next(200)).map(|_| next(span) as u16).collect();
+            old.sort_unstable();
+            old.dedup();
+            let mut new: Vec<u16> = (0..next(6)).map(|_| next(span) as u16).collect();
+            if round % 5 == 0 && !old.is_empty() {
+                new.push(old[next(old.len() as u64) as usize]);
+            }
+            new.sort_unstable();
+            encode(&old, &mut enc);
+            let want = reference(&old, &new);
+            match insert(&enc, &new, &mut out) {
+                Some(true) => {
+                    decode(&out, &mut back);
+                    assert_eq!(back, want, "old {old:?} new {new:?}");
+                    assert_ne!(want, old);
+                }
+                Some(false) => assert_eq!(want, old, "old {old:?} new {new:?}"),
+                None => panic!("readable list refused: {old:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_unreadable_list_is_left_to_decode() {
+        let mut out = Vec::new();
+        assert_eq!(insert(&[0x80, 0x80, 0x80, 0x80], &[1], &mut out), None);
+        assert_eq!(insert(&[0x80], &[1], &mut out), None);
     }
 }
