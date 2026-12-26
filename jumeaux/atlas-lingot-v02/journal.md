@@ -81,3 +81,22 @@ Prototypes (dossier de brouillon, hors livraison) puis `app/`. « fix tel quel �
 - **Le filtre q et la page N (≈ 13 min à l’horloge, 17:44 → 17:57).** Première version : vues `numbered` + `sort (...)` de Lingot pour le mode q. Elles sont chargées par la page même sans q, et leurs paramètres implicites (`page`, `sort`, `limit`) sont validés avant toute garde : `/cities?page=0`, `?sort=zz`, `?size=200` rendaient une page 400 sans `form-error`. Essais : `load a = v1(...) or v2(...)` avec une règle qui lit `:page` (refusé : E0607 exige la même forme, le même `sort`, la même page numérotée et la même `limit` dans chaque vue de l'`or`), nom de paramètre autre que `page` (E0212). Contournement : douze vues à curseur (4 tris × 3 tailles, `tools/gen_q.py`), chacune gardée ; la page N d'un filtre q se suit par les liens (curseur), pas par l'adresse tapée (page > 1 sans curseur : zéro ligne).
 - **Un serveur resté en vie (≈ 3 min).** `kill` du `timeout` n'arrêtait pas `lingot serve` : mes essais tapaient l'ancien binaire. Corrigé en tuant l'enfant de `timeout` par son PID.
 - **Export trop coûteux (≈ 2 min).** `[extensions] fuel` par défaut épuisé à 3 000 lignes : relevé.
+
+## Vérifications faites
+
+- `curl` : chaque règle de 3.2 (q de 1 et de 51 caractères, q blanc, pays `fr`, tri inconnu, tailles 30 et 200, pages 0, -1, `2.0`, `2e1`, ` 3`, vide, au-delà de la dernière), en mode sans q et avec q ; API (codes 400 `invalid`, 404 `not_found`, formes de réponse), exports CSV et JSON (en-têtes, pièce jointe, 10 000 lignes), CSP, cookie `HttpOnly` de 400 jours, CSRF (sans jeton : 403 ; `Origin` étranger : 403), retrait depuis un autre navigateur (page de confirmation 403, POST 403, rien de supprimé).
+- Ordres de tri comparés à une référence Python sur le grand jeu (4 tris, pages 1, 777, 40 000 ; FR page 4 000 ; filtre q suivi par les liens suivant et précédent sur 4 pages, pour les 4 tris).
+- Chrome headless piloté par CDP (`node`, script de brouillon) : axe-core 4.14 (WCAG 2.1 A/AA) en clair et en sombre sur toutes les pages et dans les états ouverts (dialogue, menu, combobox, notification, form-error, 404) : aucune violation `serious` ou `critical` ; 375 px avec et sans JavaScript : pas de défilement horizontal ; clavier des onglets, du menu, du dialogue, du tiroir, de l'infobulle, de la combobox, de l'accordéon ; parcours proposition, notification, retrait (dialogue et page de confirmation), thème, avec et sans JavaScript ; poids de chaque page cache vide : 6 à 16 Kio transférés.
+- `run.sh import` puis `run.sh start` depuis un clone propre : 200.
+
+## Non vérifié
+
+- La suite cachée ; un lecteur d'écran réel ; Firefox et Safari.
+
+Fin : 2026-12-26 18:06 (horloge de la machine).
+
+## Bilan
+
+- Fichiers écrits par moi : 8 `.lingot` (532 lignes, dont 133 générées par `tools/gen_q.py`), 17 gabarits HTML (336 lignes, dont 36 générées), 1 CSS (104), 1 JavaScript (199), 1 `lingot.toml` (21), 1 Rust (240, module d'export, avec 3 tests), 2 Python (`prep.py` 93, `tools/gen_q.py` 41), 1 shell (`run.sh` 28), `LIVRAISON.md`, `journal.md`, `.gitignore`. Le kit `ext-src/atlas/kit/` et `Cargo.toml` sont écrits par `lingot ext new`.
+- `unscoped` : 0 (aucune écriture sur la ligne d'un autre : les propositions et la préférence de thème sont rattachées à `session.visitor`).
+- `lingot check` sur `app/` : 22 lancements, 9 en échec ; sur les prototypes : 12, 8 en échec.

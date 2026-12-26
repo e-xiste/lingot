@@ -34,6 +34,7 @@ Les données vivent dans `data/atlas.redb` (hors git). Grand jeu (249 pays, 1 00
 - **Lien « page précédente » en mode `q`** : exact pour la page 2 et pour la page juste quittée ; plus loin en arrière, il mène à la page N−1 sans curseur (zéro ligne).
 - **API `/api/cities` avec `q`** : `count` exact, `rows` de la page 1 seulement (page > 1 : `rows` vide).
 - **Export avec `q`** : coupé à 10 000 lignes par le module, mais toutes les villes trouvées sont lues avant ; un `q` très fréquent sur le grand jeu est lent (1 à 2 s).
+- **Propositions d'une ville** : les 1 000 plus récentes sur la page (borne d'une vue `limit` de Lingot).
 - Erreurs JSON : `{"error": {"code": "invalid"}}` ; pour un paramètre mal typé, Lingot ajoute `param` et `expected` dans l'objet `error`.
 
 ## Manques de Lingot rencontrés
@@ -49,3 +50,22 @@ Les données vivent dans `data/atlas.redb` (hors git). Grand jeu (249 pays, 1 00
 
 - La suite de tests cachée elle-même ; axe-core a été passé (règles WCAG 2.1 A et AA) sur les pages principales en clair et en sombre, à 1280 et 375 px.
 - La concurrence d'écriture au-delà de quelques envois simultanés.
+
+## Mesures relevées (machine de test, 4 cœurs, client de charge Node sur la même machine)
+
+Grand jeu généré (1 000 000 de villes dont 203 137 en FR), 64 connexions, 5 s par adresse :
+
+| Adresse | req/s | p50 | p99 |
+|---|---|---|---|
+| `/cities` | 6 324 | 9,9 ms | 20,8 ms |
+| `/cities?sort=name` | 6 093 | 10,3 ms | 20,8 ms |
+| `/cities?sort=population&page=30000` | 5 960 | 10,5 ms | 22,1 ms |
+| `/cities?country=FR&sort=-name&page=5000` | 5 961 | 10,4 ms | 22,4 ms |
+| `/cities?q=ba` (158 022 résultats) | 5 544 | 10,0 ms | 24,5 ms |
+| `/cities?q=lyon&sort=name` | 6 083 | 9,5 ms | 22,9 ms |
+| `/cities/{id}` | 7 628 | 8,6 ms | 17,8 ms |
+| `/countries/FR` | 9 006 | 6,2 ms | 16,3 ms |
+| `/api/cities/suggest?q=pa` | 9 365 | 6,0 ms | 15,2 ms |
+| envoi d'une proposition (POST, 303) | 6 488 | 8,0 ms | 24,5 ms |
+
+Le client Node, sur les mêmes cœurs, plafonne vers 6 000 à 9 000 req/s : ces percentiles mesurent surtout la file d'attente. Requête seule : 1 à 2 ms par page ; premier `q` fréquent non encore lu, 0,2 à 0,35 s (compte exact sur 1 M de lignes), puis repris de mémoire. Démarrage à froid jusqu'au premier 200 : 66 ms ; mémoire résidente au démarrage : 22 Mio.
