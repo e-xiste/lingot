@@ -37,3 +37,33 @@
 - Thème : table `prefs` par navigateur (`session.visitor`), lue par le gabarit commun (`coalesce(max(p.theme), 'system')`).
 - Exports : `download ... through` + module Rust `atlasx` (tri, 10 000 lignes, CSV sans BOM, fins de ligne `\n`) ; `as csv` aurait écrit BOM + CRLF, ignoré le tri et dépassé 10 000 lignes.
 - API `/api/cities` : vue `returns one` (count, page, array limit/offset) ; **le tri n'y est pas appliqué** (impossible : une vue `returns one` ne peut pas trier son `array` selon un paramètre ; une route n'a qu'une vue).
+19. positions précalculées (8 vues `w_*`/`k_*`) : ok ; `explain` : intervalle d'index, 202 lignes au plus.
+20. page branchée sur les positions : ok. 21. exports bornés par positions : ok. 22. coordonnées en français : ok.
+23. budgets d'extension (`budgets_per_minute` etc.) hors bornes : E0130 ×3, fix lu (bornes 100 000 / 1 024) et appliqué : ok (24).
+25. module `atlasx` reconstruit (lecture directe du JSON) : ok.
+
+Total : 25 `lingot check` (plus ~15 `lingot explain`/`access`), 11 en échec dont 5 essais volontaires d'impasses ou de clés (E0304, E0404 ×2, E0605, E0130 sonde) et 1 attendu (gabarits non écrits). Les corrections proposées ont compilé telles quelles sauf E0540 (j'ai préféré un seul hôte de module) et E0205 (correction de principe, colonne à ajouter).
+
+## Blocages et temps perdu
+- Tri dynamique de l'API et des exports (~10 min d'essais) : impossible en Lingot (voir LIVRAISON) ; exports par module Rust (~10 min), API sans tri.
+- Choix de vue selon le pays (~5 min) : gardes `Filter (once)`.
+- Cookie de visiteur à 30 jours (~2 min) : `[auth] session_days`.
+- Aucun autre blocage ; le harnais navigateur (client CDP en Node, axe-core pris dans le cache npm local) : ~10 min.
+
+## Vérifications faites
+- Jeu petit (3 000 villes, noms accentués, à virgule, à balisage, égalités de population) et grand (1 000 000, 200 000 dans un pays).
+- 150 pages `/cities` tirées au hasard (q, pays, tri, taille, page, au-delà de la dernière) comparées à une référence Python : 0 écart. 60 exports CSV+JSON (filtres, 4 tris) et 60 appels `/api/cities` (tri par défaut) : 0 écart.
+- Chrome sans tête (CDP) avec JavaScript : 68 contrôles (infobulle focus/survol/Échap, combobox, onglets flèches/Début/Fin/bouclage, proposition, notification, dialogue Tab/Maj+Tab/Échap/retour du focus, retrait, refus, menu d'export Entrée/Espace/flèches/Échap, accordéon, tiroir à 375 px, pas de défilement horizontal, thème) : tous passent.
+- Sans JavaScript : 22 contrôles (liens d'export, Aller à, onglets par liens, proposition, page de confirmation, annulation, thème qui revient à l'adresse d'origine, navigation visible à 375 px) : tous passent.
+- axe-core (WCAG 2.0/2.1 A et AA) sur 11 pages × thèmes clair, sombre, système sombre, et à 375 px : aucune violation.
+- CSRF : sans jeton 403 `csrf`, jeton faux 403, origine étrangère 403 `origin`. Autre navigateur : page de confirmation 404, retrait forgé 404, rien supprimé. CSP `default-src 'self'` sans `unsafe-inline`. Balisage saisi affiché tel quel.
+- Octets : séparateur de milliers U+202F, virgule décimale, `data-*` bruts, instants `AAAA-MM-JJTHH:MM:SSZ`.
+- `run.sh import` puis `run.sh start` depuis une copie propre (`git archive`) : ok.
+
+## Non vérifié
+- La suite cachée elle-même ; axe-core sur les composants ouverts (dialogue, menu, liste de suggestions) ; un vrai lecteur d'écran ; Firefox et WebKit ; la charge avec un outil plus rapide que le client Node.
+
+## Bilan
+- Lignes écrites : `.lingot` 7 fichiers / 428 lignes ; gabarits 17 / 428 ; CSS 89 ; JavaScript 209 ; `lingot.toml` 27 ; shell 25 ; Python 150 (prep.py, gen.py) ; Rust 244 (module d'export, kit généré non compté) ; SVG 1.
+- `unscoped` : 0 (aucune écriture hors du navigateur auteur ; le thème et les propositions sont rattachés à `session.visitor`).
+- Fin : 2026-12-26 20:02 CET.
