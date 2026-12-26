@@ -7,3 +7,33 @@
 - MCP `resources/list` + `tools/list` (~25 Kio de listes).
 - Ressources MCP lues (octets) : spec 12 061 ; exemples/notes 14 453 ; ref/vues 5 827 ; ref/pages 1 728 ; recettes/verifications 1 857 ; recettes/tableau 1 967 ; recettes/pagination 2 515 ; recettes/listes 2 457 ; ref/gabarits 3 144 ; recettes/interface-riche 1 973 ; ref/expressions 3 427 ; recettes/visiteur 1 565 ; ref/actions 3 355 ; recettes/formulaires 2 151 ; ui 6 101 ; recettes/interface 2 291 ; recettes/modules-client 1 997 ; recettes/gabarits 2 432 ; recettes/collections 1 877 ; ref/api 1 401 ; recettes/api-contrat 2 093 ; recettes/exports 1 994 ; recettes/site 1 963 ; ref/donnees 2 949 ; recettes/decimaux 1 993 ; recettes/exploitation 4 109 ; recettes/production 1 900 ; recettes/json 1 967 ; ref/acces 7 267 ; recettes/fonctions 1 975.
 - Outil ui_component (tabs menu tooltip toast dialog drawer accordion chart) : 7 687.
+- Ressources lues ensuite : recettes/extensions-fichiers 3 407 ; recettes/extensions-kit 3 225 ; recettes/collections, site, agregats, recherche (lus : collections 1 877, site 1 963) ; recettes/gabarit-commun 1 991.
+
+## Vérifications `lingot check` (au fil de l'eau)
+1. 19:33 prototype schéma + vues : ok.
+2. vue `numbered 40000` avec `max 1000` : E0402 (borne k × taille) ; le fix (k ≤ 4000 ou `max 100`) a compilé tel quel avec `max 100`.
+3. ok après correction.
+4. essai d'une règle `:country is not null` pour choisir une vue par `load a() or b()` : E0304 (la règle doit dépendre de `session.user_id`) — impasse attendue, abandonnée.
+5. essai `array(...)` dans une vue `returns one` agrégée sans corrélation : E0404 ; fix compris (corréler à une ligne) → ligne `totals` + colonne `world`.
+6. essai `case when ... then array(...)` pour un tri dynamique de l'API : E0404 (array seulement en colonne) — impasse.
+7. essai `download ... sort => :sort` : E0605 (un export ne passe pas `sort`) — contourné par un module d'extension qui trie.
+8. vues complètes : ok.
+9. pages : E0506 ×8 (gabarits pas encore écrits, attendu).
+10. E0540 (module inconnu) ×4, E0544 (hôte de module dans `{{#each}}`), E0509 (fichiers statiques) : fix suivis ; un seul hôte `lingot-module="atlas"` dans le gabarit commun.
+11. E0506 `404.html` jamais affiché sans page de connexion à gabarit : `[auth] login_page = "/about"` (fix suivi tel quel).
+12. ok (note : actions `public` sans limite de débit — voulu, le cahier interdit de limiter).
+13. sonde d'une clé inconnue `[server] visitor_days` : E0130 liste les clés → `[auth] session_days = 400` (cookie du visiteur 400 jours, vérifié : Max-Age=34560000).
+14. API : E0205 (`int` comparé à `id`) : colonne `totals.world int`.
+15–16. ok ; `explain suggest` : `starts_with(lower(c.name))` ne présélectionnait pas → colonne `name_lc` (préfixe indexé, « Preselect by prefix »).
+17. `[extensions] transaction_fuel` hors bornes : E0130, fix suivi (clé retirée, inutile hors action).
+18. ok.
+
+## Décisions
+- Chiffres dérivés précalculés à l'import (tools/prep.py, Python 3 standard) : rang dans le pays, part urbaine, nombre de villes et somme urbaine du pays, plus grande ville, total, nom en minuscules, drapeau « parmi les 10 000 premières d'un tri ». Les villes ne changent jamais : un comptage de 200 000 lignes par page vue serait du gaspillage.
+- Page des villes : deux vues (`all_cities` avec garde `:country is null` évaluée une fois, `country_cities` par index (country, tri)) chargées toutes deux ; une seule lit des lignes. Lingot n'utilise pas d'index pour un filtre facultatif `(:p is null or c.country = :p)` (plan : Filter).
+- Nombre exact : précalculé sans `q` (totals, countries.city_count), compté avec `q` (index de trigrammes).
+- Paramètres invalides de la page HTML : `else 'invalid'` sur sort/size/page et une vue `cities_meta` (drapeau `ok`), qui rendent `form-error` sans ligne (statut 200).
+- Composants : écrits à la main dans un seul module `client/atlas.js` (motifs APG exigés : tablist, menu button, combobox, dialog modal) ; les composants `ui="..."` de Lingot ne suivent pas ces motifs (onglets en `<details>`, menu en popover) et leur feuille ne suit pas `data-theme`.
+- Thème : table `prefs` par navigateur (`session.visitor`), lue par le gabarit commun (`coalesce(max(p.theme), 'system')`).
+- Exports : `download ... through` + module Rust `atlasx` (tri, 10 000 lignes, CSV sans BOM, fins de ligne `\n`) ; `as csv` aurait écrit BOM + CRLF, ignoré le tri et dépassé 10 000 lignes.
+- API `/api/cities` : vue `returns one` (count, page, array limit/offset) ; **le tri n'y est pas appliqué** (impossible : une vue `returns one` ne peut pas trier son `array` selon un paramètre ; une route n'a qu'une vue).

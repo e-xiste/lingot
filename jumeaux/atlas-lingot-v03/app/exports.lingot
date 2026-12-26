@@ -1,0 +1,23 @@
+-- Exports de la vue courante (filtres et tri, sans pagination), 10 000 lignes au plus.
+-- `download` ne passe pas `sort` à une vue : le module atlasx trie et coupe.
+extern function export_csv(doc json) returns file from "atlasx.wasm";
+extern function export_json(doc json) returns file from "atlasx.wasm";
+
+view export_rows(q text = null, country text = null, sort text = null) as
+  check :q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  check :sort is null or :sort in ('name', '-name', 'population', '-population') else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon,
+         coalesce(:sort, '-population') as k
+  from cities c
+  where (:country is null or c.country = :country)
+    and (:q is null or contains(lower(c.name), lower(trim(:q))))
+    and (:q is not null or :country is not null or c.top = true)
+  order by c.population desc, c.id
+  page 1000 scan (cities);
+policy export_rows: public;
+
+download "/cities/export.csv" (q text = null, country text = null, sort text = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through export_csv type "text/csv";
+download "/cities/export.json" (q text = null, country text = null, sort text = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through export_json type "application/json";
