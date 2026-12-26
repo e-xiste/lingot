@@ -115,7 +115,7 @@ policy cities_meta: public;
 -- Ville
 view city_detail(id id) returns one as
   select c.id, c.name, c.country, k.name as country_name, c.population,
-         c.lat, c.lon, c.rank, c.share, today() as today
+         c.lat, c.lon, c.lat_fr, c.lon_fr, c.rank, c.share, today() as today
   from cities c join countries k on k.code = c.country
   where c.id = :id;
 policy city_detail: public;

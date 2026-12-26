@@ -19,6 +19,8 @@ table cities (
   population int not null,
   lat        json not null,            -- nombre JSON, rendu tel quel par l'API
   lon        json not null,
+  lat_fr     text not null default '',  -- coordonnées écrites en français (virgule décimale)
+  lon_fr     text not null default '',
   rank       int not null default 0,   -- rang dans le pays (population, puis id)
   share      decimal(2) not null default 0, -- part de la population urbaine, en %
   name_lc    text not null default '', -- nom en minuscules (préfixe des suggestions)

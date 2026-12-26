@@ -79,9 +79,9 @@ with open(os.path.join(dst, "countries.csv"), "w", newline="", encoding="utf-8")
 POS = ["g_pd", "g_pa", "g_na", "g_nd", "c_pa", "c_na", "c_nd"]  # c_pd est `rank`
 with open(os.path.join(dst, "cities.csv"), "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f, lineterminator="\n")
-    w.writerow(["id", "country", "name", "population", "lat", "lon", "rank", "share", "name_lc"] + list(POS))
+    w.writerow(["id", "country", "name", "population", "lat", "lon", "rank", "share", "name_lc", "lat_fr", "lon_fr"] + list(POS))
     for c in cities:
-        w.writerow([c[0], c[1], c[2], c[3], c[4], c[5], rank[c[0]], share[c[0]], c[2].lower()] + [pos[(k, c[0])] for k in POS])
+        w.writerow([c[0], c[1], c[2], c[3], c[4], c[5], rank[c[0]], share[c[0]], c[2].lower(), c[4].replace('.', ','), c[5].replace('.', ',')] + [pos[(k, c[0])] for k in POS])
 
 with open(os.path.join(dst, "totals.csv"), "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f, lineterminator="\n")
