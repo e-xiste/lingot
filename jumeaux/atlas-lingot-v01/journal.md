@@ -40,10 +40,33 @@
 - Nombres français : `function fr(n)` (espace fine U+202F) et `abbr(n)` ; part urbaine et coordonnées en texte calculé (virgule décimale).
 - Export JSON : Lingot n'a que `as csv` ; extension Rust `export.wasm` (`download ... through rows_json type "application/json"`).
 - **Blocage 3 (≈ 10 min)** : `/cities/export.json` (download `through`) était servi par la page `/cities/{id}` (400) ; `/cities/export.csv` non. L'ordre de déclaration compte : download déclaré avant la page, il passe.
-- **Manque non contournable** : le cookie du visiteur (`lingot_anon`, HttpOnly) vit 30 jours (Max-Age=2592000) ; le cahier exige au moins un an ; `[auth] session_days` ne le change pas ; un compte fabriqué par navigateur est impossible (adresse et mot de passe doivent venir du formulaire).
+- Cookie du visiteur (`lingot_anon`, HttpOnly) : 30 jours par défaut ; trouvé par recherche dans toute la doc (≈ 200 Ko parcourus par grep, pas lus) : `[auth] session_days = 400` le porte à 400 jours. Une première vérification semblait dire non : le serveur n'avait pas redémarré (mon script d'arrêt attendait trop peu, ≈ 10 min perdues sur la gestion des PID et un tube bloqué par le serveur en arrière-plan).
 - Vérifs navigateur (Playwright + Chrome) : axe 0 violation sérieuse/critique sur 9 pages × 2 thèmes ; 375 px sans défilement ; 9 à 18 Ko transférés par page ; 64 contrôles fonctionnels JS et sans JS verts.
 
 ### 11:45 – 12:00 : grand jeu
 - Import grand jeu : 1 M villes, 8 M positions : 86 s puis 64 s (prepare.py 25 s + lingot import 39 s).
 - `/api/cities?q=` : `too_costly` (lecture de toute la portée via `ord`) : `max_rows_read` relevé à 12 M ; 3 s sur le grand jeu (non mesuré par le banc).
 - Suggestions : préfixes très partagés (> 1 000 villes) précalculés (`hot_prefixes`, 10 380 lignes), choisis par la règle (`or`) ; p99 15,8 ms à 64 connexions (client sur la même machine).
+
+### 12:00 – 13:20 : bornes, exports, finitions
+- Exports réécrits dans l'extension (`rows_csv`, `rows_json`) pour borner à 10 000 lignes : `too_costly` (`[extensions] fuel`) au premier essai, `fuel` relevé (le message disait quoi relever).
+- Onglet « Propositions » montré après un refus (sinon `form-error` restait dans un panneau masqué).
+- Titres de page par `{{#head}}`.
+- Contrôles finaux (petit jeu) : script HTTP de 70 règles (3.2, refus, API, exports) : 3 écarts connus (clés `param`/`expected` en plus dans l'erreur d'API, `/cities/abc` en 400) ; 64 contrôles navigateur JS et sans JS : tous verts ; axe : 0 violation sérieuse ou critique sur 10 pages × 4 combinaisons (système clair/sombre × choix forcé) ; 375 px : aucun défilement ; poids : 9 à 18 Ko transférés par page.
+- CSRF vérifié : sans jeton, jeton faux, origine étrangère : 403. Retrait depuis un autre navigateur (page de confirmation : 404 ; formulaire forgé : refusé, rien retiré).
+- `run.sh import` puis `run.sh start` depuis un clone propre de la branche : OK.
+
+## Bilan
+
+- Fin : 2026-12-26 13:20 (≈ 2 h 25).
+- `lingot check` : ≈ 37 exécutions, 15 en échec (E0207, E0402, E0203, E0508, E0212, E0205, E0607 ×3, E0120, E0505, E0401, E0204, E0403/E0506, E0101/E0509/E0540). Corrections proposées appliquées telles quelles et compilées : E0207, E0402, E0212, E0205, E0401, E0204, E0403, E0101, E0509, E0540 ; les autres signalaient une impasse de conception (E0607, E0203) ou un choix (E0508 : `login_page = "/"`).
+- Documentation lue : ≈ 128 Ko (liste en tête) + ≈ 200 Ko parcourus par grep pour deux recherches ciblées.
+- Lignes écrites (fichiers suivis, hors code généré du kit d'extension) :
+  - `.lingot` : 6 fichiers, 435 lignes ; `lingot.toml` : 21
+  - gabarits HTML : 12 fichiers, 397 lignes
+  - CSS : 1 fichier, 90 lignes ; SVG : 1
+  - JavaScript : 1 fichier, 179 lignes
+  - Rust (extension d'export) : 1 fichier, 215 lignes
+  - Python (`prepare.py`) : 142 lignes ; shell (`run.sh`) : 26 lignes
+  - Markdown : LIVRAISON 97, journal ≈ 60
+- `unscoped` : 0 (les écritures passent par `session.visitor` ; `propose` et `set_theme` sont `public`).
