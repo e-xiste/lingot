@@ -11,7 +11,7 @@ app/
   templates/*.html     gabarits de pages
 ```
 
-`login_page` désigne une page déclarée par `page`.
+`login_page` désigne une page déclarée par `page`. Depuis le 26 décembre 2026 (#39), cette page n'est exigée (E0508) que si l'application a des comptes ou si `lingot.toml` nomme `login_page`. Elle a des comptes si une page est `authenticated`, ou si une vue ou une action écrite par l'auteur refuse l'anonyme. Sans comptes, aucun visiteur n'est renvoyé vers elle.
 
 Tous les fichiers `.lingot` sont lus comme une seule source. Le découpage conseillé est `schema.lingot`, `policies.lingot`, `views.lingot`, `actions.lingot`, `pages.lingot`.
 

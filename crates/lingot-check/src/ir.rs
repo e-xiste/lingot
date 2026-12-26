@@ -11,6 +11,9 @@ pub struct Config {
     pub name: String,
     pub port: u16,
     pub login_page: String,
+    /// `[auth] login_page` est écrit dans `lingot.toml` (26 décembre 2026,
+    /// #39) : sa page est alors exigée, comptes ou non.
+    pub login_page_set: bool,
     pub password_min_length: usize,
     /// `[auth] import_password_cost = "reduced"` (15 décembre 2026) :
     /// `lingot import` hache les mots de passe à coût réduit, et la première

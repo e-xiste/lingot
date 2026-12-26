@@ -466,7 +466,7 @@ page "/all" () load notes = my_notes() render "home.html";
 --- good home
 <form lingot-action="add_note"><input name="title"><button>x</button></form>
 # E0508 Page ou route de page invalide
-Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/`, `/api/` et `/static/` sont réservés ; `login_page` désigne une page déclarée. Sans gabarit `templates/login.html`, la correction donne la déclaration et le fichier. Avec `[i18n] path = true`, une page ne commence pas par un code de langue : `page "/docs"` sert aussi `/en/docs`.
+Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/`, `/api/` et `/static/` sont réservés ; `login_page` (défaut `/login`) désigne une page déclarée, exigée seulement si l'application a des comptes (page `authenticated`, vue ou action refusée à l'anonyme) ou si `lingot.toml` la nomme. Sans gabarit `templates/login.html`, la correction donne la déclaration et le fichier. Avec `[i18n] path = true`, une page ne commence pas par un code de langue : `page "/docs"` sert aussi `/en/docs`.
 --- bad lingot
 page "/notes/{note_id}" () render "login.html";
 --- good lingot

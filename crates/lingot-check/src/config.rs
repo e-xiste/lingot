@@ -22,6 +22,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         name: String::new(),
         port: 8080,
         login_page: "/login".into(),
+        login_page_set: false,
         password_min_length: crate::ir::DEFAULT_PASSWORD_MIN_LENGTH,
         import_reduced_cost: false,
         data_path: String::new(),
@@ -715,7 +716,10 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 }
             }
             "auth.login_page" => match as_str(val) {
-                Some(s) if s.starts_with('/') => cfg.login_page = s,
+                Some(s) if s.starts_with('/') => {
+                    cfg.login_page = s;
+                    cfg.login_page_set = true;
+                }
                 _ => {
                     fail(
                         ln,

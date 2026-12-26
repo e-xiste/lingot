@@ -6776,3 +6776,11 @@ Tous deux ont échoué à F1-05 et F2-03.
 - Hors d'un `array`, `offset` reste refusé (E0110) au profit de `page n numbered k`.
 
 **Face à l'objectif.** Un contrat d'API imposé par un client est courant. Sans cet ajout, l'agent le contourne par des vues dupliquées, ou le manque. Le coût d'exécution est celui de `numbered` (lignes sautées, bornées par le budget de lecture) ; une liste paginée par curseur reste la voie rapide. Rien n'est retiré.
+
+## Page de connexion facultative sans comptes (26 décembre 2026, #39)
+
+**Manque.** E0508 exigeait une page pour `login_page` (défaut `/login`) dans toute application qui déclare des pages. Une application publique sans comptes, comme Atlas, en écrivait une inutile.
+
+**Changement.** La page n'est exigée que si l'application a des comptes, ou si `lingot.toml` nomme `login_page`. Elle a des comptes si une page est `authenticated`, ou si une vue ou une action écrite par l'auteur refuse l'anonyme. Les actions intégrées (`auth_*`) ne comptent pas.
+
+**Face à l'objectif.** Une déclaration et un gabarit de moins pour toute application publique, sans perte : une application avec comptes est vérifiée comme avant. Une application sans comptes ne renvoie jamais vers la page de connexion.

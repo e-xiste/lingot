@@ -409,7 +409,9 @@ fn every_line_the_fix_offers_compiles() {
 /// la page de connexion manque, et elles compilent ensemble.
 #[test]
 fn the_login_page_fix_names_the_declaration_and_the_template() {
-    let source = "table notes (id id primary key, body text not null);\nview notes() as select n.id, n.body from notes n order by n.id limit 10 scan (notes);\npolicy notes: public;\npage \"/\" () load notes = notes() render \"home.html\";\n";
+    // 26 décembre 2026 (#39, changement de règle) : sans comptes, la page de
+    // connexion n'est plus exigée ; la vue est donc réservée aux comptes.
+    let source = "table notes (id id primary key, body text not null);\nview notes() as select n.id, n.body from notes n order by n.id limit 10 scan (notes);\npolicy notes: authenticated;\npage \"/\" () load notes = notes() render \"home.html\";\n";
     let home = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>N</title></head><body><h1>Notes</h1></body></html>";
     let run = |source: &str, login: Option<&str>| {
         let mut templates = vec![("home.html".to_string(), home.to_string())];

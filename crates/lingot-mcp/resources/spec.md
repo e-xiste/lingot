@@ -18,7 +18,7 @@ port = 8080
 timezone = "Europe/Paris" # facultatif, IANA ; défaut UTC
 proxies = 1 # facultatif : mandataires devant Lingot
 [auth]
-login_page = "/login" # une page déclarée
+login_page = "/login" # une page déclarée ; inutile sans comptes
 password_min_length = 8
 [data]
 path = "data/notes.redb" # depuis le dossier de lancement

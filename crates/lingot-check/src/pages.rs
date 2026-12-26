@@ -781,8 +781,18 @@ pub fn compile_pages(
             error_layout,
         });
     }
+    // #39 (26 décembre 2026) : une application sans comptes (aucune page
+    // `authenticated`, aucune vue ni action refusée à l'anonyme) n'a pas de
+    // page de connexion à déclarer, sauf si `lingot.toml` la nomme.
+    let accounts = pages.iter().any(|p| p.authenticated)
+        || views.iter().flatten().any(|v| !v.policy.admits_anonymous())
+        || actions
+            .iter()
+            .flatten()
+            .any(|a| a.builtin.is_none() && !a.policy.admits_anonymous());
     if let Some(cfg) = config
         && !pages.is_empty()
+        && (accounts || cfg.login_page_set)
         && !pages.iter().any(|p| p.path == cfg.login_page)
     {
         c.err(
