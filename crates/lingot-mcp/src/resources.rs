@@ -139,6 +139,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",
     ),
     (
+        "lingot://recettes/fonctions",
+        2_200,
+        "27 décembre 2026 : `replace`, `substring`, `split_part`, `strpos` et leurs deux cas aux bornes ; la liste des noms pris doit rester entière (E0207)",
+    ),
+    (
         "lingot://recettes/site",
         2_050,
         "26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",

@@ -103,6 +103,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>December 27, 2026</dt>
+<dd><p><strong>Cutting text.</strong> <code>replace</code>, <code>substring</code>, <code>split_part</code> and <code>strpos</code>, as in PostgreSQL, without an extension module.</p></dd>
 <dt>December 26, 2026</dt>
 <dd><p><strong>Concurrent writes on searched text.</strong> On a million notes edited over 64 connections, throughput doubles and stalls drop from 7.7 s to under 0.7 s; creations run 2.5 times faster.</p></dd>
 <dd><p><strong>Page N in a nested list.</strong> <code>array(select ... limit :size max 100 offset ...)</code> serves a <code>{count, page, rows}</code> API contract for any page, filter included, without one view per size.</p></dd>

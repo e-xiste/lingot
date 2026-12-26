@@ -14,13 +14,13 @@ insert into follows (followee, accepted) values (:user_id, :priv = false);
 
 Autres :
 
-- `int` : `length(t)`, `word_count(t)`, `extract(champ from x)`, `count(*)`, `file_size(f)`, `json_int(j, '/p')` ;
-- `text` : `lower`, `upper`, `trim`, `lpad(x, n, 'c')`, `a || b`, `file_name(f)`, `file_type(f)`, `json_text(j, '/p')`, `random_token()` (seul dans un `let`) ;
+- `int` : `length(t)`, `word_count(t)`, `strpos(t, s)` (1 = début, 0 = absent), `extract(champ from x)`, `count(*)`, `file_size(f)`, `json_int(j, '/p')` ;
+- `text` : `lower`, `upper`, `trim`, `lpad(x, n, 'c')`, `replace(t, a, b)`, `substring(t, début, n)`, `split_part(t, sep, n)` (n < 0 : depuis la fin), `a || b`, `file_name(f)`, `file_type(f)`, `json_text(j, '/p')`, `random_token()` (seul dans un `let`) ;
 - `timestamp` : `now()` ; `date` : `today()`, `date(ts)` ;
 - `decimal` : `round(d, s)`, `json_decimal(j, '/p', 2)` ; `json` : `json_get` ; `id` : `json_id` ;
 - le type de l'argument : `coalesce(a, b)`, `sum`, `min`, `max`, `case`.
 
-Noms pris, refusés pour une `function`, un `predicate`, une `extern function`, une liste `columns` (E0207) : `round matches within inside json_text json_int json_decimal json_bool json_get json_id contains contains_all starts_with only file_name file_size file_type now today date extract lower upper trim lpad length word_count coalesce count sum min max random_token secret decimal`. Préfixe ton nom : `app_extract`.
+Noms pris, refusés pour une `function`, un `predicate`, une `extern function`, une liste `columns` (E0207) : `round matches within inside json_text json_int json_decimal json_bool json_get json_id contains contains_all starts_with only file_name file_size file_type now today date extract lower upper trim lpad length word_count replace substring split_part strpos coalesce count sum min max random_token secret decimal`. Préfixe ton nom : `app_extract`.
 
 Mots réservés, refusés comme nom de table, colonne, alias (E0101) : liste de `lingot://spec`, section Lexique.
 

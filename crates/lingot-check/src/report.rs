@@ -261,7 +261,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
             v.iter().for_each(|x| expr_scans(p, x, out))
         }
         CExpr::Case(whens, els) => {
@@ -3324,7 +3324,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
             v.iter().for_each(|x| collect_expr_slots(x, slots))
         }
         CExpr::Case(whens, els) => {
@@ -3446,6 +3446,16 @@ impl Ex<'_> {
                 }
             }
             CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
+            CExpr::Text(f, v) => format!(
+                "{}({})",
+                match f {
+                    crate::ir::TextFn::Replace => "replace",
+                    crate::ir::TextFn::Substring => "substring",
+                    crate::ir::TextFn::SplitPart => "split_part",
+                    crate::ir::TextFn::Strpos => "strpos",
+                },
+                v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(", ")
+            ),
             CExpr::Ext(f, v) => format!(
                 "{}({})",
                 f.name,
@@ -3512,7 +3522,7 @@ impl Ex<'_> {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
-            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
                 v.iter().for_each(|x| self.sub(x, params, depth))
             }
             CExpr::Case(whens, els) => {

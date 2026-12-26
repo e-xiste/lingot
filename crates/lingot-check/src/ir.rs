@@ -877,6 +877,9 @@ pub enum CExpr {
     /// `UnOp::ToText`. Une partie nulle donne nul ; un résultat de plus de
     /// `TEXT_MAX_BYTES` octets arrête l'exécution (`overflow`).
     Concat(Vec<CExpr>),
+    /// Fonction de texte à plusieurs arguments (27 décembre 2026) :
+    /// `replace`, `substring`, `split_part`, `strpos`. `null` se propage.
+    Text(TextFn, Vec<CExpr>),
     Not(Box<CExpr>),
     And(Vec<CExpr>),
     Or(Vec<CExpr>),
@@ -1032,6 +1035,26 @@ impl Part {
             Part::Epoch => "epoch",
         }
     }
+}
+
+/// Les fonctions de `CExpr::Text`, comptées en caractères comme dans
+/// PostgreSQL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextFn {
+    /// `replace(t, from, to)` : toutes les occurrences ; `from` vide ne
+    /// change rien.
+    Replace,
+    /// `substring(t, start[, n])` : depuis le caractère `start` (le premier
+    /// est 1), `n` caractères au plus ; la fenêtre est coupée aux bornes du
+    /// texte, et un `n` négatif rend `''`.
+    Substring,
+    /// `split_part(t, sep, n)` : le `n`-ième morceau entre les `sep` (le
+    /// premier est 1 ; négatif : depuis la fin) ; hors bornes ou `n = 0` :
+    /// `''`.
+    SplitPart,
+    /// `strpos(t, sub)` : la position du premier `sub` (1 pour le début),
+    /// 0 s'il n'y est pas.
+    Strpos,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

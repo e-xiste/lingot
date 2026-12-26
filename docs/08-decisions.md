@@ -6825,3 +6825,15 @@ Tous deux ont échoué à F1-05 et F2-03.
 **Reste.** Un versement réécrit encore environ 18 Mo de listes, ce qui dépasse la borne d'une entrée du journal (4 Mio) et force une validation avec `fsync` : c'est l'essentiel des arrêts restants. Le retirer demande un autre format de listes, par blocs ou par générations fusionnées plus tard. Suite dans #42.
 
 **Face à l'objectif.** Performance de l'application : sous écritures concurrentes, le débit double et les arrêts sont divisés par dix, sans rien changer à la source des applications ni au format sur disque. Aucune capacité retirée, aucun réglage nouveau pour l'agent. Le coût est un passage de plus à maintenir dans `grams.rs`, couvert par un essai qui le compare au décodage, au tri et à l'encodage sur 3 000 listes tirées au hasard.
+
+## `replace`, `substring`, `split_part`, `strpos` (27 décembre 2026)
+
+**Manque.** Une expression ne pouvait ni découper un texte ni en remplacer une partie. L'agent neuf de Notes v0.2 l'a relevé, et l'a contourné par une fonction d'extension. Extraire le domaine d'une adresse, l'année d'une référence ou un segment d'un chemin demandait aussi un module.
+
+**Changement.**
+- Quatre fonctions, aux noms et à la sémantique de PostgreSQL, que tout agent connaît déjà, comptées en caractères : `replace`, `substring`, `split_part`, `strpos`.
+- Deux écarts assumés, plus stricts qu'une erreur à l'exécution : un `n` négatif de `substring` rend `''`, et `split_part(t, sep, 0)` rend `''`.
+- Elles sont admises partout où une expression l'est. Une seule nouvelle forme dans le code intermédiaire (`CExpr::Text`) les porte, si bien que la suivante ne coûte qu'un bras.
+- Leurs noms deviennent réservés (E0207). Aucune application du dépôt ne les employait.
+
+**Face à l'objectif.** Capacité : quatre opérations courantes passent du module WebAssembly à une ligne de la source. Rapidité et coût de développement : l'agent écrit ce qu'il sait déjà écrire, sans lire la documentation des extensions. Le coût est quatre noms de plus dans la liste des fonctions.

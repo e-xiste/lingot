@@ -463,7 +463,7 @@ pub fn any_child(e: &CExpr, f: &dyn Fn(&CExpr) -> bool, fq: &dyn Fn(&Query) -> b
         | CExpr::ContainsAll(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => f(a) || f(b),
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(f),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => v.iter().any(f),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| f(c) || f(v)) || f(els),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => fq(query),
         CExpr::Const(_)
@@ -557,7 +557,9 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
             slots_of(a, out);
             slots_of(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| slots_of(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| slots_of(x, out))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 slots_of(c, out);
@@ -623,7 +625,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(a, out);
             expr_tables(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
             v.iter().for_each(|x| expr_tables(x, out))
         }
         CExpr::Case(whens, els) => {
@@ -2502,6 +2504,75 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
+            "replace" | "substring" | "split_part" | "strpos" => {
+                use crate::ir::TextFn;
+                let (f, sig, types): (TextFn, &str, &[ColType]) = match name {
+                    "replace" => (
+                        TextFn::Replace,
+                        "replace(text, from, to)",
+                        &[ColType::Text, ColType::Text, ColType::Text],
+                    ),
+                    "substring" if args.len() == 2 => (
+                        TextFn::Substring,
+                        "substring(text, start, count)",
+                        &[ColType::Text, ColType::Int],
+                    ),
+                    "substring" => (
+                        TextFn::Substring,
+                        "substring(text, start, count)",
+                        &[ColType::Text, ColType::Int, ColType::Int],
+                    ),
+                    "split_part" => (
+                        TextFn::SplitPart,
+                        "split_part(text, separator, n)",
+                        &[ColType::Text, ColType::Text, ColType::Int],
+                    ),
+                    _ => (TextFn::Strpos, "strpos(text, part)", &[ColType::Text, ColType::Text]),
+                };
+                if !arity(self, types.len(), sig) {
+                    return None;
+                }
+                let mut out = Vec::with_capacity(args.len());
+                let mut nullable = false;
+                let mut ok = true;
+                for (n, (arg, want)) in args.iter().zip(types).enumerate() {
+                    let Some(t) = self.expr(unit, scopes, penv, arg, Some(*want), aggs) else {
+                        ok = false;
+                        continue;
+                    };
+                    if t.ty != Some(*want) || matches!(t.e, CExpr::Const(Value::Null)) {
+                        let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                        let what = ["first", "second", "third"][n];
+                        self.err(
+                            "E0205",
+                            arg.span,
+                            format!(
+                                "{what} argument of `{name}`: expected `{}`, found `{}`",
+                                self.tname(*want),
+                                got.map(|g| self.tname(g)).unwrap_or_else(|| "null".into())
+                            ),
+                            format!("write `{sig}`; convert a number with `'' || n`, keep a `null` out with `coalesce(x, '')`"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    nullable |= t.nullable;
+                    out.push(t.e);
+                }
+                if !ok {
+                    return None;
+                }
+                unit.arith = true;
+                Some(Typed {
+                    e: CExpr::Text(f, out),
+                    ty: Some(if f == TextFn::Strpos {
+                        ColType::Int
+                    } else {
+                        ColType::Text
+                    }),
+                    nullable,
+                })
+            }
             "starts_with" => {
                 if !arity(self, 2, "starts_with(text, prefix)") {
                     return None;
@@ -2686,7 +2757,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `unaccent(text)`, `round(value, digits)`, `length(text)`, `word_count(text)`, `contains(text, pattern)`, `contains_all(text, words)`, `starts_with(text, prefix)`, `only(text, characters)`, `date_trunc('month', date)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`, `json_text(j, '/path')` and its kin; aggregates: `count`, `sum`, `min`, `max`; predicates: {} (full list: `lingot://recettes/fonctions`)",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `unaccent(text)`, `round(value, digits)`, `length(text)`, `word_count(text)`, `replace(text, from, to)`, `substring(text, start, count)`, `split_part(text, separator, n)`, `strpos(text, part)`, `contains(text, pattern)`, `contains_all(text, words)`, `starts_with(text, prefix)`, `only(text, characters)`, `date_trunc('month', date)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`, `json_text(j, '/path')` and its kin; aggregates: `count`, `sum`, `min`, `max`; predicates: {} (full list: `lingot://recettes/fonctions`)",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -7350,7 +7421,7 @@ fn depends(e: &CExpr, series: bool) -> bool {
         | CExpr::Distance(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => d(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => d(a) || d(b),
-        CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().any(d),
+        CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => v.iter().any(d),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| d(c) || d(v)) || d(els),
         _ => false,
     }
@@ -7386,6 +7457,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Concat(v) => CExpr::Concat(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Text(f, v) => CExpr::Text(*f, v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Ext(f, v) => CExpr::Ext(
             f.clone(),
             v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?,
@@ -7494,7 +7566,7 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
             visit_expr_ref(a, f);
             visit_expr_ref(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => {
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
             v.iter().for_each(|x| visit_expr_ref(x, f))
         }
         CExpr::Case(whens, els) => {
@@ -7533,6 +7605,7 @@ pub fn input_only(e: &CExpr, nparams: usize, known: &[usize]) -> bool {
         | CExpr::Arith(..)
         | CExpr::Round(..)
         | CExpr::Concat(_)
+        | CExpr::Text(..)
         | CExpr::Not(_)
         | CExpr::And(_)
         | CExpr::Or(_)
@@ -7584,7 +7657,9 @@ pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
             visit_expr(a, f);
             visit_expr(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(|x| visit_expr(x, f)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => {
+            v.iter().for_each(|x| visit_expr(x, f))
+        }
         CExpr::Case(whens, els) => {
             for (c, v) in whens {
                 visit_expr(c, f);

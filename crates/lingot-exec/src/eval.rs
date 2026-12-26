@@ -1285,6 +1285,13 @@ impl<'a, R: Reader> Exec<'a, R> {
                 }
                 (op, v) => unary(*op, v, self.tz.as_deref())?,
             },
+            CExpr::Text(f, args) => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.eval(a, s)?);
+                }
+                text_fn(*f, &vals)
+            }
             CExpr::Concat(parts) => {
                 // Toutes les parties sont évaluées, même après un nul : une
                 // erreur de calcul ne dépend pas de l'ordre des opérandes.
@@ -3493,4 +3500,120 @@ fn view_page<R: Reader>(
         prev_cursor: rows.prev_cursor.map(|k| crate::auth::b64_encode(&k)),
         rows_read: ex.rows_read.get(),
     })
+}
+
+/// `replace`, `substring`, `split_part`, `strpos` (27 décembre 2026),
+/// comptés en caractères comme dans PostgreSQL ; un argument `null` rend
+/// `null`.
+fn text_fn(f: lingot_check::ir::TextFn, vals: &[Value]) -> Value {
+    use lingot_check::ir::TextFn;
+    let text = |i: usize| match vals.get(i) {
+        Some(Value::Text(t)) => Some(&**t),
+        _ => None,
+    };
+    let int = |i: usize| match vals.get(i) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    if vals.iter().any(Value::is_null) {
+        return Value::Null;
+    }
+    match f {
+        TextFn::Replace => match (text(0), text(1), text(2)) {
+            (Some(t), Some(""), Some(_)) => Value::text(t),
+            (Some(t), Some(a), Some(b)) => Value::text(&t.replace(a, b)),
+            _ => Value::Null,
+        },
+        TextFn::Substring => {
+            let (Some(t), Some(start)) = (text(0), int(1)) else {
+                return Value::Null;
+            };
+            // Fenêtre [start, start + n) en rangs de caractères (1 pour le
+            // premier), coupée à [1, longueur].
+            let end = match int(2) {
+                Some(n) if n < 0 => return Value::text(""),
+                Some(n) => start.saturating_add(n),
+                None => i64::MAX,
+            };
+            let lo = start.max(1);
+            if end <= lo {
+                return Value::text("");
+            }
+            let skip = usize::try_from(lo - 1).unwrap_or(usize::MAX);
+            let take = usize::try_from(end - lo).unwrap_or(usize::MAX);
+            Value::text(&t.chars().skip(skip).take(take).collect::<String>())
+        }
+        TextFn::SplitPart => {
+            let (Some(t), Some(sep), Some(n)) = (text(0), text(1), int(2)) else {
+                return Value::Null;
+            };
+            if sep.is_empty() {
+                return Value::text(if n == 1 || n == -1 { t } else { "" });
+            }
+            let parts: Vec<&str> = t.split(sep).collect();
+            let at = if n > 0 {
+                usize::try_from(n - 1).ok()
+            } else if n < 0 {
+                usize::try_from(n.unsigned_abs())
+                    .ok()
+                    .and_then(|k| parts.len().checked_sub(k))
+            } else {
+                None
+            };
+            Value::text(at.and_then(|i| parts.get(i)).copied().unwrap_or(""))
+        }
+        TextFn::Strpos => match (text(0), text(1)) {
+            (Some(t), Some(p)) => Value::Int(t.find(p).map_or(0, |b| t[..b].chars().count() as i64 + 1)),
+            _ => Value::Null,
+        },
+    }
+}
+
+#[cfg(test)]
+mod text_fn_tests {
+    use super::text_fn;
+    use lingot_check::ir::TextFn;
+    use lingot_store::Value;
+
+    fn t(s: &str) -> Value {
+        Value::text(s)
+    }
+
+    #[test]
+    fn they_follow_postgresql_in_characters() {
+        let cases: Vec<(TextFn, Vec<Value>, Value)> = vec![
+            (TextFn::Replace, vec![t("a-b-c"), t("-"), t("+")], t("a+b+c")),
+            (TextFn::Replace, vec![t("abc"), t(""), t("x")], t("abc")),
+            (TextFn::Replace, vec![t("été"), t("é"), t("e")], t("ete")),
+            (
+                TextFn::Substring,
+                vec![t("héllo"), Value::Int(2), Value::Int(3)],
+                t("éll"),
+            ),
+            (TextFn::Substring, vec![t("héllo"), Value::Int(2)], t("éllo")),
+            (TextFn::Substring, vec![t("abc"), Value::Int(0), Value::Int(2)], t("a")),
+            (TextFn::Substring, vec![t("abc"), Value::Int(-5), Value::Int(2)], t("")),
+            (TextFn::Substring, vec![t("abc"), Value::Int(9)], t("")),
+            (TextFn::Substring, vec![t("abc"), Value::Int(1), Value::Int(-1)], t("")),
+            (TextFn::SplitPart, vec![t("a,b,c"), t(","), Value::Int(2)], t("b")),
+            (TextFn::SplitPart, vec![t("a,b,c"), t(","), Value::Int(-1)], t("c")),
+            (TextFn::SplitPart, vec![t("a,b,c"), t(","), Value::Int(4)], t("")),
+            (TextFn::SplitPart, vec![t("a,b,c"), t(","), Value::Int(-4)], t("")),
+            (TextFn::SplitPart, vec![t("a,b,c"), t(","), Value::Int(0)], t("")),
+            (TextFn::SplitPart, vec![t("abc"), t(""), Value::Int(1)], t("abc")),
+            (
+                TextFn::SplitPart,
+                vec![t("x@ex.org"), t("@"), Value::Int(2)],
+                t("ex.org"),
+            ),
+            (TextFn::Strpos, vec![t("héllo"), t("llo")], Value::Int(3)),
+            (TextFn::Strpos, vec![t("abc"), t("z")], Value::Int(0)),
+            (TextFn::Strpos, vec![t("abc"), t("")], Value::Int(1)),
+            (TextFn::Replace, vec![Value::Null, t("a"), t("b")], Value::Null),
+            (TextFn::SplitPart, vec![t("a"), t(","), Value::Null], Value::Null),
+        ];
+        for (f, args, want) in cases {
+            assert_eq!(text_fn(f, &args), want, "{f:?}({args:?})");
+        }
+    }
 }

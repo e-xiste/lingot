@@ -248,6 +248,10 @@ Jusqu'ici `||` était refusé par E0110 et il n'existait que `lower` et `length`
 | `trim(text)` | le texte sans les espaces blancs de début et de fin (espaces blancs Unicode : espace, tabulation, saut de ligne, espace insécable...). PostgreSQL ne retire que l'espace ordinaire |
 | `lpad(x, n, 'c')` | `x` complété à gauche par le caractère `c` jusqu'à `n` caractères. `x` est un `text` ou un `int` (converti comme pour `\|\|`), `n` un littéral entier de 1 à 100, `'c'` un littéral d'un seul caractère |
 | `length(text)` | inchangé : un nombre de caractères (points de code Unicode), pas d'octets |
+| `replace(text, a, b)` | chaque `a` remplacé par `b` ; `a` vide ne change rien (27 décembre 2026, comme les trois suivantes) |
+| `substring(text, début, n)` | `n` caractères au plus depuis le caractère `début` (le premier est 1) ; `n` omis : jusqu'à la fin. La fenêtre est coupée aux bornes du texte, comme dans PostgreSQL (`substring('abc', 0, 2)` vaut `a`) ; un `n` négatif rend `''` au lieu d'une erreur |
+| `split_part(text, sep, n)` | le `n`-ième morceau entre les `sep` (le premier est 1 ; négatif : depuis la fin, `split_part(:email, '@', -1)`) ; hors bornes ou `n = 0` : `''` |
+| `strpos(text, s)` | la position du premier `s` en caractères (1 pour le début), 0 s'il n'y est pas |
 | `word_count(text)` | le nombre de mots, découpés aux blancs comme ceux de `contains_all` (espace, tabulation, saut de ligne, blancs Unicode) ; `null` donne `null`. « De 1 à 5 mots » : `check word_count(:q) between 1 and 5 else 'invalid'` (26 décembre 2026) |
 
 `lpad` ne tronque jamais : un texte déjà plus long que `n` est rendu tel quel (`lpad('abc', 1, '.')` vaut `abc`). C'est un écart assumé avec PostgreSQL, qui couperait à `a` : un nombre mal dimensionné reste lisible au lieu d'être faux. Le signe d'un `int` négatif est un caractère comme un autre : `lpad(-5, 4, '0')` vaut `00-5`.

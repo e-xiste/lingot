@@ -410,7 +410,7 @@ fn walk<'q>(e: &'q CExpr, pol: Pol, operand: bool, out: &mut Pool<'q>, access: &
                     sub(a);
                     sub(b);
                 }
-                CExpr::Concat(v) | CExpr::Ext(_, v) => v.iter().for_each(sub),
+                CExpr::Concat(v) | CExpr::Text(_, v) | CExpr::Ext(_, v) => v.iter().for_each(sub),
                 _ => {}
             }
         }
