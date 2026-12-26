@@ -320,8 +320,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/extensions-vues",
-        3_600,
-        "rapport n° 69 : derrière un proxy déclaré, le port ne s'atteint que par lui, et qui épuise le compte d'une adresse le ferme à ses voisins ; l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture ; rapport n° 68 : la part des fils, le compte par adresse, la mise en page qui ferme toute l'interface à l'appelant épuisé et le libellé d'un `reference`, quatre pièges qu'un agent ne devine pas",
+        3_700,
+        "26 décembre 2026 : l'appel dans un `check` de vue (l'agent neuf de Notes v0.2 ne trouvait aucune place pour juger un paramètre) ; rapport n° 69 : derrière un proxy déclaré, le port ne s'atteint que par lui, et qui épuise le compte d'une adresse le ferme à ses voisins ; l'appel par ligne (13 décembre 2026) : place, arguments, pureté, coût, borne, débit et chemins de lecture tiennent dans une seule lecture ; rapport n° 68 : la part des fils, le compte par adresse, la mise en page qui ferme toute l'interface à l'appelant épuisé et le libellé d'un `reference`, quatre pièges qu'un agent ne devine pas",
     ),
     (
         "lingot://ref/acces",

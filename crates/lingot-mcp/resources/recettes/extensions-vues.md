@@ -15,7 +15,7 @@ view my_offers(nights int) as
 policy my_offers: authenticated;
 ```
 
-- Place : une colonne entière du `select` d'une vue, nommée par `as`. Refusé dans `where`, `order by`, `group by`, une sous-requête, une autre expression (E0553) : pour filtrer ou trier sur la valeur, calcule-la dans une action (`let v = f(...)`) et range-la dans une colonne.
+- Place : une colonne entière du `select` d'une vue, nommée par `as` ; ou la condition d'un `check` de la vue, pour juger un paramètre avant la requête (`check mots_valides(:q) else 'invalid'`, un appel par lecture). Refusé dans `where`, `order by`, `group by`, une sous-requête, une autre expression (E0553) : pour filtrer ou trier sur la valeur, calcule-la dans une action (`let v = f(...)`) et range-la dans une colonne.
 - Arguments : colonnes, paramètres, constantes, calculs, agrégats d'une vue groupée, aux types exacts de la déclaration ; ni `file` ni sous-requête. Un argument `null` rend `null`, sans appel.
 - Pureté : rien à déclarer. Un module n'a ni horloge, ni aléa, ni écriture ; chaque appel a une instance neuve, un `static` ne garde rien d'une ligne à l'autre.
 - Coût : un appel par ligne rendue, après `limit` et la page : 20 appels pour une page de 20, quelle que soit la table. Repère : 10 µs l'appel au moins, 15 µs pour mettre un montant en forme, 190 µs pour noter 1 Kio de texte.

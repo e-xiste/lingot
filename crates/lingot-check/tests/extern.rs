@@ -254,9 +254,12 @@ fn e0553_a_call_is_the_whole_value_of_a_let_in_an_action() {
         "{QUOTE}\nview priced() as select q.id from quotes q where q.owner = session.user_id and quote(q.total, 1, 1, 'mid') > 0 limit 10;\npolicy priced: authenticated;"
     );
     let e = one(&with_module(&view), "E0553");
+    // 26 décembre 2026 : le message nomme aussi la condition d'un `check` de
+    // vue, troisième place admise (changement de règle).
     assert!(
-        e.message
-            .contains("is called as the whole value of a `let` in an action, or as a whole selected column of a view"),
+        e.message.contains(
+            "is called as the whole value of a `let` in an action, as a whole selected column of a view, or in the condition of a view's `check`"
+        ),
         "{}",
         e.message
     );

@@ -1369,11 +1369,15 @@ impl<'a, R: Reader> Exec<'a, R> {
             // Un appel par ligne n'est jamais évalué en lisant la ligne :
             // `lingot check` ne l'admet que comme colonne entière de la
             // projection d'une vue, que `query` appelle après `limit`.
-            CExpr::Ext(f, _) => {
-                return Err(ExecError::Store(StoreError(format!(
-                    "extension function `{}` evaluated outside the projection of a view",
-                    f.name
-                ))));
+            // Ailleurs, seule la condition entière d'un `check` de vue
+            // l'appelle (26 décembre 2026) : une fois par lecture.
+            CExpr::Ext(f, args) => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.eval(a, s)?);
+                }
+                mark_impure();
+                crate::ext::view_call(f, &vals, &self.ext_left)?
             }
         })
     }

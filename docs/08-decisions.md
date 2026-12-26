@@ -6792,3 +6792,11 @@ Tous deux ont échoué à F1-05 et F2-03.
 **Changement.** Sans page de connexion, `404.html` se rend dans la mise en page de la première page déclarée qui a une mise en page d'erreur utilisable. Une telle mise en page ne charge que des vues de `layout`, publiques. E0506 dit quoi faire dans les deux cas. Le cookie de visiteur est aussi documenté dans la recette `visiteur` : il dure `[auth] session_days`, 400 jours au plus.
 
 **Face à l'objectif.** Un contournement en moins pour toute application publique, sans perte. Avec une page de connexion, rien ne change.
+
+## Fonction d'extension dans le `check` d'une vue (26 décembre 2026)
+
+**Manque.** Une vue n'appelait une fonction d'extension qu'en colonne entière, une fois par ligne rendue. Une règle de validation écrite dans un module ne pouvait donc pas refuser un paramètre de vue. L'agent neuf de Notes v0.2 refusait « un mot d'un caractère » sur la page de recherche, par une action, mais pas sur l'API de recherche (F8-04).
+
+**Changement.** La condition d'un `check` de vue peut appeler une fonction d'extension, à toute place de l'expression. La condition s'évalue une fois par lecture, avant la requête, sous le carburant (`view_fuel`) et le débit des lectures. Le résultat `null` (argument absent) refuse, comme toute condition non vraie. Une panique répond `extension_failed`.
+
+**Face à l'objectif.** Une capacité de plus, au coût d'un appel par lecture. Il n'y a pas d'appel par ligne : les raisons qui excluent `where` et `order by` (un appel par ligne lue, aucun index) ne valent pas ici. La même règle sert désormais à la page et à l'API, sans dupliquer de vue.

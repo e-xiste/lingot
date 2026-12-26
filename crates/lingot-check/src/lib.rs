@@ -1064,6 +1064,7 @@ pub fn check(src: &SourceSet) -> Checked {
         open_view: false,
         paged_view: false,
         ext_view: false,
+        ext_check: false,
         effects: Vec::new(),
         externs: HashMap::new(),
         broken_externs: HashMap::new(),
@@ -3685,7 +3686,12 @@ fn view_checks(c: &mut Compiler, unit: &mut Unit, v: &ast::ViewDecl) -> Option<V
             this_ok = false;
         }
         let mut scopes = Vec::new();
-        match c.expr(unit, &mut scopes, &PEnv::Unit, &k.cond, Some(ColType::Bool), &mut None) {
+        // 26 décembre 2026 (Notes v0.2) : une fonction d'extension peut
+        // s'appeler dans la condition, une fois par lecture, avant la requête.
+        c.ext_check = true;
+        let compiled = c.expr(unit, &mut scopes, &PEnv::Unit, &k.cond, Some(ColType::Bool), &mut None);
+        c.ext_check = false;
+        match compiled {
             Some(t) if c.want_bool(&t, k.cond.span, "`check` condition") && this_ok => out.push(ViewCheck {
                 cond: t.e,
                 code: k.code.clone(),

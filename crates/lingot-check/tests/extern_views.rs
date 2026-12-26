@@ -160,7 +160,8 @@ fn e0553_no_call_in_where_order_by_group_by_or_a_subquery() {
         );
         let e = errs.iter().find(|e| e.code == "E0553").unwrap();
         assert!(
-            e.message.contains("or as a whole selected column of a view"),
+            // 26 décembre 2026 : troisième place, le `check` d'une vue.
+            e.message.contains("as a whole selected column of a view, or in the condition of a view's `check`"),
             "{what}: {}",
             e.message
         );

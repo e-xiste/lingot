@@ -241,6 +241,10 @@ pub struct Compiler<'a> {
     /// décembre 2026). Consommé par la requête ; jamais hérité par une
     /// sous-requête ni par la requête d'une action.
     pub ext_view: bool,
+    /// La condition d'un `check` de vue se compile (26 décembre 2026) : elle
+    /// s'évalue une fois par lecture, avant la requête, et peut appeler une
+    /// fonction d'extension où elle veut.
+    pub ext_check: bool,
     /// Fonctions d'extension déclarées et refusées (module ou signature),
     /// avec leur type de résultat s'il se lit : leurs appels ne sont pas
     /// signalés une seconde fois (rapport n° 61, m2).
@@ -420,13 +424,13 @@ fn ext_arg_fix(shape: &str, found: Option<ColType>) -> String {
 /// E0553, appel d'extension hors de ses deux places.
 fn ext_misplaced(name: &str) -> String {
     format!(
-        "extension function `{name}` is called as the whole value of a `let` in an action, or as a whole selected column of a view"
+        "extension function `{name}` is called as the whole value of a `let` in an action, as a whole selected column of a view, or in the condition of a view's `check`"
     )
 }
 
 fn ext_misplaced_fix(name: &str) -> String {
     format!(
-        "in an action, write `let v = {name}(...);` then use `:v`; in a view, write `select {name}(x.col) as v` (one call per rendered row). It is refused in `where`, `order by`, `group by`, subqueries, `values` and inside other expressions: there it would run once per row read, not per row rendered, and no index could serve it. To filter or sort on the result, store it: `let v = {name}(:x);` then `update ... set col = :v` in an action, and filter on `col`"
+        "in an action, write `let v = {name}(...);` then use `:v`; in a view, write `select {name}(x.col) as v` (one call per rendered row), or judge a parameter before the query: `check {name}(:q) else 'invalid'` (one call per read). It is refused in `where`, `order by`, `group by`, subqueries, `values` and inside other expressions: there it would run once per row read, not per row rendered, and no index could serve it. To filter or sort on the result, store it: `let v = {name}(:x);` then `update ... set col = :v` in an action, and filter on `col`"
     )
 }
 
@@ -2653,6 +2657,11 @@ impl<'a> Compiler<'a> {
             _ if name.starts_with("auth_") => {
                 self.err("E0217", e.span, format!("`{name}` is not a function"), AUTH_FORMS);
                 None
+            }
+            _ if self.ext_check && self.externs.contains_key(name) => {
+                let func = self.externs[name].clone();
+                let mut local = Vec::new();
+                self.view_extern(unit, scopes, penv, e, &func, args, star || filter.is_some(), &mut local)
             }
             _ if self.externs.contains_key(name) || self.broken_externs.contains_key(name) => {
                 self.err("E0553", e.span, ext_misplaced(name), ext_misplaced_fix(name));
@@ -5598,7 +5607,7 @@ impl<'a> Compiler<'a> {
     /// expressions de la ligne (ou de son groupe), du type déclaré, sans
     /// sous-requête ; ni argument ni résultat `file`.
     #[allow(clippy::too_many_arguments)]
-    fn view_extern(
+    pub(crate) fn view_extern(
         &mut self,
         unit: &mut Unit,
         scopes: &mut Vec<Scope>,
