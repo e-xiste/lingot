@@ -1,0 +1,53 @@
+-- Données chargées par `run.sh import` (voir tools/prep.py), jamais modifiées.
+table countries (
+  id         id primary key,
+  code       text not null,
+  name       text not null,
+  region     text not null,
+  population int not null,
+  area       int not null,
+  city_count int not null default 0,  -- nombre de villes du pays
+  urban      int not null default 0,  -- somme des populations des villes
+  max_city   int not null default 0,  -- population de la plus grande ville
+  unique (code)
+);
+
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  population int not null,
+  lat        json not null,            -- nombre JSON, rendu tel quel par l'API
+  lon        json not null,
+  rank       int not null default 0,   -- rang dans le pays (population, puis id)
+  share      decimal(2) not null default 0  -- part de la population urbaine, en %
+);
+
+table totals (
+  id     id primary key,
+  cities int not null
+);
+
+enum field ('name', 'population', 'country');
+
+-- Propositions : rattachées au navigateur (session.visitor, cookie HttpOnly).
+table corrections (
+  id          id primary key,
+  city_id     id not null references cities(id) on delete cascade,
+  field       field not null,
+  value       text not null,
+  comment     text,
+  observed_on date,
+  created_at  timestamp not null default now(),
+  visitor     text not null default session.visitor
+);
+
+enum theme ('light', 'dark', 'system');
+
+-- Préférence de thème du navigateur.
+table prefs (
+  id      id primary key,
+  visitor text not null default session.visitor,
+  theme   theme not null,
+  unique (visitor)
+);

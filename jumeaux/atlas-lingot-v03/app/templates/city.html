@@ -1,0 +1,24 @@
+<p class="crumb"><a href="/cities">Villes</a> › <a href="/countries/{{city.country}}">{{city.country_name}}</a></p>
+<h1 data-testid="city-name">{{city.name}}</h1>
+<p class="lead">
+  <a data-testid="city-country" data-code="{{city.country}}" href="/countries/{{city.country}}">{{city.country_name}}</a>
+  · <span data-testid="city-population" data-value="{{city.population}}">{{number city.population 'fr'}}</span> habitants
+</p>
+{{#if request.result.id}}
+<div class="toast" role="status" data-testid="toast">
+  <p>Merci : votre proposition est enregistrée.</p>
+  <form method="get" action="/cities/{{city.id}}">
+    <input type="hidden" name="tab" value="corrections">
+    <button class="btn" data-testid="toast-close" aria-label="Fermer la notification">Fermer</button>
+  </form>
+</div>
+{{/if}}
+{{#if request.error}}
+{{> tabs_corrections}}
+{{else if params.tab == 'corrections'}}
+{{> tabs_corrections}}
+{{else if params.tab == 'figures'}}
+{{> tabs_figures}}
+{{else}}
+{{> tabs_overview}}
+{{/if}}

@@ -1,0 +1,48 @@
+<div class="resulthead">
+  <p data-testid="result-count" data-count="{{n.n}}" role="status">{{number n.n 'fr'}} résultat(s)</p>
+  <div class="menubtn">
+    <button type="button" class="btn" id="export-button" data-testid="export-button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+    <ul class="menu" id="export-menu" data-testid="export-menu" aria-labelledby="export-button">
+      <li><a data-testid="export-csv" href="/cities/export.csv?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}" download>CSV</a></li>
+      <li><a data-testid="export-json" href="/cities/export.json?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}" download>JSON</a></li>
+    </ul>
+  </div>
+</div>
+<div class="tablewrap">
+<table class="data" data-testid="cities-table">
+  <caption>Villes, page {{params.page}}</caption>
+  <thead>
+    <tr>
+      {{#if params.sort == 'name'}}
+      <th scope="col" aria-sort="ascending"><a data-testid="sort-name" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-name">Nom <span aria-hidden="true">▲</span></a></th>
+      {{else if params.sort == '-name'}}
+      <th scope="col" aria-sort="descending"><a data-testid="sort-name" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom <span aria-hidden="true">▼</span></a></th>
+      {{else}}
+      <th scope="col"><a data-testid="sort-name" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom</a></th>
+      {{/if}}
+      <th scope="col">Pays</th>
+      {{#if params.sort == 'population'}}
+      <th scope="col" class="num" aria-sort="ascending"><a data-testid="sort-population" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-population">Population <span aria-hidden="true">▲</span></a></th>
+      {{else if params.sort == 'name'}}
+      <th scope="col" class="num"><a data-testid="sort-population" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population</a></th>
+      {{else if params.sort == '-name'}}
+      <th scope="col" class="num"><a data-testid="sort-population" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population</a></th>
+      {{else}}
+      <th scope="col" class="num" aria-sort="descending"><a data-testid="sort-population" href="?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population <span aria-hidden="true">▼</span></a></th>
+      {{/if}}
+    </tr>
+  </thead>
+  <tbody>
+    {{#if params.country}}
+    {{#each bycountry.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{else}}
+    {{#each all.rows as c}}{{> city_row}}{{else}}<tr><td colspan="3">Aucune ville.</td></tr>{{/each}}
+    {{/if}}
+  </tbody>
+</table>
+</div>
+<nav class="pager" aria-label="Pagination">
+  {{#if meta.prev >= 1}}<a data-testid="page-prev" rel="prev" href="?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}&amp;page={{meta.prev}}">Page précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{params.page}}" aria-current="page">Page {{number params.page 'fr'}}</span>
+  {{#if meta.upto < n.n}}<a data-testid="page-next" rel="next" href="?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}&amp;page={{meta.next}}">Page suivante</a>{{/if}}
+</nav>

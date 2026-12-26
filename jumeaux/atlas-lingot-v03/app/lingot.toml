@@ -1,0 +1,17 @@
+name = "atlas"
+
+[server]
+port = 8080
+max_rows_read = 4000000
+
+[data]
+path = "data/atlas.redb"
+
+[api.errors]
+invalid_param = "invalid"
+
+# Pas de comptes : la page dont le gabarit sert aux pages d'erreur.
+[auth]
+login_page = "/about"
+# Le cookie du navigateur (propositions, thème) dure au moins un an.
+session_days = 400

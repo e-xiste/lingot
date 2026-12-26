@@ -1,0 +1,136 @@
+-- Gabarit commun : thème retenu pour ce navigateur ('system' sans choix).
+view my_theme() returns one as
+  select coalesce(max(p.theme), 'system') as theme
+  from prefs p
+  where p.visitor = session.visitor;
+policy my_theme: public;
+
+-- Accueil
+view top_countries() as
+  select k.code, k.name, k.population,
+         case when k.population >= 1000000000
+                then (k.population / 1000000000) || ',' || (k.population / 100000000) % 10 || ' Md'
+              when k.population >= 1000000
+                then (k.population / 1000000) || ',' || (k.population / 100000) % 10 || ' M'
+              when k.population >= 1000
+                then (k.population / 1000) || ',' || (k.population / 100) % 10 || ' k'
+              else k.population || '' end as abbr
+  from countries k
+  order by k.population desc, k.id
+  limit 5 scan (countries);
+policy top_countries: public;
+
+view top_cities() as
+  select c.id, c.name, c.population, c.country, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  order by c.population desc, c.id
+  limit 5 scan (cities);
+policy top_cities: public;
+
+-- Pays
+view all_countries() as
+  select k.code, k.name, k.region, k.population, k.city_count
+  from countries k
+  order by k.name, k.id
+  limit 1000 scan (countries);
+policy all_countries: public;
+
+view country_detail(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count,
+         case when k.city_count > 10 then 10 else k.city_count end * 36 + 8 as chart_h
+  from countries k
+  where k.code = :code;
+policy country_detail: public;
+
+-- Dix plus grandes villes : rangs 1 à 10 précalculés à l'import.
+view country_top(code text) as
+  select c.id, c.name, c.population, c.rank,
+         (c.rank - 1) * 36 + 8 as y,
+         (c.rank - 1) * 36 + 27 as ty,
+         case when k.max_city > 0 then c.population * 360 / k.max_city else 0 end as w,
+         case when k.max_city > 0 then c.population * 360 / k.max_city else 0 end + 206 as vx
+  from cities c join countries k on k.code = c.country
+  where c.country = :code and c.rank between 1 and 10
+  order by c.rank, c.id
+  limit 10;
+policy country_top: public;
+
+-- Villes : deux vues selon le filtre de pays (index (country, tri) ou index de tri).
+view all_cities(q text = null, country text = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where :country is null
+    and (:q is null or contains(lower(c.name), lower(trim(:q))))
+  order by c.population desc, c.id
+  page 25 max 100 numbered 40000 sort (name, population)
+  scan (cities);
+policy all_cities: public;
+
+view country_cities(q text = null, country text = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where c.country = :country
+    and (:q is null or contains(lower(c.name), lower(trim(:q))))
+  order by c.population desc, c.id
+  page 25 max 100 numbered 40000 sort (name, population);
+policy country_cities: public;
+
+-- Nombre exact de résultats : précalculé sans q, compté avec q.
+view count_all() returns one as
+  select t.cities as n from totals t where t.id = 1;
+policy count_all: public;
+
+view count_country(country text = null) returns one as
+  select coalesce(max(k.city_count), 0) as n from countries k where k.code = :country;
+policy count_country: public;
+
+view count_q_all(q text = null, country text = null) returns one as
+  select count(*) as n
+  from cities c
+  where :country is null and :q is not null
+    and contains(lower(c.name), lower(trim(:q)))
+  scan (cities);
+policy count_q_all: public;
+
+view count_q_country(q text = null, country text = null) returns one as
+  select count(*) as n
+  from cities c
+  where c.country = :country and :q is not null
+    and contains(lower(c.name), lower(trim(:q)));
+policy count_q_country: public;
+
+-- Validité des paramètres et numéros de page voisins.
+view cities_meta(q text = null, country text = null, size int = null, page int = 1) returns one as
+  select (:q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50)
+           and (:country is null or exists (select 1 from countries k where k.code = :country))
+           and (:size is null or :size = 25 or :size = 50 or :size = 100)
+           and :page >= 1 as ok,
+         :page - 1 as prev, :page + 1 as next,
+         :page * coalesce(:size, 25) as upto,
+         coalesce(:size, 25) as size
+  from totals t where t.id = 1;
+policy cities_meta: public;
+
+-- Ville
+view city_detail(id id) returns one as
+  select c.id, c.name, c.country, k.name as country_name, c.population,
+         c.lat, c.lon, c.rank, c.share, today() as today
+  from cities c join countries k on k.code = c.country
+  where c.id = :id;
+policy city_detail: public;
+
+view city_corrections(city_id id) as
+  select r.id, r.field, r.value, r.comment, r.observed_on, r.created_at,
+         r.visitor = session.visitor as mine
+  from corrections r
+  where r.city_id = :city_id
+  order by r.created_at desc, r.id desc
+  limit 1000;
+policy city_corrections: public;
+
+-- Page de confirmation du retrait : seulement pour le navigateur auteur (sinon 404).
+view my_correction(city_id id, cid id) returns one as
+  select r.id, r.field, r.value, c.id as city_id, c.name as city_name
+  from corrections r join cities c on c.id = r.city_id
+  where r.id = :cid and r.city_id = :city_id and r.visitor = session.visitor;
+policy my_correction: public;

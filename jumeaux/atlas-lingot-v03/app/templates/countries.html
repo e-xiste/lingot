@@ -1,0 +1,18 @@
+<h1>Pays</h1>
+<div class="tablewrap">
+<table class="data countries">
+  <caption>Tous les pays, par ordre alphabétique</caption>
+  <thead><tr><th scope="col">Pays</th><th scope="col">Code</th><th scope="col">Région</th><th scope="col" class="num">Population</th><th scope="col" class="num">Villes</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as k}}
+    <tr data-testid="country-row" data-code="{{k.code}}">
+      <td><a href="/countries/{{k.code}}">{{k.name}}</a></td>
+      <td>{{k.code}}</td>
+      <td>{{k.region}}</td>
+      <td class="num">{{number k.population 'fr'}}</td>
+      <td class="num">{{number k.city_count 'fr'}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>

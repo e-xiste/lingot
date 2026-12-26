@@ -1,0 +1,5 @@
+<tr data-testid="city-row" data-city-id="{{c.id}}" data-population="{{c.population}}" data-country="{{c.country}}">
+  <td><a data-testid="city-link" href="/cities/{{c.id}}">{{c.name}}</a></td>
+  <td>{{c.country_name}}</td>
+  <td class="num">{{number c.population 'fr'}}</td>
+</tr>

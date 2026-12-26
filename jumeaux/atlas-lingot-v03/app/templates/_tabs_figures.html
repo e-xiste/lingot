@@ -1,0 +1,14 @@
+<div class="tabs" role="tablist" aria-label="Sections de la ville">
+  <a class="tab" role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-controls="panel-overview" aria-selected="false">Aperçu</a>
+  <a class="tab" role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-controls="panel-figures" aria-selected="true">Chiffres</a>
+  <a class="tab" role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-controls="panel-corrections" aria-selected="false">Propositions</a>
+</div>
+<section class="panel" role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0" hidden>
+{{> panel_overview}}
+</section>
+<section class="panel" role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0">
+{{> panel_figures}}
+</section>
+<section class="panel" role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0" hidden>
+{{> panel_corrections}}
+</section>

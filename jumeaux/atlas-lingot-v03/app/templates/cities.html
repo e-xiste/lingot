@@ -1,0 +1,37 @@
+<h1>Villes</h1>
+<form class="filters" method="get" action="/cities">
+  <div class="field">
+    <label for="filter-q">Nom contient</label>
+    <input id="filter-q" name="q" type="search" value="{{params.q}}" data-testid="filter-q" maxlength="200">
+  </div>
+  <div class="field">
+    <label for="filter-country">Pays</label>
+    <select id="filter-country" name="country" data-testid="filter-country">
+      <option value="">Tous</option>
+      {{#each countries.rows as k}}
+      <option value="{{k.code}}" {{#if k.code == params.country}}selected{{/if}}>{{k.name}}</option>
+      {{/each}}
+    </select>
+  </div>
+  <div class="field">
+    <label for="filter-size">Lignes par page</label>
+    <select id="filter-size" name="size" data-testid="filter-size">
+      <option value="25" {{#if meta.size == 25}}selected{{/if}}>25</option>
+      <option value="50" {{#if meta.size == 50}}selected{{/if}}>50</option>
+      <option value="100" {{#if meta.size == 100}}selected{{/if}}>100</option>
+    </select>
+  </div>
+  <input type="hidden" name="sort" value="{{params.sort}}">
+  <button class="btn" data-testid="filter-submit">Filtrer</button>
+</form>
+{{#if request.error}}
+<p class="form-error" role="alert" data-testid="form-error">Paramètre invalide : le nom cherché compte de 2 à 50 caractères, le pays est un code connu en majuscules, la taille vaut 25, 50 ou 100, le tri name, -name, population ou -population, la page un entier à partir de 1.</p>
+{{else if not meta.ok}}
+<p class="form-error" role="alert" data-testid="form-error">Paramètre invalide : le nom cherché compte de 2 à 50 caractères, le pays est un code connu en majuscules, la taille vaut 25, 50 ou 100, le tri name, -name, population ou -population, la page un entier à partir de 1.</p>
+{{else if params.q}}
+{{#if params.country}}{{> results n=n_q_country}}{{else}}{{> results n=n_q_all}}{{/if}}
+{{else if params.country}}
+{{> results n=n_country}}
+{{else}}
+{{> results n=n_all}}
+{{/if}}
