@@ -65,32 +65,34 @@ begin
 end;
 policy f_transfer_owner: owns(:notebook_id) unscoped (members);
 
-action f_create_note(notebook_id id, title text, body text = '', pinned bool = false,
-                   remind_on date = null, keywords json = null) as
+action f_create_note(nb id, title text, body text = '', pinned bool = false,
+                   remind_on date = null, keywords json = null,
+                   notebook_id text = null, author_id text = null, version text = null) as
 begin
   let t = app_clean(:title);
   check length(coalesce(:t, '')) between 1 and 120 else 'invalid';
   let kws = app_words(:keywords);
   check :keywords is null or :kws is not null else 'invalid';
   let note_id = insert into notes (notebook_id, title, body, pinned, remind_on)
-    values (:notebook_id, coalesce(:t, ''), trim(coalesce(:body, '')), coalesce(:pinned, false), :remind_on)
+    values (:nb, coalesce(:t, ''), trim(coalesce(:body, '')), coalesce(:pinned, false), :remind_on)
     returning id;
   let blen = select length(n.body) from notes n where n.id = :note_id;
   check :blen <= 20000 else 'invalid';
   insert into note_versions (note_id, version) values (:note_id, 1);
-  update notebooks set note_count = note_count + 1 where id = :notebook_id;
+  update notebooks set note_count = note_count + 1 where id = :nb;
   insert into note_keywords (note_id, notebook_id, word, pinned)
-    select :note_id, :notebook_id, coalesce(json_text(e.value, ''), ''), coalesce(:pinned, false)
+    select :note_id, :nb, coalesce(json_text(e.value, ''), ''), coalesce(:pinned, false)
     from json_each(:kws, '') e;
   insert into notebook_keywords (notebook_id, word, n)
-    select :notebook_id, coalesce(json_text(e.value, ''), ''), 1
+    select :nb, coalesce(json_text(e.value, ''), ''), 1
     from json_each(:kws, '') e
     on conflict (notebook_id, word) do update set n = notebook_keywords.n + 1;
   return :note_id as id, '/notes/' || :note_id as redirect;
 end;
-policy f_create_note: can_edit(:notebook_id);
+policy f_create_note: can_edit(:nb);
 
-action f_update_note(note_id id, title text, body text, version int) as
+action f_update_note(note_id id, title text, body text, version int,
+                   author_id text = null, notebook_id text = null) as
 begin
   let cur = select n.version from notes n where n.id = :note_id;
   check :cur = :version else 'conflict' status 409;

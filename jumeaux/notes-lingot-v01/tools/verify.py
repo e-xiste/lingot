@@ -186,7 +186,7 @@ csrf = [v for f in d.forms for k, v, _ in f["fields"] if k == "_csrf"][0]
 for act, fields in [("f_update_note", {"note_id": nid, "title": "hack", "body": "", "version": 1}),
                     ("set_pinned", {"note_id": nid, "pinned": "true"}), ("f_delete_note", {"note_id": nid}),
                     ("add_keyword", {"note_id": nid, "word": "hack"}), ("set_reminder", {"note_id": nid, "remind_on": "2027-01-01"}),
-                    ("f_rename_notebook", {"notebook_id": 1, "name": "hack"}), ("f_create_note", {"notebook_id": 1, "title": "hack"}),
+                    ("f_rename_notebook", {"notebook_id": 1, "name": "hack"}), ("f_create_note", {"nb": 1, "title": "hack"}),
                     ("f_invite_member", {"notebook_id": 1, "email": "x@y.z", "role": "reader"})]:
     fields.update({"_csrf": csrf, "_back": "/notebooks/1"})
     rr = rd.s.post(BASE + "/_action/" + act, data=fields, allow_redirects=False)

@@ -15,6 +15,10 @@ fn app_clean(t: &str) -> String {
 fn lower_simple(t: &str) -> String {
     t.chars()
         .map(|c| {
+            // U+0130 : minuscule simple « i » (UnicodeData), la complète en a deux.
+            if c == '\u{130}' {
+                return 'i';
+            }
             let mut l = c.to_lowercase();
             match (l.next(), l.next()) {
                 (Some(x), None) => x,
@@ -120,6 +124,7 @@ mod tests {
     fn words() {
         assert_eq!(app_word(" Réunion "), Some("réunion".into()));
         assert_eq!(app_word("a b"), None);
+        assert_eq!(app_word("İstanbul"), Some("istanbul".into()));
         assert_eq!(app_word("x_y-2"), Some("x_y-2".into()));
         assert_eq!(app_word(&"a".repeat(31)), None);
         assert_eq!(
