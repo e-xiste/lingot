@@ -1,0 +1,35 @@
+<h1 data-testid="country-name">{{country.name}}</h1>
+<dl class="facts">
+  <div><dt>Code</dt><dd>{{country.code}}</dd></div>
+  <div><dt>Région</dt><dd>{{country.region}}</dd></div>
+  <div><dt>Population</dt><dd data-testid="country-population" data-value="{{country.population}}">{{number country.population 'fr'}}</dd></div>
+  <div><dt>Superficie</dt><dd data-testid="country-area" data-value="{{country.area}}">{{number country.area 'fr'}} km²</dd></div>
+  <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{country.city_count}}">{{number country.city_count 'fr'}}</dd></div>
+</dl>
+<p><a data-testid="country-cities" href="/cities?country={{country.code}}">Voir les villes de {{country.name}}</a></p>
+<h2 id="chart-title">Les dix villes les plus peuplées</h2>
+<figure class="chart">
+  <svg data-testid="city-chart" role="img" aria-labelledby="chart-svg-title" viewBox="0 0 680 {{country.chart_h}}" width="680" height="{{country.chart_h}}">
+    <title id="chart-svg-title">Population des dix villes les plus peuplées de {{country.name}}</title>
+    {{#each top.rows as c}}
+    <g>
+      <text class="lbl" x="196" y="{{c.ty}}" text-anchor="end">{{c.name}}</text>
+      <rect class="bar" data-testid="chart-bar" data-city-id="{{c.id}}" data-value="{{c.population}}" x="200" y="{{c.y}}" width="{{c.w}}" height="26"></rect>
+      <text class="val" x="{{c.vx}}" y="{{c.ty}}">{{number c.population 'fr'}}</text>
+    </g>
+    {{/each}}
+  </svg>
+</figure>
+<div class="tablewrap">
+<table class="data" data-testid="city-chart-table">
+  <caption>Les dix villes les plus peuplées de {{country.name}} (données du graphique)</caption>
+  <thead><tr><th scope="col">Rang</th><th scope="col">Ville</th><th scope="col" class="num">Population</th></tr></thead>
+  <tbody>
+    {{#each top.rows as c}}
+    <tr><td>{{c.rank}}</td><td><a href="/cities/{{c.id}}">{{c.name}}</a></td><td class="num">{{number c.population 'fr'}}</td></tr>
+    {{else}}
+    <tr><td colspan="3">Aucune ville.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>

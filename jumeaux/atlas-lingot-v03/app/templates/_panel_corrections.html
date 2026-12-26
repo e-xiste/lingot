@@ -1,0 +1,57 @@
+<h2>Proposer une correction</h2>
+{{#if request.error}}
+<p class="form-error" role="alert" data-testid="form-error">
+  {{#if request.error == 'value_length'}}La valeur doit compter de 1 à 100 caractères.
+  {{else if request.error == 'value_population'}}La population est un entier de 0 à 99 999 999, écrit en chiffres.
+  {{else if request.error == 'value_country'}}Le pays doit être un code connu, en majuscules (par exemple FR).
+  {{else if request.error == 'comment_length'}}Le commentaire compte au plus 500 caractères.
+  {{else if request.error == 'date_future'}}La date de constat ne peut pas être dans le futur.
+  {{else}}La proposition est refusée : vérifiez les champs ({{request.error}}).{{/if}}
+</p>
+{{/if}}
+<form class="stack" lingot-action="propose" lingot-then="/cities/{{city.id}}?tab=corrections" data-testid="correction-form">
+  <input type="hidden" name="city_id" value="{{city.id}}">
+  <div class="field">
+    <label for="correction-field">Champ à corriger</label>
+    <select id="correction-field" name="field" data-testid="correction-field">
+      <option value="name">Nom</option>
+      <option value="population">Population</option>
+      <option value="country">Pays (code)</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="correction-value">Valeur proposée</label>
+    {{#if request.error}}<input id="correction-value" name="value" data-testid="correction-value" value="{{request.input.value}}">{{else}}<input id="correction-value" name="value" data-testid="correction-value">{{/if}}
+  </div>
+  <div class="field">
+    <label for="correction-comment">Commentaire (facultatif)</label>
+    {{#if request.error}}<textarea id="correction-comment" name="comment" rows="3" data-testid="correction-comment">{{request.input.comment}}</textarea>{{else}}<textarea id="correction-comment" name="comment" rows="3" data-testid="correction-comment"></textarea>{{/if}}
+  </div>
+  <div class="field">
+    <label for="correction-date">Date du constat (facultative)</label>
+    <input id="correction-date" name="observed_on" type="date" data-testid="correction-date">
+  </div>
+  <button class="btn primary" data-testid="correction-submit">Envoyer la proposition</button>
+</form>
+<h2>Propositions</h2>
+<ul class="corrections">
+  {{#each corrections.rows as r}}
+  <li class="correction" data-testid="correction-row" data-correction-id="{{r.id}}" data-field="{{r.field}}" data-created-at="{{r.created_at}}">
+    <p><strong>{{#if r.field == 'name'}}Nom{{else if r.field == 'population'}}Population{{else}}Pays{{/if}}</strong> : <span class="value">{{r.value}}</span></p>
+    {{#if r.comment}}<p class="comment">{{r.comment}}</p>{{/if}}
+    <p class="muted">Proposée le <time datetime="{{r.created_at}}">{{date r.created_at 'fr'}}</time>{{#if r.observed_on}}, constat du {{r.observed_on}}{{/if}}</p>
+    {{#if r.mine}}<a class="btn" data-testid="withdraw" data-withdraw="{{r.id}}" href="/cities/{{city.id}}/corrections/{{r.id}}/withdraw">Retirer</a>{{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune proposition pour l'instant.</li>
+  {{/each}}
+</ul>
+<dialog class="modal" id="withdraw-dialog" data-testid="withdraw-dialog" aria-labelledby="withdraw-title">
+  <h2 id="withdraw-title">Retirer cette proposition ?</h2>
+  <p>Elle disparaîtra de la liste. Cette action est définitive.</p>
+  <form class="actions" lingot-action="withdraw" lingot-then="/cities/{{city.id}}?tab=corrections">
+    <input type="hidden" name="id" value="">
+    <button type="button" class="btn" data-testid="withdraw-cancel">Annuler</button>
+    <button class="btn danger" data-testid="withdraw-confirm">Retirer</button>
+  </form>
+</dialog>

@@ -1,0 +1,47 @@
+-- API JSON (annexe B). Les erreurs de paramètre répondent 400 {"error": {"code": "invalid"}}.
+
+-- GET /api/cities : {"count", "page", "rows"}, triées selon `sort` : la ligne de `sorts`
+-- choisie par le tri désigne l'ordre (orderings, index (k, pos)) que suit l'array.
+view api_cities(q text = null, country text = null, sort text = null, size int = null, page int = null) returns one as
+  check :q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  check :sort is null or :sort in ('name', '-name', 'population', '-population') else 'invalid'
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  select (select count(*) from cities y
+          where y.world = s.world
+            and (:country is null or y.country = :country)
+            and (:q is null or contains(lower(y.name), lower(trim(:q))))) as count,
+         coalesce(:page, 1) as page,
+         array(select x.id, x.name, x.country, x.population, x.lat, x.lon
+               from orderings o
+               join cities x on x.id = o.city_id
+               where o.k = s.k
+                 and (:country is null or x.country = :country)
+                 and (:q is null or contains(lower(x.name), lower(trim(:q))))
+               order by o.pos
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from sorts s
+  where s.k = coalesce(:sort, '-population');
+policy api_cities: public;
+expose view api_cities as get "/api/cities";
+
+-- GET /api/cities/suggest?q= : 10 villes au plus dont le nom commence par q.
+view suggest(q text = null) as
+  check :q is not null and length(trim(:q)) between 1 and 50 else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from cities c
+  where starts_with(c.name_lc, lower(trim(:q)))
+  order by c.population desc, c.id
+  limit 10 scan (cities);
+policy suggest: public;
+expose view suggest as get "/api/cities/suggest" rows only;
+
+-- GET /api/countries/{code}
+view api_country(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count
+  from countries k
+  where k.code = :code;
+policy api_country: public;
+expose view api_country as get "/api/countries/{code}";

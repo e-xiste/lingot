@@ -1,0 +1,32 @@
+-- Proposition sur une ville, attachée au navigateur (colonne visitor).
+action propose(city_id id, field field, value text, comment text = null, observed_on date = null) as
+begin
+  check exists (select 1 from cities c where c.id = :city_id) else 'not_found' status 404;
+  check length(trim(:value)) between 1 and 100 else 'value_length';
+  check :field <> 'population'
+     or (only(trim(:value), '0123456789') and length(trim(:value)) <= 8) else 'value_population';
+  check :field <> 'country'
+     or exists (select 1 from countries k where k.code = trim(:value)) else 'value_country';
+  check :comment is null or length(trim(:comment)) <= 500 else 'comment_length';
+  check :observed_on is null or :observed_on <= today() else 'date_future';
+  let rid = insert into corrections (city_id, field, value, comment, observed_on)
+    values (:city_id, :field, trim(:value), trim(:comment), :observed_on) returning id;
+  return :rid as id;
+end;
+policy propose: public;
+
+-- Retrait : seulement par le navigateur auteur.
+action withdraw(id id) as
+begin
+  delete from corrections where id = :id and visitor = session.visitor;
+end;
+policy withdraw: exists (select 1 from corrections r
+                         where r.id = :id and r.visitor = session.visitor) else not_found;
+
+-- Thème : une préférence par navigateur.
+action set_theme(theme theme) as
+begin
+  insert into prefs (theme) values (:theme)
+    on conflict (visitor) do update set theme = excluded.theme;
+end;
+policy set_theme: public;

@@ -1,0 +1,75 @@
+-- Page des villes sans filtre de nom : la page N est un intervalle de positions précalculées
+-- (index sur la position), quelle que soit sa distance. Une vue par tri et par portée ;
+-- les gardes sur les paramètres sont évaluées une fois : une seule vue lit des lignes.
+
+view w_pd(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where :q is null and :country is null and (:sort is null or :sort = '-population')
+    and c.g_pd between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.g_pd
+  limit 100 scan (cities);
+policy w_pd: public;
+
+view k_pd(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where c.country = :country and :q is null and (:sort is null or :sort = '-population')
+    and c.rank between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.rank
+  limit 100;
+policy k_pd: public;
+
+view w_pa(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where :q is null and :country is null and :sort = 'population'
+    and c.g_pa between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.g_pa
+  limit 100 scan (cities);
+policy w_pa: public;
+
+view k_pa(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where c.country = :country and :q is null and :sort = 'population'
+    and c.c_pa between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.c_pa
+  limit 100;
+policy k_pa: public;
+
+view w_na(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where :q is null and :country is null and :sort = 'name'
+    and c.g_na between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.g_na
+  limit 100 scan (cities);
+policy w_na: public;
+
+view k_na(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where c.country = :country and :q is null and :sort = 'name'
+    and c.c_na between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.c_na
+  limit 100;
+policy k_na: public;
+
+view w_nd(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where :q is null and :country is null and :sort = '-name'
+    and c.g_nd between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.g_nd
+  limit 100 scan (cities);
+policy w_nd: public;
+
+view k_nd(q text = null, country text = null, sort text = null, page int = 1, size int = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where c.country = :country and :q is null and :sort = '-name'
+    and c.c_nd between (:page - 1) * coalesce(:size, 25) + 1 and :page * coalesce(:size, 25)
+  order by c.c_nd
+  limit 100;
+policy k_nd: public;

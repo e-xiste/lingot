@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr" data-theme="{{pref.theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+<div class="page" lingot-module="atlas">
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/">Atlas</a>
+    <div class="navwrap">
+      <button type="button" class="nav-toggle" data-testid="nav-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-drawer" hidden>Menu</button>
+      <nav class="mainnav" data-testid="nav" aria-label="Navigation principale">
+        <a href="/">Accueil</a>
+        <a href="/cities">Villes</a>
+        <a href="/countries">Pays</a>
+        <a href="/about">À propos</a>
+      </nav>
+      <dialog class="drawer" id="nav-drawer" data-testid="nav-drawer" aria-labelledby="nav-drawer-title">
+        <p class="drawer-title" id="nav-drawer-title">Menu</p>
+        <nav aria-label="Navigation du tiroir">
+          <a href="/">Accueil</a>
+          <a href="/cities">Villes</a>
+          <a href="/countries">Pays</a>
+          <a href="/about">À propos</a>
+        </nav>
+        <button type="button" class="btn drawer-close">Fermer</button>
+      </dialog>
+    </div>
+  </div>
+  <div class="tools">
+    <form class="goto" method="get" action="/cities" role="search" aria-label="Aller à une ville">
+      <div class="combo">
+        <label for="goto-input">Aller à</label>
+        <input id="goto-input" name="q" type="search" data-testid="goto-input" autocomplete="off" placeholder="Nom de ville" role="combobox" aria-expanded="false" aria-controls="goto-listbox" aria-autocomplete="list">
+        <ul class="listbox" id="goto-listbox" data-testid="goto-listbox" role="listbox" aria-label="Suggestions de villes" hidden></ul>
+      </div>
+      <button class="btn">Aller</button>
+    </form>
+    <form class="theme" lingot-action="set_theme">
+      <div class="theme-in">
+        <label for="theme-select">Thème</label>
+        <select id="theme-select" name="theme" data-testid="theme-select">
+          <option value="system" {{#if pref.theme == 'system'}}selected{{/if}}>Système</option>
+          <option value="light" {{#if pref.theme == 'light'}}selected{{/if}}>Clair</option>
+          <option value="dark" {{#if pref.theme == 'dark'}}selected{{/if}}>Sombre</option>
+        </select>
+        <button class="btn theme-submit" data-testid="theme-submit">Appliquer</button>
+      </div>
+    </form>
+  </div>
+</header>
+<main id="main">
+{{> content}}
+</main>
+<footer class="foot"><p>Atlas, données de démonstration.</p></footer>
+</div>
+</body>
+</html>

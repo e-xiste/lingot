@@ -1,0 +1,46 @@
+layout "base.html" load pref = my_theme();
+
+page "/" ()
+  load countries = top_countries()
+  load cities = top_cities()
+  render "home.html" layout "base.html";
+
+page "/countries" ()
+  load countries = all_countries()
+  render "countries.html" layout "base.html";
+
+page "/countries/{code}" (code text)
+  load country = country_detail(code => :code)
+  load top = country_top(code => :code)
+  render "country.html" layout "base.html";
+
+page "/cities" (q text = null, country text = null, sort text = null else 'invalid',
+                size int = null else 'invalid', page int = 1 else 'invalid')
+  load all = all_cities(q => :q, country => :country, sort => :sort, limit => :size, page => :page)
+  load bycountry = country_cities(q => :q, country => :country, sort => :sort, limit => :size, page => :page)
+  load w_pd = w_pd(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load w_pa = w_pa(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load w_na = w_na(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load w_nd = w_nd(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load k_pd = k_pd(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load k_pa = k_pa(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load k_na = k_na(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load k_nd = k_nd(q => :q, country => :country, sort => :sort, page => :page, size => :size)
+  load n_all = count_all()
+  load n_country = count_country(country => :country)
+  load n_q_all = count_q_all(q => :q, country => :country)
+  load n_q_country = count_q_country(q => :q, country => :country)
+  load meta = cities_meta(q => :q, country => :country, size => :size, page => :page)
+  load countries = all_countries()
+  render "cities.html" layout "base.html";
+
+page "/cities/{id}" (id id, tab text = null)
+  load city = city_detail(id => :id)
+  load corrections = city_corrections(city_id => :id)
+  render "city.html" layout "base.html";
+
+page "/cities/{id}/corrections/{cid}/withdraw" (id id, cid id)
+  load correction = my_correction(city_id => :id, cid => :cid)
+  render "withdraw.html" layout "base.html";
+
+page "/about" () render "about.html" layout "base.html";

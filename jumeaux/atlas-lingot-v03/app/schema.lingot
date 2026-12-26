@@ -1,0 +1,83 @@
+-- Données chargées par `run.sh import` (voir tools/prep.py), jamais modifiées.
+table countries (
+  id         id primary key,
+  code       text not null,
+  name       text not null,
+  region     text not null,
+  population int not null,
+  area       int not null,
+  city_count int not null default 0,  -- nombre de villes du pays
+  urban      int not null default 0,  -- somme des populations des villes
+  max_city   int not null default 0,  -- population de la plus grande ville
+  unique (code)
+);
+
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  population int not null,
+  lat        json not null,            -- nombre JSON, rendu tel quel par l'API
+  lon        json not null,
+  lat_fr     text not null default '',  -- coordonnées écrites en français (virgule décimale)
+  lon_fr     text not null default '',
+  rank       int not null default 0,   -- rang dans le pays (population, puis id)
+  share      decimal(2) not null default 0, -- part de la population urbaine, en %
+  name_lc    text not null default '', -- nom en minuscules (préfixe des suggestions)
+  world      int not null default 1,     -- toujours 1 : relie les villes à totals (API)
+  -- Positions (1, 2, ...) dans les quatre tris, au monde (g_) et au pays (c_ ; c_pd est rank) :
+  -- pd population décroissante, pa croissante, na nom croissant, nd décroissant.
+  g_pd       int not null default 0,
+  g_pa       int not null default 0,
+  g_na       int not null default 0,
+  g_nd       int not null default 0,
+  c_pa       int not null default 0,
+  c_na       int not null default 0,
+  c_nd       int not null default 0
+);
+
+table totals (
+  id     id primary key,
+  cities int not null,               -- nombre de villes
+  world  int not null default 1      -- relie la ligne aux villes (cities.world)
+);
+
+enum field ('name', 'population', 'country');
+
+-- Propositions : rattachées au navigateur (session.visitor, cookie HttpOnly).
+table corrections (
+  id          id primary key,
+  city_id     id not null references cities(id) on delete cascade,
+  field       field not null,
+  value       text not null,
+  comment     text,
+  observed_on date,
+  created_at  timestamp not null default now(),
+  visitor     text not null default session.visitor
+);
+
+enum theme ('light', 'dark', 'system');
+
+-- Préférence de thème du navigateur.
+table prefs (
+  id      id primary key,
+  visitor text not null default session.visitor,
+  theme   theme not null,
+  unique (visitor)
+);
+
+-- API : une ligne par tri de la page des villes ('-population', 'population', 'name', '-name').
+table sorts (
+  id    id primary key,
+  k     text not null,
+  world int not null default 1,
+  unique (k)
+);
+
+-- API : position de chaque ville dans chaque tri (identifiant croissant à égalité).
+table orderings (
+  id      id primary key,
+  k       text not null,
+  pos     int not null,
+  city_id id not null references cities(id) on delete cascade
+);

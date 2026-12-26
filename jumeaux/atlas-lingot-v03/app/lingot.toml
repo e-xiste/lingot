@@ -1,0 +1,27 @@
+name = "atlas"
+
+[server]
+port = 8080
+max_rows_read = 4000000
+
+[data]
+path = "data/atlas.redb"
+
+[api.errors]
+invalid_param = "invalid"
+
+# Pas de comptes : la page dont le gabarit sert aux pages d'erreur.
+[auth]
+login_page = "/about"
+# Le cookie du navigateur (propositions, thème) dure au moins un an.
+session_days = 400
+
+# Exports : le module atlasx trie jusqu'à 40 000 villes (ou un filtre de nom) ; aucune limite de débit (cahier, 4).
+[extensions]
+fuel = 10000000000
+file_bytes = 67108864
+memory_bytes = 1073741824
+budgets_per_minute = 100000
+address_budgets_per_minute = 100000
+caller_share_percent = 100
+caller_waiting = 1024
