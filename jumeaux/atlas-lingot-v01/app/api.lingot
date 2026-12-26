@@ -103,6 +103,3 @@ view exp_pos(q text = null, country text = null, sort text = null) as
   where o.k = coalesce(:country, '*') || ':' || coalesce(:sort, '-population') and o.pos <= 10000
   order by o.pos, o.id page 500;
 policy exp_pos: public;
-
-download "/cities/export.csv" (q text = null, country text = null, sort text = null)
-  from exp_q(q => :q, country => :country, sort => :sort) or exp_pos(q => :q, country => :country, sort => :sort) as csv;

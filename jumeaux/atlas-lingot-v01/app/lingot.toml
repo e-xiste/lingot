@@ -17,4 +17,5 @@ invalid_cursor = "invalid"
 bad_query = "invalid"
 
 [extensions]
-file_bytes = 16777216
+file_bytes = 67108864
+fuel = 10000000000
