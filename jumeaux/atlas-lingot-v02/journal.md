@@ -35,11 +35,11 @@ Début : 2026-12-26 17:28 (horloge de la machine).
 | lingot://recettes/site | 1 962 |
 | lingot://recettes/gabarits | 2 212 |
 | lingot://recettes/formulaires | 2 150 |
-| lingot://recettes/upsert | (voir fin) |
-| lingot://ref/actions | (voir fin) |
-| lingot://recettes/gabarit-commun | (voir fin) |
-| lingot://recettes/extensions-fichiers | (voir fin) |
-| lingot://recettes/extensions-kit | (voir fin) |
+| lingot://recettes/upsert | 2 032 |
+| lingot://ref/actions | 3 354 |
+| lingot://recettes/gabarit-commun | 1 990 |
+| lingot://recettes/extensions-fichiers | 3 406 |
+| lingot://recettes/extensions-kit | 3 224 |
 
 ## Décisions de conception
 
@@ -53,3 +53,31 @@ Début : 2026-12-26 17:28 (horloge de la machine).
 
 ## lingot check
 
+
+Prototypes (dossier de brouillon, hors livraison) puis `app/`. « fix tel quel » : la correction proposée a-t-elle compilé sans retouche.
+
+| # | Où | Résultat | Codes | fix tel quel ? |
+|---|---|---|---|---|
+| 1 | proto | échec | E0207 (`sort` réservé avec `sort (...)`), E0508 (login_page absente), E0205 (page nullable vers paramètre requis) | oui pour les trois |
+| 2 | proto | ok | | |
+| 3 | proto | échec | E0505 (champ absent du gabarit) | oui |
+| 4 | proto | ok (×3, essais de vues) | | |
+| 5 | proto | échec | E0401 (array sans égalité) | non : changement de conception (colonne d'égalité) |
+| 6 | proto2 | ok | | |
+| 7 | app | ok (vues de base) | | |
+| 8 | app | échec | E0404 (sous-requête dans un `case`) | non : deux vues sur une route |
+| 9 | app | ok ×3 (API, liste, actions, module) | | |
+| 10 | app | échec | E0506 (gabarits pas encore écrits), E0212 (`sort` doit venir d'un paramètre `text` ; `page` numérotée d'un `page int = 1`) | oui |
+| 11 | app | échec | E0205 (`sort_key` comparé à `text`) | oui (type changé) |
+| 12 | app | échec | E0506 seuls | — |
+| 13 | app | échec | E0506, E0120 (inclusion avec une valeur au lieu d'une ligne) | oui |
+| 14 | app | ok | | |
+| 15 | proto | échec ×5 | E0607 (vues d'un `or` : même forme, même `sort`, même `page`, même `limit`), E0403, E0401, E0203 (`:limit`, `:sort` illisibles dans une règle) | oui, mais chaque fix rendait l'idée impossible : abandonnée |
+| 16 | app | échec ×3 | E0212 (curseur nommé `<liste>_cursor` ; même paramètre passé à `cursor` et à un autre) | oui |
+| 17 | app | ok (×6 ensuite : CSS, JS, limites d'extension, lname, API par taille) | | |
+
+## Blocages
+
+- **Le filtre q et la page N (≈ 13 min à l’horloge, 17:44 → 17:57).** Première version : vues `numbered` + `sort (...)` de Lingot pour le mode q. Elles sont chargées par la page même sans q, et leurs paramètres implicites (`page`, `sort`, `limit`) sont validés avant toute garde : `/cities?page=0`, `?sort=zz`, `?size=200` rendaient une page 400 sans `form-error`. Essais : `load a = v1(...) or v2(...)` avec une règle qui lit `:page` (refusé : E0607 exige la même forme, le même `sort`, la même page numérotée et la même `limit` dans chaque vue de l'`or`), nom de paramètre autre que `page` (E0212). Contournement : douze vues à curseur (4 tris × 3 tailles, `tools/gen_q.py`), chacune gardée ; la page N d'un filtre q se suit par les liens (curseur), pas par l'adresse tapée (page > 1 sans curseur : zéro ligne).
+- **Un serveur resté en vie (≈ 3 min).** `kill` du `timeout` n'arrêtait pas `lingot serve` : mes essais tapaient l'ancien binaire. Corrigé en tuant l'enfant de `timeout` par son PID.
+- **Export trop coûteux (≈ 2 min).** `[extensions] fuel` par défaut épuisé à 3 000 lignes : relevé.

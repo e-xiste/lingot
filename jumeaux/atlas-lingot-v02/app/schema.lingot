@@ -23,6 +23,7 @@ table cities (
   id         id primary key,
   country    text not null,
   name       text not null,
+  lname      text not null, -- minuscules simples du nom (prep.py)
   population int not null,
   lat        json not null,
   lon        json not null,

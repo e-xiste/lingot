@@ -8,6 +8,11 @@ src, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
 SORTS = ["-population", "population", "name", "-name"]
 
+
+def simple_lower(t):
+    """Minuscules simples, caractère par caractère (3.1) : pas de développement."""
+    return "".join(l if len(l := ch.lower()) == 1 else ch for ch in t)
+
 with open(os.path.join(src, "countries.csv"), newline="", encoding="utf-8") as f:
     countries = list(csv.DictReader(f))
 with open(os.path.join(src, "cities.csv"), newline="", encoding="utf-8") as f:
@@ -65,26 +70,24 @@ with open(os.path.join(out, "buckets.csv"), "w", newline="", encoding="utf-8") a
             w.writerow([n, s, c, count[c]])
 
 rank_in_country = {}
-with open(os.path.join(out, "ord.csv"), "w", newline="", encoding="utf-8") as f:
-    w = csv.writer(f)
-    w.writerow(["id", "b", "r", "city_id"])
+with open(os.path.join(out, "ord.csv"), "w", encoding="utf-8") as f:
+    f.write("id,b,r,city_id\n")
     oid = 0
     for s in SORTS:
         g = bid[(s, "*")]
-        per = {}
-        rows = []
+        cb = {c: bid[(s, c)] for c in codes}
+        per = dict.fromkeys(codes, 0)
+        buf = []
         for r, c in enumerate(orders[s], 1):
-            oid += 1
-            rows.append((oid, g, r, c[0]))
-            k = per.get(c[1], 0) + 1
+            k = per[c[1]] + 1
             per[c[1]] = k
-            oid += 1
-            rows.append((oid, bid[(s, c[1])], k, c[0]))
+            buf.append(f"{oid + 1},{g},{r},{c[0]}\n{oid + 2},{cb[c[1]]},{k},{c[0]}\n")
+            oid += 2
             if s == "-population":
                 rank_in_country[c[0]] = k
-        w.writerows(rows)
+        f.write("".join(buf))
 
 with open(os.path.join(out, "cities.csv"), "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
-    w.writerow(["id", "country", "name", "population", "lat", "lon", "lat_fr", "lon_fr", "crank"])
-    w.writerows((c[0], c[1], c[2], c[3], c[4], c[5], c[4].replace(".", ","), c[5].replace(".", ","), rank_in_country[c[0]]) for c in cities)
+    w.writerow(["id", "country", "name", "lname", "population", "lat", "lon", "lat_fr", "lon_fr", "crank"])
+    w.writerows((c[0], c[1], c[2], simple_lower(c[2]), c[3], c[4], c[5], c[4].replace(".", ","), c[5].replace(".", ","), rank_in_country[c[0]]) for c in cities)
