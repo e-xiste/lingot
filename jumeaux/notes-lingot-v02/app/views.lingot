@@ -195,13 +195,30 @@ view reminders_page() as
   page 50;
 policy reminders_page: authenticated;
 
--- Sans route : déclare l'index de trigrammes de notes.search, que la recherche
--- par carnet (vues search, api_search) emploie pour un mot rare.
-view search_index(q text = null) as
-  select n.id
+-- Recherche pour un membre d'un grand carnet : parcours de toute la table
+-- dans l'ordre des dates, présélection par trigrammes pour un mot rare ;
+-- ses notes y sont denses, un mot courant s'y trouve vite.
+view search_dense(q text = null) as
+  select note_card(n, u, p)
   from notes n
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where is_member(n.notebook_id)
+    and length(trim(:q)) between 2 and 100
+    and word_count(:q) between 1 and 5
+    and contains_all(n.search, lower(trim(:q)))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_dense: in_big_notebook();
+
+view api_search_dense(q text) as
+  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 else 'invalid'
+  select note_card(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
   where is_member(n.notebook_id)
     and contains_all(n.search, lower(trim(:q)))
   order by n.updated_at desc, n.id desc
   page 20 max 100 scan (notes);
-policy search_index: authenticated;
+policy api_search_dense: in_big_notebook();
