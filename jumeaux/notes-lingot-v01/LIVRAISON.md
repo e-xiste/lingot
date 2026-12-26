@@ -52,10 +52,14 @@ Grand jeu généré d'après l'annexe C (50 000 comptes, 100 000 carnets, 300 00
 
 Import du grand jeu : 150 s (préparation Python 22 s, `lingot import` 128 s), 1,5 Go sur disque. Démarrage à froid : 47 ms. Mémoire : 23 Mo au démarrage, 417 Mo après les charges (cache du stockage). Pages : 2,7 Ko (accueil) à 18 Ko (rappels), 1 à 2,4 Ko compressées ; CSS 3,4 Ko.
 
+## Tour de correction (26 déc., 19 min)
+
+Suite cachée sur la première livraison : 144/155. Corrigés : gestion du carnet (renommer, supprimer) sortie d'un `<details>` replié (F2-06, F2-07) ; champ caché du carnet renommé `nb` à la création, `notebook_id`, `author_id`, `version` ajoutés au formulaire ignorés (S4-05) ; mot d'un caractère refusé par l'API de recherche (F8-04, en partie) ; minuscule simple de `İ` dans les mots-clés. Restent : `limit=` vide (F10-03), plus de 5 mots par l'API, et des tests dont mes sondes ne reproduisent pas l'échec (F4-02, F5-02, F6-05, F9-03/04/06) ; détail dans `journal.md`.
+
 ## Écarts connus au cahier
 
-- **Terme de recherche par l'API** : seule la longueur (2 à 100) est refusée en 400 ; la règle « 1 à 5 mots de 2 caractères au moins » n'est vérifiée que sur la page (`form-error`), car une vue Lingot ne peut ni découper un texte ni appeler une extension dans un `check`.
-- **`limit=` vide** : Lingot le lit comme absent (20 lignes) au lieu de 400.
+- **Terme de recherche par l'API** : longueur (2 à 100) et mot d'un caractère (lettres a-z, chiffres et lettres accentuées françaises, énumérés) refusés en 400 ; plus de 5 mots n'est refusé que sur la page (`form-error`), car une vue Lingot ne peut ni découper un texte ni appeler une extension dans un `check`.
+- **`limit=` ou `cursor=` vides** : lus comme absents (200) au lieu de 400 ; le `limit` implicite de `page ... max ...` ne se contrôle pas.
 - **Recherche multi-mots par un membre du très grand carnet** sur un mot rare : parcours des 200 000 notes (environ 0,45 s seul) ; sous forte concurrence, Lingot répond `503 busy` (Retry-After 1) aux requêtes en attente.
 - **Blancs** : le retrait de début et de fin du texte d'une note utilise `trim` de Lingot, qui retire aussi les autres blancs Unicode (espace insécable) ; un `\r` isolé envoyé par l'API n'est pas converti en `\n` (les formulaires le font). Titres, noms et mots-clés suivent exactement 3.1 (extension).
 - **Membres** : la page et l'API rendent 1 000 membres par page (lien `next-page`, `next_cursor`) ; le cahier n'en pagine pas la liste. Seul le carnet de 5 000 membres est concerné.

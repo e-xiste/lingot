@@ -60,3 +60,21 @@ Lignes écrites par moi :
 - `unscoped (members)` × 6 (`invite_member`, `set_role`, `transfer_owner` et leurs jumelles `f_*`) : un rôle donné par l'owner doit survivre à son départ ou à sa rétrogradation (transfert de propriété) ; Lingot demande de le déclarer.
 - `unscoped (notebook_keywords)` × 5 (`add_keyword`, `remove_keyword`, `delete_note`, `f_delete_note`, `patch_note`) : compteur de notes par mot-clé et par carnet, écrit par upsert ±1 ; l'écriture est gardée par `edits_note`.
 - `unscoped (notes)` × 1 (`patch_note`, avec le précédent) : `json_each` des mots-clés joint à la note désignée par l'URL ; la règle et le `check edits_note` la contrôlent.
+
+## Tour de correction
+Début 16:35, fin 16:54 (heure locale, UTC+1) ; environ 19 min. Même binaire (`lingot-e8bf52c`), documentation MCP seule (relu `lingot://ref/gabarits` 3 128 o, `lingot://recettes/formulaires` 2 151 o, `lingot://ref/expressions` 3 156 o, `lingot://ref/api` 1 338 o, `lingot://recettes/pagination` 2 341 o, `lingot://recettes/json` 1 967 o, `lingot://recettes/fonctions` 1 947 o, `lingot://recettes/recherche` 2 028 o, `lingot://ref/actions`).
+Suite cachée sur la première livraison : all 144/155, slow 3/3. Sondes sur chaque test en échec (client Python, petit jeu puis grand jeu réimporté : 374 s, machine chargée à 7).
+
+Causes trouvées et corrigées (commit suivant `b0bbe7d`) :
+- F2-06, F2-07 : le renommage (`rename-name`, `rename-submit`) et `delete-notebook` étaient dans un `<details>` replié, donc invisibles pour un navigateur. Section toujours ouverte.
+- S4-05 : un champ `notebook_id` ajouté au formulaire de création écrasait le champ caché (Lingot garde la dernière valeur) : la note partait dans un autre carnet dont le compte est éditeur. Le champ caché s'appelle `nb` ; `notebook_id`, `author_id` et `version` sont des paramètres acceptés et ignorés. L'auteur venait déjà de la session ; le formulaire de modification garde `version` (le cahier demande un champ caché portant le numéro ; un `version` ajouté après lui donne `conflict`, rien n'est écrit).
+- F8-04 (API) : un mot d'un caractère est refusé (400) par un `check` qui cherche ` x ` pour chaque lettre ou chiffre courant (a-z, 0-9, lettres accentuées françaises), l'extension étant refusée dans un `check` (E0553).
+- F6-05 (possible) : `İ` en mot-clé restait majuscule (sa minuscule complète a deux points de code) ; minuscule simple `i` désormais.
+
+Sans cause trouvée (comportement conforme à mes sondes) : F4-02 (bornes 120/20 000 en points de code, émojis et lettres combinées, API et formulaires, création et modification), F5-02 (versions 1 à n, restauration, 0, -1, `abc`, 999, très grand nombre : 404), F9-03/04/06 (vide → `file_empty`, 2 Mio accepté, 2 Mio + 1 → `file_too_large`, au-delà de 4 Mio → 413, 10 au plus, ordre d'ajout, nom de 255 points de code accepté et 256 refusé), F6-05 (remplacement, doublons, invalides, compteurs). Hypothèse : `503 busy` sous la concurrence de la suite (la recherche multi-mots d'un membre du carnet de 200 000 notes prend 1,4 s), non vérifiée.
+
+Ce qui reste :
+- F10-03 : `limit=` vide est lu comme absent (20 lignes), de même `cursor=` vide ; le `limit` implicite de `page 20 max 100` ne se contrôle pas dans la vue. Manque de Lingot.
+- F8-04 (API) : plus de 5 mots n'est pas refusé (pas de découpage ni de remplacement de texte dans une vue) ; mots d'un caractère hors de la liste énumérée (autres écritures, ponctuation) non plus.
+- Restauration d'un texte de plus de 64 Kio : toujours `overflow` (pas de sous-requête scalaire dans un `set`, E0110/E0404).
+Vérification : `lingot check` sans erreur, tests de l'extension 3/3, `tools/verify.py` 109/109 sur jeu neuf (le contrôle `concurrent kw count` compte cumulativement si on le relance sur la même base).
