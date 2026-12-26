@@ -1,0 +1,21 @@
+name = "atlas"
+
+[server]
+port = 8080
+max_rows_read = 12000000
+
+[auth]
+login_page = "/"
+session_days = 400
+
+[data]
+path = "data/atlas.redb"
+
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+bad_query = "invalid"
+
+[extensions]
+file_bytes = 67108864
+fuel = 10000000000

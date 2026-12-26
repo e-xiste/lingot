@@ -1,0 +1,19 @@
+{{#head}}<title>Pays · Atlas</title>{{/head}}
+<h1>Pays</h1>
+<div class="table-wrap">
+<table class="data">
+  <caption>Tous les pays, par ordre alphabétique</caption>
+  <thead><tr><th scope="col">Pays</th><th scope="col">Code</th><th scope="col">Région</th><th scope="col" class="r">Population</th><th scope="col" class="r">Villes</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as c}}
+    <tr data-testid="country-row" data-code="{{c.code}}">
+      <td><a href="/countries/{{c.code}}">{{c.name}}</a></td>
+      <td>{{c.code}}</td>
+      <td>{{c.region}}</td>
+      <td class="r"><span class="abbr" data-testid="abbr-number" tabindex="0" aria-describedby="ttc-{{c.code}}">{{c.pop_abbr}}<span class="tip" role="tooltip" id="ttc-{{c.code}}" data-testid="abbr-tooltip">{{c.pop_fr}}</span></span></td>
+      <td class="r">{{c.city_count_fr}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>

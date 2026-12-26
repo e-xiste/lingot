@@ -1,0 +1,89 @@
+-- Données importées (prepare.py), jamais modifiées par l'application.
+
+table countries (
+  id         id primary key,
+  code       text not null,
+  name       text not null,
+  region     text not null,
+  population int not null,
+  area       int not null,
+  city_count int not null default 0, -- nombre de villes du pays
+  city_pop   int not null default 0, -- somme des populations de ses villes
+  top_pop    int not null default 0, -- population de sa plus grande ville
+  unique (code)
+);
+
+-- Nombre de villes par portée : '*' (le monde) ou un code de pays.
+table scopes (
+  id         id primary key,
+  code       text not null,
+  city_count int not null,
+  unique (code)
+);
+
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  population int not null,
+  lat        json not null, -- nombre JSON : rendu tel quel par l'API
+  lon        json not null,
+  name_lower text not null, -- nom en minuscules (préfixe des suggestions)
+  lat_fr     text not null, -- même valeur, virgule décimale
+  lon_fr     text not null,
+  rank       int not null,  -- rang dans son pays par population
+  sid        text not null, -- id en texte : /cities/abc ou /cities/0 répondent 404, pas 400
+  unique (sid)
+);
+
+-- Position de chaque ville dans chaque tri : k = '<portée>:<tri>'.
+table ord (
+  id      id primary key,
+  k       text not null,
+  pos     int not null,
+  city_id id not null
+);
+
+enum correction_field ('name', 'population', 'country');
+
+table corrections (
+  id         id primary key,
+  city_id    id not null references cities(id) on delete cascade,
+  field      correction_field not null,
+  value      text not null,
+  comment    text not null default '',
+  observed   date,
+  created_at timestamp not null default now(),
+  visitor    text not null default session.visitor
+);
+
+enum theme_choice ('light', 'dark', 'system');
+
+table prefs (
+  id      id primary key,
+  visitor text not null default session.visitor,
+  theme   theme_choice not null,
+  unique (visitor)
+);
+
+-- Nombres écrits en français : espace fine insécable entre les milliers.
+function fr(n int) as case
+  when :n >= 1000000000 then (:n / 1000000000) || ' ' || lpad(:n / 1000000 % 1000, 3, '0') || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+  when :n >= 1000000 then (:n / 1000000) || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+  when :n >= 1000 then (:n / 1000) || ' ' || lpad(:n % 1000, 3, '0')
+  else '' || :n end;
+
+-- Chiffre abrégé : 1,2 Md, 68,4 M, 12,3 k.
+function abbr(n int) as case
+  when :n >= 999950000 then ((:n + 50000000) / 1000000000) || ',' || ((:n + 50000000) / 100000000 % 10) || ' Md'
+  when :n >= 999950 then ((:n + 50000) / 1000000) || ',' || ((:n + 50000) / 100000 % 10) || ' M'
+  when :n >= 1000 then ((:n + 50) / 1000) || ',' || ((:n + 50) / 100 % 10) || ' k'
+  else '' || :n end;
+
+-- Dix plus grandes villes de chaque préfixe très partagé (prepare.py).
+table hot_prefixes (
+  id      id primary key,
+  p       text not null,
+  rank    int not null,
+  city_id id not null
+);

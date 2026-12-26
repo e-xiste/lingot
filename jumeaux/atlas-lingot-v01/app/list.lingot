@@ -1,0 +1,87 @@
+-- Tableau des villes : `ord` donne la page exacte sans filtre de nom (plage
+-- d'index, page lointaine comprise) ; avec `q`, quatre vues à curseur, une
+-- par tri, dont une seule répond (filtre jugé une fois).
+
+view city_list(q text = null, country text = null, sort text = null, size int = 25, page int = 1) as
+  select c.id, c.name, c.country, co.name as country_name, c.population, fr(c.population) as pop_fr
+  from ord o join cities c on c.id = o.city_id join countries co on co.code = c.country
+  where coalesce(trim(:q), '') = '' and :size in (25, 50, 100) and :page between 1 and 1000000000
+    and o.k = coalesce(:country, '*') || ':' || coalesce(:sort, '-population')
+    and o.pos > (:page - 1) * :size and o.pos <= :page * :size
+  order by o.pos limit 100;
+policy city_list: public;
+
+view q_name(q text = null, country text = null, sort text = null, size int = 25) as
+  select c.id, c.name, c.country, co.name as country_name, c.population, fr(c.population) as pop_fr
+  from cities c join countries co on co.code = c.country
+  where coalesce(:sort, '-population') = 'name' and length(trim(:q)) between 2 and 50 and :size in (25, 50, 100)
+    and (:country is null or c.country = :country)
+    and contains(lower(c.name), lower(trim(:q)))
+  order by c.name, c.id page 25 max 100 scan (cities);
+policy q_name: public;
+
+view q_name_desc(q text = null, country text = null, sort text = null, size int = 25) as
+  select c.id, c.name, c.country, co.name as country_name, c.population, fr(c.population) as pop_fr
+  from cities c join countries co on co.code = c.country
+  where coalesce(:sort, '-population') = '-name' and length(trim(:q)) between 2 and 50 and :size in (25, 50, 100)
+    and (:country is null or c.country = :country)
+    and contains(lower(c.name), lower(trim(:q)))
+  order by c.name desc, c.id page 25 max 100 scan (cities);
+policy q_name_desc: public;
+
+view q_pop(q text = null, country text = null, sort text = null, size int = 25) as
+  select c.id, c.name, c.country, co.name as country_name, c.population, fr(c.population) as pop_fr
+  from cities c join countries co on co.code = c.country
+  where coalesce(:sort, '-population') = 'population' and length(trim(:q)) between 2 and 50 and :size in (25, 50, 100)
+    and (:country is null or c.country = :country)
+    and contains(lower(c.name), lower(trim(:q)))
+  order by c.population, c.id page 25 max 100 scan (cities);
+policy q_pop: public;
+
+view q_pop_desc(q text = null, country text = null, sort text = null, size int = 25) as
+  select c.id, c.name, c.country, co.name as country_name, c.population, fr(c.population) as pop_fr
+  from cities c join countries co on co.code = c.country
+  where coalesce(:sort, '-population') = '-population' and length(trim(:q)) between 2 and 50 and :size in (25, 50, 100)
+    and (:country is null or c.country = :country)
+    and contains(lower(c.name), lower(trim(:q)))
+  order by c.population desc, c.id page 25 max 100 scan (cities);
+policy q_pop_desc: public;
+
+view q_count(q text = null, country text = null) returns one as
+  select count(*) as n, fr(count(*)) as n_fr from cities c
+  where length(trim(:q)) between 2 and 50
+    and (:country is null or c.country = :country)
+    and contains(lower(c.name), lower(trim(:q)))
+  scan (cities);
+policy q_count: public;
+
+-- État du formulaire : validité de chaque paramètre, liens de tri et de page.
+view list_state(q text = null, country text = null, sort text = null, size int = 25, page int = 1,
+                c1 text = null, c2 text = null, c3 text = null, c4 text = null, star text = '*') returns one as
+  select s.city_count as total,
+         length(trim(:q)) between 2 and 50 as q_on,
+         not (coalesce(length(trim(:q)), 0) = 0 or length(trim(:q)) between 2 and 50) as q_bad,
+         :country is not null and not exists (select 1 from countries co where co.code = :country) as country_bad,
+         not (coalesce(:sort, '-population') in ('name', '-name', 'population', '-population')) as sort_bad,
+         not (:size in (25, 50, 100)) as size_bad,
+         :page < 1 as page_bad,
+         :page > 1 and :c1 is null and :c2 is null and :c3 is null and :c4 is null as q_lost,
+         coalesce(:sort, '-population') as sort,
+         case when coalesce(:sort, '-population') = 'name' then '-name' else 'name' end as name_link,
+         case when coalesce(:sort, '-population') = 'population' then '-population' else 'population' end as pop_link,
+         case when coalesce(:sort, '-population') = 'name' then 'ascending'
+              when coalesce(:sort, '-population') = '-name' then 'descending' else 'none' end as name_aria,
+         case when coalesce(:sort, '-population') = 'population' then 'ascending'
+              when coalesce(:sort, '-population') = '-population' then 'descending' else 'none' end as pop_aria,
+         :page + 1 as next_page, :page - 1 as prev_page,
+         case when :page between 1 and 1000000000 and :size in (25, 50, 100)
+              then exists (select 1 from ord o
+                           where o.k = coalesce(:country, '*') || ':name' and o.pos = :page * :size + 1)
+              else false end as has_next
+  from scopes s where s.code = :star;
+policy list_state: public;
+
+view scope_count(country text = null) as
+  select s.city_count, fr(s.city_count) as city_count_fr
+  from scopes s where s.code = coalesce(:country, '*') limit 1;
+policy scope_count: public;

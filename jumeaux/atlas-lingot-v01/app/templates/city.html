@@ -1,0 +1,63 @@
+{{#head}}<title>{{city.name}} · Atlas</title>{{/head}}
+<h1 data-testid="city-name">{{city.name}}</h1>
+<p class="lead">
+  <a data-testid="city-country" data-code="{{city.country}}" href="/countries/{{city.country}}">{{city.country_name}}</a>
+  · <span data-testid="city-population" data-value="{{city.population}}">{{city.pop_fr}}</span> habitants
+</p>
+
+{{#if request.result.id}}
+<div class="toast" data-testid="toast" role="status">
+  <p>Merci : votre proposition est enregistrée.</p>
+  <button type="button" class="toast-close" data-testid="toast-close" aria-label="Fermer la notification">Fermer</button>
+</div>
+{{/if}}
+
+<div class="tabs" data-tabs>
+  <div class="tablist" role="tablist" aria-label="Sections de la ville">
+    {{#if request.error}}
+    <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="false" aria-controls="panel-overview" tabindex="-1">Aperçu</a>
+    <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="false" aria-controls="panel-figures" tabindex="-1">Chiffres</a>
+    <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="true" aria-controls="panel-corrections">Propositions</a>
+    {{else if params.tab == 'figures'}}
+    <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="false" aria-controls="panel-overview" tabindex="-1">Aperçu</a>
+    <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="true" aria-controls="panel-figures">Chiffres</a>
+    <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="false" aria-controls="panel-corrections" tabindex="-1">Propositions</a>
+    {{else if params.tab == 'corrections'}}
+    <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="false" aria-controls="panel-overview" tabindex="-1">Aperçu</a>
+    <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="false" aria-controls="panel-figures" tabindex="-1">Chiffres</a>
+    <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="true" aria-controls="panel-corrections">Propositions</a>
+    {{else}}
+    <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="true" aria-controls="panel-overview">Aperçu</a>
+    <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="false" aria-controls="panel-figures" tabindex="-1">Chiffres</a>
+    <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="false" aria-controls="panel-corrections" tabindex="-1">Propositions</a>
+    {{/if}}
+  </div>
+
+  {{#if params.tab == 'figures' or params.tab == 'corrections' or request.error}}
+  <section role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0" hidden>{{> overview}}</section>
+  {{else}}
+  <section role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0">{{> overview}}</section>
+  {{/if}}
+  {{#if request.error}}
+  <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0" hidden>{{> figures}}</section>
+  {{else if params.tab == 'figures'}}
+  <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0">{{> figures}}</section>
+  {{else}}
+  <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0" hidden>{{> figures}}</section>
+  {{/if}}
+  {{#if params.tab == 'corrections' or request.error}}
+  <section role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0">{{> corrections}}</section>
+  {{else}}
+  <section role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0" hidden>{{> corrections}}</section>
+  {{/if}}
+</div>
+
+<dialog id="withdraw-dialog" class="modal" data-testid="withdraw-dialog" aria-labelledby="withdraw-title">
+  <h2 id="withdraw-title">Retirer cette proposition ?</h2>
+  <p>Elle disparaîtra de la liste. Cette action est définitive.</p>
+  <form lingot-action="withdraw" lingot-then="/cities/{{city.id}}?tab=corrections" class="row">
+    <input type="hidden" name="cid" value="" data-cid>
+    <button type="button" class="btn" data-testid="withdraw-cancel" data-close>Annuler</button>
+    <button class="btn danger" data-testid="withdraw-confirm">Retirer</button>
+  </form>
+</dialog>

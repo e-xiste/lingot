@@ -1,0 +1,74 @@
+-- Gabarit commun : thème choisi par ce navigateur.
+view my_theme() returns one as
+  select p.theme from prefs p where p.visitor = session.visitor;
+policy my_theme: public;
+
+-- Accueil.
+view top_countries() as
+  select co.code, co.name, co.population, abbr(co.population) as pop_abbr, fr(co.population) as pop_fr
+  from countries co
+  order by co.population desc, co.code limit 5 scan (countries);
+policy top_countries: public;
+
+view top_cities() as
+  select c.id, c.name, c.population, fr(c.population) as pop_fr, co.code as country, co.name as country_name
+  from ord o join cities c on c.id = o.city_id join countries co on co.code = c.country
+  where o.k = '*:-population' and o.pos <= 5
+  order by o.pos limit 5 scan (ord);
+policy top_cities: public;
+
+-- Pays.
+view all_countries() as
+  select co.code, co.name, co.region, co.population, fr(co.population) as pop_fr,
+         abbr(co.population) as pop_abbr, co.city_count, fr(co.city_count) as city_count_fr
+  from countries co
+  order by co.name, co.code limit 1000 scan (countries);
+policy all_countries: public;
+
+view country(code text) returns one as
+  select co.code, co.name, co.region, co.population, fr(co.population) as pop_fr,
+         abbr(co.population) as pop_abbr, co.area, fr(co.area) as area_fr,
+         co.city_count, fr(co.city_count) as city_count_fr
+  from countries co where co.code = :code;
+policy country: public;
+
+-- Les dix plus grandes villes du pays ; width : longueur de la barre, en millièmes.
+view country_top(code text) as
+  select c.id, c.name, c.population, fr(c.population) as pop_fr,
+         case when co.top_pop = 0 then 0 else c.population * 1000 / co.top_pop end as width,
+         (o.pos - 1) * 44 + 16 as ty, (o.pos - 1) * 44 + 22 as bar_y
+  from ord o join cities c on c.id = o.city_id join countries co on co.code = c.country
+  where o.k = :code || ':-population' and o.pos <= 10
+  order by o.pos limit 10;
+policy country_top: public;
+
+-- Ville.
+view city(id text) returns one as
+  select c.id, c.name, c.population, fr(c.population) as pop_fr, c.lat, c.lon, c.lat_fr, c.lon_fr,
+         c.rank, fr(c.rank) as rank_fr, co.code as country, co.name as country_name,
+         case when co.city_pop = 0 then '0.00'
+              else ((c.population * 20000 + co.city_pop) / (2 * co.city_pop) / 100) || '.'
+                   || lpad((c.population * 20000 + co.city_pop) / (2 * co.city_pop) % 100, 2, '0') end as share_value,
+         case when co.city_pop = 0 then '0,00'
+              else ((c.population * 20000 + co.city_pop) / (2 * co.city_pop) / 100) || ','
+                   || lpad((c.population * 20000 + co.city_pop) / (2 * co.city_pop) % 100, 2, '0') end as share_fr
+  from cities c join countries co on co.code = c.country
+  where c.sid = :id;
+policy city: public;
+
+view city_corrections(id text) as
+  select k.id, k.field, k.value, k.comment, k.observed, k.created_at,
+         k.visitor = session.visitor as mine
+  from corrections k
+  join cities c on c.id = k.city_id
+  where c.sid = :id
+  order by k.created_at desc, k.id desc limit 1000;
+policy city_corrections: public;
+
+-- Page de confirmation du retrait : seulement pour le navigateur auteur.
+view my_correction(id text, cid id) returns one as
+  select k.id, k.field, k.value, k.comment
+  from corrections k
+  join cities c on c.id = k.city_id
+  where k.id = :cid and c.sid = :id and k.visitor = session.visitor;
+policy my_correction: public;

@@ -1,0 +1,105 @@
+-- API JSON (annexe B). Sans filtre de nom : page exacte par `ord`.
+view api_cities(q text = null, country text = null, sort text = null, size int = 25, page int = 1) returns one as
+  check coalesce(trim(:q), '') = '' or length(trim(:q)) between 2 and 50 else 'invalid'
+  check :country is null or exists (select 1 from countries co where co.code = :country) else 'invalid'
+  check coalesce(:sort, '-population') in ('name', '-name', 'population', '-population') else 'invalid'
+  check :size in (25, 50, 100) else 'invalid'
+  check :page between 1 and 1000000000 else 'invalid'
+  select s.city_count as count, :page as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from ord o join cities c on c.id = o.city_id
+               where o.k = s.code || ':' || coalesce(:sort, '-population')
+                 and o.pos > (:page - 1) * :size and o.pos <= :page * :size
+               order by o.pos limit 100) as rows
+  from scopes s where s.code = coalesce(:country, '*');
+policy api_cities: public;
+
+-- Avec `q` : une vue par taille (la borne d'un array est littérale), page 1 seulement.
+view api_q25(q text = null, country text = null, sort text = null, size int = 25, page int = 1) returns one as
+  check :country is null or exists (select 1 from countries co where co.code = :country) else 'invalid'
+  check coalesce(:sort, '-population') in ('name', '-name', 'population', '-population') else 'invalid'
+  check :page between 1 and 1000000000 else 'invalid'
+  select (select count(*) from ord o join cities c on c.id = o.city_id
+          where o.k = s.code || ':name' and contains(lower(c.name), lower(trim(:q)))) as count,
+         :page as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from ord o join cities c on c.id = o.city_id
+               where o.k = s.code || ':' || coalesce(:sort, '-population') and :page = 1
+                 and contains(lower(c.name), lower(trim(:q)))
+               order by o.pos limit 25) as rows
+  from scopes s where s.code = coalesce(:country, '*');
+policy api_q25: session.visitor is null and length(trim(:q)) between 2 and 50 and :size = 25;
+
+view api_q50(q text = null, country text = null, sort text = null, size int = 25, page int = 1) returns one as
+  check :country is null or exists (select 1 from countries co where co.code = :country) else 'invalid'
+  check coalesce(:sort, '-population') in ('name', '-name', 'population', '-population') else 'invalid'
+  check :page between 1 and 1000000000 else 'invalid'
+  select (select count(*) from ord o join cities c on c.id = o.city_id
+          where o.k = s.code || ':name' and contains(lower(c.name), lower(trim(:q)))) as count,
+         :page as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from ord o join cities c on c.id = o.city_id
+               where o.k = s.code || ':' || coalesce(:sort, '-population') and :page = 1
+                 and contains(lower(c.name), lower(trim(:q)))
+               order by o.pos limit 50) as rows
+  from scopes s where s.code = coalesce(:country, '*');
+policy api_q50: session.visitor is null and length(trim(:q)) between 2 and 50 and :size = 50;
+
+view api_q100(q text = null, country text = null, sort text = null, size int = 25, page int = 1) returns one as
+  check :country is null or exists (select 1 from countries co where co.code = :country) else 'invalid'
+  check coalesce(:sort, '-population') in ('name', '-name', 'population', '-population') else 'invalid'
+  check :page between 1 and 1000000000 else 'invalid'
+  select (select count(*) from ord o join cities c on c.id = o.city_id
+          where o.k = s.code || ':name' and contains(lower(c.name), lower(trim(:q)))) as count,
+         :page as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from ord o join cities c on c.id = o.city_id
+               where o.k = s.code || ':' || coalesce(:sort, '-population') and :page = 1
+                 and contains(lower(c.name), lower(trim(:q)))
+               order by o.pos limit 100) as rows
+  from scopes s where s.code = coalesce(:country, '*');
+policy api_q100: session.visitor is null and length(trim(:q)) between 2 and 50 and :size = 100;
+
+view suggest(q text = null) as
+  check length(trim(:q)) between 1 and 50 else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from cities c
+  where starts_with(c.name_lower, lower(trim(:q)))
+  order by 0 - c.population, c.id limit 10 scan (cities);
+policy suggest: public;
+
+view api_country(code text) returns one as
+  select co.code, co.name, co.region, co.population, co.area, co.city_count
+  from countries co where co.code = :code;
+policy api_country: public;
+
+expose view api_q25 or api_q50 or api_q100 or api_cities as get "/api/cities";
+-- Préfixe très partagé : sa liste précalculée ; sinon la plage d'index.
+view suggest_hot(q text = null) as
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from hot_prefixes h join cities c on c.id = h.city_id
+  where h.p = lower(trim(:q))
+  order by h.rank limit 10;
+policy suggest_hot: session.visitor is null and exists (select 1 from hot_prefixes x where x.p = lower(trim(:q)));
+
+expose view suggest_hot or suggest as get "/api/cities/suggest" rows only;
+expose view api_country as get "/api/countries/{code}";
+
+-- Export du tableau courant (filtres et tri, sans pagination).
+view exp_q(q text = null, country text = null, sort text = null) as
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from ord o join cities c on c.id = o.city_id
+  where o.k = coalesce(:country, '*') || ':' || coalesce(:sort, '-population')
+    and contains(lower(c.name), lower(trim(:q)))
+  order by o.pos, o.id page 500;
+policy exp_q: (session.visitor is null or session.visitor is not null) and length(trim(:q)) between 2 and 50;
+
+view exp_pos(q text = null, country text = null, sort text = null) as
+  check coalesce(trim(:q), '') = '' else 'invalid'
+  check :country is null or exists (select 1 from countries co where co.code = :country) else 'invalid'
+  check coalesce(:sort, '-population') in ('name', '-name', 'population', '-population') else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from ord o join cities c on c.id = o.city_id
+  where o.k = coalesce(:country, '*') || ':' || coalesce(:sort, '-population') and o.pos <= 10000
+  order by o.pos, o.id page 500;
+policy exp_pos: public;

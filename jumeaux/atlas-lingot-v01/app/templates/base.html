@@ -1,0 +1,64 @@
+<!doctype html>
+{{#if pref.theme}}<html lang="fr" data-theme="{{pref.theme}}">{{else}}<html lang="fr" data-theme="system">{{/if}}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{#head}}<title>Atlas</title>{{/head}}
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/">Atlas</a>
+    <nav class="nav-main" data-testid="nav" aria-label="Navigation principale">
+      <ul>
+        <li><a href="/">Accueil</a></li>
+        <li><a href="/cities">Villes</a></li>
+        <li><a href="/countries">Pays</a></li>
+        <li><a href="/about">À propos</a></li>
+      </ul>
+    </nav>
+    <button type="button" class="nav-toggle" data-testid="nav-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-drawer">Menu</button>
+  </div>
+  <div class="tools">
+    <form class="goto" method="get" action="/cities" role="search" aria-label="Aller à une ville">
+      <label for="goto-input">Aller à</label>
+      <span class="combo">
+        <input id="goto-input" data-testid="goto-input" name="q" type="text" role="combobox" aria-expanded="false" aria-controls="goto-listbox" aria-autocomplete="list" autocomplete="off" placeholder="Nom d'une ville">
+        <ul id="goto-listbox" data-testid="goto-listbox" role="listbox" aria-label="Suggestions de villes" hidden></ul>
+      </span>
+      <button type="submit">Aller</button>
+    </form>
+    <form class="theme" lingot-action="set_theme">
+      <label for="theme-select">Thème</label>
+      <select id="theme-select" name="theme" data-testid="theme-select">
+        <option value="system" {{#if pref.theme == 'system'}}selected{{/if}}>Système</option>
+        <option value="light" {{#if pref.theme == 'light'}}selected{{/if}}>Clair</option>
+        <option value="dark" {{#if pref.theme == 'dark'}}selected{{/if}}>Sombre</option>
+      </select>
+      <button class="theme-submit" data-testid="theme-submit">Appliquer</button>
+    </form>
+  </div>
+</header>
+<dialog id="nav-drawer" class="drawer" data-testid="nav-drawer" aria-labelledby="nav-drawer-title">
+  <div class="drawer-head">
+    <h2 id="nav-drawer-title">Navigation</h2>
+    <button type="button" class="drawer-close" data-close>Fermer</button>
+  </div>
+  <nav aria-label="Navigation du tiroir">
+    <ul>
+      <li><a href="/">Accueil</a></li>
+      <li><a href="/cities">Villes</a></li>
+      <li><a href="/countries">Pays</a></li>
+      <li><a href="/about">À propos</a></li>
+    </ul>
+  </nav>
+</dialog>
+<main id="main">
+{{> content}}
+</main>
+<div lingot-module="atlas" hidden></div>
+</body>
+</html>
