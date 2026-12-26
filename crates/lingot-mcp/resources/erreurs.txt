@@ -476,7 +476,7 @@ Une URL `/static/<nom>` désigne un fichier présent dans `static/`, écrit en e
 --- bad none
 --- good none
 # E0510 `else` d'un paramètre invalide
-`page "/p" (day date = null else 'bad_day')` : mal formé dans la chaîne de requête, le paramètre prend son défaut, la page est rendue (200) et `{{request.error}}` vaut le code (le message d'un formulaire l'emporte). Seulement sur un paramètre de page, avec un défaut, hors segment du chemin, d'un autre type que `text` ; le code a la forme de ceux de `check`. Sans `else`, la page répond 400.
+`page "/p" (day date = null else 'bad_day')` : mal formé dans la chaîne de requête, le paramètre prend son défaut, la page est rendue (200) et `{{request.error}}` vaut le code (le message d'un formulaire l'emporte). Seulement sur un paramètre de page, avec un défaut, hors segment du chemin, d'un autre type que `text` (sauf `sort text = null` passé par `sort => :sort`). Il couvre aussi une valeur bien formée que la vue refuse : numéro inférieur à 1, tri inconnu ; le code a la forme de ceux de `check`. Sans `else`, la page répond 400.
 --- bad lingot
 page "/day" (day date else 'bad_day') render "login.html";
 --- good lingot

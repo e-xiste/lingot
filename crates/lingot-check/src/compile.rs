@@ -2677,7 +2677,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `round(value, digits)`, `length(text)`, `contains(text, pattern)`, `starts_with(text, prefix)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `unaccent(text)`, `round(value, digits)`, `length(text)`, `word_count(text)`, `contains(text, pattern)`, `contains_all(text, words)`, `starts_with(text, prefix)`, `only(text, characters)`, `date_trunc('month', date)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`, `json_text(j, '/path')` and its kin; aggregates: `count`, `sum`, `min`, `max`; predicates: {} (full list: `lingot://recettes/fonctions`)",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );

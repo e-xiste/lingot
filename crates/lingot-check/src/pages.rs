@@ -341,7 +341,17 @@ pub fn compile_pages(
         };
         let mut ok = crate::no_file_params(c, &p.params, "page");
         let in_path = |name: &str| raw.iter().any(|s| matches!(s, RawSeg::Param(n) if n == name));
-        let else_codes = page_else_codes(c, &p.params, &params, &in_path);
+        // Un `text` passé comme tri (`sort => :sort`) peut nommer un tri
+        // inconnu : son `else` s'applique (26 décembre 2026).
+        let sorts = |name: &str| {
+            p.loads.iter().any(|l| {
+                std::iter::once(&l.args).chain(l.alts.iter().map(|a| &a.1)).any(|args| {
+                    args.iter()
+                        .any(|(an, e)| an.name == "sort" && matches!(&e.kind, ExprKind::Param(pn) if pn == name))
+                })
+            })
+        };
+        let else_codes = page_else_codes(c, &p.params, &params, &in_path, &sorts);
         ok &= else_codes.is_some();
         let else_codes = else_codes.unwrap_or_default();
         let mut segs = Vec::new();
@@ -1352,6 +1362,7 @@ fn page_else_codes(
     decls: &[ast::Param],
     params: &[ParamDef],
     in_path: &dyn Fn(&str) -> bool,
+    sorts: &dyn Fn(&str) -> bool,
 ) -> Option<Vec<Option<String>>> {
     let mut ok = true;
     let mut out = vec![None; params.len()];
@@ -1381,12 +1392,12 @@ fn page_else_codes(
                 ),
             );
             ok = false;
-        } else if def.ty == ColType::Text {
+        } else if def.ty == ColType::Text && !sorts(name) {
             c.err(
                 "E0510",
                 *span,
                 format!("parameter `{name}` is a `text`: no value is malformed, `else '{code}'` never applies"),
-                "remove `else '...'`; to refuse a text (too long, unknown), test it with a `check ... else 'code'` in the view, or select a boolean the template reads",
+                "remove `else '...'`; to refuse a text (too long, unknown), test it with a `check ... else 'code'` in the view, or select a boolean the template reads (a `sort text = null` passed by `sort => :sort` may keep it: an unknown sort takes the order of the view)",
             );
             ok = false;
         } else if !crate::compile::check_code_ok(code) {
@@ -4636,6 +4647,59 @@ fn compile_nodes(
                         out.push(Op::Fmt {
                             src,
                             kind: FmtOp::Money { currency: cur, locale },
+                        });
+                    }
+                    Fmt::Number(lang) => {
+                        let scale = match ty {
+                            ColType::Int => None,
+                            ColType::Decimal(s) => Some(s),
+                            _ => {
+                                c.err(
+                                    "E0505",
+                                    *span,
+                                    format!("`{{{{number {shown}}}}}` reads a value that is neither an `int` nor a `decimal`"),
+                                    format!("`{{{{number ...}}}}` writes an `int` or a `decimal` grouped by thousands (`12 345`); print this value with `{{{{{shown}}}}}`"),
+                                );
+                                ok = false;
+                                continue;
+                            }
+                        };
+                        let codes = || {
+                            crate::i18n::LOCALES
+                                .iter()
+                                .map(|l| format!("'{}'", l.code))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let locale = match lang {
+                            Some(code) => match crate::i18n::LOCALES.iter().position(|l| l.code == code) {
+                                Some(i) => Some(i),
+                                None => {
+                                    c.err(
+                                        "E0505",
+                                        *span,
+                                        format!("`{{{{number}}}}` names the unknown language '{code}'"),
+                                        format!("name one of {}: `{{{{number {shown} 'en'}}}}`", codes()),
+                                    );
+                                    ok = false;
+                                    continue;
+                                }
+                            },
+                            None if matches!(c.messages, crate::i18n::Keys::Absent) => {
+                                c.err(
+                                    "E0505",
+                                    *span,
+                                    format!("`{{{{number {shown}}}}}` has no language: the application declares no `[i18n]`"),
+                                    format!("name the language of the page: `{{{{number {shown} 'fr'}}}}` (one of {}); with `[i18n]` in `lingot.toml`, `{{{{number {shown}}}}}` follows the language of the request", codes()),
+                                );
+                                ok = false;
+                                continue;
+                            }
+                            None => None,
+                        };
+                        out.push(Op::Fmt {
+                            src,
+                            kind: FmtOp::Number { locale, scale },
                         });
                     }
                     Fmt::Date(lang) => {

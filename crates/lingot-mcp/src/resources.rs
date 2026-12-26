@@ -140,8 +140,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/pagination",
-        2_400,
-        "23 décembre 2026 (issue #4, rapport n° 83) : la page N d'une liste filtrée et sa forme exacte ; sans elle l'agent du POC, qui n'a que le MCP, précalcule des positions (Atlas)",
+        2_550,
+        "26 décembre 2026 : numéro ou tri refusé suivant `else` (douze vues générées par l'agent neuf d'Atlas faute de le savoir) ; 23 décembre 2026 (issue #4, rapport n° 83) : la page N d'une liste filtrée et sa forme exacte ; sans elle l'agent du POC, qui n'a que le MCP, précalcule des positions (Atlas)",
     ),
     (
         "lingot://recettes/api-contrat",
@@ -155,8 +155,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/gabarits",
-        2_300,
-        "15 décembre 2026 : `{{money}}` ; sans lui un agent double chaque vue de page pour mettre un montant en forme",
+        2_450,
+        "26 décembre 2026 : `{{number}}`, après deux agents neufs d'Atlas qui ont écrit leur propre groupement par milliers (et manqué l'espace insécable) ; 15 décembre 2026 : `{{money}}` ; sans lui un agent double chaque vue de page pour mettre un montant en forme",
     ),
     (
         "lingot://recettes/recherche",

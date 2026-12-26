@@ -6742,3 +6742,25 @@ L'agent neuf de Notes (#3) a relevé cinq gênes. En voici trois, tranchées ici
 - Essai `not_found_guard` : non-membre 404, lecteur 403, éditeur admis ; même chose sur une vue.
 
 **Face à l'objectif.** Une capacité qui manquait, pour une règle courante de toute application à membres. Elle s'écrit dans la forme que l'agent essaie d'abord : aucune règle nouvelle à apprendre, et 170 lignes de duplication évitées. Rien n'est retiré ; le coût d'exécution est nul pour un appel admis.
+
+## `{{number x}}` dans les gabarits (26 décembre 2026)
+
+**Manque.** Atlas écrit les populations en français, avec un séparateur de milliers insécable. Lingot savait le faire, mais seulement dans un message `[i18n]`, et aucune ressource MCP ne le disait pour un gabarit. Les deux agents neufs d'Atlas ont donc écrit leur propre mise en forme :
+- le premier en SQL, avec `lpad` ;
+- le second par une fonction `fr()`.
+
+Tous deux ont échoué à F1-05 et F2-03.
+
+**Ajout.** `{{number x}}`, sur le modèle de `{{date x}}` et `{{money x 'EUR'}}`. Il écrit un `int` ou un `decimal` groupé par milliers, dans la langue de la requête avec `[i18n]`, sinon dans la langue nommée (`{{number x 'fr'}}`).
+- Une autre valeur est refusée (E0505).
+- Le correctif d'E0204 (fonction inconnue) cite aussi les fonctions qui y manquaient (`word_count`, `contains_all`, `unaccent`, `date_trunc`, `json_*`) et renvoie à la liste complète.
+
+**Face à l'objectif.** Une mise en forme que chaque application en français écrit, que les agents écrivent mal (le caractère du séparateur), et que Lingot avait déjà en interne. L'exposer retire une vue ou une fonction par nombre affiché, et une faute fréquente. Aucun coût d'exécution nouveau ; rien n'est retiré.
+
+## Numéro de page et tri refusés : le `else` du paramètre s'applique (26 décembre 2026)
+
+**Manque.** Atlas exige un `form-error` pour `?page=0` et `?sort=zz`. Lingot répondait 400 dès qu'une vue refusait un numéro hors de `numbered k` ou un tri inconnu, même quand le paramètre de la page portait `else '<code>'`, qui ne couvrait que les valeurs mal formées. Et `else` était interdit sur un `text` (E0510). L'agent neuf d'Atlas a écrit douze vues générées pour contourner, puis y a renoncé : `page=0` répond encore 400 dans sa livraison.
+
+**Changement.** Un numéro inférieur à 1, ou un tri inconnu, suit le `else` du paramètre de la page comme une valeur mal formée : le défaut est pris, la page est rendue (200) et `request.error` porte le code. E0510 admet `else` sur `sort text = null` quand il est passé par `sort => :sort`. Sans `else`, la réponse reste 400. Au-delà de k (F2-16, `page=999999`), la page est vide quand la liste finit avant la page k + 1 : une ligne lue après les k pages le dit, pour le coût de la page k. Sinon 400, `else` ou non, car on ne peut pas dire sans lire plus si la page existe.
+
+**Face à l'objectif.** Un paramètre de liste refusé « avec message sur la page » est un besoin courant. Il coûtait à l'agent des vues générées ou un écart. La règle existante (`else` sur un paramètre de page) couvre désormais toutes les valeurs qu'une vue refuse pour la pagination. Aucun coût d'exécution, rien de retiré : le 400 reste le défaut.

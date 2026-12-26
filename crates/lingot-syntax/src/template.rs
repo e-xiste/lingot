@@ -88,6 +88,10 @@ pub enum Fmt {
     /// centimes), écrit comme un montant dans la langue de la requête ou
     /// celle nommée.
     Money { currency: String, lang: Option<String> },
+    /// `{{number chemin}}` ou `{{number chemin 'fr'}}` (26 décembre 2026) :
+    /// un `int` ou un `decimal` groupé par milliers dans la langue de la
+    /// requête ou celle nommée (`12 345`, `12,345`, `3 141,59`).
+    Number(Option<String>),
     /// `{{links chemin tag='/tag/' mention='/u/'}}` : le texte échappé,
     /// `#mot` et `@nom` devenus des liens vers ces préfixes.
     Links {
@@ -2001,12 +2005,13 @@ impl<'a> P<'a> {
                                     })
                                     .map(|e| format!("`<{e}>`"))
                             }),
-                            Fmt::Date(_) | Fmt::Money { .. } => in_field,
+                            Fmt::Date(_) | Fmt::Money { .. } | Fmt::Number(_) => in_field,
                             Fmt::Input(_) => None,
                         };
                         if let Some(what) = refused {
                             let name = match kind {
                                 Fmt::Date(_) => "date",
+                                Fmt::Number(_) => "number",
                                 Fmt::Money { .. } => "money",
                                 _ => "links",
                             };
@@ -9133,6 +9138,31 @@ impl<'a> P<'a> {
                     self,
                     format!("malformed `{{{{money {}}}}}`", crate::diag::clip(rest.trim())),
                     "write `{{money order.total_cents 'EUR'}}` (an `int` counted in cents, written as an amount in the language of the request), or name the language: `{{money order.total_cents 'EUR' 'fr'}}`",
+                ),
+            }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("number ")
+            .or_else(|| trimmed.strip_prefix("number\t"))
+        {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let lang = match words.get(1) {
+                None => Some(None),
+                Some(w) => w
+                    .strip_prefix('\'')
+                    .and_then(|w| w.strip_suffix('\''))
+                    .filter(|w| {
+                        !w.is_empty() && w.len() <= 8 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+                    })
+                    .map(|w| Some(w.to_string())),
+            };
+            match (words.first(), lang) {
+                (Some(p), Some(lang)) if words.len() <= 2 && is_path(p) => {
+                    Ok(Tag::Fmt(p.split('.').map(String::from).collect(), Fmt::Number(lang)))
+                }
+                _ => fail(
+                    self,
+                    format!("malformed `{{{{number {}}}}}`", crate::diag::clip(rest.trim())),
+                    "write `{{number city.population}}` (an `int` or a `decimal`, grouped by thousands in the language of the request), or name the language: `{{number city.population 'fr'}}`",
                 ),
             }
         } else if let Some(rest) = trimmed.strip_prefix("date ").or_else(|| trimmed.strip_prefix("date\t")) {

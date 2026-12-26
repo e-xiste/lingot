@@ -471,6 +471,17 @@ impl<'a> Render<'a> {
                             let loc = &lingot_check::i18n::LOCALES[at.unwrap_or(0)];
                             loc.money(*n, &lingot_check::i18n::CURRENCIES[*currency], out);
                         }
+                        (FmtOp::Number { locale, scale }, Value::Int(n)) => {
+                            let at = locale.or_else(|| {
+                                let i18n = self.program.i18n.as_ref()?;
+                                Some(i18n.langs[self.lang.min(i18n.langs.len() - 1)].locale)
+                            });
+                            let loc = &lingot_check::i18n::LOCALES[at.unwrap_or(0)];
+                            match scale {
+                                Some(s) => loc.decimal(*n, *s, out),
+                                None => loc.int(*n, out),
+                            }
+                        }
                         (FmtOp::Input(kind), Value::Ts(t)) => {
                             let tz = lingot_store::tz::current();
                             input_value(*kind, lingot_store::tz::local_secs(tz.as_deref(), *t), *t, out);

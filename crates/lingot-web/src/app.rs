@@ -4450,7 +4450,7 @@ impl App {
                 "the query string is not valid percent-encoded UTF-8",
             ));
         };
-        let (params, mut soft, mut dropped) = match url_params(
+        let (mut params, mut soft, mut dropped) = match url_params(
             &page.params,
             &live.page_path_params[idx],
             segs,
@@ -4464,6 +4464,34 @@ impl App {
         };
         if page.authenticated && client.user.is_none() {
             return Err(self.login_redirect(live));
+        }
+        // 26 décembre 2026 (Atlas, agent neuf) : un tri inconnu ou un numéro
+        // de page inférieur à 1, bien formés mais refusés par la vue, suivent
+        // le paramètre qui porte `else '<code>'` comme une valeur mal
+        // formée : son défaut, la page rendue et `request.error`. Sans
+        // `else`, toujours 400.
+        for load in &page.loads {
+            for (vi, srcs, _, _, sort) in load.calls() {
+                let view = &program.views[vi];
+                if let Some(pi) = sort
+                    && let Value::Text(k) = &params[pi]
+                    && view.sorted(Some(k)).is_err()
+                    && let Some(code) = page.else_codes[pi].as_deref()
+                {
+                    params[pi] = page.params[pi].default.clone();
+                    soft = soft.or(Some(code));
+                    dropped.push(pi);
+                }
+                if let Some(nb) = view.query.numbered
+                    && let Some(ArgSrc::Param(pi)) = srcs.get(nb.param)
+                    && matches!(params[*pi], Value::Int(n) if n < 1)
+                    && let Some(code) = page.else_codes[*pi].as_deref()
+                {
+                    params[*pi] = page.params[*pi].default.clone();
+                    soft = soft.or(Some(code));
+                    dropped.push(*pi);
+                }
+            }
         }
         // Débit déclaré des vues de la page (banc n° 4) : une lecture de
         // chacune. Une page refusée garde les places d'une règle `failures`.

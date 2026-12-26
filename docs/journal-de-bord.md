@@ -1690,3 +1690,8 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #41 : `contains_all` présélectionné par trigrammes, et une liste bornée par une égalité reprend l'index d'une recherche globale sans en créer.
 - Notes v01, même application avec le binaire corrigé f85808a : 151/155 et slow 3/3 (C2-01 et F10-03 passent). Agent Atlas neuf lancé avec ce binaire (#3).
 - Issue #40 : `<garde> else not_found and <suite>` (404 au non-membre, 403 au membre sans le rôle). `word_count(text)` pour « au plus 5 mots » (F8-04 de Notes).
+- Atlas par un agent neuf (#3), binaire f85808a : livré en 38 min. 1re passe de la suite cachée : 137/144 et grand jeu 6/8. Tour de correction de 4 min 30. 2e passe : 142/144 et 7/8 (v01 : 141/144 et 6/8 ; Symfony : 144/144 et 8/8). Restent :
+  - F2-14 (`page=0` en 400) et F2-16 (`page=999999` en 400), traités côté Lingot ci-dessous ;
+  - V1-03 (API avec `q` au-delà de la page 1 : pas d'`offset` dans `array(...)`).
+- `{{number x}}` : les deux agents neufs d'Atlas avaient écrit leur propre groupement par milliers, avec une espace ordinaire (F1-05, F2-03, F3-01, K6-01 en 1re passe). Le correctif d'E0204 cite toutes les fonctions.
+- Pagination : un numéro inférieur à 1 ou un tri inconnu suit le `else` du paramètre de la page (E0510 admet `sort text = null`). Au-delà de `numbered k`, la page est vide si la liste finit avant.

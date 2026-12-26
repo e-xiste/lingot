@@ -2457,6 +2457,9 @@ pub enum FmtOp {
     /// Rang de la devise dans `i18n::CURRENCIES`, puis de la langue dans
     /// `i18n::LOCALES` (`None` : la langue de la requête).
     Money { currency: usize, locale: Option<usize> },
+    /// Un `int` (`scale` nul) ou un `decimal(scale)`, groupé par milliers
+    /// dans la langue `locale` (`None` : celle de la requête).
+    Number { locale: Option<usize>, scale: Option<u8> },
     /// Texte échappé ; `#mot` et `@nom` liés aux préfixes donnés.
     Links {
         tag: Option<String>,

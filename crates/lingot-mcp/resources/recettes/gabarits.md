@@ -21,6 +21,7 @@
 - Condition : faux si `null`, `false`, `0`, vide. `< <= > >=` : `int`, `decimal`, `date` contre un littéral (`'9.99'`, `'2027-01-01'`) ou un chemin de même type ; `timestamp` entre chemins.
 - `{{date x}}` : `date` ou `timestamp` en toutes lettres (« 2 mars 2027 à 09:00 », heure de `[server] timezone`), dans la langue de la requête avec `[i18n]` ; sinon nomme-la : `{{date x 'fr'}}` (codes : recette `traductions`). `{{x}}` reste ISO, pour `datetime=`. Pas dans un attribut.
 - `{{money x 'EUR'}}` : un `int` en centimes écrit en montant (`19,90 €`, `€19.90`), langue comme `{{date}}` (`{{money x 'EUR' 'fr'}}` sans `[i18n]`). La vue rend les centimes, pas un texte. Pas dans un attribut.
+- `{{number x}}` : un `int` ou un `decimal` groupé par milliers (`12 345` avec espace fine insécable, `12,345`), langue comme `{{date}}` (`{{number x 'fr'}}` sans `[i18n]`). Pas de mise en forme à écrire soi-même.
 - `{{links x tag='/tag/' mention='/u/'}}` : le texte échappé, sauts de ligne en `<br>`, `#mot` et `@nom` (lettres, chiffres, `_`, hors milieu de mot) en `<a href="/tag/mot">`, mot en minuscules et encodé, 200 liens au plus. Un préfixe suffit, en `/`. Rien d'autre n'est interprété (Markdown : recette `markdown`). Ni dans `<a>`, `<button>`, `<label>`, ni dans un attribut.
 - `<nav ui="tabs">` : Lingot pose `aria-current="page"` sur le lien dont le `href` (sans `?`) est le chemin de la page, même interpolé (`href="/u/{{u.handle}}/followers"`).
 - Une zone `lingot-live` va aussi dans un hôte `lingot-module`.

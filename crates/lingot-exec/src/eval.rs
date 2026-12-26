@@ -3372,6 +3372,24 @@ fn view_admitted<R: Reader>(
     if let (Some(nb), Some(size)) = (view.query.numbered, page) {
         let n = match ex.eval(&CExpr::Param(nb.param), s)? {
             Value::Int(n) if (1..=nb.max as i64).contains(&n) => n as u64,
+            // 26 décembre 2026 (Atlas, F2-16) : au-delà de k, la page est
+            // vide si la liste finit avant la page k + 1, ce que dit une
+            // lecture d'une ligne après les k pages (le coût de la page k).
+            // Sinon le numéro reste refusé.
+            Value::Int(n) if n > nb.max as i64 && cursor.is_none() => {
+                ex.skip.set(nb.max.saturating_mul(size));
+                let past = view_page(ex, s, view, None, Some(1));
+                ex.skip.set(0);
+                return match past {
+                    Ok(r) if r.rows.is_empty() => Ok(ViewResult {
+                        rows: Vec::new(),
+                        next_cursor: None,
+                        prev_cursor: None,
+                        rows_read: r.rows_read,
+                    }),
+                    _ => Err(ExecError::Failed("invalid_param".into())),
+                };
+            }
             _ => return Err(ExecError::Failed("invalid_param".into())),
         };
         if n > 1 && cursor.is_some() {
