@@ -536,6 +536,7 @@ fn run_body(
             .sharing(&spent),
         &action.policy,
         action.not_found,
+        action.not_found_unless.as_ref(),
         &mut s,
     )?;
     let mut out = Vec::new();

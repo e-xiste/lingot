@@ -1688,3 +1688,5 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Retours de l'agent : correctif E0305 avec `else not_found` qui ne compilait pas, texte calculé d'une action borné par la plus grande colonne `text` (1 Mio au moins), `limit=` vide à l'API en 400, `trim` documenté dans MCP. Issues #40 (404/403 dans une même règle) et #41.
 - C2-01 : deux modifications simultanées rendaient le même numéro de version, parce que la vue d'un `returns` était lue après la validation d'un lot. Elle l'est maintenant dans la transaction de l'action (essai `returns_in_tx`).
 - Issue #41 : `contains_all` présélectionné par trigrammes, et une liste bornée par une égalité reprend l'index d'une recherche globale sans en créer.
+- Notes v01, même application avec le binaire corrigé f85808a : 151/155 et slow 3/3 (C2-01 et F10-03 passent). Agent Atlas neuf lancé avec ce binaire (#3).
+- Issue #40 : `<garde> else not_found and <suite>` (404 au non-membre, 403 au membre sans le rôle). `word_count(text)` pour « au plus 5 mots » (F8-04 de Notes).

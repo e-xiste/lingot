@@ -3426,6 +3426,7 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::Trunc(u), a) => format!("date_trunc('{}', {})", u.name(), self.expr(a, params)),
             CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Trim, a) => format!("trim({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::WordCount, a) => format!("word_count({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Unaccent, a) => format!("unaccent({})", self.expr(a, params)),
             // La conversion en texte ne s'écrit pas dans la source ; un calcul
             // converti garde ses parenthèses.

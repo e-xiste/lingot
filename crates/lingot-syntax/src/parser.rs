@@ -1450,7 +1450,7 @@ impl<'a> Parser<'a> {
             || self.is_kw_at(1, "unguarded")
             || self.is_kw_at(1, "limit")
             || self.is_kw_at(1, "else");
-        let rule = if self.is_kw("public") && alone {
+        let mut rule = if self.is_kw("public") && alone {
             self.bump();
             PolicyRule::Public
         } else if self.is_kw("authenticated") && alone {
@@ -1464,6 +1464,7 @@ impl<'a> Parser<'a> {
         };
         // `else not_found` (issue #11) : juste après la condition.
         let mut else_not_found = false;
+        let mut not_found_unless = None;
         if self.is_kw("else") {
             let at = self.span();
             if !matches!(rule, PolicyRule::Expr(_)) {
@@ -1486,6 +1487,20 @@ impl<'a> Parser<'a> {
             }
             self.bump();
             else_not_found = true;
+            // Issue #40 : `else not_found and <suite>`. La garde répond 404,
+            // la suite 403.
+            if self.is_kw("and") {
+                self.bump();
+                let rest = self.expr()?;
+                if let PolicyRule::Expr(guard) = rule {
+                    let span = guard.span;
+                    not_found_unless = Some(guard.clone());
+                    rule = PolicyRule::Expr(Expr {
+                        kind: ExprKind::And(Box::new(guard), Box::new(rest)),
+                        span,
+                    });
+                }
+            }
         }
         // `limit n [failures] per interval '...' [by account]` (banc n° 4) :
         // après la règle, avant les dérogations.
@@ -1572,6 +1587,7 @@ impl<'a> Parser<'a> {
             unguarded,
             limit,
             else_not_found,
+            not_found_unless,
         })
     }
 

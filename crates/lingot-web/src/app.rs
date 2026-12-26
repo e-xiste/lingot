@@ -2669,6 +2669,7 @@ fn refuses<R: Reader>(
     now: i64,
     spent: &std::cell::Cell<u64>,
     not_found: bool,
+    unless: Option<&CExpr>,
 ) -> Option<ExecError> {
     if user.is_none() || !matches!(policy, Policy::Expr(_)) {
         return None;
@@ -2685,8 +2686,11 @@ fn refuses<R: Reader>(
     // vues (rapport n° 33, B1).
     let ex = Exec::new(schema, r, &vals, user, now).sharing(spent);
     // Issue #11 : `else not_found` refuse comme une ligne absente.
-    match check_policy(&ex, policy, &mut Slots::new(nslots)).err() {
-        Some(ExecError::Forbidden) if not_found => Some(ExecError::NotFound),
+    let mut s = Slots::new(nslots);
+    match check_policy(&ex, policy, &mut s).err() {
+        Some(ExecError::Forbidden) if not_found => {
+            Some(lingot_exec::eval::refusal(&ex, unless, &mut s).unwrap_or_else(|e| e))
+        }
         e => e,
     }
 }
@@ -6598,6 +6602,7 @@ impl App {
                             self.clock.now(),
                             &std::cell::Cell::new(0),
                             action.not_found,
+                            action.not_found_unless.as_ref(),
                         )
                         .is_none()
                     })
@@ -7105,6 +7110,7 @@ impl App {
                     self.clock.now(),
                     &std::cell::Cell::new(0),
                     action.not_found,
+                    action.not_found_unless.as_ref(),
                 )
             });
             if let Some(e) = refusal {
@@ -7623,6 +7629,7 @@ impl App {
                 self.clock.now(),
                 &std::cell::Cell::new(0),
                 action.not_found,
+                action.not_found_unless.as_ref(),
             )?;
             Some(match e {
                 ExecError::Failed(code) => fail(&code, None, ""),
@@ -8399,7 +8406,7 @@ impl App {
                 // Un seul budget pour la requête, quel que soit le nombre de
                 // vues de l'`or` jugées.
                 let spent = std::cell::Cell::new(0);
-                let judge = |policy: &Policy, nvals: usize, nslots: usize, not_found: bool| {
+                let judge = |policy: &Policy, nvals: usize, nslots: usize, not_found: bool, unless: Option<&CExpr>| {
                     refuses(
                         &program.schema,
                         &r,
@@ -8411,6 +8418,7 @@ impl App {
                         now,
                         &spent,
                         not_found,
+                        unless,
                     )
                 };
                 let refusal = if api.is_view {
@@ -8422,7 +8430,13 @@ impl App {
                         .map(|v| &program.views[v]);
                     let mut verdict = Some(ExecError::Forbidden);
                     for v in views {
-                        match judge(&v.policy, v.params.len(), v.nslots, v.not_found) {
+                        match judge(
+                            &v.policy,
+                            v.params.len(),
+                            v.nslots,
+                            v.not_found,
+                            v.not_found_unless.as_ref(),
+                        ) {
                             // Le refus de la dernière vue jugée fait la réponse.
                             Some(e @ (ExecError::Forbidden | ExecError::NotFound)) => verdict = Some(e),
                             Some(e @ ExecError::Failed(_)) if exec_code(&e) == "too_costly" => {
@@ -8439,7 +8453,13 @@ impl App {
                 } else {
                     let a = &program.actions[api.target];
                     if a.builtin.is_none() {
-                        judge(&a.policy, a.params.len() + a.nlets, a.nslots, a.not_found)
+                        judge(
+                            &a.policy,
+                            a.params.len() + a.nlets,
+                            a.nslots,
+                            a.not_found,
+                            a.not_found_unless.as_ref(),
+                        )
                     } else {
                         None
                     }

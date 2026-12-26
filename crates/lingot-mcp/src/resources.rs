@@ -320,8 +320,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://ref/acces",
-        7_200,
-        "rapport n° 70 : la lecture par une valeur (`by value`), que `lingot access` écrit ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
+        7_400,
+        "issue #40 (26 décembre 2026) : 404 au non-membre et 403 au membre sans le rôle dans une même règle, la forme qu'un agent essaie d'abord ; rapport n° 70 : la lecture par une valeur (`by value`), que `lingot access` écrit ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (
         "lingot://erreurs/E0553",

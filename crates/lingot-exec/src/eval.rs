@@ -1276,6 +1276,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 // Lus dans la référence : le contenu n'est jamais chargé.
                 (UnOp::FileName, Value::File(f)) => Value::Text(f.name),
                 (UnOp::FileSize, Value::File(f)) => Value::Int(f.size as i64),
+                (UnOp::WordCount, Value::Text(t)) => Value::Int(t.split_whitespace().count() as i64),
                 (UnOp::FileType, Value::File(f)) => f.kind.name().map_or(Value::Null, Value::text),
                 (UnOp::ToText(ty), v) => {
                     let mut out = String::new();
@@ -3109,11 +3110,22 @@ pub fn check_rule<R: Reader>(
     ex: &Exec<'_, R>,
     policy: &Policy,
     not_found: bool,
+    unless: Option<&CExpr>,
     s: &mut Slots,
 ) -> Result<(), ExecError> {
     match check_policy(ex, policy, s) {
-        Err(ExecError::Forbidden) if not_found => Err(ExecError::NotFound),
+        Err(ExecError::Forbidden) if not_found => Err(refusal(ex, unless, s)?),
         r => r,
+    }
+}
+
+/// Le refus d'une règle `else not_found` : 404, sauf quand la garde d'un
+/// `<garde> else not_found and <suite>` tient (issue #40) : l'appelant voit
+/// la ligne, et c'est son rôle qui manque, 403.
+pub fn refusal<R: Reader>(ex: &Exec<'_, R>, unless: Option<&CExpr>, s: &mut Slots) -> Result<ExecError, ExecError> {
+    match unless {
+        Some(g) if truthy(&ex.eval(g, s)?) => Ok(ExecError::Forbidden),
+        _ => Ok(ExecError::NotFound),
     }
 }
 
@@ -3249,7 +3261,13 @@ fn view_as<R: Reader>(
     }
     let mut s = Slots::new(view.nslots);
     // La règle d'abord : un refus ne révèle rien des conditions d'entrée.
-    check_rule(&ex, &view.policy, view.not_found, &mut s)?;
+    check_rule(
+        &ex,
+        &view.policy,
+        view.not_found,
+        view.not_found_unless.as_ref(),
+        &mut s,
+    )?;
     view_admitted(&ex, &mut s, view, cursor, limit)
 }
 
@@ -3287,7 +3305,13 @@ pub fn run_view_first<R: Reader>(
             .as_operator(operator)
             .sharing(spent);
         let mut s = Slots::new(call.view.nslots);
-        match check_rule(&ex, &call.view.policy, call.view.not_found, &mut s) {
+        match check_rule(
+            &ex,
+            &call.view.policy,
+            call.view.not_found,
+            call.view.not_found_unless.as_ref(),
+            &mut s,
+        ) {
             Ok(()) => return (i, view_admitted(&ex, &mut s, call.view, call.cursor, call.limit)),
             // La règle refuse : la vue suivante est essayée.
             Err(e @ (ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound)) => last = (i, Err(e)),
@@ -3311,7 +3335,13 @@ pub fn view_admits<R: Reader>(
 ) -> Result<bool, ExecError> {
     let ex = Exec::new(schema, r, params, user, now);
     let mut s = Slots::new(view.nslots);
-    match check_rule(&ex, &view.policy, view.not_found, &mut s) {
+    match check_rule(
+        &ex,
+        &view.policy,
+        view.not_found,
+        view.not_found_unless.as_ref(),
+        &mut s,
+    ) {
         Ok(()) => Ok(true),
         Err(ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound) => Ok(false),
         Err(e) => Err(e),
@@ -3371,7 +3401,13 @@ pub fn run_view_export<R: Reader>(
 ) -> Result<ViewResult, ExecError> {
     let ex = Exec::new(schema, r, params, user, now);
     let mut s = Slots::new(view.nslots);
-    check_rule(&ex, &view.policy, view.not_found, &mut s)?;
+    check_rule(
+        &ex,
+        &view.policy,
+        view.not_found,
+        view.not_found_unless.as_ref(),
+        &mut s,
+    )?;
     for k in &view.checks {
         if !matches!(ex.eval(&k.cond, &mut s)?, Value::Bool(true)) {
             return Err(ExecError::Failed(k.code.clone()));

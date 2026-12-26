@@ -376,7 +376,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 36] = [
+const BUILTIN_FUNCS: [&str; 37] = [
     "round",
     "matches",
     "within",
@@ -404,6 +404,7 @@ const BUILTIN_FUNCS: [&str; 36] = [
     "unaccent",
     "lpad",
     "length",
+    "word_count",
     "coalesce",
     "count",
     "sum",
@@ -2922,10 +2923,16 @@ fn compile_policy(
                 );
                 return None;
             }
-            let text = if p.else_not_found {
-                format!("{} else not_found", report::fmt_expr(e))
-            } else {
-                report::fmt_expr(e)
+            // Issue #40 : la garde se compile comme la règle, dans son unité.
+            let text = match (&p.not_found_unless, &e.kind) {
+                (Some(g), ast::ExprKind::And(_, rest)) => {
+                    let mut scopes = Vec::new();
+                    let gt = c.expr(unit, &mut scopes, &PEnv::Unit, g, Some(ColType::Bool), &mut None)?;
+                    unit.not_found_unless = Some(gt.e);
+                    format!("{} else not_found and {}", report::fmt_expr(g), report::fmt_expr(rest))
+                }
+                _ if p.else_not_found => format!("{} else not_found", report::fmt_expr(e)),
+                _ => report::fmt_expr(e),
             };
             Some((Policy::Expr(t.e), text))
         }
@@ -3310,6 +3317,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         limit,
         policy_text,
         not_found: policy_decl.is_some_and(|d| d.else_not_found),
+        not_found_unless: unit.not_found_unless.take(),
         user_conds: report::user_conds(&v.select, &c.predicates),
         checks,
         query: p.query,
@@ -3995,6 +4003,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         limit,
         policy_text,
         not_found: decl.is_some_and(|d| d.else_not_found),
+        not_found_unless: unit.not_found_unless.take(),
         absent_not_null,
         absent,
         stmts,
@@ -5255,6 +5264,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         policy,
         limit: None,
         not_found: false,
+        not_found_unless: None,
         absent: Vec::new(),
         absent_not_null: Vec::new(),
         stmts: Vec::new(),

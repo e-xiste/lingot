@@ -105,6 +105,7 @@ description: What is done, what is in progress and what remains before a complet
 <dl class="log">
 <dt>December 26, 2026</dt>
 <dd><p><strong>Responses true to the write.</strong> A <code>returns</code> view is read in the action's transaction: under concurrency, each update returns its own version number. A search in a large list, on one word or several, reuses the trigram index of a global search.</p></dd>
+<dd><p><strong>404 and 403 in one rule.</strong> <code>is_member(:id) else not_found and can_edit(:id)</code> hides the row from a non-member and refuses a member what their role does not allow; <code>word_count(t)</code> counts the words of a text.</p></dd>
 <dd><p><strong>Prefix suggestions.</strong> <code>starts_with</code> ordered by another column follows the order's index and preselects rare prefixes: Atlas's <code>sa</code> suggestion drops from 417 ms to 2 ms on the first call.</p></dd>
 <dt>December 25, 2026</dt>
 <dd><p><strong>Merged feed.</strong> “Posts of the accounts I follow” page through a join, with no feed copied to each follower: publishing writes one row, even for 50,000 followers, and a page reads one index entry per followed account.</p></dd>

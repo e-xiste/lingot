@@ -101,6 +101,7 @@
 <dl class="log">
 <dt>26 décembre 2026</dt>
 <dd><p><strong>Réponse fidèle à l'écriture.</strong> La vue d'un <code>returns</code> se lit dans la transaction de l'action : sous concurrence, chaque modification rend son propre numéro de version. Une recherche dans une grande liste, sur un ou plusieurs mots, reprend l'index de trigrammes d'une recherche globale.</p></dd>
+<dd><p><strong>404 et 403 dans une règle.</strong> <code>is_member(:id) else not_found and can_edit(:id)</code> cache la ligne au non-membre et refuse au membre ce que son rôle ne permet pas ; <code>word_count(t)</code> compte les mots d'un texte.</p></dd>
 <dd><p><strong>Suggestion par préfixe.</strong> <code>starts_with</code> trié par une autre colonne suit l'index du tri et présélectionne les préfixes rares : la suggestion <code>sa</code> d'Atlas passe de 417 ms à 2 ms au premier appel.</p></dd>
 <dt>25 décembre 2026</dt>
 <dd><p><strong>Fil fusionné.</strong> « Les messages de ceux que je suis » se paginent par jointure, sans fil recopié chez chaque abonné : publier n'écrit qu'une ligne, même pour 50 000 abonnés, et une page ne lit qu'une entrée d'index par compte suivi.</p></dd>

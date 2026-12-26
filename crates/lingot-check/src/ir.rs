@@ -1041,6 +1041,10 @@ pub enum UnOp {
     /// fuseau de l'application, est cette heure naïve. `:day + interval
     /// '9 hours'` est 9 h locales ce jour-là, changement d'heure ou non.
     FromLocal,
+    /// `word_count(text)` : le nombre de mots, découpés aux blancs comme
+    /// ceux de `contains_all` (26 décembre 2026, suite cachée de Notes :
+    /// « au plus 5 mots » ne s'écrivait pas).
+    WordCount,
     /// `unaccent(text)` : minuscules, sans accent (la forme que cherche
     /// `matches`), pour trier « Éléonore » avec les « e » (banc n° 4).
     Unaccent,
@@ -1474,6 +1478,10 @@ pub struct View {
     pub policy_text: String,
     /// `else not_found` (issue #11) : un refus de la condition répond 404.
     pub not_found: bool,
+    /// `<garde> else not_found and <suite>` (issue #40) : un refus répond
+    /// 404 si la garde est fausse, 403 sinon. `None` : tout refus suit
+    /// `not_found`.
+    pub not_found_unless: Option<CExpr>,
     /// Conditions du `where` (et des `join ... on`) qui dépendent de
     /// `session.user_id`, directement ou par un prédicat : texte source, pour
     /// `lingot access`.
@@ -1947,6 +1955,10 @@ pub struct Action {
     pub policy_text: String,
     /// `else not_found` (issue #11) : un refus de la condition répond 404.
     pub not_found: bool,
+    /// `<garde> else not_found and <suite>` (issue #40) : un refus répond
+    /// 404 si la garde est fausse, 403 sinon. `None` : tout refus suit
+    /// `not_found`.
+    pub not_found_unless: Option<CExpr>,
     /// Issue #11 : rangs des paramètres déclarés `= absent`. Le k-ième a son
     /// drapeau (vrai quand il manque) au rang `params.len() + k`.
     pub absent: Vec<usize>,

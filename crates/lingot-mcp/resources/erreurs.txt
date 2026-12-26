@@ -100,7 +100,7 @@ policy v: authenticated;
 view v(note_id id) as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
 policy v: authenticated;
 # E0204 Fonction ou prédicat inconnu, ou mauvais nombre d'arguments
-Fonctions : `now()`, `today()`, `date(ts)`, `date_trunc('month', d)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : `||`. Liste : recette `fonctions`. `columns c(p, a)` : seule dans une projection, `select c(p, a), ...`, autant d'alias de la vue, sans `as`.
+Fonctions : `now()`, `today()`, `date(ts)`, `date_trunc('month', d)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `word_count(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : `||`. Liste : recette `fonctions`. `columns c(p, a)` : seule dans une projection, `select c(p, a), ...`, autant d'alias de la vue, sans `as`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and substr(n.title, 1, 1) = 'x' limit 10;
 policy v: authenticated;

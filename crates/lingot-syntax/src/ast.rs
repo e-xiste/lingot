@@ -302,6 +302,11 @@ pub struct PolicyDecl {
     /// `else not_found` (issue #11, 24 décembre 2026) : un refus de la
     /// condition répond comme une ligne absente (404), pas 403.
     pub else_not_found: bool,
+    /// `<garde> else not_found and <suite>` (issue #40, 26 décembre 2026) :
+    /// la règle est `<garde> and <suite>` ; un refus répond 404 si la garde
+    /// est fausse (l'appelant n'apprend rien de la ligne), 403 sinon (il la
+    /// voit, mais son rôle ne suffit pas).
+    pub not_found_unless: Option<Expr>,
 }
 
 /// Débit déclaré dans une règle : au plus `count` appels (ou appels

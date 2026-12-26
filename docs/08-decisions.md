@@ -6719,3 +6719,26 @@ L'agent neuf de Notes (#3) a relevé cinq gênes. En voici trois, tranchées ici
 - Coût : une lecture de plus dans la transaction d'écriture, celle d'une vue `returns one`, bornée comme toute vue.
 
 **Face à l'objectif.** La réponse d'une écriture doit décrire cette écriture. Sinon, un agent qui écrit un contrôle de concurrence juste reçoit des numéros faux, et chercherait la faute dans son code. Aucune capacité retirée. Le coût en performance est une lecture d'une ligne dans la transaction.
+
+## `word_count(text)` (26 décembre 2026)
+
+**Manque.** Le cahier de Notes refuse une recherche de plus de 5 mots (F8-04). Lingot découpait déjà un texte en mots pour `contains_all`, mais ne savait pas les compter. L'agent neuf de Notes ne pouvait pas l'écrire : une extension n'est pas admise dans le `check` d'une vue, et Lingot n'a ni `split` ni `replace`. La règle est restée non tenue.
+
+**Ajout.** `word_count(text)` rend un `int` : le nombre de mots, découpés aux blancs exactement comme ceux de `contains_all` ; `null` donne `null`. Il est admis partout où une expression l'est, `check` de vue compris : `check word_count(:q) between 1 and 5 else 'invalid'`. Essai `word_count`.
+
+**Face à l'objectif.** C'est une capacité qui manquait, pour une règle courante (borne de mots d'une recherche, d'un titre, d'un résumé). Le coût est d'une fonction de plus dans une liste qu'un agent lit déjà, et une seule règle de découpage pour tout le langage. Rien n'est retiré.
+
+## `<garde> else not_found and <suite>` : 404 et 403 dans une même règle (issue #40, 26 décembre 2026)
+
+**Manque.** Le cahier de Notes répond 404 à qui n'est pas membre d'un carnet (il n'en apprend rien) et 403 au membre dont le rôle ne suffit pas. Une règle Lingot répondait soit l'un, soit l'autre.
+- L'agent neuf de Notes a dupliqué ses actions (environ 170 lignes) pour obtenir les deux.
+- Malgré cela, F5-02 restait en échec.
+- Il avait d'abord écrit naturellement `is_member(:id) else not_found and owns(:id)`, que la grammaire refusait.
+
+**Forme retenue.** Exactement celle qu'il avait écrite. `else not_found` peut être suivi de `and <suite>` : la règle est `<garde> and <suite>`, et un refus répond 404 si la garde est fausse, 403 sinon.
+- Le contrôle des écritures et le rapport d'accès jugent la règle entière, sans changement.
+- La garde n'est évaluée qu'après un refus : un appel admis ne coûte rien de plus.
+- `lingot access` écrit la règle telle qu'elle est écrite. La correction d'E0305 qui ajoute `and <condition>` reste valide sous cette forme.
+- Essai `not_found_guard` : non-membre 404, lecteur 403, éditeur admis ; même chose sur une vue.
+
+**Face à l'objectif.** Une capacité qui manquait, pour une règle courante de toute application à membres. Elle s'écrit dans la forme que l'agent essaie d'abord : aucune règle nouvelle à apprendre, et 170 lignes de duplication évitées. Rien n'est retiré ; le coût d'exécution est nul pour un appel admis.

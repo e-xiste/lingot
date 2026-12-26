@@ -45,6 +45,9 @@ pub const EXPANSIONS_MAX: usize = 500;
 /// État d'une unité de compilation (vue, action ou règle).
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
+    /// Garde d'une règle `<garde> else not_found and <suite>` (issue #40),
+    /// compilée par `compile_policy`.
+    pub not_found_unless: Option<CExpr>,
     pub params: Vec<ParamDef>,
     pub nslots: usize,
     /// `session.user_id` ne peut pas être nul.
@@ -2409,7 +2412,7 @@ impl<'a> Compiler<'a> {
             "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" | "json_id" => {
                 self.json_read(unit, scopes, penv, e, name, args, aggs)
             }
-            "lower" | "length" | "upper" | "trim" | "unaccent" => {
+            "lower" | "length" | "word_count" | "upper" | "trim" | "unaccent" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
                 }
@@ -2428,6 +2431,12 @@ impl<'a> Compiler<'a> {
                     Typed {
                         e: CExpr::Unary(op, Box::new(t.e)),
                         ty: Some(ColType::Text),
+                        nullable: t.nullable,
+                    }
+                } else if name == "word_count" {
+                    Typed {
+                        e: CExpr::Unary(UnOp::WordCount, Box::new(t.e)),
+                        ty: Some(ColType::Int),
                         nullable: t.nullable,
                     }
                 } else if name == "lower" {
