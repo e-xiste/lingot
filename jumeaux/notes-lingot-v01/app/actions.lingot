@@ -106,13 +106,13 @@ begin
   check can_edit(:notebook_id) else 'forbidden' status 403;
   let t = app_clean(:title);
   check length(coalesce(:t, '')) between 1 and 120 else 'invalid';
-  let b = app_clean(coalesce(:body, ''));
-  check length(coalesce(:b, '')) <= 20000 else 'invalid';
   let kws = app_words(:keywords);
   check :keywords is null or :kws is not null else 'invalid';
   let note_id = insert into notes (notebook_id, title, body, pinned, remind_on)
-    values (:notebook_id, coalesce(:t, ''), coalesce(:b, ''), coalesce(:pinned, false), :remind_on)
+    values (:notebook_id, coalesce(:t, ''), trim(coalesce(:body, '')), coalesce(:pinned, false), :remind_on)
     returning id;
+  let blen = select length(n.body) from notes n where n.id = :note_id;
+  check :blen <= 20000 else 'invalid';
   insert into note_versions (note_id, version) values (:note_id, 1);
   update notebooks set note_count = note_count + 1 where id = :notebook_id;
   insert into note_keywords (note_id, notebook_id, word, pinned)
@@ -127,6 +127,8 @@ end;
 policy create_note: is_member(:notebook_id) else not_found;
 
 -- Modification du titre et du texte, contrôlée par le numéro de version.
+-- La ligne de la version courante reçoit d'abord le contenu présent ; si
+-- rien ne change, elle redevient vide (contenu lu dans `notes`).
 action update_note(note_id id, title text, body text, version int) as
 begin
   check edits_note(:note_id) else 'forbidden' status 403;
@@ -134,19 +136,24 @@ begin
   check :cur = :version else 'conflict' status 409;
   let t = app_clean(:title);
   check length(coalesce(:t, '')) between 1 and 120 else 'invalid';
-  let b = app_clean(coalesce(:body, ''));
-  check length(coalesce(:b, '')) <= 20000 else 'invalid';
-  let changed = select count(*) from notes n
-                where n.id = :note_id and (n.title <> :t or n.body <> coalesce(:b, ''));
-  let old_title = select n.title from notes n where n.id = :note_id;
-  let old_body = select n.body from notes n where n.id = :note_id;
-  update note_versions set title = :old_title, body = :old_body
-    where note_id = :note_id and version = :cur and :changed = 1 and edits_note(note_id);
-  update notes set title = coalesce(:t, ''), body = coalesce(:b, ''), version = version + :changed,
+  insert into note_versions (note_id, version, title, body, created_at)
+    select :note_id, n.version, n.title, n.body, n.updated_at from notes n where n.id = :note_id
+    on conflict (note_id, version) do update
+      set title = excluded.title, body = excluded.body;
+  update notes set title = coalesce(:t, ''), body = trim(:body)
+    where id = :note_id and can_edit(notebook_id);
+  let blen = select length(n.body) from notes n where n.id = :note_id;
+  check :blen <= 20000 else 'invalid';
+  let changed = select count(*) from note_versions v join notes n on n.id = v.note_id
+    where v.note_id = :note_id and v.version = :cur
+      and (v.title <> n.title or v.body <> n.body);
+  update notes set version = version + :changed,
                    updated_at = case when :changed = 1 then now() else updated_at end
     where id = :note_id and can_edit(notebook_id);
+  update note_versions set title = null, body = null
+    where note_id = :note_id and version = :cur and :changed = 0 and edits_note(note_id);
   insert into note_versions (note_id, version, created_at)
-    select n.id, n.version, n.updated_at from notes n where n.id = :note_id
+    select :note_id, n.version, n.updated_at from notes n where n.id = :note_id
     on conflict do nothing;
   update note_keywords set updated_at = now()
     where note_id = :note_id and :changed = 1 and can_edit(notebook_id);
@@ -154,6 +161,7 @@ begin
 end;
 policy update_note: reads_note(:note_id) else not_found;
 
+-- Restaurer la version k : nouvelle version avec son titre et son texte.
 action restore_version(note_id id, version int) as
 begin
   check edits_note(:note_id) else 'forbidden' status 403;
@@ -165,19 +173,18 @@ begin
   let b = select v.body from note_versions v
           where v.note_id = :note_id and v.version = :version;
   let cur = select n.version from notes n where n.id = :note_id;
-  let changed = select count(*) from notes n
-                where n.id = :note_id and :t is not null
-                  and (n.title <> :t or n.body <> coalesce(:b, ''));
-  let old_title = select n.title from notes n where n.id = :note_id;
-  let old_body = select n.body from notes n where n.id = :note_id;
-  update note_versions set title = :old_title, body = :old_body
-    where note_id = :note_id and version = :cur and :changed = 1 and edits_note(note_id);
-  update notes set title = coalesce(:t, title), body = coalesce(:b, body),
-                   version = version + :changed,
-                   updated_at = case when :changed = 1 then now() else updated_at end
-    where id = :note_id and can_edit(notebook_id);
+  insert into note_versions (note_id, version, title, body, created_at)
+    select :note_id, n.version, n.title, n.body, n.updated_at from notes n where n.id = :note_id
+    on conflict (note_id, version) do update
+      set title = excluded.title, body = excluded.body;
+  let changed = update notes set title = coalesce(:t, title), body = coalesce(:b, body),
+                                 version = version + 1, updated_at = now()
+    where id = :note_id and can_edit(notebook_id) and :t is not null
+      and (title <> coalesce(:t, '') or body <> coalesce(:b, ''));
+  update note_versions set title = null, body = null
+    where note_id = :note_id and version = :cur and :changed = 0 and edits_note(note_id);
   insert into note_versions (note_id, version, created_at)
-    select n.id, n.version, n.updated_at from notes n where n.id = :note_id
+    select :note_id, n.version, n.updated_at from notes n where n.id = :note_id
     on conflict do nothing;
   update note_keywords set updated_at = now()
     where note_id = :note_id and :changed = 1 and can_edit(notebook_id);

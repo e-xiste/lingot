@@ -18,6 +18,7 @@ path = "data/notes.redb"
 
 [uploads]
 max_file_bytes = 2097152
+max_request_bytes = 4194304
 
 [extensions]
 caller_waiting = 1024
