@@ -80,8 +80,8 @@ def fr(v):
 with open(os.path.join(out, "cities.csv"), "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f, lineterminator="\n")
     w.writerow(["id", "country", "name", "name_lower", "population", "lat", "lon",
-                "lat_fr", "lon_fr", "rank"])
-    w.writerows([c[0], c[1], c[2], c[2].lower(), c[3], c[4], c[5], fr(c[4]), fr(c[5]), c_pd[i]]
+                "lat_fr", "lon_fr", "rank", "sid"])
+    w.writerows([c[0], c[1], c[2], c[2].lower(), c[3], c[4], c[5], fr(c[4]), fr(c[5]), c_pd[i], str(int(c[0]))]
                 for i, c in enumerate(cities))
 
 # ord : une ligne par (portée, tri, ville) ; k = '<portée>:<tri>', portée '*' ou code.

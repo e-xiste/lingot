@@ -31,7 +31,9 @@ table cities (
   name_lower text not null, -- nom en minuscules (préfixe des suggestions)
   lat_fr     text not null, -- même valeur, virgule décimale
   lon_fr     text not null,
-  rank       int not null   -- rang dans son pays par population
+  rank       int not null,  -- rang dans son pays par population
+  sid        text not null, -- id en texte : /cities/abc ou /cities/0 répondent 404, pas 400
+  unique (sid)
 );
 
 -- Position de chaque ville dans chaque tri : k = '<portée>:<tri>'.
@@ -66,16 +68,16 @@ table prefs (
 
 -- Nombres écrits en français : espace fine insécable entre les milliers.
 function fr(n int) as case
-  when :n >= 1000000000 then (:n / 1000000000) || ' ' || lpad(:n / 1000000 % 1000, 3, '0') || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
-  when :n >= 1000000 then (:n / 1000000) || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
-  when :n >= 1000 then (:n / 1000) || ' ' || lpad(:n % 1000, 3, '0')
+  when :n >= 1000000000 then (:n / 1000000000) || ' ' || lpad(:n / 1000000 % 1000, 3, '0') || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+  when :n >= 1000000 then (:n / 1000000) || ' ' || lpad(:n / 1000 % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+  when :n >= 1000 then (:n / 1000) || ' ' || lpad(:n % 1000, 3, '0')
   else '' || :n end;
 
 -- Chiffre abrégé : 1,2 Md, 68,4 M, 12,3 k.
 function abbr(n int) as case
-  when :n >= 999950000 then ((:n + 50000000) / 1000000000) || ',' || ((:n + 50000000) / 100000000 % 10) || ' Md'
-  when :n >= 999950 then ((:n + 50000) / 1000000) || ',' || ((:n + 50000) / 100000 % 10) || ' M'
-  when :n >= 1000 then ((:n + 50) / 1000) || ',' || ((:n + 50) / 100 % 10) || ' k'
+  when :n >= 999950000 then ((:n + 50000000) / 1000000000) || ',' || ((:n + 50000000) / 100000000 % 10) || ' Md'
+  when :n >= 999950 then ((:n + 50000) / 1000000) || ',' || ((:n + 50000) / 100000 % 10) || ' M'
+  when :n >= 1000 then ((:n + 50) / 1000) || ',' || ((:n + 50) / 100 % 10) || ' k'
   else '' || :n end;
 
 -- Dix plus grandes villes de chaque préfixe très partagé (prepare.py).

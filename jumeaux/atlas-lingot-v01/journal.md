@@ -70,3 +70,21 @@
   - Python (`prepare.py`) : 142 lignes ; shell (`run.sh`) : 26 lignes
   - Markdown : LIVRAISON 97, journal ≈ 60
 - `unscoped` : 0 (les écritures passent par `session.visitor` ; `propose` et `set_theme` sont `public`).
+
+## Tour de correction
+
+- Début 13:15:50 ; une commande est restée bloquée de 13:31 à ≈ 15:25 (arrêtée par le coordinateur) ; reprise et fin
+  vers 15:35. Travail effectif ≈ 30 min.
+- F1-05 / F2-03 : `fr()` séparait les milliers par une espace ordinaire → U+202F ; U+00A0 avant « Md / M / k ».
+- K6-01 : l'infobulle portait « … habitants » → valeur exacte seule. Survol, focus, Échap vérifiés (Playwright).
+- F3-08 : `/cities/abc` et `/cities/0` rendaient 400 (paramètre `id`) → paramètre texte, colonne `cities.sid` unique
+  (plan : une ligne par index) ; 404 vérifié. F3-01 : balisage relu, seul le format du nombre était en cause.
+- A5-01 : aucun débordement mesuré à 375 px (14 pages, JS actif et coupé) ; ajout d'un garde-fou
+  `html,body{overflow-x:clip}` (vérifié dans Chrome : plus aucun défilement horizontal possible) et infobulle
+  ancrée à droite.
+- F2-16 / F2-18 / F2-19, V1-03, V1-04 : un oracle Python sur le grand jeu (288 requêtes API, autant HTML) montre que
+  toutes les pages sans `q` sont exactes (tous tris, pays, première, milieu, dernière, au-delà) ; seules échouent les
+  pages > 1 avec `q` tapées sans curseur (page) et avec `q` par l'API. Essai `numbered 1000` sur les vues `q` : refusé
+  à l'usage, car toute page > 1000 (et `page=0`) rend 400 même sans filtre, et le repli `or` exige le même
+  `numbered` (E0607). Gardé : curseurs. **Non corrigé.**
+- Vérifs : `lingot check` 0 erreur ; func.mjs 64/64 ; 375 px 0 débordement.

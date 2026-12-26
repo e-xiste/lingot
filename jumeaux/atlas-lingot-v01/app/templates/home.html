@@ -7,7 +7,7 @@
     {{#each countries.rows as c}}
     <li data-testid="top-country" data-code="{{c.code}}">
       <a href="/countries/{{c.code}}">{{c.name}}</a>
-      <span class="abbr" data-testid="abbr-number" tabindex="0" aria-describedby="tt-{{c.code}}">{{c.pop_abbr}}<span class="tip" role="tooltip" id="tt-{{c.code}}" data-testid="abbr-tooltip">{{c.pop_fr}} habitants</span></span>
+      <span class="abbr" data-testid="abbr-number" tabindex="0" aria-describedby="tt-{{c.code}}">{{c.pop_abbr}}<span class="tip" role="tooltip" id="tt-{{c.code}}" data-testid="abbr-tooltip">{{c.pop_fr}}</span></span>
     </li>
     {{/each}}
   </ol>

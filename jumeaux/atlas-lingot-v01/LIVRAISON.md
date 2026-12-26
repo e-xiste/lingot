@@ -72,10 +72,17 @@ Mesures relevées sur cette machine (4 cœurs), grand jeu fabriqué d'après l'a
   sur le grand jeu (≈ 3 s, lecture de toute la portée). Sans `q` : exacte et rapide.
 - **Erreurs de l'API** pour un entier mal écrit (`page=abc`) : `{"error": {"code": "invalid", "param": "page",
   "expected": "int"}}` (clés en plus, posées par Lingot).
-- **`/cities/abc`** répond 400 (paramètre de chemin non entier), pas 404.
 - **Propositions d'une ville** : les 1 000 plus récentes (borne d'une vue `limit`).
 - **Export avec `q` sur le grand jeu** : Lingot lit toutes les lignes correspondantes avant que l'extension n'en garde
   10 000 (jusqu'à 2 s pour un motif courant).
+
+Corrigé au tour de correction (26 déc.) : séparateur des milliers U+202F (`fr()`), espace insécable avant
+« Md / M / k » ; infobulle réduite à la valeur exacte ; `/cities/abc`, `/cities/0` → 404 (colonne `sid` texte unique,
+réimport nécessaire) ; garde-fou `html,body{overflow-x:clip}` et infobulle alignée à droite pour 375 px.
+Toujours ouvert : `q` + page tapée (page et API), voir plus haut.
+
+8. Une vue `numbered` rend 400 pour `page` hors de 1..k même quand sa règle l'écarte, et `page` doit venir du
+   paramètre `page` de la page (E0212) : on ne peut pas réserver la numérotation au seul cas filtré.
 
 ## Manques de Lingot rencontrés
 

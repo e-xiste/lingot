@@ -41,12 +41,12 @@ download "/cities/export.json" (q text = null, country text = null, sort text = 
   from exp_q(q => :q, country => :country, sort => :sort) or exp_pos(q => :q, country => :country, sort => :sort)
   through rows_json type "application/json";
 
-page "/cities/{id}" (id id, tab text = null)
+page "/cities/{id}" (id text, tab text = null)
   load city = city(id => :id)
   load corrections = city_corrections(id => :id)
   render "city.html" layout "base.html";
 
-page "/cities/{id}/corrections/{cid}/withdraw" (id id, cid id)
+page "/cities/{id}/corrections/{cid}/withdraw" (id text, cid id)
   load city = city(id => :id)
   load correction = my_correction(id => :id, cid => :cid)
   render "withdraw.html" layout "base.html";
