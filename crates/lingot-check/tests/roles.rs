@@ -178,6 +178,23 @@ fn a_member_who_promotes_herself_is_refused_and_the_fix_compiles() {
     ok(&fixed);
     // L'autre correction aussi : ne s'écrire qu'un rôle sans droit.
     ok(&SET_MY_ROLE.replace("begin\n", "begin\n  check :role in ('reader') else 'invalid_role';\n"));
+    // Avec `else not_found` (agent neuf de Notes, 26 décembre 2026) : la
+    // condition proposée va avant `else not_found`, et la correction compile.
+    let nf = SET_MY_ROLE.replace(
+        "policy set_my_role: is_member(:list_id);",
+        "policy set_my_role: is_member(:list_id) else not_found;",
+    );
+    let errs = refused(&nf, "set_my_role");
+    let e = errs.iter().find(|e| e.message.contains("view `members_of`")).unwrap();
+    assert!(
+        e.fix
+            .contains("`policy set_my_role: is_member(:list_id) and owns(:list_id) else not_found;`"),
+        "{e:?}"
+    );
+    ok(&nf.replace(
+        "policy set_my_role: is_member(:list_id) else not_found;",
+        &proposed(&e.fix, "set_my_role"),
+    ));
 }
 
 #[test]

@@ -617,11 +617,10 @@ async fn the_caller_chooses_the_page_size_with_limit() {
             format!("{{\"rows\":[{}],\"next_cursor\":\"{after2}\"}}", ids(&all[..2]))
         )
     );
-    // `limit` vide : le défaut aussi.
-    assert_eq!(
-        page("?limit=".into()).await.1,
-        format!("{{\"rows\":[{}],\"next_cursor\":\"{after2}\"}}", ids(&all[..2]))
-    );
+    // `limit` vide : 400. Règle changée le 26 décembre 2026 (agent neuf de
+    // Notes) : avant, le défaut ; une valeur vide n'est pas un entier, et
+    // l'absence donne déjà le défaut.
+    assert_eq!(page("?limit=".into()).await.0, 400);
     // `limit=1`, puis le maximum.
     let (status, body) = page("?limit=1".into()).await;
     let after1 = next_cursor(&body);
@@ -1114,6 +1113,10 @@ async fn server_error_codes_are_renamed_in_api_answers() {
         )
     );
     assert!(r.head.contains("x-lingot-error: invalid_param"), "{}", r.head);
+    // `limit=` vide : mal formé aussi (agent neuf de Notes, 26 décembre 2026).
+    let r = send(port, "GET", &format!("/api/staff/{staff}/agenda?limit="), &[], "").await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains("\"param\":\"limit\""), "{}", r.body);
     assert_eq!(
         get(port, &format!("/api/staff/{staff}/day?day=demain")).await,
         (

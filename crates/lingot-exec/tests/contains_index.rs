@@ -454,9 +454,59 @@ fn recent_texts_are_merged_in_batches() {
 fn a_view_bounded_by_the_account_keeps_its_plan() {
     let p = program();
     let v = &p.views[p.view("mine").unwrap()];
-    assert!(v.query.steps.iter().all(|s| s.prefilter.is_none()));
+    // Règle changée le 26 décembre 2026 (issue #41) : bornée par le compte,
+    // la vue reprend l'index de `visits.label` qu'une vue non bornée demande
+    // déjà ; son plan (accès, ordre, page) ne change pas, et aucun index
+    // n'est créé pour elle.
+    assert!(matches!(
+        v.query.steps[0].prefilter.as_ref().map(|p| p.terms.as_slice()),
+        Some([lingot_check::ir::PreTerm::Own { all: false, .. }])
+    ));
     // Une colonne cherchée par aucune vue non bornée n'a pas d'index.
     let people = &p.schema.tables[p.schema.table("people").unwrap()];
     assert_eq!(people.searches.len(), 1);
     assert!(people.searches[0].tri);
+}
+
+/// Issue #41 : la vue bornée par le compte rend, avec la présélection
+/// reprise, exactement les pages du parcours du compte, curseurs compris.
+#[test]
+fn a_view_bounded_by_the_account_preselects_without_changing_its_pages() {
+    let a = app("mine");
+    fill(&a, 3000);
+    let with = &a.p.views[a.p.view("mine").unwrap()];
+    let without = plain(with);
+    let r = a.store.read().unwrap();
+    let run = |v: &View, user: u64, q: &str, cursor: Option<&str>| {
+        lingot_exec::run_view_sized(
+            &a.p.schema,
+            &r,
+            v,
+            &[t(q)],
+            lingot_exec::Caller::User(Some(user)),
+            cursor,
+            None,
+            NOW,
+        )
+        .unwrap()
+    };
+    // Les comptes sont créés en premier : 1 à 120.
+    let mut seen = 0usize;
+    for user in [1u64, 2, 50, 78, 120] {
+        for q in ["ZZYZX", "n°3", "MARIE", "absent", "", "N°36"] {
+            let mut cursor: Option<String> = None;
+            loop {
+                let x = run(with, user, q, cursor.as_deref());
+                let y = run(&without, user, q, cursor.as_deref());
+                assert_eq!(x.rows, y.rows, "user {user} q={q} at {cursor:?}");
+                assert_eq!(x.next_cursor, y.next_cursor, "user {user} q={q}");
+                seen += x.rows.len();
+                match x.next_cursor {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+        }
+    }
+    assert!(seen > 100, "rows seen {seen}");
 }

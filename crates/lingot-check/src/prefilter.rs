@@ -32,6 +32,7 @@ enum Term {
     Own {
         col: usize,
         needle: CExpr,
+        all: bool,
     },
     Joined {
         step: usize,
@@ -63,6 +64,12 @@ pub enum Verdict {
 pub struct Found {
     step: usize,
     terms: Vec<Term>,
+    /// Parcours borné par une égalité (`n.notebook_id = :id`) : la
+    /// présélection reprend un index de trigrammes qu'une autre vue demande
+    /// déjà, sans en créer (issue #41). Un `contains` dans une liste ne
+    /// coûte ainsi rien de plus à l'écriture ; une recherche rare dans une
+    /// très grande liste ne la lit plus entière.
+    reuse: bool,
 }
 
 /// L'expression ne lit aucune ligne ni sous-requête : sa valeur est la même
@@ -94,7 +101,7 @@ fn searched(h: &CExpr) -> Option<(usize, usize)> {
 }
 
 fn has_contains(e: &CExpr) -> bool {
-    any_expr_all(e, &|x| matches!(x, CExpr::Contains(..)))
+    any_expr_all(e, &|x| matches!(x, CExpr::Contains(..) | CExpr::ContainsAll(..)))
 }
 
 /// `starts_with(x.col, préfixe)` sur une colonne `text` de la table menante,
@@ -126,6 +133,12 @@ fn prefix_term(schema: &Schema, q: &Query, ti: usize, c: &CExpr) -> Option<Term>
     })
 }
 
+/// La table menante se lit-elle dans l'intervalle d'une égalité qui garde
+/// plusieurs lignes (`n.notebook_id = :id`) ?
+fn bounded(q: &Query, ti: usize) -> bool {
+    matches!(&q.steps[ti].access, Access::Range { eq, at_most_one: false, .. } if !eq.is_empty())
+}
+
 /// La table menante se lit-elle sans égalité qui la borne ? Une égalité sur
 /// une énumération ou un booléen ne borne pas : `status = :status` garde une
 /// part entière de la table.
@@ -149,8 +162,10 @@ fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String
     if free(d) {
         return Ok(Term::Free(d.clone()));
     }
-    let CExpr::Contains(h, n) = d else {
-        return Err("a term beside it reads a row without being a `contains(...)`".into());
+    let (h, n, all) = match d {
+        CExpr::Contains(h, n) => (h, n, false),
+        CExpr::ContainsAll(h, n) => (h, n, true),
+        _ => return Err("a term beside it reads a row without being a `contains(...)`".into()),
     };
     if !free(n) {
         return Err("the searched text reads a column".into());
@@ -175,7 +190,11 @@ fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String
         return Ok(Term::Own {
             col,
             needle: (**n).clone(),
+            all,
         });
+    }
+    if all {
+        return Err("`contains_all` on a joined table is not preselected: search the table the view reads".into());
     }
     let from_lead = |e: &CExpr| match e {
         CExpr::Col { slot, col } if *slot == lead.slot => Some(*col),
@@ -219,7 +238,8 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
         return Verdict::Nothing;
     }
     let ti = q.lead();
-    if !wide(schema, q, ti) {
+    let reuse = !wide(schema, q, ti);
+    if reuse && !bounded(q, ti) {
         return Verdict::Nothing;
     }
     let mut miss = None;
@@ -227,12 +247,14 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
         // Le `on` d'un `left join` ne retire aucune ligne de la table menante.
         let on: &[CExpr] = if st.left { &[] } else { &st.on };
         for c in on.iter().chain(&st.post) {
-            if st.slot == q.steps[ti].slot
+            if !reuse
+                && st.slot == q.steps[ti].slot
                 && let Some(t) = prefix_term(schema, q, ti, c)
             {
                 return Verdict::Plan(Found {
                     step: ti,
                     terms: vec![t],
+                    reuse,
                 });
             }
             if !has_contains(c) {
@@ -244,8 +266,10 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
             };
             let terms: Result<Vec<Term>, String> = parts.iter().map(|d| term(schema, q, ti, d)).collect();
             match terms {
+                // Sous une égalité, seuls les termes de la table menante.
+                Ok(terms) if reuse && terms.iter().any(|t| matches!(t, Term::Joined { .. })) => {}
                 Ok(terms) if terms.iter().any(|t| !matches!(t, Term::Free(_))) => {
-                    return Verdict::Plan(Found { step: ti, terms });
+                    return Verdict::Plan(Found { step: ti, terms, reuse });
                 }
                 Ok(_) => {}
                 Err(why) => {
@@ -255,6 +279,8 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
         }
     }
     match miss {
+        // Sous une égalité, lire la liste entière reste la règle : pas de note.
+        Some(_) if reuse => Verdict::Nothing,
         Some(why) => Verdict::Miss {
             table: q.steps[ti].table,
             why,
@@ -301,6 +327,9 @@ impl Found {
         searches: &mut std::collections::BTreeSet<SearchReq>,
         indexes: &mut std::collections::BTreeSet<IndexReq>,
     ) {
+        if self.reuse {
+            return;
+        }
         let lead = q.steps[self.step].table;
         for t in &self.terms {
             match t {
@@ -336,11 +365,11 @@ impl Found {
         for t in self.terms {
             terms.push(match t {
                 Term::Free(e) => PreTerm::Free(e),
-                Term::Own { col, needle } => {
+                Term::Own { col, needle, all } => {
                     let Some(search) = find_search(schema, &tri_req(lead, col)) else {
                         return;
                     };
-                    PreTerm::Own { search, needle }
+                    PreTerm::Own { search, needle, all }
                 }
                 Term::Prefix { col, prefix } => {
                     let Some(via) = via(schema, lead, col) else {

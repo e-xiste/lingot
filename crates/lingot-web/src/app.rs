@@ -2912,11 +2912,11 @@ fn bad_limit(max: u64) -> BadParam {
     }
 }
 
-/// Taille de page demandée par le texte `raw` ; vide : la taille déclarée.
+/// Taille de page demandée à l'API par le texte `raw`. Vide : 400, comme
+/// toute valeur mal formée (agent neuf de Notes, 26 décembre 2026) ; aucun
+/// formulaire n'envoie `limit` à l'API, et l'absence donne déjà la taille
+/// déclarée. Une page, elle, reçoit `limit` comme un de ses paramètres.
 fn limit_from_text(raw: &str, max: u64) -> Result<Option<u64>, BadParam> {
-    if raw.is_empty() {
-        return Ok(None);
-    }
     let digits = raw.len() <= 4 && raw.bytes().all(|b| b.is_ascii_digit());
     match raw.parse::<u64>() {
         Ok(n) if digits && (1..=max).contains(&n) => Ok(Some(n)),
@@ -6019,9 +6019,10 @@ impl App {
         peer: IpAddr,
         pin: bool,
         mut placed: Placed,
+        then: Option<crate::writer::Then>,
     ) -> Result<Written, ExecError> {
         let done = self
-            .run_placed(live, idx, params, user, operator, peer, pin, &mut placed)
+            .run_placed(live, idx, params, user, operator, peer, pin, &mut placed, then)
             .await;
         // Sortie avant l'écriture (refus, débit) : rien ne les référence.
         placed.settle().await;
@@ -6039,6 +6040,7 @@ impl App {
         peer: IpAddr,
         pin: bool,
         placed: &mut Placed,
+        then: Option<crate::writer::Then>,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -6174,6 +6176,7 @@ impl App {
             user,
             operator,
             auth: input,
+            then,
         };
         let (writer, program) = (self.writer.clone(), program.clone());
         let job = async move {
@@ -6414,7 +6417,7 @@ impl App {
             Err(_) => Err(ExecError::Failed("rate_limited".into())),
             Ok(pass) => {
                 let done = self
-                    .run_declared(live, idx, params, user, false, conn, false, Placed::new())
+                    .run_declared(live, idx, params, user, false, conn, false, Placed::new(), None)
                     .await;
                 if let Some(p) = pass {
                     p.settle(done.is_ok());
@@ -6624,7 +6627,7 @@ impl App {
         };
         match action.builtin {
             None => {
-                self.run_declared(live, idx, params, user, false, peer, pin, placed)
+                self.run_declared(live, idx, params, user, false, peer, pin, placed, None)
                     .await
             }
             // L'horloge n'a ni formulaire ni route `/_action/` : seule une
@@ -8618,8 +8621,23 @@ impl App {
                         Err(ExecError::Failed("rate_limited".into()))
                     }
                     Ok(pass) => {
+                        let then = api.returns.as_ref().map(|ret| crate::writer::Then {
+                            view: ret.view,
+                            args: ret.args.clone(),
+                            kept: kept.clone(),
+                        });
                         let done = self
-                            .run_declared(live, api.target, args, user, api.operator, peer, false, Placed::new())
+                            .run_declared(
+                                live,
+                                api.target,
+                                args,
+                                user,
+                                api.operator,
+                                peer,
+                                false,
+                                Placed::new(),
+                                then,
+                            )
                             .await;
                         if let Some(p) = pass {
                             p.settle(done.is_ok());
@@ -8630,9 +8648,11 @@ impl App {
             };
             trace.exec_us = started.elapsed().as_micros() as u64;
             match (res, &api.returns) {
-                // L'action est validée ; sa réponse est l'objet de la vue,
-                // lue dans une nouvelle transaction, sous sa propre règle. Un
-                // refus de la vue donne son erreur : l'écriture reste faite.
+                // L'action est validée ; sa réponse est l'objet de la vue, lue
+                // dans la transaction de l'action, juste après elle, sous sa
+                // propre règle (une action intégrée : dans une nouvelle
+                // lecture). Un refus de la vue donne son erreur : l'écriture
+                // reste faite.
                 (Ok(written), Some(ret)) => {
                     let view = &program.views[ret.view];
                     let vargs: Vec<Value> = ret
@@ -8647,7 +8667,10 @@ impl App {
                         .collect();
                     // Une valeur rendue `null` pour un paramètre obligatoire
                     // ne désigne aucune ligne.
-                    let res = if vargs
+                    let res = if let Some(read) = written.view {
+                        // Lue dans la transaction de l'action (writer.rs, `Then`).
+                        read
+                    } else if vargs
                         .iter()
                         .zip(&view.params)
                         .any(|(v, def)| v.is_null() && !def.nullable)

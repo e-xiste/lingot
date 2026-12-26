@@ -26,7 +26,7 @@ view staff_bookings(staff_id id) as
 expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
 ```
 
-- Action validée, la vue `returns one` est lue sous sa règle et ses `check` : corps de son `GET`, statut de l'`expose`.
+- La vue `returns one` est lue dans la transaction de l'action, juste après elle (l'état qu'elle laisse, même sous concurrence), sous sa règle et ses `check` : corps de son `GET`, statut de l'`expose`.
 - `param => nom` : valeur du `return` ou paramètre de l'action, sans `:` ni littéral.
 - La vue refuse (403, 404, `check`) : son erreur répond, **l'action reste faite**.
 - Action `operator` : vue `operator` (E0606).

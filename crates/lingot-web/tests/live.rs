@@ -213,6 +213,7 @@ async fn try_call(app: &Arc<App>, name: &str, params: Vec<Value>) -> Result<Writ
         user: None,
         operator: true,
         auth: AuthInput::default(),
+        then: None,
     };
     app.writer.send(program, action).await
 }

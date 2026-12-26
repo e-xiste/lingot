@@ -830,7 +830,7 @@ fn computed_text(s: String, cap: usize) -> Result<Value, ExecError> {
 /// sans un mot ; la phrase nomme la borne et les sorties.
 fn text_overflow(got: usize, cap: usize) -> ExecError {
     let why = format!(
-        "lingot: overflow: a computed text (`||`, `trim`, `upper`, `lpad`) of {got} bytes or more exceeds {cap} bytes: a computed text is bounded by {TEXT_MAX_BYTES} bytes, or by the limit of the `text` column when the computation is the value written (`values (..., trim(:body))`, `set body = :a || :b`; `max_bytes` raises that limit). A `let` keeps {TEXT_MAX_BYTES} bytes: compute in the `values` or the `set`, write the parameter as is, or compute in an extension function"
+        "lingot: overflow: a computed text (`||`, `trim`, `upper`, `lpad`) of {got} bytes or more exceeds {cap} bytes: in a view, a computed text is bounded by {TEXT_MAX_BYTES} bytes; in an action, by the largest `max_bytes` of a `text` column of the application, never less than {TEXT_MAX_BYTES} bytes: raise `max_bytes` on the column the text is meant for, write the parameter as is, or compute in an extension function"
     );
     eprintln!("{why}");
     ExecError::Bound("overflow", why)
@@ -906,7 +906,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         if c.ty != ColType::Text || matches!(e, CExpr::Param(_) | CExpr::Const(_)) {
             return self.eval(e, s);
         }
-        let before = self.text_cap.replace(c.text_limit().max(TEXT_MAX_BYTES));
+        let before = self.text_cap.replace(c.text_limit().max(self.text_cap.get()));
         let v = self.eval(e, s);
         self.text_cap.set(before);
         v
@@ -965,6 +965,28 @@ impl<'a, R: Reader> Exec<'a, R> {
     }
 
     /// Marque l'exécution comme venant de l'opérateur.
+    /// Instruction d'une action (agent neuf de Notes, 26 décembre 2026) : un
+    /// texte calculé y est borné par la plus grande limite de colonne `text`
+    /// que l'application déclare (`max_bytes`), jamais moins que 64 Kio, et
+    /// non plus seulement quand il est la valeur écrite. `check
+    /// length(trim(:body)) <= 20000` ou `where body <> trim(:body)` passent
+    /// sur un texte que la colonne admet. La mémoire reste bornée comme pour
+    /// `eval_into` : une seule écriture s'exécute à la fois. Une vue garde
+    /// 64 Kio : les lectures sont concurrentes.
+    pub fn writing(self) -> Self {
+        let widest = self
+            .schema
+            .tables
+            .iter()
+            .flat_map(|t| t.cols.iter())
+            .filter(|c| c.ty == ColType::Text)
+            .map(|c| c.text_limit())
+            .max()
+            .unwrap_or(0);
+        self.text_cap.set(widest.max(TEXT_MAX_BYTES));
+        self
+    }
+
     pub fn as_operator(mut self, operator: bool) -> Self {
         self.operator = operator;
         if operator {
@@ -2077,11 +2099,50 @@ impl<'a, R: Reader> Exec<'a, R> {
                         return Ok(None);
                     }
                 }
-                PreTerm::Own { search, needle } => {
+                PreTerm::Own {
+                    search,
+                    needle,
+                    all: false,
+                } => {
                     let Value::Text(n) = self.eval(needle, s)? else {
                         continue;
                     };
                     match crate::grams::candidates(self, t, &t.searches[*search], &n, cap)? {
+                        Some(ids) => out.extend(ids),
+                        None => return Ok(None),
+                    }
+                }
+                // `contains_all` (issue #41) : les candidats de chaque mot,
+                // intersectés. Un mot trop fréquent ne borne rien (la ligne
+                // le vérifie) ; aucun mot qui borne : pas de présélection.
+                PreTerm::Own {
+                    search,
+                    needle,
+                    all: true,
+                } => {
+                    let Value::Text(n) = self.eval(needle, s)? else {
+                        continue;
+                    };
+                    let mut kept: Option<Vec<u64>> = None;
+                    for w in n.split_whitespace().take(CONTAINS_ALL_MAX_WORDS) {
+                        let Some(ids) = crate::grams::candidates(self, t, &t.searches[*search], w, cap)? else {
+                            continue;
+                        };
+                        kept = Some(match kept {
+                            None => ids,
+                            Some(mut a) => {
+                                let mut j = 0;
+                                a.retain(|x| {
+                                    while j < ids.len() && ids[j] < *x {
+                                        j += 1;
+                                    }
+                                    j < ids.len() && ids[j] == *x
+                                });
+                                a
+                            }
+                        });
+                    }
+                    match kept {
                         Some(ids) => out.extend(ids),
                         None => return Ok(None),
                     }

@@ -21,12 +21,24 @@ async function sendFile(who: Actor, noteId: number, file: FilePart): Promise<API
   return replayForm(who.request, await readForm(tid(who.page, 'attachment-submit')), { files: { 'attachment-file': file } });
 }
 
-/** Un envoi refusé : form-error affiché ou statut 413, jamais d'erreur du serveur. */
-async function expectRefusedUpload(res: APIResponse, label: string): Promise<void> {
+/**
+ * Un envoi refusé : form-error affiché ou statut 413, jamais d'erreur du serveur.
+ * Défaut corrigé le 26 décembre 2026 (docs/08) : le cahier (2.4) demande un
+ * form-error sur « la page affichée » après un refus ; une redirection 303
+ * vers une page qui le montre y satisfait. On suit donc la redirection, avec
+ * les cookies du navigateur, et on exige le form-error sur la page atteinte.
+ */
+async function expectRefusedUpload(who: Actor, res: APIResponse, label: string): Promise<void> {
   expect(res.status(), `${label} : statut`).toBeLessThan(500);
   if (res.status() === 413) return;
-  expect(res.status(), `${label} : refusé (formulaire réaffiché, ou 413), pas de redirection de succès`).not.toBe(303);
-  expect(await res.text(), `${label} : form-error`).toMatch(/data-testid=["']?form-error/);
+  let body = await res.text();
+  if (res.status() === 303) {
+    const to = new URL(res.headers()['location'] ?? '/', res.url()).href;
+    const shown = await who.request.get(to, { failOnStatusCode: false });
+    expect(shown.status(), `${label} : page affichée après la redirection`).toBeLessThan(400);
+    body = await shown.text();
+  }
+  expect(body, `${label} : form-error`).toMatch(/data-testid=["']?form-error["']?[^>]*>\s*[^<\s]/);
 }
 
 test('F9-01 Joindre un fichier par la page : ligne, nom, taille, lien, et octets rendus à l\'identique', async ({ team }) => {
@@ -61,8 +73,8 @@ test('F9-03 De 1 octet à 2 Mio : un fichier vide ou trop gros est refusé, et r
   test.setTimeout(120_000);
   const { nb, owner, editor } = await team();
   const n = await owner.api.createNote(nb.id, { title: 'Tailles', body: '' });
-  await expectRefusedUpload(await sendFile(editor, n.id, bytes(0, 'vide.txt')), 'fichier vide');
-  await expectRefusedUpload(await sendFile(editor, n.id, bytes(MAX_BYTES + 1, 'gros.bin', 3)), '2 Mio + 1');
+  await expectRefusedUpload(editor, await sendFile(editor, n.id, bytes(0, 'vide.txt')), 'fichier vide');
+  await expectRefusedUpload(editor, await sendFile(editor, n.id, bytes(MAX_BYTES + 1, 'gros.bin', 3)), '2 Mio + 1');
   expect((await owner.api.note(n.id)).attachment_count).toBe(0);
   const one = await attach(editor.page, n.id, bytes(1, 'un.bin', 5));
   expect(one.bytes).toBe(1);
@@ -82,7 +94,7 @@ test('F9-04 Une note porte au plus 10 pièces jointes ; elles sont dans l\'ordre
   await open(editor.page, `/notes/${n.id}`);
   const rows = (await readDetail(editor.page)).attachments;
   expect(rows.map((r) => [r.name, r.bytes])).toEqual(names.map((name, i) => [name, 10 + i]));
-  await expectRefusedUpload(await sendFile(editor, n.id, bytes(3, 'onzieme.txt')), 'onzième');
+  await expectRefusedUpload(editor, await sendFile(editor, n.id, bytes(3, 'onzieme.txt')), 'onzième');
   await tryAttach(editor.page, n.id, bytes(3, 'onzieme.txt'));
   await expectFormError(editor.page);
   expect((await owner.api.note(n.id)).attachment_count).toBe(10);
@@ -108,8 +120,8 @@ test('F9-06 Le nom a de 1 à 255 caractères, en points de code', async ({ team 
   const n = await owner.api.createNote(nb.id, { title: 'Longueur', body: '' });
   const ok = `${'é'.repeat(251)}.txt`;
   expect((await sendFile(owner, n.id, bytes(2, ok))).status()).toBeLessThan(400);
-  await expectRefusedUpload(await sendFile(owner, n.id, bytes(2, `${'é'.repeat(252)}.txt`)), '256 caractères');
-  await expectRefusedUpload(await sendFile(owner, n.id, bytes(2, `dossier/${'🚲'.repeat(256)}`)), '256 émojis après le chemin');
+  await expectRefusedUpload(owner, await sendFile(owner, n.id, bytes(2, `${'é'.repeat(252)}.txt`)), '256 caractères');
+  await expectRefusedUpload(owner, await sendFile(owner, n.id, bytes(2, `dossier/${'🚲'.repeat(256)}`)), '256 émojis après le chemin');
   await open(owner.page, `/notes/${n.id}`);
   expect((await readDetail(owner.page)).attachments.map((a) => a.name)).toEqual([ok]);
 });

@@ -125,6 +125,7 @@ fn edit(app: &App, id: u64, v: &str) -> Write {
         user: None,
         operator: true,
         auth: AuthInput::default(),
+        then: None,
     }
 }
 

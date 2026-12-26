@@ -937,7 +937,8 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
     let session = if job.operator { None } else { job.user };
     let ex = Exec::new(schema, w, &values, session, job.now)
         .as_operator(job.operator)
-        .sharing(&spent);
+        .sharing(&spent)
+        .writing();
     let mut s = Slots::new(action.nslots);
     // La règle d'accès est rejugée à chaque lot, dans sa transaction, pour
     // le compte d'origine (rapport n° 35, M1) : un membre retiré pendant le

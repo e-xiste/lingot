@@ -51,6 +51,7 @@ async fn call(app: &Arc<App>, user: Option<u64>, name: &str, params: Vec<Value>)
         user,
         operator: user.is_none(),
         auth: AuthInput::default(),
+        then: None,
     };
     app.writer.send(program, write).await.map(|w| w.values)
 }

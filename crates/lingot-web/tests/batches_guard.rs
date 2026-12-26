@@ -249,6 +249,7 @@ async fn call_as(app: &Arc<App>, user: Option<u64>, name: &str, params: Vec<Valu
                 user,
                 operator: user.is_none(),
                 auth: AuthInput::default(),
+                then: None,
             },
         )
         .await

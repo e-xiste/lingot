@@ -1270,8 +1270,10 @@ pub enum PreTerm {
     /// rien et le parcours se fait en entier.
     Free(CExpr),
     /// `contains(x.col, motif)` sur la table menante : index de trigrammes
-    /// `search` de cette table.
-    Own { search: usize, needle: CExpr },
+    /// `search` de cette table. `all` : `contains_all(x.col, mots)` (issue
+    /// #41), les candidats de chaque mot intersectés ; un mot trop fréquent
+    /// ne borne rien et se vérifie sur la ligne.
+    Own { search: usize, needle: CExpr, all: bool },
     /// `contains(j.col, motif)` sur une table jointe par `j.key = x.col` :
     /// les lignes de `j` trouvées par son index de trigrammes `search` et
     /// vérifiées par `cond`, puis celles de la table menante par son index

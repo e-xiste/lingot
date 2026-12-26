@@ -29,6 +29,9 @@ pub enum Write {
         /// Mots de passe hachés ou vérifiés avant d'entrer ici, pour les
         /// appels `auth_*` de l'action.
         auth: AuthInput,
+        /// `expose action ... returns <vue>(...)` : la vue est lue dans la
+        /// transaction de l'action, juste après elle (26 décembre 2026).
+        then: Option<Then>,
     },
     /// Exécution automatique d'un travail planifié : ignorée tant que
     /// l'horloge est figée.
@@ -156,8 +159,25 @@ pub enum JobWrite {
     Purge,
 }
 
+/// La vue d'un `returns`, à lire sur la transaction de l'action qui vient
+/// de s'exécuter. Avant le 26 décembre 2026, elle était lue dans une
+/// nouvelle transaction après la validation : sous concurrence, la réponse
+/// pouvait montrer l'écriture d'un autre appelant (deux modifications
+/// simultanées rendaient le même numéro de version, suite cachée de Notes,
+/// C2-01). Lue ici, elle montre exactement l'état que l'action laisse.
+#[derive(Debug)]
+pub struct Then {
+    pub view: usize,
+    pub args: Vec<lingot_check::ir::RetSrc>,
+    /// Les paramètres de l'action, copiés avant elle.
+    pub kept: Vec<Value>,
+}
+
 #[derive(Debug, Default)]
 pub struct Written {
+    /// La réponse de la vue d'un `returns` : ses lignes, ou son refus.
+    /// Un refus n'annule pas l'action.
+    pub view: Option<Result<lingot_exec::ViewResult, ExecError>>,
     /// Valeurs de `return`.
     pub values: Vec<Value>,
     /// Nouvelle session à poser en cookie.
@@ -261,6 +281,45 @@ pub struct Writer {
 /// Taille maximale d'un lot.
 const MAX_BATCH: usize = 512;
 
+/// Lit la vue d'un `returns` sur la transaction de l'action, avec
+/// l'identité de l'appelant. Une valeur rendue `null` pour un paramètre
+/// obligatoire ne désigne aucune ligne.
+fn read_then(
+    program: &Program,
+    w: &WriteTx,
+    t: &Then,
+    values: &[Value],
+    user: Option<u64>,
+    operator: bool,
+    now: i64,
+) -> Result<lingot_exec::ViewResult, ExecError> {
+    use lingot_check::ir::RetSrc;
+    let view = &program.views[t.view];
+    let args: Vec<Value> = t
+        .args
+        .iter()
+        .zip(&view.params)
+        .map(|(a, def)| match a {
+            RetSrc::Value(i) => values.get(*i).cloned().unwrap_or(Value::Null),
+            RetSrc::Param(i) => t.kept.get(*i).cloned().unwrap_or(Value::Null),
+            RetSrc::Default => def.default.clone(),
+        })
+        .collect();
+    if args
+        .iter()
+        .zip(&view.params)
+        .any(|(v, def)| v.is_null() && !def.nullable)
+    {
+        return Err(ExecError::NotFound);
+    }
+    let caller = if operator {
+        lingot_exec::Caller::Operator
+    } else {
+        lingot_exec::Caller::User(user)
+    };
+    lingot_exec::run_view_sized(&program.schema, w, view, &args, caller, None, None, now)
+}
+
 fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<Written, ExecError> {
     // `real` : sessions, jetons, journal. `now` : ce que voit la source.
     let real = now_micros();
@@ -273,9 +332,11 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             user,
             operator,
             auth: prepared,
+            then,
         } => {
             let a = &program.actions[action];
             let done = run_action_with(schema, w, a, params, user, operator, now, real, &prepared)?;
+            let view = then.map(|t| read_then(program, w, &t, &done.values, user, operator, now));
             // `auth_signup` ou `auth_login` réussi : la session s'ouvre dans
             // la même transaction, et expire à l'heure réelle.
             let session = match done.session_for {
@@ -283,6 +344,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 None => None,
             };
             Written {
+                view,
                 values: done.values,
                 session,
                 signed_out: done.signed_out,

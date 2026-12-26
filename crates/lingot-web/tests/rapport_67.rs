@@ -202,9 +202,11 @@ async fn a_served_application_answers_the_code_alone() {
     let over = post(s.port, "/api/mid", &doc("mid", 262_145)).await;
     assert_eq!(over.status, 400, "{}", over.head);
     assert_eq!(over.header("x-lingot-error"), Some("too_costly"));
-    let over = post(s.port, "/api/let", &doc("plain", 40_000)).await;
-    assert_eq!(over.status, 400, "{}", over.head);
-    assert_eq!(over.header("x-lingot-error"), Some("overflow"));
+    // Règle changée le 26 décembre 2026 (agent neuf de Notes) : dans une
+    // action, un texte calculé suit la plus grande limite de colonne `text`
+    // de l'application (1 Mio par défaut), plus 64 Kio. Le `let` de 80 000
+    // octets passe et s'écrit.
+    assert_eq!(post(s.port, "/api/let", &doc("plain", 40_000)).await.status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -213,29 +215,22 @@ async fn a_computed_text_follows_the_column_it_is_written_into() {
     // m4 : `trim(:mid) || '!'` vers une colonne de 256 Kio. Avant : 413
     // (le corps ne s'ouvrait pas pour un calcul), puis `overflow` à 64 Kio.
     assert_eq!(post(s.port, "/api/trim", &doc("mid", 200_000)).await.status, 200);
-    // La limite de la colonne borne le calcul : 262 144 + `!`.
+    // La limite de la colonne borne la valeur écrite : 262 144 + `!`.
+    // Règle changée le 26 décembre 2026 (agent neuf de Notes) : le calcul
+    // passe (une action calcule jusqu'à la plus grande limite de colonne de
+    // l'application), et la colonne refuse la valeur en la nommant.
     let over = post(s.port, "/api/trim", &doc("mid", 262_144)).await;
     assert_eq!(over.status, 400, "{}", over.head);
     let why = over.header("x-lingot-error").unwrap_or("");
     assert!(
         why.starts_with(
-            "overflow; a computed text (`||`, `trim`, `upper`, `lpad`) of 262145 bytes or more exceeds 262144 bytes"
+            "too_costly; a value of 262145 bytes does not fit the column `docs.mid`, which keeps 262144 bytes at most"
         ),
         "{why}"
     );
-    // Un `let` reste à 64 Kio, et la réponse dit la borne et les sorties.
+    // Un `let` suit la même borne : 80 000 octets passent.
     assert_eq!(post(s.port, "/api/let", &doc("plain", 30_000)).await.status, 200);
-    let over = post(s.port, "/api/let", &doc("plain", 40_000)).await;
-    assert_eq!(over.status, 400, "{}", over.head);
-    let why = over.header("x-lingot-error").unwrap_or("");
-    assert!(
-        why.starts_with("overflow; a computed text") && why.contains("exceeds 65536 bytes"),
-        "{why}"
-    );
-    assert!(
-        why.contains("A `let` keeps 65536 bytes: compute in the `values` or the `set`, write the parameter as is, or compute in an extension function"),
-        "{why}"
-    );
+    assert_eq!(post(s.port, "/api/let", &doc("plain", 40_000)).await.status, 200);
 }
 
 /// Issue #11 (24 décembre 2026) : une action relevée par `max_bytes` ne

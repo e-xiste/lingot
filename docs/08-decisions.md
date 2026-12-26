@@ -6672,3 +6672,50 @@ Les réponses sont identiques sur 48 préfixes. Le compte de `q=sa` (première m
 - Capacité : une liste filtrée de 200 000 lignes se pagine par numéro jusqu'au bout. Le plafond fixe était un mur, contraire à la règle des budgets relevables.
 - Performance : une page lointaine coûte ses lignes sautées, comme un `OFFSET`. Ce coût reste borné par le budget de lecture, qui est déclaré.
 - Rapidité : plus de précalcul de positions (8 millions de lignes chez l'agent d'Atlas) pour atteindre la page N.
+
+## Suite cachée de Notes : défaut de F9-03, F9-04 et F9-06 (26 décembre 2026)
+
+**Défaut.** `expectRefusedUpload` (`acceptance-notes/functional/f09-pieces-jointes.spec.ts`) rejouait le formulaire sans suivre les redirections et refusait toute réponse 303. Le cahier ne demande pas cela. Il demande, en 2.4, qu'« après un formulaire refusé, la page affichée contient un élément `form-error` non vide, et rien n'est enregistré ».
+- Une redirection 303 vers une page qui montre l'erreur y satisfait. C'est le modèle de Lingot : POST, puis redirection, puis affichage, avec le code dans un cookie signé.
+- Les deux agents Lingot de Notes (16 et 26 décembre) échouaient pour cette seule raison à ces trois essais. Les autres essais de refus de formulaire suivent la redirection.
+
+**Correction.** Sur une réponse 303, l'essai suit la redirection avec les cookies du navigateur et exige le `form-error` sur la page atteinte. 413 reste admis. Le reste ne change pas : moins de 500 sans redirection, `form-error` exigé, rien d'enregistré (compte des pièces jointes vérifié par l'API).
+- Le témoin passe F9 en 8/8 avec l'essai corrigé.
+- Une livraison qui accepterait le fichier échoue toujours : la page atteinte n'a pas de `form-error`, et le compte change.
+
+**Face à l'objectif.** La suite juge ce que le cahier demande, et non la forme de réponse d'une pile. Sans cette correction, la comparaison avec Symfony comptait contre Lingot trois essais qu'il satisfait.
+
+## Retours de l'agent neuf de Notes : texte calculé, `limit` vide, correctif avec `else not_found` (26 décembre 2026)
+
+L'agent neuf de Notes (#3) a relevé cinq gênes. En voici trois, tranchées ici.
+
+**Texte calculé dans une action.** Jusqu'ici, un texte calculé (`trim(:body)`, `||`, `upper`, `lpad`) était borné à 64 Kio, sauf quand il était la valeur écrite dans une colonne. Un `check length(trim(:body)) <= 20000` ou une comparaison `body <> trim(:body)` échouaient donc (`overflow`) sur 20 000 caractères de 4 octets, alors que la colonne en admettait 200 000. L'agent a dû retirer la normalisation de son extension, et la restauration d'une version longue échouait.
+- Désormais, dans une instruction d'action, la borne est la plus grande limite de colonne `text` de l'application, jamais moins que 1 Mio (la limite par défaut d'une colonne). La colonne écrite refuse ensuite ce qui la dépasse (`too_costly`, qui la nomme).
+- Une vue garde 64 Kio : les lectures sont concurrentes, alors qu'une seule écriture s'exécute à la fois, ce qui bornait déjà la mémoire de `eval_into`.
+- `rapport_67` est mis à jour (commentaires datés) ; essai `computed_text_in_action`.
+
+**`limit=` vide à l'API : 400.** Un `limit` vide était lu comme absent. Le cahier de Notes demande 400 pour un `limit` mal formé, et un vide n'est pas un entier. Aucun formulaire n'envoie `limit` à l'API, et l'absence donne déjà la taille déclarée. Une page garde l'ancien comportement : le lien d'un `paginator` porte `limit=` vide.
+
+**Correctif proposé avec `else not_found`.** La correction d'E0305 (rôle éprouvé) ajoutait ` and owns(:id)` après le texte de la règle, donc après `else not_found` : `is_member(:id) else not_found and owns(:id)` ne compilait pas. La condition va maintenant avant `else not_found`, et un essai compile la correction telle quelle.
+
+**`trim`.** La spécification dit déjà que `trim` retire les blancs Unicode, espace insécable compris. La documentation MCP ne le disait pas : elle le dit maintenant.
+
+**Restent ouverts** (issues) : distinguer 404 (non-membre) et 403 (membre au rôle insuffisant) dans une même règle ; `matches` en milieu de mot ; une recherche multi-mots lente dans un très grand carnet.
+
+**Face à l'objectif.**
+- *Texte calculé.* Un agent qui normalise un texte long n'a plus à déplacer son calcul ni à l'écrire en extension : moins d'allers-retours, aucune capacité retirée. La mémoire d'une écriture reste bornée par ce que l'application déclare.
+- *`limit` vide.* Une erreur d'appel devient visible au lieu d'être silencieusement corrigée.
+- *Correctif.* Une correction proposée qui ne compile pas coûte un aller-retour à l'agent. C'est le défaut le plus cher de ces retours, au regard de la promesse du compilateur.
+
+## La vue d'un `returns` est lue dans la transaction de l'action (26 décembre 2026)
+
+**Défaut.** Avec `expose action ... returns <vue>(...)`, la vue était lue dans une nouvelle transaction de lecture, après la validation. Le fil d'écriture valide par lots, si bien que, sous concurrence, la lecture voyait aussi les écritures suivantes.
+- Dans la suite cachée de Notes (C2-01), deux modifications simultanées ont rendu le même numéro de version : 119 numéros distincts pour 120 réussites. L'application de l'agent était juste.
+- L'essai `returns_in_tx` (16 appelants, 400 incréments) le reproduit à coup sûr avec l'ancien chemin : des dizaines de doublons.
+
+**Correction.** La demande de vue voyage avec l'action jusqu'au fil d'écriture (`Write::Action { then }`). Elle est lue sur la transaction d'écriture, juste après l'action et avant la validation, avec l'identité de l'appelant.
+- Un refus de la vue ne défait pas l'action. Le contrat ne change pas : l'erreur de la vue répond, avec `X-Lingot-Action: committed`.
+- Une action intégrée (révocation de jeton) garde l'ancienne lecture.
+- Coût : une lecture de plus dans la transaction d'écriture, celle d'une vue `returns one`, bornée comme toute vue.
+
+**Face à l'objectif.** La réponse d'une écriture doit décrire cette écriture. Sinon, un agent qui écrit un contrôle de concurrence juste reçoit des numéros faux, et chercherait la faute dans son code. Aucune capacité retirée. Le coût en performance est une lecture d'une ligne dans la transaction.

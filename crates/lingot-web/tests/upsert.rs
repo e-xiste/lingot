@@ -418,6 +418,7 @@ async fn the_writer_reports_the_table_of_an_update_on_conflict() {
             user: None,
             operator: true,
             auth: AuthInput::default(),
+            then: None,
         };
         async move { app.writer.send(program, write).await.unwrap() }
     };

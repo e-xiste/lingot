@@ -1684,3 +1684,7 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #32 (moitié suggestion) : `starts_with` sous un tri servi par un autre index pose une présélection par préfixe ; `0 - x` se lit `x desc`. Suggestion `sa` d'Atlas, premier appel 417 → 1,9 ms, réponses identiques sur 48 préfixes. Le compte de `q=sa` reste à faire.
 - Suite de #3 : un segment du chemin illisible (`/cities/0`) répond 404 sur une page ou un `download`, avec la page introuvable de l'application ; l'API garde 400.
 - Suite de #3 : la borne de `numbered k` suit `[server] max_rows_read` (200 000 par défaut, jamais moins de 100 000).
+- Notes par un agent neuf (#3) : 1re passe de la suite cachée 144/155 et slow 3/3 ; tour de correction (15 min) ; 2e passe 149/155 et slow 3/3 (Symfony 153/155 et 2/3). Défaut de la suite corrigé (F9-03/04/06 refusaient la redirection après un envoi refusé, que le cahier admet).
+- Retours de l'agent : correctif E0305 avec `else not_found` qui ne compilait pas, texte calculé d'une action borné par la plus grande colonne `text` (1 Mio au moins), `limit=` vide à l'API en 400, `trim` documenté dans MCP. Issues #40 (404/403 dans une même règle) et #41.
+- C2-01 : deux modifications simultanées rendaient le même numéro de version, parce que la vue d'un `returns` était lue après la validation d'un lot. Elle l'est maintenant dans la transaction de l'action (essai `returns_in_tx`).
+- Issue #41 : `contains_all` présélectionné par trigrammes, et une liste bornée par une égalité reprend l'index d'une recherche globale sans en créer.

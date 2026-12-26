@@ -552,7 +552,8 @@ fn run_body(
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
             .foreign_json(foreign)
-            .sharing(&spent);
+            .sharing(&spent)
+            .writing();
         // `in batches` : le premier lot s'exécute ici, dans la transaction
         // et le budget de l'action ; une ligne refusée fait échouer l'action
         // comme toute écriture. S'il reste des lignes, un travail est inscrit

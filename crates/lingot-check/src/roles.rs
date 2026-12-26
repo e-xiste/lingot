@@ -2962,9 +2962,16 @@ fn role_fix(
     };
     let mut ways = Vec::new();
     if let Some(c) = best {
+        // `else not_found` clôt la règle : la condition ajoutée va avant
+        // lui (agent neuf de Notes, 26 décembre 2026 : le correctif
+        // `x else not_found and y` ne compilait pas).
+        let (cond, tail) = match rule_text.strip_suffix(" else not_found") {
+            Some(c) => (c, " else not_found"),
+            None => (rule_text, ""),
+        };
         let rule = match &act.policy {
-            Policy::Expr(_) if rule_text.contains(" or ") => format!("({rule_text}) and {c}"),
-            Policy::Expr(_) => format!("{rule_text} and {c}"),
+            Policy::Expr(_) if cond.contains(" or ") => format!("({cond}) and {c}{tail}"),
+            Policy::Expr(_) => format!("{cond} and {c}{tail}"),
             _ => c,
         };
         let rule = if unscoped.is_empty() {
