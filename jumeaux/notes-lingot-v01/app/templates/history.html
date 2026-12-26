@@ -8,7 +8,7 @@
     <span class="muted">{{v.created_at}}</span>
     {{#if v.current}}<span class="tag">courante</span>{{/if}}
     {{#if note.role != 'reader'}}{{#if not v.current}}
-    <form lingot-action="restore_version" class="end">
+    <form lingot-action="f_restore_version" class="end">
       <input type="hidden" name="note_id" value="{{note.id}}">
       <input type="hidden" name="version" value="{{v.version}}">
       <button data-testid="restore" class="btn ghost">Restaurer</button>

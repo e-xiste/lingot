@@ -9,12 +9,12 @@
 {{#if notebook.role == 'owner'}}
 <details class="card">
   <summary>Gérer le carnet</summary>
-  <form lingot-action="rename_notebook" class="inline">
+  <form lingot-action="f_rename_notebook" class="inline">
     <input type="hidden" name="notebook_id" value="{{notebook.id}}">
     <label class="grow">Nom <input data-testid="rename-name" name="name" value="{{notebook.name}}" class="field"></label>
     <button data-testid="rename-submit" class="btn">Renommer</button>
   </form>
-  <form lingot-action="delete_notebook">
+  <form lingot-action="f_delete_notebook">
     <input type="hidden" name="notebook_id" value="{{notebook.id}}">
     <button data-testid="delete-notebook" class="btn danger">Supprimer le carnet</button>
   </form>
@@ -22,7 +22,7 @@
 {{/if}}
 
 {{#if notebook.role != 'reader'}}
-<form lingot-action="create_note" class="card stack">
+<form lingot-action="f_create_note" class="card stack">
   <input type="hidden" name="notebook_id" value="{{notebook.id}}">
   <label>Titre <input data-testid="new-note-title" name="title" class="field"></label>
   <label>Texte <textarea data-testid="new-note-body" name="body" rows="3" class="field"></textarea></label>

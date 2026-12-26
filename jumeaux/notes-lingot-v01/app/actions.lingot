@@ -18,7 +18,7 @@ begin
   check length(coalesce(:nm, '')) between 1 and 80 else 'invalid';
   let notebook_id = insert into notebooks (name) values (coalesce(:nm, '')) returning id;
   insert into members (notebook_id, user_id, role, rank, email, name)
-    select :notebook_id, u.id, 'owner', 0, u.email, p.name
+    select :notebook_id, session.user_id, 'owner', 0, u.email, p.name
     from auth_user u join profiles p on p.user_id = u.id
     where u.id = session.user_id;
   return :notebook_id as id, '/notebooks/' || :notebook_id as redirect;
@@ -58,7 +58,7 @@ begin
     where u.id = :uid;
   return :uid as user_id;
 end;
-policy invite_member: is_member(:notebook_id) else not_found;
+policy invite_member: is_member(:notebook_id) else not_found unscoped (members);
 
 action set_role(notebook_id id, user_id id, role role) as
 begin
@@ -71,7 +71,7 @@ begin
   update members set role = :role
     where notebook_id = :notebook_id and user_id = :user_id;
 end;
-policy set_role: is_member(:notebook_id) else not_found;
+policy set_role: is_member(:notebook_id) else not_found unscoped (members);
 
 -- Retirer un membre (owner), ou quitter (soi-même).
 action remove_member(notebook_id id, user_id id) as
@@ -96,7 +96,7 @@ begin
   update members set role = 'owner', rank = 0
     where notebook_id = :notebook_id and user_id = :user_id;
 end;
-policy transfer_owner: is_member(:notebook_id) else not_found;
+policy transfer_owner: is_member(:notebook_id) else not_found unscoped (members);
 
 -- Notes --------------------------------------------------------------------
 
@@ -223,22 +223,19 @@ policy patch_note: reads_note(:note_id) else not_found unscoped (notebook_keywor
 
 action set_pinned(note_id id, pinned bool) as
 begin
-  check edits_note(:note_id) else 'forbidden' status 403;
   update notes set pinned = :pinned where id = :note_id and can_edit(notebook_id);
   update note_keywords set pinned = :pinned where note_id = :note_id and can_edit(notebook_id);
 end;
-policy set_pinned: reads_note(:note_id) else not_found;
+policy set_pinned: edits_note(:note_id);
 
 action set_reminder(note_id id, remind_on date = null) as
 begin
-  check edits_note(:note_id) else 'forbidden' status 403;
   update notes set remind_on = :remind_on where id = :note_id and can_edit(notebook_id);
 end;
-policy set_reminder: reads_note(:note_id) else not_found;
+policy set_reminder: edits_note(:note_id);
 
 action add_keyword(note_id id, word text) as
 begin
-  check edits_note(:note_id) else 'forbidden' status 403;
   let w = app_word(:word);
   check :w is not null else 'invalid';
   let has = select count(*) from note_keywords k where k.note_id = :note_id and k.word = :w;
@@ -251,18 +248,17 @@ begin
     select n.notebook_id, :w, :added from notes n where n.id = :note_id
     on conflict (notebook_id, word) do update set n = notebook_keywords.n + excluded.n;
 end;
-policy add_keyword: reads_note(:note_id) else not_found unscoped (notebook_keywords);
+policy add_keyword: edits_note(:note_id) unscoped (notebook_keywords);
 
 action remove_keyword(note_id id, word text) as
 begin
-  check edits_note(:note_id) else 'forbidden' status 403;
   let removed = delete from note_keywords
     where note_id = :note_id and word = :word and can_edit(notebook_id);
   insert into notebook_keywords (notebook_id, word, n)
     select n.notebook_id, :word, 0 from notes n where n.id = :note_id
     on conflict (notebook_id, word) do update set n = notebook_keywords.n - :removed;
 end;
-policy remove_keyword: reads_note(:note_id) else not_found unscoped (notebook_keywords);
+policy remove_keyword: edits_note(:note_id) unscoped (notebook_keywords);
 
 action delete_note(note_id id) as
 begin
@@ -281,7 +277,6 @@ policy delete_note: reads_note(:note_id) else not_found unscoped (notebook_keywo
 
 action add_attachment(note_id id, file file) as
 begin
-  check edits_note(:note_id) else 'forbidden' status 403;
   let nm = app_basename(file_name(:file));
   check length(coalesce(:nm, '')) between 1 and 255 else 'invalid_file_name';
   let cnt = select count(*) from attachments a where a.note_id = :note_id;
@@ -289,13 +284,11 @@ begin
   insert into attachments (note_id, name, bytes, data)
     values (:note_id, coalesce(:nm, ''), file_size(:file), :file);
 end;
-policy add_attachment: reads_note(:note_id) else not_found;
+policy add_attachment: edits_note(:note_id);
 
 action remove_attachment(attachment_id id) as
 begin
-  check exists (select 1 from attachments a
-                where a.id = :attachment_id and edits_note(a.note_id)) else 'forbidden' status 403;
   delete from attachments where id = :attachment_id and edits_note(note_id);
 end;
 policy remove_attachment: exists (select 1 from attachments a
-  where a.id = :attachment_id and reads_note(a.note_id)) else not_found;
+  where a.id = :attachment_id and edits_note(a.note_id));

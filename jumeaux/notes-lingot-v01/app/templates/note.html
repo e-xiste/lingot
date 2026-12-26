@@ -51,7 +51,7 @@
 </form>
 
 <h2>Modifier</h2>
-<form lingot-action="update_note" class="card stack">
+<form lingot-action="f_update_note" class="card stack">
   <input type="hidden" name="note_id" value="{{note.id}}">
   <input type="hidden" name="version" value="{{note.version}}">
   <label>Titre <input data-testid="edit-title" name="title" value="{{note.title}}" class="field"></label>
@@ -80,7 +80,7 @@
     <label class="grow">Rappel <input data-testid="remind-input" type="date" name="remind_on" value="{{note.remind_on}}" class="field"></label>
     <button data-testid="remind-submit" class="btn ghost">Enregistrer</button>
   </form>
-  <form lingot-action="delete_note" class="card">
+  <form lingot-action="f_delete_note" class="card">
     <input type="hidden" name="note_id" value="{{note.id}}">
     <button data-testid="delete-note" class="btn danger">Supprimer la note</button>
   </form>

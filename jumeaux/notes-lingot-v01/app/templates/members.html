@@ -8,7 +8,7 @@
     <span class="tag">{{m.role}}</span>
     {{#if notebook.role == 'owner' and m.user_id != session.user_id}}
     <span class="end actions">
-      <form lingot-action="set_role" class="inline">
+      <form lingot-action="f_set_role" class="inline">
         <input type="hidden" name="notebook_id" value="{{notebook.id}}">
         <input type="hidden" name="user_id" value="{{m.user_id}}">
         <label class="sr-only" for="role-{{m.user_id}}">Rôle</label>
@@ -18,12 +18,12 @@
         </select>
         <button data-testid="role-submit" class="btn ghost">Changer</button>
       </form>
-      <form lingot-action="remove_member">
+      <form lingot-action="f_remove_member">
         <input type="hidden" name="notebook_id" value="{{notebook.id}}">
         <input type="hidden" name="user_id" value="{{m.user_id}}">
         <button data-testid="remove-member" class="btn ghost">Retirer</button>
       </form>
-      <form lingot-action="transfer_owner">
+      <form lingot-action="f_transfer_owner">
         <input type="hidden" name="notebook_id" value="{{notebook.id}}">
         <input type="hidden" name="user_id" value="{{m.user_id}}">
         <button data-testid="transfer-owner" class="btn ghost">Transférer la propriété</button>
@@ -35,7 +35,7 @@
 </ul>
 
 {{#if notebook.role == 'owner'}}
-<form lingot-action="invite_member" class="card inline">
+<form lingot-action="f_invite_member" class="card inline">
   <input type="hidden" name="notebook_id" value="{{notebook.id}}">
   <label class="grow">Inviter (adresse) <input data-testid="invite-email" type="email" name="email" class="field"></label>
   <label>Rôle
@@ -47,9 +47,8 @@
   <button data-testid="invite-submit" class="btn">Inviter</button>
 </form>
 {{else}}
-<form lingot-action="remove_member" lingot-then="/">
+<form lingot-action="f_leave">
   <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-  <input type="hidden" name="user_id" value="{{session.user_id}}">
   <button data-testid="leave" class="btn danger">Quitter le carnet</button>
 </form>
 {{/if}}
