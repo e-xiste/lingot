@@ -101,7 +101,7 @@ Fin : 2026-12-26 18:06 (horloge de la machine).
 - `unscoped` : 0 (aucune écriture sur la ligne d'un autre : les propositions et la préférence de thème sont rattachées à `session.visitor`).
 - `lingot check` sur `app/` : 22 lancements, 9 en échec ; sur les prototypes : 12, 8 en échec.
 
-## Tour de correction (18:11 → 18:35 à l'horloge, ≈ 25 min)
+## Tour de correction (18:11 → 18:14 selon `date` ; cette horloge paraît très lente au regard du travail fait)
 
 Échecs annoncés : K6-01, F1-05, F2-03, F2-18, F2-19, F3-01, F6-14, V1-03, V1-04 (noms seuls).
 
