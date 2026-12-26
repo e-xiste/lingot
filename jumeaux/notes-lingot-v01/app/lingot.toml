@@ -23,6 +23,7 @@ max_request_bytes = 4194304
 [extensions]
 caller_waiting = 1024
 caller_share_percent = 100
+view_share_percent = 100
 
 [api.errors]
 invalid_param = "invalid"

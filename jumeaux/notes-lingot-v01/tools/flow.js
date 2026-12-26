@@ -1,0 +1,45 @@
+// Parcours réel dans Chrome (CDP) : inscription, carnet, note, modification, pièce jointe.
+const cport = process.argv[2];
+const base = 'http://127.0.0.1:' + (process.env.PORT || 8100);
+(async () => {
+  const list = await (await fetch(`http://127.0.0.1:${cport}/json/new?about:blank`, { method: 'PUT' })).json();
+  const ws = new WebSocket(list.webSocketDebuggerUrl);
+  await new Promise((r) => ws.onopen = r);
+  let id = 0; const pend = {};
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend[d.id]) { pend[d.id](d.result); delete pend[d.id]; } };
+  const send = (method, params = {}) => new Promise((r) => { pend[++id] = r; ws.send(JSON.stringify({ id, method, params })); });
+  const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const go = async (p) => { await send('Page.navigate', { url: base + p }); await wait(500); };
+  const fill = (tid, v) => ev(`document.querySelector('[data-testid="${tid}"]').value = ${JSON.stringify(v)}`);
+  const click = async (tid) => { await ev(`document.querySelector('[data-testid="${tid}"]').click()`); await wait(600); };
+  await send('Page.enable');
+  const email = 'chrome' + Date.now() + '@ex.test';
+  await go('/signup');
+  await fill('signup-email', email); await fill('signup-password', 'password1'); await fill('signup-name', 'Chrome Été');
+  await click('signup-submit');
+  console.log('after signup', await ev('location.pathname'), await ev(`document.querySelector('[data-testid=current-user]').dataset.email`));
+  await fill('notebook-name', 'Carnet Chrome'); await click('notebook-submit');
+  console.log('notebook', await ev('location.pathname'), await ev(`document.querySelector('[data-testid=notebook-title]').textContent`));
+  await fill('new-note-title', 'Note Chrome'); await fill('new-note-body', 'L1\nL2'); await click('new-note-submit');
+  console.log('note', await ev('location.pathname'), JSON.stringify(await ev(`document.querySelector('[data-testid=note-body]').innerText`)));
+  await fill('edit-title', ''); await click('edit-submit');
+  console.log('empty title error', await ev(`(document.querySelector('[data-testid=form-error]')||{}).textContent`));
+  await fill('edit-title', 'Note Chrome v2'); await click('edit-submit');
+  console.log('version', await ev(`document.querySelector('[data-testid=note-version]').dataset.version`));
+  // pièce jointe par le champ fichier
+  const doc = await send('DOM.getDocument');
+  const node = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[data-testid=attachment-file]' });
+  require('fs').writeFileSync('/tmp/claude-1001/s/715765760276/scratchpad/notesA/pj.txt', 'contenu de la pièce jointe');
+  await send('DOM.setFileInputFiles', { nodeId: node.nodeId, files: ['/tmp/claude-1001/s/715765760276/scratchpad/notesA/pj.txt'] });
+  await click('attachment-submit');
+  console.log('attachments', await ev(`[...document.querySelectorAll('[data-testid=attachment-link]')].map(a=>a.textContent).join(',')`));
+  await fill('keyword-input', 'Équipe'); await click('keyword-submit');
+  await click('keyword-remove');
+  console.log('keywords after remove', await ev(`document.querySelectorAll('[data-testid=keyword]').length`));
+  await click('delete-note');
+  console.log('after delete', await ev('location.pathname'));
+  await click('logout');
+  console.log('after logout', await ev('location.pathname'));
+  ws.close(); process.exit(0);
+})();

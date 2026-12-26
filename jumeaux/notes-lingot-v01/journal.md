@@ -1,6 +1,6 @@
 # Journal : Notes en Lingot (v0.1, agent A)
 
-Début : 2026-12-26 15:48:28 UTC.
+Début : 2026-12-26 15:48:28 heure locale (UTC+1), soit 14:48 UTC.
 
 ## Lecture
 - Cahier des charges `docs/12-notes-cahier-des-charges.md` : 23 494 octets.
@@ -20,4 +20,21 @@ Début : 2026-12-26 15:48:28 UTC.
 - Membres : email, nom et rang (owner = 0) recopiés dans `members` pour trier « owner puis adresse » par index.
 - Règles : `can_read... else not_found` (non-membre : 404), puis `check can_edit... else 'forbidden' status 403` dans l'action (rôle insuffisant : 403), comme l'annexe B.
 - Module d'extension Rust (wasm) `norm` : normalisation des textes (fins de ligne, blancs), validation des mots-clés (lettres Unicode), liste JSON de mots-clés, nom de fichier sans chemin, terme de recherche : la source Lingot n'a pas de classe « lettre Unicode » ni de découpage en mots.
+
+## `lingot check` (au fil de l'eau)
+1. échec : E0130 `signups_per_minute` borné à 1000 (fix appliqué tel quel), E0207 alias `k` repris par la liste `columns` (renommé).
+2. échec : E0403 tri d'une vue paginée qui doit finir par une colonne unique (`k.note_id`) ; fix « ajouter `x.id` » appliqué : `..., k.note_id desc, k.id desc`.
+3. réussi (vues seules).
+4. échec, 11 causes (actions) : E0205 valeur peut-être nulle (fix `coalesce` appliqué tel quel), E0205 énumération attendue (paramètre `role role`), E0223 `json` testé dans un `where`, E0305 upsert des compteurs `notebook_keywords` (fix proposé : `unscoped (notebook_keywords)`, appliqué : c'est le cas « compteur » de la doc), E0203 paramètre inconnu (faute de frappe).
+5. échec : E0409 `json_each` joint à `notes` ; fix proposé `unscoped (notebook_keywords, notes)`.
+6. échec : E0205 (lets nullables) ; 7. échec : E0305 `:nb` lu par `let` n'est pas contrôlé → retour à la jointure et au fix de l'étape 5, appliqué tel quel.
+8. réussi. 9. échec : gabarits absents (E0506) + E0403 sur la vue vide `search_none`. 10. échec : E0501 bloc dans un attribut, E0509 fichiers statiques. 11. réussi.
+12-14. réussis (max_request_bytes, trim au lieu de l'extension pour le texte). 15. échec E0203 (copier-coller). 16-18. réussis.
+19. échec E0305 « rôle éprouvé » dès que des règles testent `m.role` (actions de formulaire) : création du carnet qui écrit `u.id` au lieu de `session.user_id` (corrigé), rôles donnés par un membre (`unscoped (members)` proposé, appliqué).
+20. échec : le fix proposé `policy x: is_member(:id) else not_found and owns(:id);` **ne compile pas** (E0101 `unexpected and`). 21. réussi.
+
+## Blocages
+- 16:20 → 16:35 (15 min) : texte de 20 000 caractères de 4 octets refusé (`body_too_large`, puis `overflow`) : un `let`, un `check` ou une comparaison sur `trim(:body)` est borné à 64 Kio ; seule l'écriture dans la colonne (`set body = trim(:body)`) suit `max_bytes`. Contournement : l'extension ne normalise plus le texte (Lingot `trim` + `\r\n` lu `\n` par les formulaires), longueur vérifiée après écriture (`let blen = select length(n.body)...`), détection de changement par comparaison de colonnes (version courante recopiée par upsert dans `note_versions`).
+- 16:25 (10 min) : un `kill` semblait sans effet : la sortie de `ps` passe par RTK, qui la tronque ; le premier serveur tournait encore et gardait la base (`data_file_in_use`). `rtk proxy ps` le montre.
+- 16:45 (15 min) : un refus de rôle par `check ... status 403` répond 303 + `form-error` par un formulaire, pas 403 ; l'API, elle, doit distinguer 404 (non-membre) et 403 (rôle). Une règle ne sait pas faire les deux (le fix « `else not_found and ...` » ne compile pas) → actions `f_*` pour les formulaires (règle de rôle : 403), actions de l'API avec `... else not_found` puis `check` 403. Duplication d'environ 170 lignes.
 

@@ -17,9 +17,9 @@ page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, keyword tex
                            cursor => :cursor)
   render "notebook.html" layout "base.html";
 
-page "/notebooks/{notebook_id}/members" (notebook_id id)
+page "/notebooks/{notebook_id}/members" (notebook_id id, cursor text = null)
   load notebook = notebook(notebook_id => :notebook_id)
-  load members = members_list(notebook_id => :notebook_id)
+  load members = members_list(notebook_id => :notebook_id, cursor => :cursor)
   render "members.html" layout "base.html";
 
 page "/notes/{note_id}" (note_id id)

@@ -33,6 +33,9 @@
   </li>
   {{/each}}
 </ul>
+{{#if members.next_cursor}}
+<p><a data-testid="next-page" href="/notebooks/{{notebook.id}}/members?cursor={{members.next_cursor}}" class="btn ghost">Membres suivants</a></p>
+{{/if}}
 
 {{#if notebook.role == 'owner'}}
 <form lingot-action="f_invite_member" class="card inline">

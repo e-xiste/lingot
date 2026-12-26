@@ -9,7 +9,7 @@
     <span data-testid="note-remind-on" data-remind-on="{{note.remind_on}}" class="muted">{{#if note.remind_on}}Rappel : {{note.remind_on}}{{/if}}</span>
     <a data-testid="history-link" href="/notes/{{note.id}}/history">Historique</a>
   </p>
-  <p class="kw">
+  <div class="kw">
     {{#each note.keywords as w}}
     <span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}
       {{#if note.role != 'reader'}}
@@ -21,7 +21,7 @@
       {{/if}}
     </span>
     {{/each}}
-  </p>
+  </div>
   <div data-testid="note-body" class="body card">{{note.body}}</div>
 </div>
 

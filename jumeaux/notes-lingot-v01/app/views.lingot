@@ -73,7 +73,7 @@ view members_list(notebook_id id) as
   from members m
   where m.notebook_id = :notebook_id
   order by m.rank, m.email, m.id
-  limit 1000;
+  page 1000;
 policy members_list: is_member(:notebook_id) else not_found;
 
 view member(notebook_id id, user_id id) returns one as
