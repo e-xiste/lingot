@@ -77,3 +77,11 @@ function abbr(n int) as case
   when :n >= 999950 then ((:n + 50000) / 1000000) || ',' || ((:n + 50000) / 100000 % 10) || ' M'
   when :n >= 1000 then ((:n + 50) / 1000) || ',' || ((:n + 50) / 100 % 10) || ' k'
   else '' || :n end;
+
+-- Dix plus grandes villes de chaque préfixe très partagé (prepare.py).
+table hot_prefixes (
+  id      id primary key,
+  p       text not null,
+  rank    int not null,
+  city_id id not null
+);

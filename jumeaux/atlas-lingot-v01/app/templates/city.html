@@ -13,7 +13,11 @@
 
 <div class="tabs" data-tabs>
   <div class="tablist" role="tablist" aria-label="Sections de la ville">
-    {{#if params.tab == 'figures'}}
+    {{#if request.error}}
+    <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="false" aria-controls="panel-overview" tabindex="-1">Aperçu</a>
+    <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="false" aria-controls="panel-figures" tabindex="-1">Chiffres</a>
+    <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="true" aria-controls="panel-corrections">Propositions</a>
+    {{else if params.tab == 'figures'}}
     <a role="tab" id="tab-overview" data-testid="tab-overview" href="/cities/{{city.id}}" aria-selected="false" aria-controls="panel-overview" tabindex="-1">Aperçu</a>
     <a role="tab" id="tab-figures" data-testid="tab-figures" href="/cities/{{city.id}}?tab=figures" aria-selected="true" aria-controls="panel-figures">Chiffres</a>
     <a role="tab" id="tab-corrections" data-testid="tab-corrections" href="/cities/{{city.id}}?tab=corrections" aria-selected="false" aria-controls="panel-corrections" tabindex="-1">Propositions</a>
@@ -28,17 +32,19 @@
     {{/if}}
   </div>
 
-  {{#if params.tab == 'figures' or params.tab == 'corrections'}}
+  {{#if params.tab == 'figures' or params.tab == 'corrections' or request.error}}
   <section role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0" hidden>{{> overview}}</section>
   {{else}}
   <section role="tabpanel" id="panel-overview" data-testid="panel-overview" aria-labelledby="tab-overview" tabindex="0">{{> overview}}</section>
   {{/if}}
-  {{#if params.tab == 'figures'}}
+  {{#if request.error}}
+  <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0" hidden>{{> figures}}</section>
+  {{else if params.tab == 'figures'}}
   <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0">{{> figures}}</section>
   {{else}}
   <section role="tabpanel" id="panel-figures" data-testid="panel-figures" aria-labelledby="tab-figures" tabindex="0" hidden>{{> figures}}</section>
   {{/if}}
-  {{#if params.tab == 'corrections'}}
+  {{#if params.tab == 'corrections' or request.error}}
   <section role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0">{{> corrections}}</section>
   {{else}}
   <section role="tabpanel" id="panel-corrections" data-testid="panel-corrections" aria-labelledby="tab-corrections" tabindex="0" hidden>{{> corrections}}</section>

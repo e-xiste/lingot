@@ -74,7 +74,15 @@ view api_country(code text) returns one as
 policy api_country: public;
 
 expose view api_q25 or api_q50 or api_q100 or api_cities as get "/api/cities";
-expose view suggest as get "/api/cities/suggest" rows only;
+-- Préfixe très partagé : sa liste précalculée ; sinon la plage d'index.
+view suggest_hot(q text = null) as
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from hot_prefixes h join cities c on c.id = h.city_id
+  where h.p = lower(trim(:q))
+  order by h.rank limit 10;
+policy suggest_hot: session.visitor is null and exists (select 1 from hot_prefixes x where x.p = lower(trim(:q)));
+
+expose view suggest_hot or suggest as get "/api/cities/suggest" rows only;
 expose view api_country as get "/api/countries/{code}";
 
 -- Export du tableau courant (filtres et tri, sans pagination).

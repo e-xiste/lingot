@@ -104,3 +104,39 @@ with open(os.path.join(out, "ord.csv"), "w", newline="", encoding="utf-8") as f:
             k += 1
             buf.append("%d,%s:%s,%d,%d\n" % (k, c, sort, q, ids[i]))
         f.write("".join(buf))
+
+# Suggestions : pour chaque préfixe (nom en minuscules) partagé par plus de
+# HOT villes, ses dix villes les plus peuplées ; les autres préfixes se lisent
+# par la plage d'index de name_lower (au plus HOT lignes triées en mémoire).
+HOT = 1000
+lows = [c[2].lower() for c in cities]
+hot, level, depth = set(), [i for i in idx], 0
+while level:
+    depth += 1
+    cnt = {}
+    for i in level:
+        s = lows[i]
+        if len(s) >= depth:
+            p = s[:depth]
+            cnt[p] = cnt.get(p, 0) + 1
+    new = {p for p, v in cnt.items() if v > HOT}
+    hot |= new
+    level = [i for i in level if len(lows[i]) > depth and lows[i][:depth] in new]
+top_of = {}
+for i in o_pd:
+    s = lows[i]
+    for L in range(1, min(len(s), depth) + 1):
+        p = s[:L]
+        if p not in hot:
+            break
+        lst = top_of.setdefault(p, [])
+        if len(lst) < 10:
+            lst.append(cities[i][0])
+with open(os.path.join(out, "hot_prefixes.csv"), "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f, lineterminator="\n")
+    w.writerow(["id", "p", "rank", "city_id"])
+    k = 0
+    for p, lst in top_of.items():
+        for r, cid in enumerate(lst, 1):
+            k += 1
+            w.writerow([k, p, r, cid])

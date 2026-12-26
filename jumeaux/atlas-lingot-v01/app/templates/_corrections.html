@@ -6,8 +6,8 @@
     <label for="c-field">Champ</label>
     <select id="c-field" name="field" data-testid="correction-field">
       <option value="name">Nom</option>
-      <option value="population">Population</option>
-      <option value="country">Pays (code)</option>
+      <option value="population" {{#if request.input.field == 'population'}}selected{{/if}}>Population</option>
+      <option value="country" {{#if request.input.field == 'country'}}selected{{/if}}>Pays (code)</option>
     </select>
   </div>
   <div class="field">
@@ -20,7 +20,7 @@
   </div>
   <div class="field">
     <label for="c-date">Date de constat (facultative)</label>
-    <input id="c-date" type="date" name="observed" data-testid="correction-date">
+    <input id="c-date" type="date" name="observed" data-testid="correction-date" value="{{request.input.observed}}">
   </div>
   <button class="btn primary" data-testid="correction-submit">Envoyer la proposition</button>
 </form>

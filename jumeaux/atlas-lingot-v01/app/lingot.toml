@@ -2,7 +2,7 @@ name = "atlas"
 
 [server]
 port = 8080
-max_rows_read = 3000000
+max_rows_read = 12000000
 
 [auth]
 login_page = "/"
