@@ -1,0 +1,42 @@
+layout "base.html" load pref = my_theme();
+
+page "/" ()
+  load countries = top_countries()
+  load cities = top_cities()
+  render "home.html" layout "base.html";
+
+page "/countries" ()
+  load countries = all_countries()
+  render "countries.html" layout "base.html";
+
+page "/countries/{code}" (code text)
+  load country = country(code => :code)
+  load top = country_top(code => :code)
+  render "country.html" layout "base.html";
+
+page "/cities" (q text = null, country text = null, sort text = null,
+                size int = 25 else 'bad_size', page int = 1 else 'bad_page',
+                qna_cursor text = null, qnd_cursor text = null, qpa_cursor text = null, qpd_cursor text = null)
+  load st = list_state(q => :q, country => :country, sort => :sort, size => :size, page => :page,
+                       c1 => :qna_cursor, c2 => :qnd_cursor, c3 => :qpa_cursor, c4 => :qpd_cursor)
+  load list = city_list(q => :q, country => :country, sort => :sort, size => :size, page => :page)
+  load qna = q_name(q => :q, country => :country, sort => :sort, size => :size, limit => :size, cursor => :qna_cursor)
+  load qnd = q_name_desc(q => :q, country => :country, sort => :sort, size => :size, limit => :size, cursor => :qnd_cursor)
+  load qpa = q_pop(q => :q, country => :country, sort => :sort, size => :size, limit => :size, cursor => :qpa_cursor)
+  load qpd = q_pop_desc(q => :q, country => :country, sort => :sort, size => :size, limit => :size, cursor => :qpd_cursor)
+  load qn = q_count(q => :q, country => :country)
+  load scope = scope_count(country => :country)
+  load countries = all_countries()
+  render "cities.html" layout "base.html";
+
+page "/cities/{id}" (id id, tab text = null)
+  load city = city(id => :id)
+  load corrections = city_corrections(id => :id)
+  render "city.html" layout "base.html";
+
+page "/cities/{id}/corrections/{cid}/withdraw" (id id, cid id)
+  load city = city(id => :id)
+  load correction = my_correction(id => :id, cid => :cid)
+  render "withdraw.html" layout "base.html";
+
+page "/about" () render "about.html" layout "base.html";

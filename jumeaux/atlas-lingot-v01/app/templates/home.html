@@ -1,0 +1,25 @@
+<h1>Atlas des pays et des villes</h1>
+<div class="cols">
+<section aria-labelledby="h-countries">
+  <h2 id="h-countries">Pays les plus peuplés</h2>
+  <ol class="rank">
+    {{#each countries.rows as c}}
+    <li data-testid="top-country" data-code="{{c.code}}">
+      <a href="/countries/{{c.code}}">{{c.name}}</a>
+      <span class="abbr" data-testid="abbr-number" tabindex="0" aria-describedby="tt-{{c.code}}">{{c.pop_abbr}}<span class="tip" role="tooltip" id="tt-{{c.code}}" data-testid="abbr-tooltip">{{c.pop_fr}} habitants</span></span>
+    </li>
+    {{/each}}
+  </ol>
+</section>
+<section aria-labelledby="h-cities">
+  <h2 id="h-cities">Villes les plus peuplées</h2>
+  <ol class="rank">
+    {{#each cities.rows as c}}
+    <li data-testid="top-city" data-city-id="{{c.id}}">
+      <a href="/cities/{{c.id}}">{{c.name}}</a> <span class="muted">({{c.country_name}})</span>
+      <span class="num">{{c.pop_fr}}</span>
+    </li>
+    {{/each}}
+  </ol>
+</section>
+</div>

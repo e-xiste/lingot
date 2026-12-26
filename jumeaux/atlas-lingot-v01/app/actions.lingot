@@ -1,0 +1,30 @@
+-- Proposition de correction, attachée au navigateur (session.visitor).
+action propose(city_id id, field correction_field, value text, comment text = '', observed date = null) as
+begin
+  check exists (select 1 from cities c where c.id = :city_id) else 'not_found' status 404;
+  check length(trim(:value)) between 1 and 100 else 'value_length';
+  check :field <> 'population' or (only(trim(:value), '0123456789') and length(trim(:value)) <= 8)
+    else 'value_population';
+  check :field <> 'country' or exists (select 1 from countries co where co.code = trim(:value))
+    else 'value_country';
+  check length(trim(coalesce(:comment, ''))) <= 500 else 'comment_length';
+  check :observed is null or :observed <= today() else 'observed_future';
+  let cid = insert into corrections (city_id, field, value, comment, observed)
+    values (:city_id, :field, trim(:value), trim(coalesce(:comment, '')), :observed) returning id;
+  return :cid as id, '/cities/' || :city_id || '?tab=corrections' as redirect;
+end;
+policy propose: public;
+
+action withdraw(cid id) as
+begin
+  delete from corrections where id = :cid;
+end;
+policy withdraw: exists (select 1 from corrections k where k.id = :cid and k.visitor = session.visitor);
+
+-- Thème : une préférence par navigateur, appliquée dès le HTML rendu.
+action set_theme(theme theme_choice) as
+begin
+  insert into prefs (theme) values (:theme)
+    on conflict (visitor) do update set theme = excluded.theme;
+end;
+policy set_theme: public;

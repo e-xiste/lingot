@@ -1,0 +1,98 @@
+<h1>Villes</h1>
+<form class="filters" method="get" action="/cities" aria-label="Filtrer les villes">
+  <input type="hidden" name="sort" value="{{st.sort}}">
+  <div class="field">
+    <label for="f-q">Nom contient</label>
+    <input id="f-q" data-testid="filter-q" name="q" type="search" value="{{params.q}}">
+  </div>
+  <div class="field">
+    <label for="f-country">Pays</label>
+    <select id="f-country" name="country" data-testid="filter-country">
+      <option value="">Tous</option>
+      {{#each countries.rows as c}}<option value="{{c.code}}" {{#if c.code == params.country}}selected{{/if}}>{{c.name}}</option>{{/each}}
+    </select>
+  </div>
+  <div class="field">
+    <label for="f-size">Lignes par page</label>
+    <select id="f-size" name="size" data-testid="filter-size">
+      <option value="25" {{#if params.size == 25}}selected{{/if}}>25</option>
+      <option value="50" {{#if params.size == 50}}selected{{/if}}>50</option>
+      <option value="100" {{#if params.size == 100}}selected{{/if}}>100</option>
+    </select>
+  </div>
+  <button data-testid="filter-submit">Filtrer</button>
+</form>
+
+{{#if request.error or st.q_bad or st.country_bad or st.sort_bad or st.size_bad or st.page_bad}}
+<p class="error" data-testid="form-error" role="alert">
+  {{#if st.q_bad}}Le nom recherché doit compter de 2 à 50 caractères.
+  {{else if st.country_bad}}Code de pays inconnu (deux lettres majuscules).
+  {{else if st.sort_bad}}Tri inconnu : name, -name, population ou -population.
+  {{else if st.size_bad}}Taille de page invalide : 25, 50 ou 100.
+  {{else if request.error == 'bad_size'}}Taille de page invalide : 25, 50 ou 100.
+  {{else}}Numéro de page invalide : un entier à partir de 1.{{/if}}
+</p>
+<p data-testid="result-count" data-count="0">Aucun résultat.</p>
+{{else if st.q_on}}
+<p data-testid="result-count" data-count="{{qn.n}}">{{qn.n_fr}} résultat(s)</p>
+{{else}}
+{{#each scope.rows as s}}<p data-testid="result-count" data-count="{{s.city_count}}">{{s.city_count_fr}} résultat(s)</p>{{/each}}
+{{/if}}
+
+<div class="menu-wrap" data-menu>
+  <button type="button" class="btn" data-testid="export-button" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+  <ul id="export-menu" class="menu" data-testid="export-menu" role="menu" aria-label="Exporter la vue">
+    <li role="none"><a role="menuitem" data-testid="export-csv" href="/cities/export.csv?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}">CSV</a></li>
+    <li role="none"><a role="menuitem" data-testid="export-json" href="/cities/export.json?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}">JSON</a></li>
+  </ul>
+</div>
+
+<div class="table-wrap">
+<table class="data" data-testid="cities-table">
+  <caption>Villes, page {{params.page}}</caption>
+  <thead>
+    <tr>
+      <th scope="col" aria-sort="{{st.name_aria}}"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{st.name_link}}">Nom</a></th>
+      <th scope="col">Pays</th>
+      <th scope="col" class="r" aria-sort="{{st.pop_aria}}"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{st.pop_link}}">Population</a></th>
+    </tr>
+  </thead>
+  <tbody>
+{{#if request.error or st.q_bad or st.country_bad or st.sort_bad or st.size_bad or st.page_bad}}
+{{else if st.q_on}}
+{{#if st.q_lost}}
+{{else}}
+{{#each qna.rows as c}}{{> row}}{{/each}}
+{{#each qnd.rows as c}}{{> row}}{{/each}}
+{{#each qpa.rows as c}}{{> row}}{{/each}}
+{{#each qpd.rows as c}}{{> row}}{{/each}}
+{{/if}}
+{{else}}
+{{#each list.rows as c}}{{> row}}{{/each}}
+{{/if}}
+  </tbody>
+</table>
+</div>
+
+<nav class="pager" aria-label="Pages">
+{{#if params.page > 1}}
+{{#if st.q_on}}
+{{#if st.sort == 'name'}}<a class="btn" data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.prev_page}}&amp;qna_cursor={{qna.prev_cursor}}">Page précédente</a>
+{{else if st.sort == '-name'}}<a class="btn" data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.prev_page}}&amp;qnd_cursor={{qnd.prev_cursor}}">Page précédente</a>
+{{else if st.sort == 'population'}}<a class="btn" data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.prev_page}}&amp;qpa_cursor={{qpa.prev_cursor}}">Page précédente</a>
+{{else}}<a class="btn" data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.prev_page}}&amp;qpd_cursor={{qpd.prev_cursor}}">Page précédente</a>{{/if}}
+{{else}}
+<a class="btn" data-testid="page-prev" rel="prev" href="/cities?country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.prev_page}}">Page précédente</a>
+{{/if}}
+{{/if}}
+<span class="current" data-testid="page-current" data-page="{{params.page}}" aria-current="page">Page {{params.page}}</span>
+{{#if st.q_lost}}
+{{else if st.q_on}}
+{{#if qna.next_cursor}}<a class="btn" data-testid="page-next" rel="next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.next_page}}&amp;qna_cursor={{qna.next_cursor}}">Page suivante</a>{{/if}}
+{{#if qnd.next_cursor}}<a class="btn" data-testid="page-next" rel="next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.next_page}}&amp;qnd_cursor={{qnd.next_cursor}}">Page suivante</a>{{/if}}
+{{#if qpa.next_cursor}}<a class="btn" data-testid="page-next" rel="next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.next_page}}&amp;qpa_cursor={{qpa.next_cursor}}">Page suivante</a>{{/if}}
+{{#if qpd.next_cursor}}<a class="btn" data-testid="page-next" rel="next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.next_page}}&amp;qpd_cursor={{qpd.next_cursor}}">Page suivante</a>{{/if}}
+{{else if st.has_next}}
+<a class="btn" data-testid="page-next" rel="next" href="/cities?country={{params.country}}&amp;sort={{st.sort}}&amp;size={{params.size}}&amp;page={{st.next_page}}">Page suivante</a>
+{{/if}}
+</nav>

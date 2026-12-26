@@ -1,0 +1,44 @@
+<h2>Propositions</h2>
+<form lingot-action="propose" data-testid="correction-form" class="stack" aria-label="Proposer une correction">
+  <input type="hidden" name="city_id" value="{{city.id}}">
+  {{#if request.error}}<p class="error" data-testid="form-error" role="alert">{{#if request.error == 'value_length'}}La valeur doit compter de 1 à 100 caractères.{{else if request.error == 'value_population'}}La population est un entier de 0 à 99 999 999, écrit en chiffres.{{else if request.error == 'value_country'}}Code de pays inconnu (deux lettres majuscules).{{else if request.error == 'comment_length'}}Le commentaire compte au plus 500 caractères.{{else if request.error == 'observed_future'}}La date de constat ne peut pas être dans le futur.{{else}}Proposition refusée : vérifiez les champs ({{request.error}}).{{/if}}</p>{{/if}}
+  <div class="field">
+    <label for="c-field">Champ</label>
+    <select id="c-field" name="field" data-testid="correction-field">
+      <option value="name">Nom</option>
+      <option value="population">Population</option>
+      <option value="country">Pays (code)</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="c-value">Valeur proposée</label>
+    <input id="c-value" name="value" data-testid="correction-value" value="{{request.input.value}}">
+  </div>
+  <div class="field">
+    <label for="c-comment">Commentaire (facultatif)</label>
+    <textarea id="c-comment" name="comment" data-testid="correction-comment" rows="3">{{request.input.comment}}</textarea>
+  </div>
+  <div class="field">
+    <label for="c-date">Date de constat (facultative)</label>
+    <input id="c-date" type="date" name="observed" data-testid="correction-date">
+  </div>
+  <button class="btn primary" data-testid="correction-submit">Envoyer la proposition</button>
+</form>
+
+<h3>Propositions reçues</h3>
+<ul class="corrections">
+  {{#each corrections.rows as k}}
+  <li data-testid="correction-row" data-correction-id="{{k.id}}" data-field="{{k.field}}" data-created-at="{{k.created_at}}">
+    <p><strong>{{k.field}}</strong> → <span class="value">{{k.value}}</span></p>
+    {{#if k.comment}}<p class="comment whitespace">{{k.comment}}</p>{{/if}}
+    <p class="muted small"><time datetime="{{k.created_at}}">{{k.created_at}}</time>{{#if k.observed}} · constaté le {{k.observed}}{{/if}}</p>
+    {{#if k.mine}}
+    <form method="get" action="/cities/{{city.id}}/corrections/{{k.id}}/withdraw" class="inline">
+      <button class="btn small" data-testid="withdraw" data-cid="{{k.id}}">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune proposition pour l'instant.</li>
+  {{/each}}
+</ul>
