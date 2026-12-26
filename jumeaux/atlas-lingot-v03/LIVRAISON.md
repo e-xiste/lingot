@@ -42,7 +42,7 @@ Les données vont dans `data/` (hors de git). Grand jeu (1 000 000 de villes) : 
 
 - Grand jeu, 64 connexions, mélange page des villes (chaque tri, avec ou sans pays, avec nom), pages lointaines, ville, pays, suggestions : ~2 300 req/s ; p50 ~27 ms, p99 ~90–110 ms pour la page des villes, ~41 ms ville et pays, ~25 ms suggestions. Le client Node plafonne lui-même vers 6 700 req/s sur un fichier statique : ces chiffres mesurent surtout le partage des 4 cœurs.
 - À froid (une requête) : page des villes sans filtre de nom, toute page : ~1 ms ; avec un nom fréquent (bigramme présent dans 30 % des noms) : 200–450 ms (comptage exact), puis ~1 ms (lecture gardée).
-- Proposition : ~1 ms. Démarrage : réponse en ~0,1 s. Mémoire : ~390 Mo sous charge (cache du stockage de Lingot, 1/8 de la mémoire, plafonné à 512 Mo ; `LINGOT_CACHE_MB` le réduit).
+- Proposition : ~1 ms. Démarrage à froid (grand jeu) : première page servie en ~35 ms. Mémoire : ~390 Mo sous charge (cache du stockage de Lingot, 1/8 de la mémoire, plafonné à 512 Mo ; `LINGOT_CACHE_MB` le réduit).
 - Poids des pages (cache vide, tout compris) : 6 à 15 Kio.
 
 ## Écarts connus au cahier
