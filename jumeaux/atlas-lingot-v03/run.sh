@@ -2,12 +2,11 @@
 # Atlas (Lingot) : ./run.sh import <dossier> | ./run.sh start
 # LINGOT : chemin du binaire lingot (défaut : lingot dans le PATH). PORT : port (8080).
 set -eu
-cd "$(dirname "$0")"
 LINGOT="${LINGOT:-lingot}"
 case "${1:-}" in
   import)
-    src="${2:?usage: ./run.sh import <dossier>}"
-    case "$src" in /*) ;; *) src="$OLDPWD/$src" ;; esac
+    src="$(cd "${2:?usage: ./run.sh import <dossier>}" && pwd)"
+    cd "$(dirname "$0")"
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     python3 tools/prep.py "$src" "$tmp"
@@ -16,6 +15,7 @@ case "${1:-}" in
     "$LINGOT" import app --dir "$tmp"
     ;;
   start)
+    cd "$(dirname "$0")"
     exec "$LINGOT" serve app --port "${PORT:-8080}"
     ;;
   *)
