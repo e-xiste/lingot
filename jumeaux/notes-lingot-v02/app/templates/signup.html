@@ -1,0 +1,8 @@
+<h1 class="text-2xl font-semibold">Inscription</h1>
+<form lingot-action="register" class="flex flex-col gap-4 max-w-sm">
+  <label ui="label">Adresse e-mail <input ui="input fluid" name="email" data-testid="signup-email" value="{{request.input.email}}"></label>
+  <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" data-testid="signup-password"></label>
+  <label ui="label">Nom affiché <input ui="input fluid" name="name" data-testid="signup-name" value="{{request.input.name}}"></label>
+  <button ui="button" data-testid="signup-submit">Créer le compte</button>
+</form>
+<p>Déjà un compte ? <a href="/login">Connexion</a></p>

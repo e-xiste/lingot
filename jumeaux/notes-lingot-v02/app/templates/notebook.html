@@ -1,0 +1,58 @@
+<div class="flex flex-wrap items-center gap-3">
+  <h1 class="text-2xl font-semibold" data-testid="notebook-title">{{notebook.name}}</h1>
+  <span ui="tag" data-testid="my-role" data-role="{{notebook.role}}">{{notebook.role}}</span>
+  <a data-testid="members-link" href="/notebooks/{{notebook.id}}/members" class="ml-auto">Membres</a>
+</div>
+
+<nav class="flex flex-wrap gap-2 items-center">
+  <a ui="button outlined small" href="/notebooks/{{notebook.id}}">Toutes</a>
+  <a ui="button outlined small" data-testid="filter-pinned" href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
+  {{#each keywords.rows as k}}
+  <a ui="tag secondary" data-testid="keyword-filter" data-word="{{k.word}}" data-count="{{k.note_count}}" href="/notebooks/{{notebook.id}}?keyword={{k.word}}">{{k.word}} ({{k.note_count}})</a>
+  {{/each}}
+</nav>
+
+{{#if notebook.role != 'reader'}}
+<form lingot-action="create_note" class="rounded-lg border border-surface-200 dark:border-surface-700 p-4 flex flex-col gap-3">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label ui="label">Titre <input ui="input fluid" name="title" data-testid="new-note-title"></label>
+  <label ui="label">Texte <textarea ui="textarea fluid" name="body" rows="4" data-testid="new-note-body"></textarea></label>
+  <div><button ui="button" data-testid="new-note-submit">Ajouter la note</button></div>
+</form>
+{{/if}}
+
+<ul class="flex flex-col gap-2">
+  {{#each notes.rows as n}}
+  <li ui="card" data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}" class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      {{#if n.pinned}}<span ui="badge warn">épinglée</span>{{/if}}
+      <a data-testid="note-link" href="/notes/{{n.id}}" class="font-medium">{{n.title}}</a>
+      <span data-testid="note-updated-at" data-updated-at="{{n.updated_at}}" class="ml-auto text-sm text-surface-500 dark:text-surface-400">{{n.updated_at}}</span>
+    </div>
+    <div class="flex flex-wrap gap-1">
+      {{#each n.keywords as w}}<span ui="tag secondary" data-testid="keyword" data-word="{{w}}">{{w}}</span>{{/each}}
+    </div>
+  </li>
+  {{else}}
+  <li ui="empty">Aucune note.</li>
+  {{/each}}
+</ul>
+
+{{#if notes.next_cursor}}
+<a ui="button outlined" data-testid="next-page" href="/notebooks/{{notebook.id}}?pinned={{params.pinned}}&amp;keyword={{params.keyword}}&amp;cursor={{notes.next_cursor}}">Page suivante</a>
+{{/if}}
+
+{{#if notebook.role == 'owner'}}
+<section ui="card" class="flex flex-col gap-3">
+  <h2 class="font-semibold">Gérer le carnet</h2>
+  <form lingot-action="rename_notebook" class="flex gap-2 items-end">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <label ui="label">Nom <input ui="input" name="name" value="{{notebook.name}}" data-testid="rename-name"></label>
+    <button ui="button secondary" data-testid="rename-submit">Renommer</button>
+  </form>
+  <form lingot-action="delete_notebook">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <button ui="button danger outlined" data-testid="delete-notebook">Supprimer le carnet</button>
+  </form>
+</section>
+{{/if}}

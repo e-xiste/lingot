@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Notes</title>
+  <link rel="icon" href="/static/icon.svg">
+</head>
+<body class="bg-surface-50 dark:bg-surface-950">
+  {{#if session.user_id}}
+  <header class="border-b border-surface-200 dark:border-surface-800 bg-surface-0 dark:bg-surface-900">
+    <nav class="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center gap-4">
+      <a href="/" class="font-semibold">Notes</a>
+      <a href="/reminders">Rappels</a>
+      <form method="get" action="/search" class="flex gap-2">
+        <input ui="input small" type="search" name="q" aria-label="Rechercher" placeholder="Rechercher">
+      </form>
+      <a href="/settings">Réglages</a>
+      <span class="ml-auto text-sm text-surface-500 dark:text-surface-400" data-testid="current-user" data-email="{{me.email}}">{{me.name}} · {{me.email}}</span>
+      <form lingot-action="auth_logout" lingot-then="/login">
+        <button ui="button text small" data-testid="logout">Déconnexion</button>
+      </form>
+    </nav>
+  </header>
+  {{/if}}
+  <main class="max-w-4xl mx-auto px-4 py-6 flex flex-col gap-6">
+    {{#if request.error}}
+    <div ui="message error" data-testid="form-error">
+      {{#if request.error == 'conflict'}}La note a été modifiée entre-temps : rechargez-la avant de l'enregistrer.
+      {{else if request.error == 'invalid_credentials'}}Adresse ou mot de passe incorrect.
+      {{else if request.error == 'email_taken'}}Cette adresse a déjà un compte.
+      {{else if request.error == 'email_invalid'}}Adresse e-mail invalide.
+      {{else if request.error == 'password_too_short'}}Le mot de passe doit faire 8 caractères au moins.
+      {{else if request.error == 'file_too_large'}}Fichier trop gros (2 Mio au plus).
+      {{else if request.error == 'file_empty'}}Fichier vide.
+      {{else if request.error == 'not_found'}}Élément introuvable.
+      {{else}}Saisie refusée ({{request.error}}{{#if request.error_field}}, champ {{request.error_field}}{{/if}}).
+      {{/if}}
+    </div>
+    {{/if}}
+    {{> content}}
+  </main>
+</body>
+</html>

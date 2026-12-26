@@ -1,0 +1,16 @@
+<h1 class="text-2xl font-semibold">Mes carnets</h1>
+<ul class="flex flex-col gap-2">
+  {{#each notebooks.rows as b}}
+  <li ui="card" data-testid="notebook-row" data-notebook-id="{{b.id}}" data-role="{{b.role}}" class="flex items-center gap-3">
+    <a data-testid="notebook-link" href="/notebooks/{{b.id}}" class="font-medium">{{b.name}}</a>
+    <span ui="tag secondary">{{b.role}}</span>
+    <span data-testid="note-count" data-count="{{b.note_count}}" class="ml-auto text-sm text-surface-500 dark:text-surface-400">{{b.note_count}} notes</span>
+  </li>
+  {{else}}
+  <li ui="empty">Aucun carnet pour l'instant.</li>
+  {{/each}}
+</ul>
+<form lingot-action="create_notebook" class="flex gap-2 items-end">
+  <label ui="label">Nouveau carnet <input ui="input" name="name" data-testid="notebook-name"></label>
+  <button ui="button" data-testid="notebook-submit">Créer</button>
+</form>

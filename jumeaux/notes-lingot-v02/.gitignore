@@ -1,0 +1,4 @@
+data/
+app/data/
+*.redb
+__pycache__/

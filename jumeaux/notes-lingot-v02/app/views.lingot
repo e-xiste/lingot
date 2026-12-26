@@ -1,0 +1,207 @@
+extern function app_keyword(w text) returns text from "textes.wasm";
+extern function app_keywords(doc json) returns json from "textes.wasm";
+extern function app_basename(name text) returns text from "textes.wasm";
+extern function app_search_ok(q text) returns bool from "textes.wasm";
+
+-- Une note telle que l'API l'écrit (annexe B).
+columns note_card(n, u, p) as
+  n.id, n.notebook_id, n.title, n.body,
+  u.email as author.email, p.name as author.name,
+  n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
+  array(select kw.word from note_keywords kw where kw.note_id = n.id
+        order by kw.word limit 10) as keywords,
+  (select count(*) from attachments a where a.note_id = n.id) as attachment_count;
+
+-- Gabarit commun : l'utilisateur courant.
+view who() returns one as
+  select u.email, p.name
+  from auth_user u
+  left join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy who: public;
+
+view me() returns one as
+  select u.email, p.name
+  from auth_user u
+  left join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy me: authenticated;
+
+view my_notebooks() as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  where m.user_id = session.user_id
+  order by b.name, b.id
+  limit 1000;
+policy my_notebooks: authenticated;
+
+view notebook(notebook_id id) returns one as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from notebooks b
+  join members m on m.notebook_id = b.id
+  where b.id = :notebook_id and m.user_id = session.user_id;
+policy notebook: is_member(:notebook_id) else not_found;
+
+view notebook_keywords(notebook_id id) as
+  select k.word, k.note_count
+  from notebook_keywords k
+  where k.notebook_id = :notebook_id and k.note_count > 0
+  order by k.word, k.id
+  limit 1000;
+policy notebook_keywords: is_member(:notebook_id) else not_found;
+
+view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
+  select note_card(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+policy notebook_notes: is_member(:notebook_id) else not_found;
+
+-- Filtre par mot-clé : parcourt l'index (carnet, mot, épingle, date).
+view keyword_notes(notebook_id id, pinned bool = null, keyword text = null) as
+  select note_card(n, u, p)
+  from note_keywords k
+  join notes n on n.id = k.note_id
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where k.notebook_id = :notebook_id and k.word = lower(:keyword)
+    and (:pinned is null or k.pinned = :pinned)
+  order by k.pinned desc, k.updated_at desc, k.note_id desc, k.id desc
+  page 20 max 100;
+policy keyword_notes: is_member(:notebook_id) else not_found and :keyword is not null;
+
+view members(notebook_id id) as
+  select m.user_id, m.email, p.name, m.role
+  from members m
+  left join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id
+  order by m.rank, m.email, m.id
+  limit 1000;
+policy members: is_member(:notebook_id) else not_found;
+
+view member(notebook_id id, user_id id) returns one as
+  select m.user_id, m.email, p.name, m.role
+  from members m
+  left join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id and m.user_id = :user_id;
+policy member: is_member(:notebook_id) else not_found;
+
+view note(note_id id) returns one as
+  select note_card(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where n.id = :note_id;
+policy note: can_read_note(:note_id) else not_found;
+
+-- Contexte de la page d'une note : mon rôle, le nom du carnet.
+view note_ctx(note_id id) returns one as
+  select n.id, n.notebook_id, b.name as notebook_name, m.role
+  from notes n
+  join notebooks b on b.id = n.notebook_id
+  join members m on m.notebook_id = n.notebook_id
+  where n.id = :note_id and m.user_id = session.user_id;
+policy note_ctx: can_read_note(:note_id) else not_found;
+
+view note_attachments(note_id id) as
+  select a.id, a.name, a.bytes
+  from attachments a
+  where a.note_id = :note_id
+  order by a.id
+  limit 10;
+policy note_attachments: can_read_note(:note_id) else not_found;
+
+view attachment_file(attachment_id id) returns one as
+  select a.doc from attachments a where a.id = :attachment_id;
+policy attachment_file: exists (select 1 from attachments a
+                                where a.id = :attachment_id and can_read_note(a.note_id)) else not_found;
+
+view versions(note_id id) as
+  select v.version, v.title, v.body,
+         u.email as author.email, p.name as author.name, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  left join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+policy versions: can_read_note(:note_id) else not_found;
+
+view version(note_id id, version int) returns one as
+  select v.note_id, v.version, v.title, v.body, u.email as author, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  where v.note_id = :note_id and v.version = :version;
+policy version: can_read_note(:note_id) else not_found;
+
+-- Recherche : chaque mot contenu dans le titre ou le texte (3.7).
+view search(q text = null) as
+  select note_card(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and length(trim(:q)) between 2 and 100
+    and word_count(:q) between 1 and 5
+    and contains_all(n.search, lower(trim(:q)))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100;
+policy search: authenticated;
+
+view api_search(q text) as
+  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 else 'invalid'
+  select note_card(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and contains_all(n.search, lower(trim(:q)))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100;
+policy api_search: authenticated;
+
+-- Le terme est-il valable ? (page /search : form-error)
+view search_term(q text = null) returns one as
+  select app_search_ok(:q) as ok
+  from auth_user u
+  where u.id = session.user_id;
+policy search_term: authenticated;
+
+view reminders() as
+  select note_card(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  left join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id and n.remind_on >= '0001-01-01'
+  order by n.remind_on, n.id
+  page 20 max 100;
+policy reminders: authenticated;
+
+view reminders_page() as
+  select n.id, n.title, n.remind_on, n.remind_on < today() as overdue, b.name as notebook_name
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join notebooks b on b.id = n.notebook_id
+  where m.user_id = session.user_id and n.remind_on >= '0001-01-01'
+  order by n.remind_on, n.id
+  page 50;
+policy reminders_page: authenticated;
+
+-- Sans route : déclare l'index de trigrammes de notes.search, que la recherche
+-- par carnet (vues search, api_search) emploie pour un mot rare.
+view search_index(q text = null) as
+  select n.id
+  from notes n
+  where is_member(n.notebook_id)
+    and contains_all(n.search, lower(trim(:q)))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_index: authenticated;
