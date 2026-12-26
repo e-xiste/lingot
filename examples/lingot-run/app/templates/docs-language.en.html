@@ -67,7 +67,7 @@ view note_detail(note_id id) returns one as
 {{/code}}
 <ul>
 <li>Every view is bounded: <code>returns one</code> (an object, 404 without a row), <code>page n</code> (cursor pagination, the order ends with <code>id</code>) or <code>limit n</code> (1000 at most).</li>
-<li>Page N typed by hand, with or without a filter: <code>page 20 numbered 50</code>. The view receives <code>page int = 1</code>, and the page passes it with <code>page =&gt; :page</code>. Page N skips the (N − 1) × 20 rows that pass the filter; k × size is at most 100,000, and <code>lingot explain</code> writes that cost. The links of the <code>paginator</code> component then follow by cursor.</li>
+<li>Page N typed by hand, with or without a filter: <code>page 20 numbered 50</code>. The view receives <code>page int = 1</code>, and the page passes it with <code>page =&gt; :page</code>. Page N skips the (N − 1) × 20 rows that pass the filter; k × size is at most <code>[server] max_rows_read</code> (200,000 by default, can be raised), and <code>lingot explain</code> writes that cost. The links of the <code>paginator</code> component then follow by cursor.</li>
 <li>Every column is written with its table alias (<code>n.title</code>); an expression carries <code>as name</code>.</li>
 <li><code>join</code> and <code>left join</code> on an equality between columns, or with a parameter (<code>on s.id = :service_id</code>). The <code>on</code> of a <code>left join</code> may add other conditions on the joined table.</li>
 <li><code>where</code>: comparisons, <code>between</code>, <code>in ('a', 'b')</code>, <code>is [not] null</code>, <code>[not] exists (...)</code> (nestable) and predicates. An optional filter has a single form: <code>(:p is null or ...)</code>.</li>
@@ -308,7 +308,7 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 {{/code}}
 <ul>
-<li>The <code>&#123;name&#125;</code> segments of the path are parameters without a default; the others come from the query string. An empty value is <code>null</code>; a malformed value gives 400, or, with <code>day date = null else 'bad_day'</code>, the default and that code in <code>request.error</code>.</li>
+<li>The <code>&#123;name&#125;</code> segments of the path are parameters without a default; the others come from the query string. An empty value is <code>null</code>; a malformed value gives 400 (404 for a path segment: <code>/cities/0</code> names nothing), or, with <code>day date = null else 'bad_day'</code>, the default and that code in <code>request.error</code>.</li>
 <li><code>load</code> takes named arguments: a page parameter, a literal or <code>session.user_id</code>. A <code>load</code> does not read another <code>load</code>. <code>load b = all_bookings(...) or my_bookings(...)</code> takes the first view whose rule admits the caller; <code>download "/e.csv" () from all_bookings() or my_bookings() as csv;</code> does the same for a file.</li>
 <li>A page's access follows from the views it loads: an anonymous visitor is sent to the login page, a refused rule gives 403, an empty <code>returns one</code> view gives 404. A page without <code>load</code> is public, unless <code>authenticated</code>.</li>
 <li><code>layout "base.html" load me = who();</code> loads, for every page of that shared layout, what it displays (the current user, a menu). The view is <code>public</code>; a <code>returns one</code> view without a row leaves its fields <code>null</code> there.</li>

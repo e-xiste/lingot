@@ -1028,6 +1028,9 @@ pub fn check(src: &SourceSet) -> Checked {
         files: &files,
         uses_visitor: false,
         no_browser: false,
+        max_rows_read: config
+            .as_ref()
+            .map_or(ir::DEFAULT_MAX_ROWS_READ, |cfg| cfg.max_rows_read),
         allow_absent: false,
         absent_not_null: Vec::new(),
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
@@ -3238,16 +3241,19 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
             }
             if let Some((k, ksp)) = v.numbered {
                 // La page k se lit en sautant (k − 1) pages : au plus
-                // 100 000 lignes passées, à la plus grande taille de page.
+                // 100 000 lignes passées à la plus grande taille de page, ou
+                // `[server] max_rows_read` s'il est plus grand (budget
+                // relevable, suite de #3, 26 décembre 2026).
                 let size = v.page_max.map_or(n, |m| m.0);
-                if k == 0 || k.saturating_mul(size) > NUMBERED_ROWS {
+                let rows = NUMBERED_ROWS.max(c.max_rows_read);
+                if k == 0 || k.saturating_mul(size) > rows {
                     c.err(
                         "E0402",
                         ksp,
                         format!("highest page number {k} is out of range for pages of {size} rows"),
                         format!(
-                            "write `numbered k` with k between 1 and {}: reaching page k reads the (k − 1) × {size} rows before it, at most {NUMBERED_ROWS}; past that, keep cursor links (`next_cursor`), or narrow the list with a filter",
-                            (NUMBERED_ROWS / size.max(1)).max(1)
+                            "write `numbered k` with k between 1 and {}: reaching page k reads the (k − 1) × {size} rows before it, at most {rows} (`[server] max_rows_read`, or 100000 if it is smaller); raise `max_rows_read` for more, keep cursor links (`next_cursor`), or narrow the list with a filter",
+                            (rows / size.max(1)).max(1)
                         ),
                     );
                     ok = false;

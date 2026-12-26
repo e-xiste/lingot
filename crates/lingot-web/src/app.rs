@@ -2260,6 +2260,15 @@ fn url_params<'p>(
                     soft = soft.or(Some(code));
                     dropped.push(pi);
                 }
+                // Un segment du chemin qui ne se lit pas (`/cities/0`,
+                // `/cities/abc` pour `{id}`) : l'adresse ne désigne rien,
+                // 404 ; la raison et la phrase restent celles du paramètre
+                // (26 décembre 2026, suite de #3).
+                (Some(_), _) => {
+                    let mut r = bad_param_page(&b);
+                    *r.status_mut() = StatusCode::NOT_FOUND;
+                    return Err(r);
+                }
                 _ => return Err(bad_param_page(&b)),
             },
         }

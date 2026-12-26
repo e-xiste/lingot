@@ -691,7 +691,8 @@ async fn the_stream_of_a_page_is_judged_with_the_parameters_of_the_page() {
     // Paramètre absent ou mal formé : le 400 de la page.
     refused_like_the_page(port, "/q", Some(&ana), 400, "invalid_param").await;
     refused_like_the_page(port, "/q?id=x", Some(&ana), 400, "invalid_param").await;
-    refused_like_the_page(port, "/item/x", Some(&ana), 400, "invalid_param").await;
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    refused_like_the_page(port, "/item/x", Some(&ana), 404, "invalid_param").await;
 
     // `returns one` sans ligne : 404. La tâche d'un autre, une tâche absente.
     refused_like_the_page(port, "/own/2", Some(&ana), 404, "not_found").await;

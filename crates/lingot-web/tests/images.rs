@@ -447,7 +447,8 @@ async fn the_view_policy_applies_and_private_images_stay_private() {
     }
     // Ligne absente : la règle refuse (403) ; paramètre mal formé : 400.
     assert_eq!(get(port, "/photos/99", Some(&ana), &[]).await.status, 403);
-    assert_eq!(get(port, "/photos/abc", Some(&ana), &[]).await.status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(get(port, "/photos/abc", Some(&ana), &[]).await.status, 404);
 
     // Vue `public` qui ne lit pas l'appelant : un cache partagé peut garder
     // l'image (et la revalide).

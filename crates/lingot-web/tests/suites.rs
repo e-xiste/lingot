@@ -524,7 +524,8 @@ async fn a_caller_without_token_is_refused_before_any_validation() {
     }
     // Une page ouverte à tous garde son 400.
     let (status, _) = get(port, "/slots/abc").await;
-    assert_eq!(status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(status, 404);
 }
 
 // ---- 3. Liste de valeurs nues ----
@@ -578,7 +579,8 @@ async fn a_malformed_page_parameter_takes_its_default_and_its_code() {
     let (status, _) = get(port, &format!("/slots/{svc}?q=abc")).await;
     assert_eq!(status, 400);
     let (status, _) = get(port, "/slots/abc?day=nope").await;
-    assert_eq!(status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(status, 404);
 
     // Le message d'un formulaire l'emporte sur le code du paramètre.
     let path = format!("/slots/{svc}");

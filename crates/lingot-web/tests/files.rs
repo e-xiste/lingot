@@ -690,7 +690,8 @@ async fn access_follows_the_policy_of_the_view() {
     assert_eq!(missing.status, 403);
     // Paramètre mal formé : 400, comme une page.
     let bad = send(port, "GET", "/attachments/abc", &[("cookie", &ana)], b"").await;
-    assert_eq!(bad.status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(bad.status, 404);
     // Un autre utilisateur n'envoie rien dans la réservation d'autrui.
     let done = post(
         port,

@@ -6647,3 +6647,28 @@ Les réponses sont identiques sur 48 préfixes. Le compte de `q=sa` (première m
 - Rapidité et coût : l'agent écrit la suggestion comme en SQL, avec `desc` ou `0 - x`, sans table de préfixes précalculés ni choix de plan.
 - Performance : un préfixe fréquent s'arrête à la page, un préfixe rare ne lit que ses lignes. Le pire cas, autour de la borne, lit environ deux fois la borne.
 - Capacité : rien n'est retiré. L'index déduit en plus coûte une écriture par ligne, et seulement aux vues qui ont cette forme.
+
+## Segment du chemin illisible : 404 (26 décembre 2026, suite de #3)
+
+**Problème.** L'agent neuf d'Atlas échoue à F3-08 : `/cities/0` doit répondre 404, puisqu'aucune ville n'a cet identifiant. Lingot répondait 400, parce que 0 n'est pas un `id`. Pour obtenir 404, il fallait déclarer le segment en `text` et le convertir à la main.
+
+**Décision.**
+- Sur une page ou un `download`, un segment `{nom}` du chemin qui ne se lit pas dans son type répond 404. La page introuvable de l'application est rendue, et `X-Lingot-Error` garde `invalid_param` pour le diagnostic.
+- La chaîne de requête garde 400, ainsi que `else '<code>'`. L'API garde 400 avec `param` et `expected` : un programme y apprend quoi corriger.
+- Onze essais de `lingot-web` passent de 400 à 404, avec un commentaire daté. Aucune suite d'acceptation gelée ne teste ce cas.
+
+**Face à l'objectif.**
+- Capacité et rapidité : « une adresse qui ne désigne rien répond 404 » s'écrit sans contournement, comme dans tout cadre web.
+- Coût : l'agent perd la phrase du 400 dans la page, mais `X-Lingot-Error` et le journal la gardent.
+- Performance : sans effet.
+
+## Borne de `numbered k` : un budget relevable (26 décembre 2026, suite de #3)
+
+**Problème.** L'agent neuf d'Atlas ne sert pas `?q=sa&page=N` au-delà de 1 000 pages : k × taille plafonnait à 100 000 lignes sautées (E0402), sans moyen de le relever. `sa` désigne 187 642 villes sur un million. Avec ce plafond, ses dernières pages restaient hors d'atteinte. L'agent est revenu aux curseurs, et F2-16/18/19, V1-03/04 échouent. Symfony lit ces pages par `OFFSET`.
+
+**Décision.** La borne vaut `[server] max_rows_read` (200 000 par défaut), et jamais moins de 100 000. Relever le budget de lecture relève la page la plus haute. La correction d'E0402 le dit. `lingot explain` écrit toujours ce qu'une page lit au plus.
+
+**Face à l'objectif.**
+- Capacité : une liste filtrée de 200 000 lignes se pagine par numéro jusqu'au bout. Le plafond fixe était un mur, contraire à la règle des budgets relevables.
+- Performance : une page lointaine coûte ses lignes sautées, comme un `OFFSET`. Ce coût reste borné par le budget de lecture, qui est déclaré.
+- Rapidité : plus de précalcul de positions (8 millions de lignes chez l'agent d'Atlas) pour atteindre la page N.

@@ -437,7 +437,8 @@ async fn access_follows_the_rule_of_the_view() {
     assert_eq!(get(s.port, "/lists/99/entries.csv", Some(&a)).await.status, 403);
     // Paramètre mal formé : 400 ; `check` de la vue : son code.
     let r = get(s.port, "/lists/abc/entries.csv", Some(&a)).await;
-    assert_eq!(r.status, 400, "{}", r.head);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(r.status, 404, "{}", r.head);
     let r = get(s.port, "/lists/1/entries.csv?q=e", Some(&a)).await;
     assert_eq!((r.status, r.error()), (400, Some("query_too_short")));
     // Le compte 2 exporte sa liste, et seulement elle.

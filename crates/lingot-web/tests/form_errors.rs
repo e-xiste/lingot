@@ -483,7 +483,8 @@ async fn a_refused_page_is_rendered_in_the_layout_without_its_data() {
 
     // 400 : paramètre mal formé, dans la mise en page.
     let r = send(s.port, "GET", "/books/abc", &[("cookie", &bob)], "").await;
-    assert_eq!(r.status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(r.status, 404);
     assert!(
         r.body.contains("<header id=\"nav\">") && r.body.contains("data-lingot-reason=\"invalid_param\""),
         "{}",

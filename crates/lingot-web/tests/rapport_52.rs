@@ -225,11 +225,14 @@ async fn rapport_52_b1_the_application_has_its_own_not_found_page() {
         assert!(body.contains("<main>"), "dans la mise en page : {body}");
         assert!(!body.contains("data-lingot-status"), "{body}");
     }
-    // Un paramètre mal formé (400) garde la phrase de Lingot, non indexée.
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin
+    // illisible ne désigne rien ; 404, la page introuvable de l'application,
+    // non indexée, la raison `invalid_param` dans l'en-tête.
     let r = get(s.port, "/n/abc", &[]).await;
-    assert_eq!(r.status, 400);
+    assert_eq!(r.status, 404);
     assert_eq!(r.header("x-robots-tag"), Some("noindex"));
-    assert!(r.text().contains("data-lingot-status=\"400\""), "{}", r.text());
+    assert_eq!(r.header("x-lingot-error"), Some("invalid_param"));
+    assert!(r.text().contains("<h1>Page introuvable</h1>"), "{}", r.text());
 }
 
 const CACHE_SOURCE: &str = "table notes (id id primary key, title text not null);

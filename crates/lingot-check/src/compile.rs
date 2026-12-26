@@ -155,6 +155,9 @@ pub struct Compiler<'a> {
     /// L'action compilée remplit une colonne `not null default
     /// session.visitor` (issue #35) ; relevé et remis à zéro par action.
     pub no_browser: bool,
+    /// `[server] max_rows_read` : relève la borne de `numbered k` (suite de
+    /// #3, 26 décembre 2026).
+    pub max_rows_read: u64,
     /// Issue #11 : `= absent` admis (paramètres d'une action).
     pub allow_absent: bool,
     /// Rapport n° 84, M4 : les paramètres `= absent` écrits par `set` dans

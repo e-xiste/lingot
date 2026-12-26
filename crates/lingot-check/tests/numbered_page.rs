@@ -46,15 +46,17 @@ fn a_numbered_page_receives_page_and_explains_what_it_reads() {
 #[test]
 fn a_numbered_page_is_bounded_and_its_place_is_named() {
     // k × taille > 100 000 : refusé, la correction donne la borne.
+    // Règle changée le 26 décembre 2026 (suite de #3) : la borne est
+    // `max_rows_read` s'il dépasse 100 000, 200 000 par défaut.
     let res = check(&app(&format!(
-        "{LIST} page 100 numbered 2000 scan (places);\npolicy list: public;"
+        "{LIST} page 100 numbered 2001 scan (places);\npolicy list: public;"
     )));
     let e = res
         .errors
         .iter()
         .find(|e| e.code == "E0402")
         .unwrap_or_else(|| panic!("{:#?}", res.errors));
-    assert!(e.fix.contains("k between 1 and 1000"), "{e:?}");
+    assert!(e.fix.contains("k between 1 and 2000"), "{e:?}");
     let res = check(&app(&format!(
         "{LIST} page 20 numbered 0 scan (places);\npolicy list: public;"
     )));
@@ -171,4 +173,31 @@ fn numbered_is_placed_and_page_is_read_only_by_a_check() {
         "view list() as check :page <= 3 else 'too_far' select p.id from places p order by p.id page 3 numbered 5 scan (places);\npolicy list: public;",
     ));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
+}
+
+#[test]
+fn raising_max_rows_read_raises_the_highest_page_number() {
+    // Suite de #3 (26 décembre 2026) : la borne suit `[server]
+    // max_rows_read` quand il dépasse 100 000 ; c'est un budget relevable.
+    let toml = TOML.replace("port = 8080\n", "port = 8080\nmax_rows_read = 12000000\n");
+    let mut set = app(&format!(
+        "{LIST} page 25 max 100 numbered 100000 scan (places);\npolicy list: public;"
+    ));
+    set.toml = Some(toml.clone());
+    let res = check(&set);
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let mut set = app(&format!(
+        "{LIST} page 25 max 100 numbered 120001 scan (places);\npolicy list: public;"
+    ));
+    set.toml = Some(toml);
+    let res = check(&set);
+    let e = res
+        .errors
+        .iter()
+        .find(|e| e.code == "E0402")
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(
+        e.fix.contains("k between 1 and 120000") && e.fix.contains("max_rows_read"),
+        "{e:?}"
+    );
 }

@@ -1682,3 +1682,5 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Issue #12 : page fusionnée (« les messages de ceux que je suis » paginés par jointure, sans fil écrit à la publication). Grand jeu de Fil : publication à 64 connexions p50 53 → 16 ms, compte aux 50 000 abonnés sans aucun lot (3 à 10 s de diffusion avant), fil de 3 000 comptes suivis en ~6 ms.
 - Issue #36 : l'essai `a_full_hash_queue_makes_a_visitor_wait` ne compte plus les refus de la file après l'attente d'une seconde (attendus sur une machine chargée) ; il garde le défaut visé, un refus immédiat d'un client dans ses places. 20/20.
 - Issue #32 (moitié suggestion) : `starts_with` sous un tri servi par un autre index pose une présélection par préfixe ; `0 - x` se lit `x desc`. Suggestion `sa` d'Atlas, premier appel 417 → 1,9 ms, réponses identiques sur 48 préfixes. Le compte de `q=sa` reste à faire.
+- Suite de #3 : un segment du chemin illisible (`/cities/0`) répond 404 sur une page ou un `download`, avec la page introuvable de l'application ; l'API garde 400.
+- Suite de #3 : la borne de `numbered k` suit `[server] max_rows_read` (200 000 par défaut, jamais moins de 100 000).

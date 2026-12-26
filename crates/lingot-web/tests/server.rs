@@ -275,7 +275,8 @@ async fn pages_forms_and_escaping() {
         Some("/")
     );
     // Paramètre mal formé : 400. Liste d'autrui : 403.
-    assert_eq!(send(port, "GET", "/lists/abc", &[cookie], "").await.status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(send(port, "GET", "/lists/abc", &[cookie], "").await.status, 404);
     assert_eq!(
         send(port, "GET", "/lists/1?done=maybe", &[cookie], "").await.status,
         400

@@ -170,7 +170,8 @@ async fn the_module_goes_only_to_a_page_whose_typed_parameters_read() {
         );
     }
     // Ce que le module évite : `/notes/abc` est un 400, pas une page.
-    assert_eq!(send(s.port, "GET", "/notes/abc", &[], "").await.status, 400);
+    // Règle changée le 26 décembre 2026 (suite de #3) : un segment du chemin illisible répond 404, raison `invalid_param` gardée.
+    assert_eq!(send(s.port, "GET", "/notes/abc", &[], "").await.status, 404);
 }
 
 #[tokio::test]
