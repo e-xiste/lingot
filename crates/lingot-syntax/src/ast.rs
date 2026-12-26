@@ -540,6 +540,11 @@ pub struct Select {
     pub group_by: Vec<Expr>,
     pub order_by: Vec<OrderItem>,
     pub limit: Option<(u64, Span)>,
+    /// `array(select ... limit <expr> max n offset <expr>)` (26 décembre
+    /// 2026, #39) : la taille calculée, bornée par `limit` (le `max`), et
+    /// les lignes sautées. Dans un `array(...)` seulement.
+    pub limit_by: Option<Expr>,
+    pub offset: Option<Expr>,
     pub span: Span,
 }
 

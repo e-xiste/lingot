@@ -2831,6 +2831,22 @@ impl<'a, R: Reader> Exec<'a, R> {
         } else {
             0
         };
+        // #39 : taille calculée et lignes sautées d'un `array(...)`, jugées
+        // sur la ligne extérieure. L'ordre est celui d'un index : les lignes
+        // sautées ne sont pas projetées, et comptent au budget de lecture.
+        let mut limit = q.limit;
+        if let Some(e) = &q.limit_by {
+            match self.eval(e, s)? {
+                Value::Int(n) if n >= 1 && q.limit.is_some_and(|m| n as u64 <= m) => limit = Some(n as u64),
+                _ => return Err(ExecError::Failed("invalid_param".into())),
+            }
+        }
+        if let Some(e) = &q.offset {
+            match self.eval(e, s)? {
+                Value::Int(n) if n >= 0 => skip = n as u64,
+                _ => return Err(ExecError::Failed("invalid_param".into())),
+            }
+        }
         let skipped = skip > 0;
         let mut out: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
         let mut next_cursor = None;
@@ -2863,7 +2879,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                     // Tri en mémoire borné par `limit` : on ne garde que les
                     // meilleures lignes vues, pas toute la lecture.
                     if sorted
-                        && let Some(l) = q.limit
+                        && let Some(l) = limit
                         && out.len() >= (l as usize).saturating_mul(2).max(1024)
                     {
                         sort_rows(&mut out, &q.sort);
@@ -2877,7 +2893,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         last_key.extend_from_slice(&s.lead_key);
                         return Ok(true);
                     }
-                    Ok(sorted || q.limit.is_none_or(|l| (out.len() as u64) < l))
+                    Ok(sorted || limit.is_none_or(|l| (out.len() as u64) < l))
                 },
                 cursor,
             )?;
@@ -2905,7 +2921,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             // Le curseur est contrôlé même si la requête est vide d'avance.
             self.drive(q, s, &mut |_, _| Ok(false), cursor)?;
         }
-        if let Some(l) = q.limit {
+        if let Some(l) = limit {
             out.truncate(l as usize);
         }
         self.ext_columns(q, &mut out)?;

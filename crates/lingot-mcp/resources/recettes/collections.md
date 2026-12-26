@@ -29,6 +29,8 @@ En JSON : `{"id": 1, "title": "...", "keywords": [{"id": 3, "word": "idée"}]}`.
 
 Une seule expression **sans alias** rend des valeurs nues : `array(select k.word from ... limit 20) as words` donne `"words": ["idée", "plan"]`, lu par `{{#each n.words as w}}{{w}}{{/each}}`. Avec `k.word as word`, ou plusieurs colonnes : des objets, lus par `{{k.word}}`.
 
+Taille et page choisies par l'appelant (contrat d'API `{"count", "page", "rows"}`) : `limit coalesce(:size, 25) max 100 offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)`. La taille va de 1 au `max` littéral, le décalage est positif ou nul ; sinon 400 `invalid_param`. `offset` exige un ordre servi par un index (pas d'expression dans l'`order by`) : les lignes sautées sont lues, non projetées, et comptent au budget de lecture.
+
 `array` n'existe que dans la projection d'une vue. Pour filtrer sur les lignes liées, utilise `exists` dans le `where` :
 
 ```sql

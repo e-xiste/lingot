@@ -48,6 +48,9 @@ struct Parser<'a> {
     /// Le prochain `select` est le corps d'une vue : seul lui peut être
     /// suivi de `scan (...)`. Consommé à l'entrée de `select`.
     view_body: bool,
+    /// Le prochain `select` est celui d'un `array(...)` : seul lui admet
+    /// `limit <expr> max n` et `offset`. Consommé à l'entrée de `select`.
+    array_body: bool,
 }
 
 /// Imbrication maximale des expressions, et nombre maximal d'opérateurs
@@ -75,6 +78,7 @@ pub fn parse_source_full(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, V
         depth: 0,
         terms: 0,
         view_body: false,
+        array_body: false,
     };
     let mut decls = Vec::new();
     let mut broken = Vec::new();
@@ -2228,6 +2232,7 @@ impl<'a> Parser<'a> {
 
     fn select(&mut self) -> PResult<Select> {
         let view_body = std::mem::take(&mut self.view_body);
+        let array_body = std::mem::take(&mut self.array_body);
         let span = self.bump().span;
         if self.is_kw("distinct") {
             return self.unsupported(
@@ -2236,7 +2241,7 @@ impl<'a> Parser<'a> {
             );
         }
         let items = self.select_items(true)?;
-        self.select_rest(view_body, span, items)
+        self.select_rest(view_body, array_body, span, items)
     }
 
     /// Les colonnes d'un `select` (`from` les suit) ou d'un `columns`.
@@ -2295,7 +2300,13 @@ impl<'a> Parser<'a> {
     }
 
     /// La suite d'un `select`, à partir de `from`.
-    fn select_rest(&mut self, view_body: bool, span: Span, items: Vec<SelectItem>) -> PResult<Select> {
+    fn select_rest(
+        &mut self,
+        view_body: bool,
+        array_body: bool,
+        span: Span,
+        items: Vec<SelectItem>,
+    ) -> PResult<Select> {
         self.expect_kw("from", "a select reads from a table: `select ... from table alias`")?;
         let mut series = None;
         let each = self.is_kw("json_each");
@@ -2422,15 +2433,47 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        // `limit <expr> max n [offset <expr>]` (26 décembre 2026, #39) : dans
+        // un `array(...)` seulement, une taille calculée bornée par `max`, et
+        // des lignes sautées.
+        let mut limit_by = None;
+        let mut offset = None;
         let limit = if self.eat_kw("limit") {
-            Some(self.uint("a row limit")?)
+            if array_body && !matches!(self.peek(), Tok::Int(_)) {
+                limit_by = Some(self.expr()?);
+                if !self.eat_kw("max") {
+                    return self.unexpected(
+                        "`max`",
+                        "a computed limit has a literal maximum: `limit coalesce(:size, 25) max 100`",
+                    );
+                }
+                Some(self.uint("a maximum row limit")?)
+            } else {
+                let n = self.uint("a row limit")?;
+                if array_body && self.eat_kw("max") {
+                    limit_by = Some(Expr {
+                        kind: ExprKind::Int(n.0 as i64),
+                        span: n.1,
+                    });
+                    Some(self.uint("a maximum row limit")?)
+                } else {
+                    Some(n)
+                }
+            }
         } else {
             None
         };
+        if array_body && limit.is_some() && self.eat_kw("offset") {
+            offset = Some(self.expr()?);
+        }
         if self.is_kw("offset") {
             return self.unsupported(
                 "`offset`",
-                "use cursor pagination: end the view with `page n` and pass `cursor`",
+                if array_body {
+                    "in an `array(...)`, `offset` follows the limit: `order by x.rank limit :size max 100 offset (:page - 1) * :size`"
+                } else {
+                    "use cursor pagination: end the view with `page n` and pass `cursor`; to jump to page N, `page 20 numbered 50`"
+                },
             );
         }
         if self.is_kw("union") || self.is_kw("intersect") || self.is_kw("except") {
@@ -2457,6 +2500,8 @@ impl<'a> Parser<'a> {
             group_by,
             order_by,
             limit,
+            limit_by,
+            offset,
             span,
         })
     }
@@ -2943,6 +2988,7 @@ impl<'a> Parser<'a> {
                     if !self.is_kw("select") {
                         return self.unexpected("`select`", &format!("write `{text}(select ...)`"));
                     }
+                    self.array_body = text == "array";
                     let select = Box::new(self.select()?);
                     self.expect(Tok::RParen, "close the subquery with `)`")?;
                     if text == "exists" {

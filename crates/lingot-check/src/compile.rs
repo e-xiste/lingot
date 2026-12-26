@@ -4684,6 +4684,8 @@ impl<'a> Compiler<'a> {
             project,
             sort,
             limit,
+            limit_by: None,
+            offset: None,
             page: None,
             page_max: None,
             numbered: None,
@@ -4888,6 +4890,50 @@ impl<'a> Compiler<'a> {
                 return None;
             }
         }
+        // #39 : taille calculée et lignes sautées, jugées sur la ligne
+        // extérieure (paramètres et colonnes de la vue), jamais sur celles
+        // de la sous-requête.
+        let mut p = p;
+        for (e, what) in [(&sub.limit_by, "limit"), (&sub.offset, "offset")] {
+            let Some(e) = e else { continue };
+            let t = self.expr(unit, scopes, penv, e, Some(ColType::Int), &mut None)?;
+            if t.ty.is_some_and(|ty| ty != ColType::Int) {
+                self.err(
+                    "E0404",
+                    e.span,
+                    format!("the `{what}` of `array(select ...)` is not an `int`"),
+                    "compute it from integer parameters or columns of the outer row: `limit coalesce(:size, 25) max 100 offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)`",
+                );
+                return None;
+            }
+            let ce = Box::new(t.e);
+            if what == "limit" {
+                p.query.limit_by = Some(ce);
+            } else {
+                p.query.offset = Some(ce);
+            }
+        }
+        if (sub.offset.is_some() || sub.limit_by.is_some()) && p.query.grouped {
+            self.err(
+                "E0404",
+                sub.limit_by
+                    .as_ref()
+                    .or(sub.offset.as_ref())
+                    .map_or(sub.span, |e| e.span),
+                "a grouped `array(select ...)` has a literal `limit` and no `offset`",
+                "write `limit n` with a number from 1 to 100; to page a list, select rows of a table instead of groups",
+            );
+            return None;
+        }
+        if sub.offset.is_some() && !p.query.sort.is_empty() {
+            self.err(
+                "E0404",
+                sub.offset.as_ref().map_or(sub.span, |o| o.span),
+                "`offset` in `array(select ...)` needs an `order by` that an index serves: this one sorts in memory",
+                "order by the columns of an index of the first table, after its equalities (`order by o.rank` with an index `(bucket, rank)`), or declare that index",
+            );
+            return None;
+        }
         let correlated = p.query.steps.iter().any(|s| {
             let mut d = Vec::new();
             match &s.access {
@@ -5052,6 +5098,8 @@ impl<'a> Compiler<'a> {
             group_by: Vec::new(),
             order_by: Vec::new(),
             limit: None,
+            limit_by: None,
+            offset: None,
             span: cond.map_or(table.span, |c| c.span),
         };
         self.moving = (!moving.is_empty()).then(|| (slot, moving.to_vec()));

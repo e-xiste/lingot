@@ -1360,6 +1360,12 @@ pub struct Query {
     /// Tri en mémoire ; vide si l'index sert l'ordre.
     pub sort: Vec<SortKey>,
     pub limit: Option<u64>,
+    /// `array(select ... limit <expr> max n offset <expr>)` (#39) : la
+    /// taille calculée pour chaque ligne extérieure, de 1 à `limit`, et les
+    /// lignes sautées, dans l'ordre de l'index (jamais un tri en mémoire).
+    /// Hors bornes, ou `null` : `invalid_param`.
+    pub limit_by: Option<Box<CExpr>>,
+    pub offset: Option<Box<CExpr>>,
     /// Taille de page : pagination par curseur sur l'index de la première
     /// table.
     pub page: Option<u64>,

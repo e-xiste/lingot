@@ -6764,3 +6764,15 @@ Tous deux ont échoué à F1-05 et F2-03.
 **Changement.** Un numéro inférieur à 1, ou un tri inconnu, suit le `else` du paramètre de la page comme une valeur mal formée : le défaut est pris, la page est rendue (200) et `request.error` porte le code. E0510 admet `else` sur `sort text = null` quand il est passé par `sort => :sort`. Sans `else`, la réponse reste 400. Au-delà de k (F2-16, `page=999999`), la page est vide quand la liste finit avant la page k + 1 : une ligne lue après les k pages le dit, pour le coût de la page k. Sinon 400, `else` ou non, car on ne peut pas dire sans lire plus si la page existe.
 
 **Face à l'objectif.** Un paramètre de liste refusé « avec message sur la page » est un besoin courant. Il coûtait à l'agent des vues générées ou un écart. La règle existante (`else` sur un paramètre de page) couvre désormais toutes les valeurs qu'une vue refuse pour la pagination. Aucun coût d'exécution, rien de retiré : le 400 reste le défaut.
+
+## Taille calculée et `offset` dans `array(...)` (26 décembre 2026, #39)
+
+**Manque.** Le contrat d'API d'Atlas rend `{"count", "page", "rows"}` pour toute page, avec ou sans filtre. Une vue paginée rend `{"rows", "next_cursor"}`, et l'`array(...)` d'une vue `returns one` n'avait qu'un `limit` littéral, sans décalage. L'agent neuf d'Atlas a écrit quatre vues presque identiques, une par taille, et ne servait que la page 1 sous un filtre (V1-03 en échec).
+
+**Ajout.** Dans un `array(select ...)` seulement : `limit <expr> max n offset <expr>`.
+- La taille va de 1 au `max` littéral (≤ 100), le décalage est positif ou nul ; sinon `invalid_param`.
+- Les deux se jugent sur la ligne extérieure.
+- `offset` exige un ordre servi par un index : les lignes sautées sont lues sans être projetées, et comptent au budget de lecture, comme les pages de `numbered`.
+- Hors d'un `array`, `offset` reste refusé (E0110) au profit de `page n numbered k`.
+
+**Face à l'objectif.** Un contrat d'API imposé par un client est courant. Sans cet ajout, l'agent le contourne par des vues dupliquées, ou le manque. Le coût d'exécution est celui de `numbered` (lignes sautées, bornées par le budget de lecture) ; une liste paginée par curseur reste la voie rapide. Rien n'est retiré.

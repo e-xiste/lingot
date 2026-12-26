@@ -1695,3 +1695,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
   - V1-03 (API avec `q` au-delà de la page 1 : pas d'`offset` dans `array(...)`).
 - `{{number x}}` : les deux agents neufs d'Atlas avaient écrit leur propre groupement par milliers, avec une espace ordinaire (F1-05, F2-03, F3-01, K6-01 en 1re passe). Le correctif d'E0204 cite toutes les fonctions.
 - Pagination : un numéro inférieur à 1 ou un tri inconnu suit le `else` du paramètre de la page (E0510 admet `sort text = null`). Au-delà de `numbered k`, la page est vide si la liste finit avant.
+- #39 (partie `array`) : `array(select ... limit <expr> max n offset <expr>)`, pour un contrat d'API `{count, page, rows}` (V1-03 d'Atlas). `offset` exige un ordre servi par un index ; il reste refusé hors d'un `array`.
