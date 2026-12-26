@@ -67,3 +67,9 @@ Total : 25 `lingot check` (plus ~15 `lingot explain`/`access`), 11 en échec don
 - Lignes écrites : `.lingot` 7 fichiers / 428 lignes ; gabarits 17 / 428 ; CSS 89 ; JavaScript 209 ; `lingot.toml` 27 ; shell 25 ; Python 150 (prep.py, gen.py) ; Rust 244 (module d'export, kit généré non compté) ; SVG 1.
 - `unscoped` : 0 (aucune écriture hors du navigateur auteur ; le thème et les propositions sont rattachés à `session.visitor`).
 - Fin : 2026-12-26 20:02 CET.
+
+## Tour de correction (2026-12-26, 20:12 → 20:30)
+Essais en échec : A5-01 (375 px), F10-02 et V1-03 (API).
+- A5-01 : cause trouvée en rejouant à 375 px avec un nom de pays long (absent de mes jeux synthétiques) : le `<select>` du filtre de pays prend la largeur de son option la plus longue (709 px). Correction CSS : `.field { min-width: 0; max-width: 100% }`, `select { max-width: 100% }`. Revérifié : aucune page ne déborde, avec et sans JavaScript.
+- F10-02, V1-03 : l'API ignorait `sort`. Nouvelle table `orderings (k, pos, city_id)` remplie à l'import (4 tris × 1 000 000), table `sorts` (4 lignes) ; la vue `returns one` part de la ligne `sorts` où `k = coalesce(:sort, '-population')` et son `array` lit `orderings` par l'index (k, pos), jointure vers `cities`, filtres de pays et de nom, `limit/offset`. 2 `lingot check` (ok), `explain` conforme. Vérifié contre la référence : 144 appels (3 noms × 3 pays × 5 tris × première, milieu, dernière, au-delà) sur le petit jeu, 0 écart ; idem sur le grand jeu (voir plus bas).
+- Reste : lecture à froid de l'API lente sur le grand jeu (0,5 à 2,7 s ; rapide ensuite), import du grand jeu passé de ~75 s à ~2 min 20.

@@ -14,7 +14,7 @@ LINGOT=/chemin/absolu/lingot ./run.sh import /chemin/du/jeu   # vide la base, pr
 LINGOT=/chemin/absolu/lingot PORT=8080 ./run.sh start          # serveur de production au premier plan
 ```
 
-Les données vont dans `data/` (hors de git). Grand jeu (1 000 000 de villes) : environ 75 s d'import sur cette machine (préparation Python ~30 s, `lingot import` ~40 s), base de ~420 Mo.
+Les données vont dans `data/` (hors de git). Grand jeu (1 000 000 de villes) : environ 2 min 20 d'import sur cette machine (préparation Python, puis `lingot import` ~67 s pour les villes et les 4 000 000 de positions de l'API).
 
 ## Organisation
 
@@ -47,8 +47,9 @@ Les données vont dans `data/` (hors de git). Grand jeu (1 000 000 de villes) : 
 
 ## Écarts connus au cahier
 
-- **`GET /api/cities` n'applique pas `sort`** (paramètre vérifié, 400 si invalide, mais lignes toujours par population décroissante). Une vue `returns one` (nécessaire pour `{"count", "page", "rows"}`) ne peut pas trier son `array` selon un paramètre, et une route d'API ne sert qu'une vue.
-- `/api/cities` avec un pays : la vue lit l'index par population en filtrant le pays (pas d'index pays) ; pages lointaines de l'API lentes à froid (saut par `offset`).
+- Liste des pays du filtre : bornée à la largeur de l'écran (`select { max-width: 100% }`), sinon un nom long de pays élargissait la page des villes au-delà de 375 px (corrigé au tour de correction).
+
+- `GET /api/cities` (tour de correction) : trié selon `sort` grâce à une table `orderings` (position de chaque ville dans chacun des quatre tris, 4 000 000 de lignes) ; la ligne de `sorts` choisie par le paramètre désigne l'ordre que l'`array` suit par l'index (k, pos). Coût : import du grand jeu ~2 min 20 (au lieu de ~75 s) ; lecture à froid 0,5 à 2,7 s (comptage exact sur 1 000 000 de villes, saut par `offset`, filtre de pays ou de nom appliqué ville par ville), ~1 ms ensuite (lecture gardée).
 - Export avec un filtre de nom très fréquent (> ~250 000 villes) : peut dépasser le carburant du module (`too_costly`).
 - Minuscules : celles de Lingot (`lower`) et de Python pour le préfixe des suggestions (conversion complète, pas « simple » ; diffère pour de rares caractères comme `İ`).
 - Le bouton `toast-close` sans JavaScript recharge la page sans la notification (un formulaire GET) ; avec JavaScript il masque la zone.
@@ -57,7 +58,7 @@ Les données vont dans `data/` (hors de git). Grand jeu (1 000 000 de villes) : 
 
 - Choisir une vue selon un paramètre : `load a() or b()` ne choisit que par règle d'accès ; une règle ne peut pas dépendre d'un paramètre seul (E0304). Contournement : charger toutes les vues avec des gardes `Filter (once)`.
 - Filtre facultatif sur une égalité (`:p is null or c.col = :p`) jamais servi par un index.
-- Tri dynamique hors d'une vue `page ... sort (...)` : ni dans un `array` (API paginée `count/page/rows`), ni dans un `download` (E0605).
+- Tri dynamique hors d'une vue `page ... sort (...)` : ni dans un `array` (API paginée `count/page/rows` : contourné par une table d'ordres corrélée à une ligne choisie par le paramètre), ni dans un `download` (E0605).
 - `download ... as csv` : BOM et CRLF imposés, pas de borne de lignes (10 000) : il a fallu un module Rust.
 - Nom des paramètres implicites imposé (`limit`, pas `size`) pour une vue paginée exposée.
 - Page d'erreur 404 : exige une `login_page` à gabarit même sans comptes (contourné par `login_page = "/about"`).
