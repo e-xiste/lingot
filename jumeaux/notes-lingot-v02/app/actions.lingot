@@ -103,10 +103,9 @@ begin
   check :keywords is null or :kws is not null else 'invalid';
   check length(trim(:title)) between 1 and 120 else 'invalid';
   check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
-  let t = trim(:title);
-  let b = trim(coalesce(:body, ''));
   let note_id = insert into notes (notebook_id, author_id, title, body, search, pinned, remind_on)
-    values (:notebook_id, session.user_id, :t, :b, lower(:t || ' ' || :b), coalesce(:pinned, false), :remind_on)
+    values (:notebook_id, session.user_id, trim(:title), coalesce(trim(:body), ''),
+            lower(trim(:title) || ' ' || coalesce(trim(:body), '')), coalesce(:pinned, false), :remind_on)
     returning id;
   insert into note_versions (note_id, version, title, body, author_id, created_at)
     select n.id, 1, n.title, n.body, n.author_id, n.updated_at from notes n where n.id = :note_id;
@@ -129,11 +128,10 @@ begin
     else 'conflict' status 409;
   check length(trim(:title)) between 1 and 120 else 'invalid';
   check length(trim(:body)) <= 20000 else 'invalid';
-  let t = trim(:title);
-  let b = trim(:body);
-  update notes set title = :t, body = :b, search = lower(:t || ' ' || :b),
+  update notes set title = trim(:title), body = trim(:body),
+                   search = lower(trim(:title) || ' ' || trim(:body)),
                    version = version + 1, updated_at = now()
-    where id = :note_id and (title <> :t or body <> :b);
+    where id = :note_id and (title <> trim(:title) or body <> trim(:body));
   insert into note_versions (note_id, version, title, body, author_id, created_at)
     select n.id, n.version, n.title, n.body, session.user_id, n.updated_at
     from notes n
