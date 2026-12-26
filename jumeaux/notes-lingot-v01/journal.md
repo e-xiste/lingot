@@ -62,7 +62,7 @@ Lignes écrites par moi :
 - `unscoped (notes)` × 1 (`patch_note`, avec le précédent) : `json_each` des mots-clés joint à la note désignée par l'URL ; la règle et le `check edits_note` la contrôlent.
 
 ## Tour de correction
-Début 16:35, fin 16:54 (heure locale, UTC+1) ; environ 19 min. Même binaire (`lingot-e8bf52c`), documentation MCP seule (relu `lingot://ref/gabarits` 3 128 o, `lingot://recettes/formulaires` 2 151 o, `lingot://ref/expressions` 3 156 o, `lingot://ref/api` 1 338 o, `lingot://recettes/pagination` 2 341 o, `lingot://recettes/json` 1 967 o, `lingot://recettes/fonctions` 1 947 o, `lingot://recettes/recherche` 2 028 o, `lingot://ref/actions`).
+Début 16:35, fin 16:50 (heure locale, UTC+1) ; environ 15 min (dont 6 min d’import du grand jeu). Même binaire (`lingot-e8bf52c`), documentation MCP seule (relu `lingot://ref/gabarits` 3 128 o, `lingot://recettes/formulaires` 2 151 o, `lingot://ref/expressions` 3 156 o, `lingot://ref/api` 1 338 o, `lingot://recettes/pagination` 2 341 o, `lingot://recettes/json` 1 967 o, `lingot://recettes/fonctions` 1 947 o, `lingot://recettes/recherche` 2 028 o, `lingot://ref/actions`).
 Suite cachée sur la première livraison : all 144/155, slow 3/3. Sondes sur chaque test en échec (client Python, petit jeu puis grand jeu réimporté : 374 s, machine chargée à 7).
 
 Causes trouvées et corrigées (commit suivant `b0bbe7d`) :

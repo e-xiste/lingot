@@ -52,7 +52,7 @@ Grand jeu généré d'après l'annexe C (50 000 comptes, 100 000 carnets, 300 00
 
 Import du grand jeu : 150 s (préparation Python 22 s, `lingot import` 128 s), 1,5 Go sur disque. Démarrage à froid : 47 ms. Mémoire : 23 Mo au démarrage, 417 Mo après les charges (cache du stockage). Pages : 2,7 Ko (accueil) à 18 Ko (rappels), 1 à 2,4 Ko compressées ; CSS 3,4 Ko.
 
-## Tour de correction (26 déc., 19 min)
+## Tour de correction (26 déc., 15 min)
 
 Suite cachée sur la première livraison : 144/155. Corrigés : gestion du carnet (renommer, supprimer) sortie d'un `<details>` replié (F2-06, F2-07) ; champ caché du carnet renommé `nb` à la création, `notebook_id`, `author_id`, `version` ajoutés au formulaire ignorés (S4-05) ; mot d'un caractère refusé par l'API de recherche (F8-04, en partie) ; minuscule simple de `İ` dans les mots-clés. Restent : `limit=` vide (F10-03), plus de 5 mots par l'API, et des tests dont mes sondes ne reproduisent pas l'échec (F4-02, F5-02, F6-05, F9-03/04/06) ; détail dans `journal.md`.
 
