@@ -1697,3 +1697,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Pagination : un numéro inférieur à 1 ou un tri inconnu suit le `else` du paramètre de la page (E0510 admet `sort text = null`). Au-delà de `numbered k`, la page est vide si la liste finit avant.
 - #39 (partie `array`) : `array(select ... limit <expr> max n offset <expr>)`, pour un contrat d'API `{count, page, rows}` (V1-03 d'Atlas). `offset` exige un ordre servi par un index ; il reste refusé hors d'un `array`.
 - #39 fermée : `login_page` exigée seulement avec des comptes (page `authenticated`, vue ou action de l'auteur refusée à l'anonyme) ou quand `lingot.toml` la nomme.
+- `404.html` sans page de connexion : mise en page de la première page qui en a une. Cookie de visiteur documenté (`session_days`). Atlas v03, agent neuf sur 72f58cc : 1re passe 142/144 et 7/8.

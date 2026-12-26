@@ -1492,11 +1492,15 @@ pub fn check(src: &SourceSet) -> Checked {
     errors.dedup();
     // Une route inconnue : la mise en page de la page de connexion, que tout
     // visiteur peut voir.
+    // Sans page de connexion (application sans comptes, #39) : la première
+    // page dont la mise en page sert aux erreurs ; elle ne charge que des
+    // vues de `layout`, publiques.
     let fallback_layout = config.as_ref().and_then(|cfg| {
         pages
             .iter()
             .find(|p| p.path == cfg.login_page)
-            .and_then(|p| p.error_layout)
+            .map(|p| p.error_layout)
+            .unwrap_or_else(|| pages.iter().find_map(|p| p.error_layout))
     });
     let program = match (errors.is_empty(), config) {
         (true, Some(config)) => Some(Program {

@@ -6784,3 +6784,11 @@ Tous deux ont échoué à F1-05 et F2-03.
 **Changement.** La page n'est exigée que si l'application a des comptes, ou si `lingot.toml` nomme `login_page`. Elle a des comptes si une page est `authenticated`, ou si une vue ou une action écrite par l'auteur refuse l'anonyme. Les actions intégrées (`auth_*`) ne comptent pas.
 
 **Face à l'objectif.** Une déclaration et un gabarit de moins pour toute application publique, sans perte : une application avec comptes est vérifiée comme avant. Une application sans comptes ne renvoie jamais vers la page de connexion.
+
+## `404.html` sans page de connexion (26 décembre 2026)
+
+**Manque.** `404.html` se rend dans la mise en page de la page de connexion. Depuis #39, une application sans comptes n'a plus de page de connexion à déclarer, mais pour montrer sa page introuvable, elle devait encore en nommer une. L'agent neuf d'Atlas v03 a posé `login_page = "/about"` pour contourner.
+
+**Changement.** Sans page de connexion, `404.html` se rend dans la mise en page de la première page déclarée qui a une mise en page d'erreur utilisable. Une telle mise en page ne charge que des vues de `layout`, publiques. E0506 dit quoi faire dans les deux cas. Le cookie de visiteur est aussi documenté dans la recette `visiteur` : il dure `[auth] session_days`, 400 jours au plus.
+
+**Face à l'objectif.** Un contournement en moins pour toute application publique, sans perte. Avec une page de connexion, rien ne change.

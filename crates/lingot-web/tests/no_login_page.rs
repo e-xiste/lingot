@@ -53,3 +53,53 @@ fn a_login_page_is_still_required_with_accounts_or_when_named() {
     let e = check(NAMED, PUBLIC).unwrap_err();
     assert!(e.contains("E0508") && e.contains("\"/in\""), "{e}");
 }
+
+/// Sans page de connexion, `404.html` se rend dans la mise en page de la
+/// première page qui en a une (l'agent neuf d'Atlas v03 posait
+/// `login_page = "/about"` pour l'obtenir).
+#[tokio::test]
+async fn without_a_login_page_the_404_uses_the_first_layout() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = std::env::temp_dir().join(format!("lingot-web-no-login-404-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), BARE).unwrap();
+    std::fs::write(
+        dir.join("app.lingot"),
+        PUBLIC.replace("render \"home.html\";", "render \"home.html\" layout \"base.html\";"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("templates/base.html"),
+        "<!doctype html><html lang=\"en\"><head><title>B</title></head><body><nav id=\"site\">Site</nav><main>{{> content}}</main></body></html>",
+    )
+    .unwrap();
+    std::fs::write(dir.join("templates/home.html"), "<h1>Home</h1>").unwrap();
+    std::fs::write(
+        dir.join("templates/404.html"),
+        "<h1>Nowhere</h1><p id=\"lost\">Lost</p>",
+    )
+    .unwrap();
+    let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let store =
+        std::sync::Arc::new(lingot_store::Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = lingot_web::app::App::new(store, program, None, false).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(lingot_web::serve_on(app, listener));
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(format!("GET /nope HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    let raw = String::from_utf8_lossy(&raw);
+    assert!(raw.starts_with("HTTP/1.1 404"), "{raw}");
+    assert!(
+        raw.contains("<nav id=\"site\">Site</nav>") && raw.contains("<p id=\"lost\">Lost</p>"),
+        "{raw}"
+    );
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

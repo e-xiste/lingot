@@ -854,20 +854,32 @@ pub fn compile_pages(
         && !t.broken
         && c.errs.is_empty()
     {
+        // Sans page de connexion (#39) : la première page dont la mise en
+        // page sert aux erreurs, comme à l'exécution.
         let host = out
             .iter()
             .find(|p| p.path == cfg.login_page)
-            .and_then(|p| p.error_layout)
+            .map(|p| p.error_layout)
+            .unwrap_or_else(|| out.iter().find_map(|p| p.error_layout))
             .and_then(|i| error_layouts.get(i));
         if host.is_none_or(|el| el.not_found.is_none()) {
+            let login = out.iter().any(|p| p.path == cfg.login_page);
+            let (what, fix) = if login {
+                (
+                    format!("the login page \"{}\" has no layout that error pages can use", cfg.login_page),
+                    "give the login page a `layout` whose `load`s are declared by `layout` (no page parameter, no load of the page): Lingot renders `404.html` in it, in place of `{{> content}}`".to_string(),
+                )
+            } else {
+                (
+                    "no page has a layout that error pages can use".to_string(),
+                    "give a page a `layout` whose `load`s are declared by `layout` (no page parameter, no load of the page): without a login page, Lingot renders `404.html` in the layout of the first such page, in place of `{{> content}}`".to_string(),
+                )
+            };
             c.err(
                 "E0506",
                 Span::new(*file, 1, 1),
-                format!(
-                    "`templates/{NOT_FOUND}` is never shown: the login page \"{}\" has no layout that error pages can use",
-                    cfg.login_page
-                ),
-                "give the login page a `layout` whose `load`s are declared by `layout` (no page parameter, no load of the page): Lingot renders `404.html` in it, in place of `{{> content}}`",
+                format!("`templates/{NOT_FOUND}` is never shown: {what}"),
+                fix,
             );
         }
     }
