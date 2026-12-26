@@ -1710,6 +1710,8 @@ Vrai si `t` commence par `p`, octet pour octet ; `null` si l'un est `null` ; vra
 
 Un paramètre texte envoyé vide vaut `null` : `starts_with(x.w, :q)` ne rend alors aucune ligne. Pour « champ vide = toute la liste » : `starts_with(x.w, coalesce(:q, ''))`.
 
+**Préfixe dans l'ordre d'un autre index (issue #32, 26 décembre 2026).** Quand la vue est triée par d'autres colonnes de la table parcourue (`where starts_with(c.name_lower, :q) order by c.population desc, c.id limit 10 scan (cities)`), le plan suit l'index du tri et s'arrête à la page ; le `starts_with` y pose une présélection par l'index de sa colonne, déduit lui aussi. Peu de lignes commencent par le préfixe (au plus la borne des trigrammes, `sqrt(lignes × page) / 2` entre 32 et 4 096) : elles sont lues par leur `id` et rangées dans l'ordre du tri. Beaucoup : l'index du tri est lu, filtré, jusqu'à la page. Un préfixe rare ne lit donc jamais toute la table, un préfixe fréquent jamais toutes ses lignes. `lingot explain` écrit `Preselect by prefix`. Une clé `0 - x.n` sur une colonne `int` se lit `x.n desc` (les nuls gardent leur place) : l'index de la colonne sert le tri.
+
 ### Bornes d'une suppression
 
 Une suppression entraîne au plus 100 000 lignes dépendantes (supprimées par `cascade` ou détachées par `set null`) ; au-delà : 400 `too_costly`, rien n'est écrit. Les cycles (ligne parente d'elle-même, tables qui se référencent) et les longues chaînes se suppriment normalement. `lingot access` ajoute à une action qui supprime la ligne `on delete: likes (cascade), docs (set null) (rows of any account)` : ces lignes ne sont bornées par aucun compte.

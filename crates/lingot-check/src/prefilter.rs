@@ -42,6 +42,11 @@ enum Term {
         /// Colonne de la table menante que la jointure compare.
         from: usize,
     },
+    /// `starts_with(x.col, préfixe)` sur la table menante (issue #32).
+    Prefix {
+        col: usize,
+        prefix: CExpr,
+    },
 }
 
 /// Ce que l'analyse d'une requête rend.
@@ -90,6 +95,35 @@ fn searched(h: &CExpr) -> Option<(usize, usize)> {
 
 fn has_contains(e: &CExpr) -> bool {
     any_expr_all(e, &|x| matches!(x, CExpr::Contains(..)))
+}
+
+/// `starts_with(x.col, préfixe)` sur une colonne `text` de la table menante,
+/// quand son parcours ne suit pas déjà l'intervalle d'un préfixe ou d'une
+/// borne : la vue est lue dans l'ordre d'un autre index (issue #32).
+fn prefix_term(schema: &Schema, q: &Query, ti: usize, c: &CExpr) -> Option<Term> {
+    let CExpr::StartsWith(h, p) = c else {
+        return None;
+    };
+    let lead = &q.steps[ti];
+    let CExpr::Col { slot, col } = **h else {
+        return None;
+    };
+    if slot != lead.slot || col == 0 || !free(p) {
+        return None;
+    }
+    if let Access::Range { lo, hi, prefix, .. } = &lead.access
+        && (lo.is_some() || hi.is_some() || prefix.is_some())
+    {
+        return None;
+    }
+    let t = &schema.tables[lead.table];
+    if lead.table == TABLE_AUTH_USER || history_base(&t.name).is_some() || t.cols[col].ty != ColType::Text {
+        return None;
+    }
+    Some(Term::Prefix {
+        col,
+        prefix: (**p).clone(),
+    })
 }
 
 /// La table menante se lit-elle sans égalité qui la borne ? Une égalité sur
@@ -193,6 +227,14 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
         // Le `on` d'un `left join` ne retire aucune ligne de la table menante.
         let on: &[CExpr] = if st.left { &[] } else { &st.on };
         for c in on.iter().chain(&st.post) {
+            if st.slot == q.steps[ti].slot
+                && let Some(t) = prefix_term(schema, q, ti, c)
+            {
+                return Verdict::Plan(Found {
+                    step: ti,
+                    terms: vec![t],
+                });
+            }
             if !has_contains(c) {
                 continue;
             }
@@ -239,6 +281,17 @@ fn via(schema: &Schema, table: usize, col: usize) -> Option<usize> {
         .position(|ix| ix.cols.first().is_some_and(|k| k.col == col))
 }
 
+/// L'index que demande un préfixe : celui d'un `starts_with` mené par sa
+/// colonne.
+fn prefix_req(table: usize, col: usize) -> IndexReq {
+    IndexReq {
+        table,
+        eq: Vec::new(),
+        tail: vec![(col, false, false)],
+        avoid: Vec::new(),
+    }
+}
+
 impl Found {
     /// Première passe : les index que la présélection demande.
     pub fn request(
@@ -254,6 +307,11 @@ impl Found {
                 Term::Free(_) => {}
                 Term::Own { col, .. } => {
                     searches.insert(tri_req(lead, *col));
+                }
+                Term::Prefix { col, .. } => {
+                    if via(schema, lead, *col).is_none() {
+                        indexes.insert(prefix_req(lead, *col));
+                    }
                 }
                 Term::Joined { step, col, from, .. } => {
                     searches.insert(tri_req(q.steps[*step].table, *col));
@@ -283,6 +341,12 @@ impl Found {
                         return;
                     };
                     PreTerm::Own { search, needle }
+                }
+                Term::Prefix { col, prefix } => {
+                    let Some(via) = via(schema, lead, col) else {
+                        return;
+                    };
+                    PreTerm::Prefix { via, prefix }
                 }
                 Term::Joined {
                     step,

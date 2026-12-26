@@ -3694,11 +3694,23 @@ impl Ex<'_> {
                 }
             };
             self.line(depth, line);
-            if let Some(pf) = &s.prefilter {
+            if let Some(pf) = &s.prefilter
+                && let [PreTerm::Prefix { via, .. }] = pf.terms.as_slice()
+            {
+                let v = self.p.schema.trees[t.indexes[*via].tree].clone();
+                self.indexes.insert(v.clone());
+                self.line(
+                    depth + 1,
+                    format!(
+                        "Preselect by prefix using {v}: the rows whose text starts with the value are read by id, in the order of the index, when they are few (at most {}, fewer in a small table); else the range is read as written, filtered",
+                        crate::ir::PREFILTER_MAX_ROWS
+                    ),
+                );
+            } else if let Some(pf) = &s.prefilter {
                 let mut by: Vec<String> = Vec::new();
                 for term in &pf.terms {
                     let (table, search, then) = match term {
-                        PreTerm::Free(_) => continue,
+                        PreTerm::Free(_) | PreTerm::Prefix { .. } => continue,
                         PreTerm::Own { search, .. } => (s.table, *search, None),
                         PreTerm::Joined { step, search, via, .. } => (q.steps[*step].table, *search, Some(*via)),
                     };

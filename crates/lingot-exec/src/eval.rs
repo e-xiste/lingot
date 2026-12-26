@@ -2086,6 +2086,40 @@ impl<'a, R: Reader> Exec<'a, R> {
                         None => return Ok(None),
                     }
                 }
+                PreTerm::Prefix { via, prefix } => {
+                    // `starts_with(x, null)` n'est vrai pour aucune ligne.
+                    let Value::Text(p) = self.eval(prefix, s)? else {
+                        continue;
+                    };
+                    let idx = &t.indexes[*via];
+                    let mut start = Vec::with_capacity(p.len() + 2);
+                    encode_text_prefix(&mut start, &idx.cols[0], &p);
+                    let end = prefix_end(&start);
+                    let upper = match &end {
+                        Some(e) => Bound::Excluded(e.as_slice()),
+                        None => Bound::Unbounded,
+                    };
+                    let mut failure = None;
+                    let mut full = false;
+                    self.r.scan(idx.tree, Bound::Included(&start), upper, &mut |k, v| {
+                        if let Err(e) = self.read_one() {
+                            failure = Some(e);
+                            return Ok(false);
+                        }
+                        let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
+                        if let Ok(idb) = <[u8; 8]>::try_from(src) {
+                            out.push(u64::from_be_bytes(idb));
+                        }
+                        full = out.len() > cap;
+                        Ok(!full)
+                    })?;
+                    if let Some(e) = failure {
+                        return Err(e);
+                    }
+                    if full {
+                        return Ok(None);
+                    }
+                }
                 PreTerm::Joined {
                     step,
                     search,

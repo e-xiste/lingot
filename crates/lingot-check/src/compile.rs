@@ -3758,7 +3758,22 @@ impl<'a> Compiler<'a> {
                 );
                 ok = false;
             } else {
-                key.e = Some(t.e);
+                // `0 - x.n` sur une colonne entière se lit `x.n desc`
+                // (issue #32) : l'index de la colonne sert alors l'ordre.
+                // Les nuls gardent leur place (`0 - null` est nul).
+                let e = match t.e {
+                    CExpr::Arith(ArithOp::Sub, z, x)
+                        if matches!(*z, CExpr::Const(Value::Int(0)))
+                            && matches!(*x, CExpr::Col { slot, col } if col != 0
+                                && sources.iter().any(|s| s.slot == slot
+                                    && self.schema.tables[s.table].cols[col].ty == ColType::Int)) =>
+                    {
+                        key.desc = !key.desc;
+                        *x
+                    }
+                    e => e,
+                };
+                key.e = Some(e);
                 order.push(key);
             }
         }

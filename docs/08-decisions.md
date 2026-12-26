@@ -6621,3 +6621,29 @@ Contre-essai des livraisons du 24 décembre : 0 critique, 4 majeurs, 14 mineurs.
 - Rapidité et coût : la recette perd la table `timeline`, son rattrapage au suivi, sa purge et ses lots. L'agent écrit la jointure qu'il aurait écrite en SQL.
 - Performance : l'écriture devient constante. La lecture coûte une entrée d'index par compte suivi, bornée par `max_rows_read` comme toute vue, et 6 ms pour 3 000 comptes suivis.
 - Limite : au-delà de quelques dizaines de milliers de comptes suivis, la page coûte cher. Le fil écrit, ou un mélange des deux, reste alors la voie, et `lingot explain` le laisse voir.
+
+## Préfixe dans l'ordre d'un autre index (issue #32, 26 décembre 2026)
+
+**Problème.** La suggestion d'Atlas (`starts_with(c.name_lower, :q) order by 0 - c.population, c.id limit 10`) lisait tout l'intervalle du préfixe, puis triait. Pour `sa` sur le grand jeu (un million de villes), 138 815 lignes : 417 ms au premier appel, 24 ms pour `ma`. Symfony : 5 ms. Écrit `order by c.population desc`, le plan suivait l'index de population : rapide pour un préfixe fréquent, mais un préfixe rare relisait toute la table.
+
+**Décision.**
+- Quand la table menante suit l'index de son tri, un `starts_with` sur une de ses colonnes `text` pose une présélection, comme `contains` avec les trigrammes. Les `id` de l'intervalle du préfixe sont lus dans un index qui commence par cette colonne, déduit au besoin.
+- Peu de lignes (la borne des trigrammes, `sqrt(lignes × page) / 2` entre 32 et 4 096) : elles sont lues par leur `id` et rangées dans l'ordre du tri. Au-delà, l'index du tri est lu et filtré jusqu'à la page.
+- Une clé `0 - x.n` sur une colonne `int` se lit `x.n desc`. Les nuls gardent leur place, puisque `0 - null` est nul.
+- `lingot explain` écrit `Preselect by prefix`.
+
+**Mesures**, grand jeu d'Atlas, copie de la base de la jumelle (`essais/atlas-32`), premier appel après démarrage :
+
+| Préfixe | Avant | Après |
+|---|---|---|
+| `sa` | 417 ms | 1,9 ms |
+| `ma` | 24 ms | 5,5 ms |
+| `be` | 24 ms | 4,1 ms |
+| `zzq` | 0,5 ms | 0,4 ms |
+
+Les réponses sont identiques sur 48 préfixes. Le compte de `q=sa` (première moitié de #32) n'est pas traité ici : 359 ms au premier appel.
+
+**Face à l'objectif.**
+- Rapidité et coût : l'agent écrit la suggestion comme en SQL, avec `desc` ou `0 - x`, sans table de préfixes précalculés ni choix de plan.
+- Performance : un préfixe fréquent s'arrête à la page, un préfixe rare ne lit que ses lignes. Le pire cas, autour de la borne, lit environ deux fois la borne.
+- Capacité : rien n'est retiré. L'index déduit en plus coûte une écriture par ligne, et seulement aux vues qui ont cette forme.

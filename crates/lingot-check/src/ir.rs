@@ -1287,6 +1287,10 @@ pub enum PreTerm {
         key: usize,
         via: usize,
     },
+    /// `starts_with(x.col, préfixe)` sur la table menante, lue dans l'ordre
+    /// d'un autre index (issue #32) : les `id` de l'intervalle du préfixe
+    /// dans l'index `via`, qui commence par cette colonne.
+    Prefix { via: usize, prefix: CExpr },
 }
 
 #[derive(Clone, Debug, PartialEq)]

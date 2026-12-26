@@ -103,6 +103,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
+<dt>26 décembre 2026</dt>
+<dd><p><strong>Suggestion par préfixe.</strong> <code>starts_with</code> trié par une autre colonne suit l'index du tri et présélectionne les préfixes rares : la suggestion <code>sa</code> d'Atlas passe de 417 ms à 2 ms au premier appel.</p></dd>
 <dt>25 décembre 2026</dt>
 <dd><p><strong>Fil fusionné.</strong> « Les messages de ceux que je suis » se paginent par jointure, sans fil recopié chez chaque abonné : publier n'écrit qu'une ligne, même pour 50 000 abonnés, et une page ne lit qu'une entrée d'index par compte suivi.</p></dd>
 <dt>24 décembre 2026</dt>
