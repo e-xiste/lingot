@@ -1,0 +1,12 @@
+<h1>Pays</h1>
+<div class="scroll" role="region" aria-label="Tableau des pays" tabindex="0">
+<table class="data">
+  <caption class="sr">Tous les pays, par ordre alphabétique</caption>
+  <thead><tr><th scope="col">Pays</th><th scope="col">Code</th><th scope="col" class="hide-s">Région</th><th scope="col" class="num">Population</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as k}}
+    <tr data-testid="country-row" data-code="{{k.code}}"><td><a href="/countries/{{k.code}}">{{k.name}}</a></td><td>{{k.code}}</td><td class="hide-s">{{k.region}}</td><td class="num">{{k.pop_fr}}</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>

@@ -1,0 +1,73 @@
+-- Gabarit commun : thème du navigateur (une ligne toujours, « system » par défaut).
+view my_theme() returns one as
+  select coalesce(max(p.theme), 'system') as theme
+  from prefs p where p.visitor = session.visitor;
+policy my_theme: public;
+
+-- Accueil.
+view top_countries() as
+  select k.code, k.name, k.population, fr(k.population) as pop_fr, abbr(k.population) as pop_abbr
+  from countries k
+  order by k.population desc, k.id
+  limit 5 scan (countries);
+policy top_countries: public;
+
+view top_cities() as
+  select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr
+  from ord o join cities c on c.id = o.city_id
+  where o.b = 1 and o.r <= 5
+  order by o.r
+  limit 5 scan (ord);
+policy top_cities: public;
+
+-- Pays, par ordre alphabétique (id = rang du nom).
+view all_countries() as
+  select k.code, k.name, k.region, k.population, fr(k.population) as pop_fr,
+         abbr(k.population) as pop_abbr, k.city_count, fr(k.city_count) as count_fr
+  from countries k
+  order by k.id
+  limit 300 scan (countries);
+policy all_countries: public;
+
+view country_detail(code text) returns one as
+  select k.code, k.name, k.region, k.population, fr(k.population) as pop_fr,
+         k.area, fr(k.area) as area_fr, k.city_count, fr(k.city_count) as count_fr
+  from countries k where k.code = :code;
+policy country_detail: public;
+
+-- Dix plus grandes villes d'un pays, avec la géométrie des barres (largeur sur 400).
+view country_top(code text) as
+  select c.id, c.name, c.population, fr(c.population) as pop_fr,
+         case when k.toppop = 0 then 0 else c.population * 400 / k.toppop end as w,
+         (c.crank - 1) * 32 as y, (c.crank - 1) * 32 + 20 as ty
+  from cities c join countries k on k.code = c.country
+  where c.country = :code and c.crank <= 10
+  order by c.crank
+  limit 10;
+policy country_top: public;
+
+-- Ville.
+view city_detail(id id) returns one as
+  select c.id, c.name, c.country, k.name as country_name, c.population, fr(c.population) as pop_fr,
+         c.lat, c.lon, c.lat_fr, c.lon_fr, c.crank, fr(c.crank) as crank_fr,
+         share_bp(c.population, k.urban) / 100 as share_i, lpad(share_bp(c.population, k.urban) % 100, 2, '0') as share_d
+  from cities c join countries k on k.code = c.country
+  where c.id = :id;
+policy city_detail: public;
+
+view city_corrections(city_id id) as
+  select x.id, x.field, x.value, x.comment, x.observed, x.created_at,
+         x.visitor = session.visitor as mine
+  from corrections x
+  where x.city_id = :city_id
+  order by x.created_at desc, x.id desc
+  limit 1000;
+policy city_corrections: public;
+
+-- Page de confirmation du retrait : seulement pour le navigateur auteur.
+view my_correction(city_id id, cid id) returns one as
+  select x.id, x.city_id, x.field, x.value, c.name as city_name
+  from corrections x join cities c on c.id = x.city_id
+  where x.id = :cid and x.city_id = :city_id;
+policy my_correction: exists (select 1 from corrections p
+  where p.id = :cid and p.visitor = session.visitor);

@@ -1,0 +1,28 @@
+-- Proposition de correction, attachée au navigateur (session.visitor).
+action propose(city_id id, field field_key, value text, comment text = '', observed date = null) as
+begin
+  check length(trim(:value)) between 1 and 100 else 'value_length';
+  check :field <> 'population' or (only(trim(:value), '0123456789') and length(trim(:value)) <= 8) else 'population_invalid';
+  check :field <> 'country' or exists (select 1 from countries k where k.code = trim(:value)) else 'country_unknown';
+  check length(trim(coalesce(:comment, ''))) <= 500 else 'comment_length';
+  check :observed is null or :observed <= today() else 'date_future';
+  check exists (select 1 from cities c where c.id = :city_id) else 'city_unknown';
+  let id = insert into corrections (city_id, field, value, comment, observed)
+    values (:city_id, :field, trim(:value), trim(coalesce(:comment, '')), :observed) returning id;
+  return :id as id;
+end;
+policy propose: public;
+
+action withdraw(cid id) as
+begin
+  delete from corrections where id = :cid;
+end;
+policy withdraw: exists (select 1 from corrections p
+  where p.id = :cid and p.visitor = session.visitor);
+
+action set_theme(theme theme_key) as
+begin
+  insert into prefs (theme) values (:theme)
+    on conflict (visitor) do update set theme = excluded.theme;
+end;
+policy set_theme: public;

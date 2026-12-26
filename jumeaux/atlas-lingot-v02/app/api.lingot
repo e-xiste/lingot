@@ -1,0 +1,70 @@
+view api_rank(q text = null, country text = null, sort sort_key = null, size int = null, page int = null) returns one as
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  select b.n as count, coalesce(:page, 1) as page,
+    array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+          from ord o join cities c on c.id = o.city_id
+          where o.b = b.id
+            and o.r > (coalesce(:page, 1) - 1) * coalesce(:size, 25)
+            and o.r <= coalesce(:page, 1) * coalesce(:size, 25)
+          order by o.r limit 100) as rows
+  from buckets b
+  where b.sort = coalesce('' || :sort, '-population') and b.country = coalesce(:country, '*');
+policy api_rank: session.visitor is null and (:q is null or length(trim(:q)) = 0);
+
+view api_q(q text = null, country text = null, sort sort_key = null, size int = null, page int = null) returns one as
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  check :q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  select (select count(*) from cities y where y.star = b.star and contains(lower(y.name), lower(trim(:q))) and (:country is null or y.country = :country)) as count,
+    coalesce(:page, 1) as page,
+    array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+          from ord o join cities c on c.id = o.city_id
+          where o.b = b.id and coalesce(:page, 1) = 1 and contains(lower(c.name), lower(trim(:q)))
+          order by o.r limit 100) as rows
+  from buckets b
+  where b.sort = coalesce('' || :sort, '-population') and b.country = coalesce(:country, '*');
+policy api_q: public;
+expose view api_rank or api_q as get "/api/cities";
+
+-- Suggestions : préfixe du nom en minuscules, population décroissante puis id.
+view suggest(q text) as
+  check length(trim(:q)) between 1 and 50 else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from cities c
+  where starts_with(lower(c.name), lower(trim(:q)))
+  order by c.population desc, c.id
+  limit 10 scan (cities);
+policy suggest: public;
+expose view suggest as get "/api/cities/suggest" rows only;
+
+view api_country(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count
+  from countries k where k.code = :code;
+policy api_country: public;
+expose view api_country as get "/api/countries/{code}";
+
+-- Exports : vue courante sans pagination ; le module coupe à 10 000 lignes.
+extern function cities_csv(doc json) returns file from "atlas.wasm";
+extern function cities_json(doc json) returns file from "atlas.wasm";
+
+view export_rows(q text = null, country text = null, sort sort_key = null) as
+  check :q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50 else 'invalid'
+  check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
+  select c.id, c.name, c.country, c.population, c.lat, c.lon
+  from buckets b
+  join ord o on o.b = b.id
+  join cities c on c.id = o.city_id
+  where b.sort = coalesce('' || :sort, '-population') and b.country = coalesce(:country, '*')
+    and o.r <= case when coalesce(length(trim(:q)), 0) = 0 then 10000 else 1000000000 end
+    and (coalesce(length(trim(:q)), 0) = 0 or contains(lower(c.name), lower(trim(:q))))
+  order by o.r, o.id
+  page 1000;
+policy export_rows: public;
+
+download "/cities/export.csv" (q text = null, country text = null, sort sort_key = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through cities_csv type "text/csv";
+download "/cities/export.json" (q text = null, country text = null, sort sort_key = null)
+  from export_rows(q => :q, country => :country, sort => :sort) through cities_json type "application/json";

@@ -1,0 +1,46 @@
+-- Page /cities. Paramètres validés par des drapeaux, jamais par une erreur :
+-- une vue gardée par un drapeau faux ne lit rien (Filter once) et la page montre form-error.
+
+view cities_flags(q text = null, country text = null, size int = null, pg int = null, sort text = null) returns one as
+  select count(*) as known,
+    (:size is null or :size in (25, 50, 100)) and (:pg is null or :pg >= 1)
+      and (:sort is null or :sort in ('name', '-name', 'population', '-population'))
+      and (:q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50)
+      and (:country is null or count(*) = 1) as ok,
+    coalesce(length(trim(:q)), 0) >= 2 as qmode,
+    coalesce(:pg, 1) - 1 as prev, coalesce(:pg, 1) + 1 as next, coalesce(:pg, 1) as page
+  from countries k where k.code = :country;
+policy cities_flags: public;
+
+-- Sans q : une plage de rangs dans la liste (tri, pays).
+view rows_rank(s text = null, country text = null, size int = null, pg int = null, q text = null) as
+  select c.id, c.name, c.country, c.population, fr(c.population) as pop_fr, b.n as total
+  from buckets b
+  join ord o on o.b = b.id
+  join cities c on c.id = o.city_id
+  where b.sort = coalesce(:s, '-population') and b.country = coalesce(:country, '*')
+    and coalesce(length(trim(:q)), 0) = 0
+    and coalesce(:size, 25) in (25, 50, 100) and coalesce(:pg, 1) >= 1
+    and o.r > (coalesce(:pg, 1) - 1) * coalesce(:size, 25)
+    and o.r <= coalesce(:pg, 1) * coalesce(:size, 25)
+  order by o.r
+  limit 100;
+policy rows_rank: public;
+
+view count_rank(s text = null, country text = null, size int = null, pg int = null) returns one as
+  select coalesce(max(b.n), 0) as n, fr(coalesce(max(b.n), 0)) as n_fr,
+    coalesce(max(b.n), 0) > coalesce(:pg, 1) * coalesce(:size, 25) as has_next
+  from buckets b
+  where b.sort = coalesce(:s, '-population') and b.country = coalesce(:country, '*');
+policy count_rank: public;
+
+-- Avec q : sous-chaîne indexée par trigrammes, tri et page N par Lingot.
+view count_q(q text = null, country text = null, size int = null, pg int = null) returns one as
+  select count(*) as n, fr(count(*)) as n_fr,
+    count(*) > coalesce(:pg, 1) * coalesce(:size, 25) as has_next
+  from cities c
+  where length(trim(:q)) between 2 and 50
+    and contains(lower(c.name), lower(trim(:q)))
+    and (:country is null or c.country = :country)
+  scan (cities);
+policy count_q: public;

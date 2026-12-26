@@ -1,0 +1,9 @@
+<h1>Retirer la proposition</h1>
+<p>Retirer votre proposition sur <strong>{{correction.city_name}}</strong> ({{correction.field}} : {{correction.value}}) ?</p>
+<form lingot-action="withdraw" lingot-then="/cities/{{correction.city_id}}?tab=corrections">
+  <input type="hidden" name="cid" value="{{correction.id}}">
+  <div class="actions">
+    <button class="btn danger" data-testid="withdraw-confirm">Retirer</button>
+    <a class="btn" data-testid="withdraw-cancel" href="/cities/{{correction.city_id}}">Annuler</a>
+  </div>
+</form>

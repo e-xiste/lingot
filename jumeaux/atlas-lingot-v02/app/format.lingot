@@ -1,0 +1,21 @@
+-- Nombres affichés en français : espace fine insécable (U+202F) entre les milliers.
+function fr(n int) as
+  case
+    when :n >= 1000000000 then (:n / 1000000000) || ' ' || lpad((:n / 1000000) % 1000, 3, '0') || ' ' || lpad((:n / 1000) % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+    when :n >= 1000000 then (:n / 1000000) || ' ' || lpad((:n / 1000) % 1000, 3, '0') || ' ' || lpad(:n % 1000, 3, '0')
+    when :n >= 1000 then (:n / 1000) || ' ' || lpad(:n % 1000, 3, '0')
+    else '' || :n
+  end;
+
+-- Chiffre abrégé à une décimale : 1,2 M.
+function abbr(n int) as
+  case
+    when :n >= 1000000000 then ((:n + 50000000) / 1000000000) || ',' || (((:n + 50000000) / 100000000) % 10) || ' Md'
+    when :n >= 1000000 then ((:n + 50000) / 1000000) || ',' || (((:n + 50000) / 100000) % 10) || ' M'
+    when :n >= 1000 then ((:n + 50) / 1000) || ',' || (((:n + 50) / 100) % 10) || ' k'
+    else '' || :n
+  end;
+
+-- Part en centièmes de pour cent, arrondie au plus proche.
+function share_bp(pop int, total int) as
+  case when :total = 0 then 0 else (:pop * 20000 + :total) / (2 * :total) end;

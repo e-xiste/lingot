@@ -1,0 +1,28 @@
+<h2>Propositions</h2>
+<form class="stack" lingot-action="propose" lingot-then="/cities/{{city.id}}?tab=corrections" data-testid="correction-form">
+  <input type="hidden" name="city_id" value="{{city.id}}">
+  {{#if request.error}}<p class="error" data-testid="form-error" role="alert">Proposition refusée ({{request.error}}) : la valeur compte de 1 à 100 caractères (population : un entier de 0 à 99 999 999 ; pays : un code connu), le commentaire au plus 500, la date n'est pas dans le futur.</p>{{/if}}
+  <div class="field"><label for="cf-field">Champ</label>
+    <select id="cf-field" name="field" data-testid="correction-field">
+      <option value="name">Nom</option>
+      <option value="population">Population</option>
+      <option value="country">Pays (code)</option>
+    </select></div>
+  <div class="field"><label for="cf-value">Valeur proposée</label><input id="cf-value" name="value" data-testid="correction-value" value="{{request.input.value}}"></div>
+  <div class="field"><label for="cf-comment">Commentaire (facultatif)</label><textarea id="cf-comment" name="comment" data-testid="correction-comment" rows="3">{{request.input.comment}}</textarea></div>
+  <div class="field"><label for="cf-date">Date de constat (facultative)</label><input id="cf-date" type="date" name="observed" data-testid="correction-date"></div>
+  <div class="field"><button class="btn primary" data-testid="correction-submit">Envoyer la proposition</button></div>
+</form>
+<h3>Propositions reçues</h3>
+<ul class="corrections">
+  {{#each corrections.rows as x}}
+  <li data-testid="correction-row" data-correction-id="{{x.id}}" data-field="{{x.field}}" data-created-at="{{x.created_at}}">
+    <p><strong>{{x.field}}</strong> : <span class="value">{{x.value}}</span></p>
+    {{#if x.comment}}<p class="comment whitespace-pre-line">{{x.comment}}</p>{{/if}}
+    <p class="muted">Envoyée le <time datetime="{{x.created_at}}">{{x.created_at}}</time>{{#if x.observed}} · constat du {{x.observed}}{{/if}}</p>
+    {{#if x.mine}}<a class="btn small danger" data-testid="withdraw" data-cid="{{x.id}}" href="/cities/{{city.id}}/corrections/{{x.id}}/withdraw">Retirer</a>{{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune proposition pour l'instant.</li>
+  {{/each}}
+</ul>

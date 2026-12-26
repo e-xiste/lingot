@@ -1,0 +1,5 @@
+<nav class="pager" aria-label="Pagination">
+  {{#if flags.prev > 0}}<a data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}&amp;page={{flags.prev}}">← Page précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{flags.page}}" aria-current="page">Page {{flags.page}}</span>
+  {{#if cnt.has_next}}<a data-testid="page-next" rel="next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}&amp;page={{flags.next}}">Page suivante →</a>{{/if}}
+</nav>
