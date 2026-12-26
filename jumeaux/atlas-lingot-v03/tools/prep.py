@@ -46,7 +46,8 @@ def orders(rows):
     }
 
 pos = {}
-for k, seq in orders(cities).items():
+glob = orders(cities)
+for k, seq in glob.items():
     for i, c in enumerate(seq, 1):
         pos[("g_" + k, c[0])] = i
 
@@ -87,3 +88,19 @@ with open(os.path.join(dst, "totals.csv"), "w", newline="", encoding="utf-8") as
     w = csv.writer(f, lineterminator="\n")
     w.writerow(["id", "cities", "world"])
     w.writerow([1, len(cities), 1])
+
+# API : un ordre par tri (k), lu par l'index (k, pos) ; la vue choisit k par la ligne de `sorts`.
+SORT_KEYS = {"-population": "pd", "population": "pa", "name": "na", "-name": "nd"}
+with open(os.path.join(dst, "sorts.csv"), "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f, lineterminator="\n")
+    w.writerow(["id", "k", "world"])
+    for i, k in enumerate(SORT_KEYS, 1):
+        w.writerow([i, k, 1])
+with open(os.path.join(dst, "orderings.csv"), "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f, lineterminator="\n")
+    w.writerow(["id", "k", "pos", "city_id"])
+    n = 0
+    for k, short in SORT_KEYS.items():
+        for i, c in enumerate(glob[short], 1):
+            n += 1
+            w.writerow([n, k, i, c[0]])

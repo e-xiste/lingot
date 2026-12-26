@@ -44,7 +44,8 @@ table.data th,table.data td{text-align:left;padding:.4rem .5rem;border-bottom:1p
 table.data .num{text-align:right;white-space:nowrap}
 @media (max-width:600px){table.data td:nth-child(2):not(:last-child),table.data th:nth-child(2):not(:last-child){display:none}.countries td:nth-child(3),.countries th:nth-child(3){display:none}}
 .filters{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin-bottom:1rem}
-.field{display:flex;flex-direction:column;gap:.2rem}
+.field{display:flex;flex-direction:column;gap:.2rem;min-width:0;max-width:100%}
+select{min-width:0;max-width:100%;text-overflow:ellipsis}
 .form-error{color:var(--err);background:var(--errbg);border-left:4px solid var(--err);padding:.5rem .75rem}
 .resulthead{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
 .menubtn{position:relative}

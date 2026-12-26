@@ -65,3 +65,19 @@ table prefs (
   theme   theme not null,
   unique (visitor)
 );
+
+-- API : une ligne par tri de la page des villes ('-population', 'population', 'name', '-name').
+table sorts (
+  id    id primary key,
+  k     text not null,
+  world int not null default 1,
+  unique (k)
+);
+
+-- API : position de chaque ville dans chaque tri (identifiant croissant à égalité).
+table orderings (
+  id      id primary key,
+  k       text not null,
+  pos     int not null,
+  city_id id not null references cities(id) on delete cascade
+);

@@ -1,6 +1,7 @@
 -- API JSON (annexe B). Les erreurs de paramètre répondent 400 {"error": {"code": "invalid"}}.
 
--- GET /api/cities : {"count", "page", "rows"} (tri par population décroissante).
+-- GET /api/cities : {"count", "page", "rows"}, triées selon `sort` : la ligne de `sorts`
+-- choisie par le tri désigne l'ordre (orderings, index (k, pos)) que suit l'array.
 view api_cities(q text = null, country text = null, sort text = null, size int = null, page int = null) returns one as
   check :q is null or length(trim(:q)) = 0 or length(trim(:q)) between 2 and 50 else 'invalid'
   check :country is null or exists (select 1 from countries k where k.code = :country) else 'invalid'
@@ -8,20 +9,21 @@ view api_cities(q text = null, country text = null, sort text = null, size int =
   check :size is null or :size in (25, 50, 100) else 'invalid'
   check :page is null or :page >= 1 else 'invalid'
   select (select count(*) from cities y
-          where y.world = t.world
+          where y.world = s.world
             and (:country is null or y.country = :country)
             and (:q is null or contains(lower(y.name), lower(trim(:q))))) as count,
          coalesce(:page, 1) as page,
          array(select x.id, x.name, x.country, x.population, x.lat, x.lon
-               from cities x
-               where x.world = t.world
+               from orderings o
+               join cities x on x.id = o.city_id
+               where o.k = s.k
                  and (:country is null or x.country = :country)
                  and (:q is null or contains(lower(x.name), lower(trim(:q))))
-               order by x.population desc, x.id
+               order by o.pos
                limit coalesce(:size, 25) max 100
                offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
-  from totals t
-  where t.id = 1;
+  from sorts s
+  where s.k = coalesce(:sort, '-population');
 policy api_cities: public;
 expose view api_cities as get "/api/cities";
 
