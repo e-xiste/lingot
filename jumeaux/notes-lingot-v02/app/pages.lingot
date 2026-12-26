@@ -64,12 +64,13 @@ expose action change_role as patch "/api/notebooks/{notebook_id}/members/{user_i
 expose action remove_member as delete "/api/notebooks/{notebook_id}/members/{user_id}" status 204;
 expose action transfer_owner as post "/api/notebooks/{notebook_id}/owner" returns notebook(notebook_id => notebook_id);
 expose view keyword_notes or notebook_notes as get "/api/notebooks/{notebook_id}/notes";
-expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201 returns note(note_id => id);
+expose action create_note as post "/api/notebooks/{nb}/notes" status 201 returns note(note_id => id);
 expose view note as get "/api/notes/{note_id}";
 expose action update_note as put "/api/notes/{note_id}" returns note(note_id => note_id);
 expose action patch_note as patch "/api/notes/{note_id}" returns note(note_id => note_id);
 expose action delete_note as delete "/api/notes/{note_id}" status 204;
 expose view versions as get "/api/notes/{note_id}/versions";
+expose view api_version as get "/api/notes/{note_id}/versions/{version}";
 expose action restore_version as post "/api/notes/{note_id}/versions/{version}/restore" returns note(note_id => note_id);
 expose view api_search_dense or api_search as get "/api/search";
 expose view reminders as get "/api/reminders";

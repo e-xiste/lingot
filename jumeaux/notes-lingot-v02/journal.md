@@ -131,3 +131,15 @@ Le reste de `app/ext-src/textes/` (kit, `Cargo.toml`) est écrit par `lingot ext
 `unscoped` : 7.
 - `unscoped (members)` ×3 (`invite_member`, `change_role`, `transfer_owner`) : Lingot veut lier le rôle donné à la ligne de celui qui le donne (suppression en cascade) ; or un membre invité doit rester quand l'owner qui l'a invité cède la propriété puis quitte le carnet.
 - `unscoped (notebook_keywords)` ×4 (`patch_note`, `add_keyword`, `remove_keyword`, `delete_note`) : compteur de notes par mot-clé, partagé par le carnet ; la clé `(notebook_id, word)` est relue de la note que la règle contrôle.
+
+## Tour de correction
+
+Début 21:12, fin 21:17 (5 minutes d'horloge du serveur). Suite cachée : 150/155, lent 3/3. Essais en échec et suite donnée :
+
+- **F8-04** (mot d'un caractère) : l'API ne refusait pas « ab c ». Cause : une vue ne découpe pas un texte, et `lpad` ne tronque pas (essayé : pas d'extraction de préfixe possible). Correction : une `function short_word(q)` qui cherche `' x '` dans `' ' || unaccent(trim(q)) || ' '` pour chaque caractère imprimable ASCII (lettres accentuées pliées par `unaccent`), ajoutée au `check` des deux vues d'API. Reste : un mot d'un caractère hors ASCII (non latin), ou séparé par une tabulation ou un saut de ligne, passe encore par l'API (la page, elle, le refuse par l'extension).
+- **F6-05** (PATCH des mots-clés) : la liste de l'API retirait les blancs de début et de fin, donc acceptait `" a"`. Le blanc est maintenant refusé dans l'API (le champ du formulaire retire toujours les blancs). Doublons fusionnés, plus de 10, non-texte, `null` : 400, rien de changé (vérifié).
+- **S4-05** (champs ajoutés au formulaire) : Lingot garde la dernière valeur d'un champ répété ; un `notebook_id` ajouté au formulaire de création changeait le carnet, un `version` ajouté à celui de modification forçait un conflit. Correction : le paramètre du carnet de `create_note` s'appelle `nb` (route d'API `/api/notebooks/{nb}/notes`, même URL), et le formulaire de modification passe par une action `edit_note` dont la version portée s'appelle `base_version` ; `update_note` reste celle de l'API (`version`). Vérifié : `notebook_id`, `author_id`, `version` ajoutés sont ignorés.
+- **F5-02** (ancienne version, 404) : page et 404 déjà justes à l'essai ; cause supposée : lecture par `GET /api/notes/{id}/versions/{version}`, route absente. Ajoutée (vue `api_version`, forme d'une version de l'annexe B, 404 si inexistante). Non certain.
+- **F4-02** (longueurs en points de code) : cause non trouvée. Essayé sans défaut : 120 et 20 000 caractères d'émoji ou de « é » (API, formulaire, création, modification), formes décomposées, `\r`, texte vide, refus sans création. Seul écart connu : `trim` de Lingot retire aussi les blancs Unicode (espace insécable, espace cadratin), que le cahier ne retire pas ; non corrigé (un `let` d'extension serait borné à 64 Kio).
+
+`lingot check` : 3 passages, tous verts (le premier avec une vue d'essai `lp_test`, retirée). Vérification : 174/174 après correction, navigateur sans JavaScript 8/8, essais ciblés de chaque correction.

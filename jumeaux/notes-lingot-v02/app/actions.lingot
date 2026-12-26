@@ -96,7 +96,8 @@ policy transfer_owner: is_member(:notebook_id) else not_found and owns(:notebook
 
 -- Notes -----------------------------------------------------------------
 
-action create_note(notebook_id id, title text, body text = '', pinned bool = false,
+-- Le carnet s'appelle `nb` : un champ `notebook_id` ajouté au formulaire est ignoré.
+action create_note(nb id, title text, body text = '', pinned bool = false,
                    remind_on date = null, keywords json = null) as
 begin
   let kws = app_keywords(:keywords);
@@ -104,22 +105,22 @@ begin
   check length(trim(:title)) between 1 and 120 else 'invalid';
   check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
   let note_id = insert into notes (notebook_id, author_id, title, body, search, pinned, remind_on)
-    values (:notebook_id, session.user_id, trim(:title), coalesce(trim(:body), ''),
+    values (:nb, session.user_id, trim(:title), coalesce(trim(:body), ''),
             lower(trim(:title) || ' ' || coalesce(trim(:body), '')), coalesce(:pinned, false), :remind_on)
     returning id;
   insert into note_versions (note_id, version, title, body, author_id, created_at)
     select n.id, 1, n.title, n.body, n.author_id, n.updated_at from notes n where n.id = :note_id;
-  update notebooks set note_count = note_count + 1 where id = :notebook_id;
+  update notebooks set note_count = note_count + 1 where id = :nb;
   insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
-    select :note_id, :notebook_id, coalesce(json_text(e.value, ''), ''), coalesce(:pinned, false), now()
+    select :note_id, :nb, coalesce(json_text(e.value, ''), ''), coalesce(:pinned, false), now()
     from json_each(:kws, '') e
     on conflict do nothing;
   insert into notebook_keywords (notebook_id, word, note_count)
-    select :notebook_id, k.word, 1 from note_keywords k where k.note_id = :note_id
+    select :nb, k.word, 1 from note_keywords k where k.note_id = :note_id
     on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count + 1;
   return :note_id as id, '/notes/' || :note_id as redirect;
 end;
-policy create_note: is_member(:notebook_id) else not_found and can_edit(:notebook_id);
+policy create_note: is_member(:nb) else not_found and can_edit(:nb);
 
 -- Modification du titre et du texte : contrôle de version d'abord.
 action update_note(note_id id, title text, body text, version int) as
@@ -142,6 +143,29 @@ begin
   return '/notes/' || :note_id as redirect;
 end;
 policy update_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+-- Même modification par le formulaire de la page : la version portée s'appelle
+-- `base_version`, un champ `version` ajouté au formulaire est ignoré.
+action edit_note(note_id id, title text, body text, base_version int) as
+begin
+  check exists (select 1 from notes n where n.id = :note_id and n.version = :base_version)
+    else 'conflict' status 409;
+  check length(trim(:title)) between 1 and 120 else 'invalid';
+  check length(trim(:body)) <= 20000 else 'invalid';
+  update notes set title = trim(:title), body = trim(:body),
+                   search = lower(trim(:title) || ' ' || trim(:body)),
+                   version = version + 1, updated_at = now()
+    where id = :note_id and (title <> trim(:title) or body <> trim(:body));
+  insert into note_versions (note_id, version, title, body, author_id, created_at)
+    select n.id, n.version, n.title, n.body, session.user_id, n.updated_at
+    from notes n
+    where n.id = :note_id
+      and not exists (select 1 from note_versions v where v.note_id = n.id and v.version = n.version);
+  let upd = select n.updated_at from notes n where n.id = :note_id;
+  update note_keywords set updated_at = coalesce(:upd, now()) where note_id = :note_id;
+  return '/notes/' || :note_id as redirect;
+end;
+policy edit_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
 
 action restore_version(note_id id, version int) as
 begin

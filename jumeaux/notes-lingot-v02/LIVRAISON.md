@@ -53,7 +53,10 @@ Les débits sont bornés par le client de charge (Python, un cœur) : ils sont d
 
 ## Écarts connus au cahier
 
-- API `GET /api/search` : un terme dont un mot a moins de 2 caractères (« ab c ») n'est pas refusé (la page `/search` le refuse, par la fonction d'extension) : une vue de Lingot ne peut ni découper un texte en mots ni appeler une extension dans un `check`. Les autres règles (2 à 100 caractères, 1 à 5 mots) sont tenues par l'API.
+- API `GET /api/search` : un mot d'un caractère est refusé s'il est ASCII ou lettre latine accentuée et séparé par des espaces (fonction `short_word`) ; un tel mot non latin, ou séparé par une tabulation ou un saut de ligne, passe encore (la page `/search` refuse tous les cas, par la fonction d'extension) : une vue de Lingot ne découpe pas un texte et n'appelle pas d'extension dans un `check`.
+- Formulaires : le carnet d'une note créée s'appelle `nb` et la version portée par la modification `base_version` (action `edit_note`), pour qu'un champ `notebook_id` ou `version` ajouté au formulaire soit ignoré (Lingot garde la dernière valeur d'un champ répété). L'API garde `update_note` et le corps `version`.
+- Route ajoutée hors annexe B : `GET /api/notes/{id}/versions/{version}` (une version, 404 si inexistante).
+- Liste de mots-clés de l'API : un mot entouré de blancs est refusé ; le champ `keyword-input` du formulaire retire les blancs de début et de fin.
 - Liste des membres (page et API) et filtres de mots-clés d'un carnet : 1 000 lignes au plus (borne des vues `limit` de Lingot). Le carnet de 5 000 membres n'en montre que 1 000 ; `next_cursor` reste `null` comme l'exige l'annexe B.
 - Liste « mes carnets » : 1 000 carnets au plus par compte (même borne).
 - Une lettre Unicode d'un mot-clé est jugée par `char::is_alphanumeric` de Rust (lettres et chiffres de toute écriture) ; « minuscules » par la minuscule simple, caractère par caractère.
@@ -68,6 +71,10 @@ Les débits sont bornés par le client de charge (Python, un cœur) : ils sont d
 - `limit`/`page` plafonnés à 1 000 lignes : une liste « non paginée » plus longue est impossible.
 - `json_each` ne peut joindre une table liée au compte que par une colonne de compte (E0409) : il a fallu relire la note par `let` et dénormaliser `notebook_id` sans `references` dans `note_keywords`.
 - Les notes de `lingot check` « reads `notes` without `is_member` » sur 7 vues sont des faux positifs : ces vues sont bornées par `members` (jointure sur `session.user_id`) ou par leur règle.
+
+## Tour de correction (suite cachée : 150/155)
+
+Corrigés : F8-04, F6-05, S4-05 ; F5-02 corrigé par hypothèse (route d'une version) ; F4-02 non expliqué (seul écart connu : `trim` de Lingot retire aussi les blancs Unicode). Détail dans `journal.md`.
 
 ## Vérifié
 

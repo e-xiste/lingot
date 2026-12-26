@@ -115,7 +115,7 @@ r0 = ben.get(f"/notebooks/{nb}/members")
 csrf = re.search(r'name="_csrf" value="([^"]+)"', r0.text).group(1)
 from urllib.parse import urlencode
 r = ben.raw("POST", "/_action/create_note", urlencode({"_csrf": csrf, "_back": f"/notebooks/{nb}", "_then": "", "_form": "1",
-                                                      "notebook_id": nb, "title": "forgée", "body": ""}).encode(),
+                                                      "nb": nb, "title": "forgée", "body": ""}).encode(),
             {"Content-Type": "application/x-www-form-urlencoded"})
 ok(r.status in (403, 404), f"reader : création forgée refusée ({r.status})")
 ok(api(B, "GET", f"/api/notebooks/{nb}", TA).json()["note_count"] == 0, "rien n'a été créé")
@@ -156,14 +156,14 @@ nid2 = int(re.search(r"/notes/(\d+)$", chloe.last[0]).group(1))
 # Modifier
 page = chloe.get(f"/notes/{nid}")
 ok('value="Première &lt;b&gt;note&lt;/b&gt;"' in page.text, "edit-title prérempli")
-r = chloe.submit(page, "update_note", {"title": "Titre 2", "body": "Corps 2"})
+r = chloe.submit(page, "edit_note", {"title": "Titre 2", "body": "Corps 2"})
 ok(chloe.last[0] == f"/notes/{nid}" and r.attr("note-version", "data-version") == ["2"], "modifier : version 2")
-r = chloe.submit(page, "update_note", {"title": "Titre périmé", "body": "x"})  # page chargée en version 1
+r = chloe.submit(page, "edit_note", {"title": "Titre périmé", "body": "x"})  # page chargée en version 1
 ok(form_error(r) and api(B, "GET", f"/api/notes/{nid}", TC).json()["title"] == "Titre 2", "conflit : form-error, rien d'enregistré")
 page = chloe.get(f"/notes/{nid}")
-r = chloe.submit(page, "update_note", {"title": "Titre 2", "body": "Corps 2"})
+r = chloe.submit(page, "edit_note", {"title": "Titre 2", "body": "Corps 2"})
 ok(r.attr("note-version", "data-version") == ["2"] and not form_error(r), "sans changement : pas de version")
-r = chloe.submit(chloe.get(f"/notes/{nid}"), "update_note", {"title": "", "body": "x"})
+r = chloe.submit(chloe.get(f"/notes/{nid}"), "edit_note", {"title": "", "body": "x"})
 ok(form_error(r), "modifier : titre vide refusé")
 r = ben.get(f"/notes/{nid}")
 ok(r.status == 200 and not r.testids("edit-submit") and not r.testids("delete-note") and not r.testids("pin"), "reader : lecture sans boutons")

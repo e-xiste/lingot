@@ -14,7 +14,7 @@
 
 {{#if notebook.role != 'reader'}}
 <form lingot-action="create_note" class="rounded-lg border border-surface-200 dark:border-surface-700 p-4 flex flex-col gap-3">
-  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input type="hidden" name="nb" value="{{notebook.id}}">
   <label ui="label">Titre <input ui="input fluid" name="title" data-testid="new-note-title"></label>
   <label ui="label">Texte <textarea ui="textarea fluid" name="body" rows="4" data-testid="new-note-body"></textarea></label>
   <div><button ui="button" data-testid="new-note-submit">Ajouter la note</button></div>

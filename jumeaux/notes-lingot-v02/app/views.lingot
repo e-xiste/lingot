@@ -3,6 +3,79 @@ extern function app_keywords(doc json) returns json from "textes.wasm";
 extern function app_basename(name text) returns text from "textes.wasm";
 extern function app_search_ok(q text) returns bool from "textes.wasm";
 
+-- Le terme de recherche a-t-il un mot d'un seul caractère ? Les vues ne
+-- découpent pas un texte : on cherche ' x ' pour chaque caractère imprimable
+-- ASCII (lettres accentuées comprises, pliées par unaccent).
+function short_word(q text) as (
+    contains(' ' || unaccent(trim(:q)) || ' ', ' 0 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 1 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 2 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 3 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 4 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 5 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 6 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 7 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 8 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' 9 ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' a ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' b ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' c ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' d ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' e ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' f ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' g ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' h ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' i ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' j ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' k ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' l ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' m ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' n ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' o ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' p ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' q ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' r ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' s ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' t ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' u ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' v ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' w ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' x ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' y ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' z ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ! ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' " ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' # ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' $ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' % ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' & ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' '' ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ( ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ) ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' * ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' + ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' , ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' - ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' . ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' / ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' : ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ; ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' < ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' = ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' > ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ? ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' @ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' [ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' \ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ] ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ^ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' _ ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ` ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' { ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' | ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' } ')
+    or contains(' ' || unaccent(trim(:q)) || ' ', ' ~ '));
+
 -- Une note telle que l'API l'écrit (annexe B).
 columns note_card(n, u, p) as
   n.id, n.notebook_id, n.title, n.body,
@@ -132,6 +205,15 @@ view versions(note_id id) as
   page 20 max 100;
 policy versions: can_read_note(:note_id) else not_found;
 
+view api_version(note_id id, version int) returns one as
+  select v.version, v.title, v.body,
+         u.email as author.email, p.name as author.name, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  left join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id and v.version = :version;
+policy api_version: can_read_note(:note_id) else not_found;
+
 view version(note_id id, version int) returns one as
   select v.note_id, v.version, v.title, v.body, u.email as author, v.created_at
   from note_versions v
@@ -155,7 +237,7 @@ view search(q text = null) as
 policy search: authenticated;
 
 view api_search(q text) as
-  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 else 'invalid'
+  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 and not short_word(:q) else 'invalid'
   select note_card(n, u, p)
   from members m
   join notes n on n.notebook_id = m.notebook_id
@@ -212,7 +294,7 @@ view search_dense(q text = null) as
 policy search_dense: in_big_notebook();
 
 view api_search_dense(q text) as
-  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 else 'invalid'
+  check length(trim(:q)) between 2 and 100 and word_count(:q) between 1 and 5 and not short_word(:q) else 'invalid'
   select note_card(n, u, p)
   from notes n
   join auth_user u on u.id = n.author_id

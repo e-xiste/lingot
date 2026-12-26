@@ -14,9 +14,9 @@ fn lower1(c: char) -> char {
     if it.next().is_some() { c } else { first }
 }
 
-/// Mot-clé normalisé (retrait des blancs, minuscules), ou `None` s'il est invalide.
+/// Mot-clé en minuscules, ou `None` s'il est invalide (un blanc l'est).
 fn kw(w: &str) -> Option<String> {
-    let w: String = w.trim_matches(blank).chars().map(lower1).collect();
+    let w: String = w.chars().map(lower1).collect();
     let n = w.chars().count();
     if n == 0 || n > 30 {
         return None;
@@ -28,8 +28,9 @@ fn kw(w: &str) -> Option<String> {
     }
 }
 
+/// Champ du formulaire : blancs de début et de fin retirés d'abord.
 fn app_keyword(w: &str) -> Option<String> {
-    kw(w)
+    kw(w.trim_matches(blank))
 }
 
 /// Liste JSON de mots-clés : normalisée, doublons fusionnés, 10 au plus.
@@ -90,7 +91,8 @@ mod tests {
 
     #[test]
     fn keywords() {
-        assert_eq!(kw(" Réunion "), Some("réunion".into()));
+        assert_eq!(app_keyword(" Réunion "), Some("réunion".into()));
+        assert_eq!(kw(" a"), None);
         assert_eq!(kw("ÉTÉ_2027-x"), Some("été_2027-x".into()));
         assert_eq!(kw("δοκιμή"), Some("δοκιμή".into()));
         assert_eq!(kw("a b"), None);

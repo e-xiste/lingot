@@ -53,9 +53,9 @@
 {{#if ctx.role != 'reader'}}
 <section ui="card" class="flex flex-col gap-4">
   <h2 class="font-semibold">Modifier</h2>
-  <form lingot-action="update_note" class="flex flex-col gap-3">
+  <form lingot-action="edit_note" class="flex flex-col gap-3">
     <input type="hidden" name="note_id" value="{{note.id}}">
-    <input type="hidden" name="version" value="{{note.version}}">
+    <input type="hidden" name="base_version" value="{{note.version}}">
     <label ui="label">Titre <input ui="input fluid" name="title" value="{{note.title}}" data-testid="edit-title"></label>
     <label ui="label">Texte <textarea ui="textarea fluid" name="body" rows="8" data-testid="edit-body">{{note.body}}</textarea></label>
     <div><button ui="button" data-testid="edit-submit">Enregistrer</button></div>
