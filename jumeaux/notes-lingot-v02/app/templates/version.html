@@ -1,0 +1,6 @@
+<div class="flex items-center gap-3">
+  <h1 class="text-2xl font-semibold" data-testid="version-title">{{v.title}}</h1>
+  <a href="/notes/{{v.note_id}}/history" class="ml-auto">Historique</a>
+</div>
+<p class="text-sm text-surface-500 dark:text-surface-400">Version {{v.version}} · {{v.author}} · {{v.created_at}}</p>
+<div ui="card" data-testid="version-body" class="whitespace-pre-wrap">{{v.body}}</div>

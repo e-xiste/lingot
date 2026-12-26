@@ -1,0 +1,295 @@
+-- Les codes d'erreur des `check` sont ceux de l'annexe B (`invalid`,
+-- `not_found`, `conflict`) : l'API les rend tels quels.
+
+-- Comptes ---------------------------------------------------------------
+
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 50 else 'invalid';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/' as redirect;
+end;
+policy register: public;
+
+-- Carnets ---------------------------------------------------------------
+
+action create_notebook(name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'invalid';
+  let notebook_id = insert into notebooks (name) values (trim(:name)) returning id;
+  let email = select u.email from auth_user u where u.id = session.user_id;
+  insert into members (notebook_id, user_id, role, rank, email)
+    values (:notebook_id, session.user_id, 'owner', 0, coalesce(:email, ''));
+  return :notebook_id as id, '/notebooks/' || :notebook_id as redirect;
+end;
+policy create_notebook: authenticated;
+
+action rename_notebook(notebook_id id, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'invalid';
+  update notebooks set name = trim(:name) where id = :notebook_id;
+end;
+policy rename_notebook: is_member(:notebook_id) else not_found and owns(:notebook_id);
+
+action delete_notebook(notebook_id id) as
+begin
+  delete from notebooks where id = :notebook_id;
+  return '/' as redirect;
+end;
+policy delete_notebook: is_member(:notebook_id) else not_found and owns(:notebook_id);
+
+-- Membres ---------------------------------------------------------------
+
+action invite_member(notebook_id id, email text, role role) as
+begin
+  check :role in ('editor', 'reader') else 'invalid';
+  let uid = select u.id from auth_user u where u.email = lower(trim(:email));
+  check :uid is not null else 'invalid';
+  check not exists (select 1 from members m
+                    where m.notebook_id = :notebook_id and m.user_id = :uid) else 'invalid';
+  insert into members (notebook_id, user_id, role, rank, email)
+    select :notebook_id, u.id, :role, 1, u.email from auth_user u where u.id = :uid;
+  return :uid as user_id;
+end;
+policy invite_member: is_member(:notebook_id) else not_found and owns(:notebook_id)
+  unscoped (members);
+
+action change_role(notebook_id id, user_id id, role role) as
+begin
+  check exists (select 1 from members m
+                where m.notebook_id = :notebook_id and m.user_id = :user_id) else 'not_found' status 404;
+  check :role in ('editor', 'reader') else 'invalid';
+  check not exists (select 1 from members m
+                    where m.notebook_id = :notebook_id and m.user_id = :user_id
+                      and m.role = 'owner') else 'invalid';
+  update members set role = :role where notebook_id = :notebook_id and user_id = :user_id;
+end;
+policy change_role: is_member(:notebook_id) else not_found and owns(:notebook_id)
+  unscoped (members);
+
+-- Retirer un membre (owner), ou se retirer soi-même (quitter).
+action remove_member(notebook_id id, user_id id) as
+begin
+  check exists (select 1 from members m
+                where m.notebook_id = :notebook_id and m.user_id = :user_id) else 'not_found' status 404;
+  check not exists (select 1 from members m
+                    where m.notebook_id = :notebook_id and m.user_id = :user_id
+                      and m.role = 'owner') else 'invalid';
+  delete from members where notebook_id = :notebook_id and user_id = :user_id;
+end;
+policy remove_member: is_member(:notebook_id) else not_found
+  and (owns(:notebook_id) or :user_id = session.user_id);
+
+action transfer_owner(notebook_id id, user_id id) as
+begin
+  check exists (select 1 from members m
+                where m.notebook_id = :notebook_id and m.user_id = :user_id
+                  and m.role <> 'owner') else 'invalid';
+  update members set role = 'editor', rank = 1
+    where notebook_id = :notebook_id and user_id = session.user_id;
+  update members set role = 'owner', rank = 0
+    where notebook_id = :notebook_id and user_id = :user_id;
+end;
+policy transfer_owner: is_member(:notebook_id) else not_found and owns(:notebook_id)
+  unscoped (members);
+
+-- Notes -----------------------------------------------------------------
+
+-- Le carnet s'appelle `nb` : un champ `notebook_id` ajouté au formulaire est ignoré.
+action create_note(nb id, title text, body text = '', pinned bool = false,
+                   remind_on date = null, keywords json = null) as
+begin
+  let kws = app_keywords(:keywords);
+  check :keywords is null or :kws is not null else 'invalid';
+  check length(trim(:title)) between 1 and 120 else 'invalid';
+  check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
+  let note_id = insert into notes (notebook_id, author_id, title, body, search, pinned, remind_on)
+    values (:nb, session.user_id, trim(:title), coalesce(trim(:body), ''),
+            lower(trim(:title) || ' ' || coalesce(trim(:body), '')), coalesce(:pinned, false), :remind_on)
+    returning id;
+  insert into note_versions (note_id, version, title, body, author_id, created_at)
+    select n.id, 1, n.title, n.body, n.author_id, n.updated_at from notes n where n.id = :note_id;
+  update notebooks set note_count = note_count + 1 where id = :nb;
+  insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
+    select :note_id, :nb, coalesce(json_text(e.value, ''), ''), coalesce(:pinned, false), now()
+    from json_each(:kws, '') e
+    on conflict do nothing;
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select :nb, k.word, 1 from note_keywords k where k.note_id = :note_id
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count + 1;
+  return :note_id as id, '/notes/' || :note_id as redirect;
+end;
+policy create_note: is_member(:nb) else not_found and can_edit(:nb);
+
+-- Modification du titre et du texte : contrôle de version d'abord.
+action update_note(note_id id, title text, body text, version int) as
+begin
+  check exists (select 1 from notes n where n.id = :note_id and n.version = :version)
+    else 'conflict' status 409;
+  check length(trim(:title)) between 1 and 120 else 'invalid';
+  check length(trim(:body)) <= 20000 else 'invalid';
+  update notes set title = trim(:title), body = trim(:body),
+                   search = lower(trim(:title) || ' ' || trim(:body)),
+                   version = version + 1, updated_at = now()
+    where id = :note_id and (title <> trim(:title) or body <> trim(:body));
+  insert into note_versions (note_id, version, title, body, author_id, created_at)
+    select n.id, n.version, n.title, n.body, session.user_id, n.updated_at
+    from notes n
+    where n.id = :note_id
+      and not exists (select 1 from note_versions v where v.note_id = n.id and v.version = n.version);
+  let upd = select n.updated_at from notes n where n.id = :note_id;
+  update note_keywords set updated_at = coalesce(:upd, now()) where note_id = :note_id;
+  return '/notes/' || :note_id as redirect;
+end;
+policy update_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+-- Même modification par le formulaire de la page : la version portée s'appelle
+-- `base_version`, un champ `version` ajouté au formulaire est ignoré.
+action edit_note(note_id id, title text, body text, base_version int) as
+begin
+  check exists (select 1 from notes n where n.id = :note_id and n.version = :base_version)
+    else 'conflict' status 409;
+  check length(trim(:title)) between 1 and 120 else 'invalid';
+  check length(trim(:body)) <= 20000 else 'invalid';
+  update notes set title = trim(:title), body = trim(:body),
+                   search = lower(trim(:title) || ' ' || trim(:body)),
+                   version = version + 1, updated_at = now()
+    where id = :note_id and (title <> trim(:title) or body <> trim(:body));
+  insert into note_versions (note_id, version, title, body, author_id, created_at)
+    select n.id, n.version, n.title, n.body, session.user_id, n.updated_at
+    from notes n
+    where n.id = :note_id
+      and not exists (select 1 from note_versions v where v.note_id = n.id and v.version = n.version);
+  let upd = select n.updated_at from notes n where n.id = :note_id;
+  update note_keywords set updated_at = coalesce(:upd, now()) where note_id = :note_id;
+  return '/notes/' || :note_id as redirect;
+end;
+policy edit_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+action restore_version(note_id id, version int) as
+begin
+  check exists (select 1 from note_versions v where v.note_id = :note_id and v.version = :version)
+    else 'not_found' status 404;
+  let t = select v.title from note_versions v where v.note_id = :note_id and v.version = :version;
+  let b = select v.body from note_versions v where v.note_id = :note_id and v.version = :version;
+  check :t is not null and :b is not null else 'not_found' status 404;
+  update notes set title = :t, body = :b, search = lower(:t || ' ' || :b),
+                   version = version + 1, updated_at = now()
+    where id = :note_id and (title <> :t or body <> :b);
+  insert into note_versions (note_id, version, title, body, author_id, created_at)
+    select n.id, n.version, n.title, n.body, session.user_id, n.updated_at
+    from notes n
+    where n.id = :note_id
+      and not exists (select 1 from note_versions v where v.note_id = n.id and v.version = n.version);
+  let upd = select n.updated_at from notes n where n.id = :note_id;
+  update note_keywords set updated_at = coalesce(:upd, now()) where note_id = :note_id;
+  return '/notes/' || :note_id as redirect;
+end;
+policy restore_version: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+-- Épingle, rappel, mots-clés (API PATCH) : aucune version.
+action patch_note(note_id id, pinned bool = absent, remind_on date = absent, keywords json = absent) as
+begin
+  let kws = app_keywords(:keywords);
+  check :keywords is absent or :kws is not null else 'invalid';
+  check :pinned is absent or :pinned is not null else 'invalid';
+  update notes set pinned = :pinned, remind_on = :remind_on where id = :note_id;
+  update note_keywords set pinned = :pinned where note_id = :note_id;
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select x.notebook_id, k.word, 0 from note_keywords k
+    join notes x on x.id = k.note_id
+    where k.note_id = :note_id and json_get(:kws, '') is not null
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count - 1;
+  delete from note_keywords where note_id = :note_id and json_get(:kws, '') is not null;
+  let nb = select n.notebook_id from notes n where n.id = :note_id;
+  let pin = select n.pinned from notes n where n.id = :note_id;
+  let upd = select n.updated_at from notes n where n.id = :note_id;
+  check :nb is not null else 'not_found' status 404;
+  insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
+    select :note_id, :nb, coalesce(json_text(e.value, ''), ''), coalesce(:pin, false), coalesce(:upd, now())
+    from json_each(:kws, '') e
+    on conflict do nothing;
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select x.notebook_id, k.word, 1 from note_keywords k
+    join notes x on x.id = k.note_id
+    where k.note_id = :note_id and json_get(:kws, '') is not null
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count + 1;
+end;
+policy patch_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id)
+  unscoped (notebook_keywords);
+
+action set_pinned(note_id id, pinned bool) as
+begin
+  update notes set pinned = :pinned where id = :note_id;
+  update note_keywords set pinned = :pinned where note_id = :note_id;
+end;
+policy set_pinned: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+action set_remind(note_id id, remind_on date = null) as
+begin
+  update notes set remind_on = :remind_on where id = :note_id;
+end;
+policy set_remind: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+action add_keyword(note_id id, word text) as
+begin
+  let w = app_keyword(:word);
+  check :w is not null else 'invalid';
+  let n = insert into note_keywords (note_id, notebook_id, word, pinned, updated_at)
+    select x.id, x.notebook_id, :w, x.pinned, x.updated_at from notes x where x.id = :note_id
+    on conflict do nothing;
+  let c = select count(*) from note_keywords k where k.note_id = :note_id;
+  check :c <= 10 else 'invalid';
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select x.notebook_id, :w, :n from notes x where x.id = :note_id
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count + :n;
+end;
+policy add_keyword: can_read_note(:note_id) else not_found and can_edit_note(:note_id)
+  unscoped (notebook_keywords);
+
+action remove_keyword(note_id id, word text) as
+begin
+  let n = delete from note_keywords where note_id = :note_id and word = :word;
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select x.notebook_id, :word, 0 from notes x where x.id = :note_id and :n > 0
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count - :n;
+end;
+policy remove_keyword: can_read_note(:note_id) else not_found and can_edit_note(:note_id)
+  unscoped (notebook_keywords);
+
+action delete_note(note_id id) as
+begin
+  let nb = select n.notebook_id from notes n where n.id = :note_id;
+  insert into notebook_keywords (notebook_id, word, note_count)
+    select x.notebook_id, k.word, 0 from note_keywords k join notes x on x.id = k.note_id
+    where k.note_id = :note_id
+    on conflict (notebook_id, word) do update set note_count = notebook_keywords.note_count - 1;
+  update notebooks set note_count = note_count - 1 where id = :nb and can_edit(id);
+  delete from notes where id = :note_id;
+  return '/notebooks/' || :nb as redirect;
+end;
+policy delete_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id)
+  unscoped (notebook_keywords);
+
+-- Pièces jointes ----------------------------------------------------------
+
+action attach(note_id id, doc file) as
+begin
+  let name = app_basename(file_name(:doc));
+  check :name is not null and length(:name) between 1 and 255 else 'invalid';
+  let c = select count(*) from attachments a where a.note_id = :note_id;
+  check :c < 10 else 'invalid';
+  insert into attachments (note_id, name, bytes, doc)
+    values (:note_id, :name, file_size(:doc), :doc);
+end;
+policy attach: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+
+action remove_attachment(attachment_id id) as
+begin
+  delete from attachments where id = :attachment_id;
+end;
+policy remove_attachment: exists (select 1 from attachments a
+                                  where a.id = :attachment_id and can_read_note(a.note_id)) else not_found
+  and exists (select 1 from attachments a
+              where a.id = :attachment_id and can_edit_note(a.note_id));

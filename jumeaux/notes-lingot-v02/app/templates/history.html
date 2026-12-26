@@ -1,0 +1,23 @@
+<div class="flex items-center gap-3">
+  <h1 class="text-2xl font-semibold">Historique de « {{note.title}} »</h1>
+  <a href="/notes/{{note.id}}" class="ml-auto">Retour à la note</a>
+</div>
+<ul class="flex flex-col gap-2">
+  {{#each versions.rows as v}}
+  <li ui="card" data-testid="version-row" data-version="{{v.version}}" data-author="{{v.author.email}}" data-created-at="{{v.created_at}}" class="flex flex-wrap items-center gap-3">
+    <a data-testid="version-link" href="/notes/{{note.id}}/versions/{{v.version}}">Version {{v.version}}</a>
+    <span>{{v.title}}</span>
+    <span class="text-sm text-surface-500 dark:text-surface-400">{{v.author.email}} · {{v.created_at}}</span>
+    {{#if ctx.role != 'reader'}}{{#if v.version != note.version}}
+    <form lingot-action="restore_version" class="ml-auto">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      <input type="hidden" name="version" value="{{v.version}}">
+      <button ui="button secondary small" data-testid="restore">Restaurer</button>
+    </form>
+    {{/if}}{{/if}}
+  </li>
+  {{/each}}
+</ul>
+{{#if versions.next_cursor}}
+<a ui="button outlined" data-testid="next-page" href="/notes/{{note.id}}/history?cursor={{versions.next_cursor}}">Page suivante</a>
+{{/if}}

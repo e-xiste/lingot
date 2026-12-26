@@ -1,0 +1,29 @@
+<h1 class="text-2xl font-semibold">Recherche</h1>
+<form method="get" action="/search" class="flex gap-2 items-end">
+  <label ui="label">Mots cherchés <input ui="input" name="q" value="{{params.q}}" data-testid="search-q"></label>
+  <button ui="button" data-testid="search-submit">Chercher</button>
+</form>
+{{#if params.q}}
+{{#if term.ok}}
+<ul class="flex flex-col gap-2">
+  {{#each results.rows as n}}
+  <li ui="card" data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}" class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a data-testid="note-link" href="/notes/{{n.id}}" class="font-medium">{{n.title}}</a>
+      <span data-testid="note-updated-at" data-updated-at="{{n.updated_at}}" class="ml-auto text-sm text-surface-500 dark:text-surface-400">{{n.updated_at}}</span>
+    </div>
+    <div class="flex flex-wrap gap-1">
+      {{#each n.keywords as w}}<span ui="tag secondary" data-testid="keyword" data-word="{{w}}">{{w}}</span>{{/each}}
+    </div>
+  </li>
+  {{else}}
+  <li ui="empty">Aucune note ne contient ces mots.</li>
+  {{/each}}
+</ul>
+{{#if results.next_cursor}}
+<a ui="button outlined" data-testid="next-page" href="/search?q={{params.q}}&amp;cursor={{results.next_cursor}}">Page suivante</a>
+{{/if}}
+{{else}}
+<div ui="message error" data-testid="form-error">Terme refusé : 2 à 100 caractères, 1 à 5 mots de 2 caractères au moins.</div>
+{{/if}}
+{{/if}}
