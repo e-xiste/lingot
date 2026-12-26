@@ -1,0 +1,28 @@
+<h1 data-testid="country-name">{{country.name}}</h1>
+<dl class="figures">
+  <div><dt>Code</dt><dd>{{country.code}}</dd></div>
+  <div><dt>Région</dt><dd>{{country.region}}</dd></div>
+  <div><dt>Population</dt><dd data-testid="country-population" data-value="{{country.population}}">{{country.pop_fr}}</dd></div>
+  <div><dt>Superficie</dt><dd data-testid="country-area" data-value="{{country.area}}">{{country.area_fr}} km²</dd></div>
+  <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{country.city_count}}">{{country.count_fr}}</dd></div>
+</dl>
+<p><a data-testid="country-cities" href="/cities?country={{country.code}}">Voir les villes de ce pays</a></p>
+<h2 id="chart-h">Les dix villes les plus peuplées</h2>
+<svg class="chart" data-testid="city-chart" role="img" aria-labelledby="chart-title" viewBox="0 0 640 324" width="640" height="324">
+  <title id="chart-title">Population des dix plus grandes villes : {{country.name}}</title>
+  {{#each top.rows as c}}
+  <text class="lbl" x="190" y="{{c.ty}}" text-anchor="end">{{c.name}}</text>
+  <rect class="bar" data-testid="chart-bar" data-city-id="{{c.id}}" data-value="{{c.population}}" x="200" y="{{c.y}}" width="{{c.w}}" height="26"></rect>
+  {{/each}}
+</svg>
+<table class="data" data-testid="city-chart-table">
+  <caption>Données du graphique</caption>
+  <thead><tr><th scope="col">Ville</th><th scope="col" class="num">Population</th></tr></thead>
+  <tbody>
+    {{#each top.rows as c}}
+    <tr><td><a href="/cities/{{c.id}}">{{c.name}}</a></td><td class="num" data-value="{{c.population}}">{{c.pop_fr}}</td></tr>
+    {{else}}
+    <tr><td colspan="2">Aucune ville.</td></tr>
+    {{/each}}
+  </tbody>
+</table>

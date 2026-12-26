@@ -1,0 +1,48 @@
+layout "base.html" load pref = my_theme();
+
+page "/" ()
+  load countries = top_countries()
+  load cities = top_cities()
+  render "home.html" layout "base.html";
+
+page "/countries" ()
+  load countries = all_countries()
+  render "countries.html" layout "base.html";
+
+page "/countries/{code}" (code text)
+  load country = country_detail(code => :code)
+  load top = country_top(code => :code)
+  render "country.html" layout "base.html";
+
+page "/cities" (q text = null, country text = null, sort text = null,
+                size int = null else 'invalid', page int = 1 else 'invalid')
+  load flags = cities_flags(q => :q, country => :country, size => :size, pg => :page, sort => :sort)
+  load countries = all_countries()
+  load rank = rows_rank(s => :sort, country => :country, size => :size, pg => :page, q => :q)
+  load rank_count = count_rank(s => :sort, country => :country, size => :size, pg => :page)
+  load q_count = count_q(q => :q, country => :country, size => :size, pg => :page)
+  load q_pd25 = q_pd25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pd50 = q_pd50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pd100 = q_pd100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa25 = q_pa25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa50 = q_pa50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa100 = q_pa100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na25 = q_na25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na50 = q_na50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na100 = q_na100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd25 = q_nd25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd50 = q_nd50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd100 = q_nd100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  render "cities.html" layout "base.html";
+
+page "/cities/{id}" (id id, tab text = null)
+  load city = city_detail(id => :id)
+  load corrections = city_corrections(city_id => :id)
+  load countries = all_countries()
+  render "city.html" layout "base.html";
+
+page "/cities/{id}/corrections/{cid}/withdraw" (id id, cid id)
+  load correction = my_correction(city_id => :id, cid => :cid)
+  render "withdraw.html" layout "base.html";
+
+page "/about" () render "about.html" layout "base.html";

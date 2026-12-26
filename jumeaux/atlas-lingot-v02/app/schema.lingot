@@ -1,0 +1,72 @@
+-- Données importées (run.sh import) : pays, villes, rangs précalculés.
+
+enum sort_key ('-population', 'population', 'name', '-name');
+enum field_key ('name', 'population', 'country');
+enum theme_key ('light', 'dark', 'system');
+
+-- id : rang alphabétique du nom (prep.py). city_count, urban, toppop : calculés à l'import.
+table countries (
+  id         id primary key,
+  code       text not null,
+  name       text not null,
+  region     text not null,
+  population int not null,
+  area       int not null,
+  city_count int not null,
+  urban      int not null,
+  toppop     int not null,
+  unique (code)
+);
+
+-- crank : rang dans le pays par population décroissante, puis id.
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  lname      text not null, -- minuscules simples du nom (prep.py)
+  population int not null,
+  lat        json not null,
+  lon        json not null,
+  lat_fr     text not null,
+  lon_fr     text not null,
+  crank      int not null,
+  star       text not null default '*'
+);
+
+-- Une liste triée par (tri, pays) ; country = '*' pour tous les pays.
+table buckets (
+  id      id primary key,
+  sort    text not null,
+  country text not null,
+  n       int not null,
+  star    text not null default '*',
+  unique (sort, country)
+);
+
+-- Rang r de la ville city_id dans la liste b : une page est une plage de r.
+table ord (
+  id      id primary key,
+  b       id not null,
+  r       int not null,
+  city_id id not null
+);
+
+-- Propositions, attachées au navigateur qui les envoie.
+table corrections (
+  id         id primary key,
+  city_id    id not null references cities(id) on delete cascade,
+  visitor    text not null default session.visitor,
+  field      field_key not null,
+  value      text not null,
+  comment    text not null default '',
+  observed   date,
+  created_at timestamp not null default now()
+);
+
+-- Préférence de thème du navigateur.
+table prefs (
+  id      id primary key,
+  visitor text not null default session.visitor,
+  theme   theme_key not null,
+  unique (visitor)
+);

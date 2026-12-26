@@ -1,0 +1,67 @@
+<h1>Villes</h1>
+<form class="filters" method="get" action="/cities">
+  <div class="field"><label for="f-q">Nom contient</label><input id="f-q" data-testid="filter-q" name="q" type="search" value="{{params.q}}"></div>
+  <div class="field"><label for="f-country">Pays</label>
+    <select id="f-country" data-testid="filter-country" name="country">
+      <option value="">Tous</option>
+      {{#each countries.rows as k}}<option value="{{k.code}}" {{#if k.code == params.country}}selected{{/if}}>{{k.name}}</option>{{/each}}
+    </select></div>
+  <div class="field"><label for="f-size">Lignes par page</label>
+    <select id="f-size" data-testid="filter-size" name="size">
+      <option value="25" {{#if params.size == 25}}selected{{/if}}>25</option>
+      <option value="50" {{#if params.size == 50}}selected{{/if}}>50</option>
+      <option value="100" {{#if params.size == 100}}selected{{/if}}>100</option>
+    </select></div>
+  {{#if params.sort}}<input type="hidden" name="sort" value="{{params.sort}}">{{/if}}
+  <div class="field"><button class="btn primary" data-testid="filter-submit">Filtrer</button></div>
+</form>
+
+{{#if flags.ok and not request.error}}
+<div class="toolbar">
+  {{#if flags.qmode}}
+  <p data-testid="result-count" data-count="{{q_count.n}}"><strong>{{q_count.n_fr}}</strong> villes</p>
+  {{else}}
+  <p data-testid="result-count" data-count="{{rank_count.n}}"><strong>{{rank_count.n_fr}}</strong> villes</p>
+  {{/if}}
+  <div class="menu-wrap">
+    <button type="button" class="btn menu-button" id="export-button" data-testid="export-button" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+    <ul class="menu" id="export-menu" data-testid="export-menu" role="menu" aria-label="Exporter la vue courante">
+      <li role="none"><a role="menuitem" data-testid="export-csv" href="/cities/export.csv?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}">Exporter en CSV</a></li>
+      <li role="none"><a role="menuitem" data-testid="export-json" href="/cities/export.json?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}">Exporter en JSON</a></li>
+    </ul>
+  </div>
+</div>
+<div class="scroll" role="region" aria-label="Tableau des villes" tabindex="0">
+<table class="data" data-testid="cities-table">
+  <caption class="sr">Villes, page {{flags.page}}</caption>
+  <thead><tr>
+    {{#if params.sort == 'name'}}
+    <th scope="col" aria-sort="ascending"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-name">Nom <span aria-hidden="true">▲</span></a></th>
+    {{else if params.sort == '-name'}}
+    <th scope="col" aria-sort="descending"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom <span aria-hidden="true">▼</span></a></th>
+    {{else}}
+    <th scope="col"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom</a></th>
+    {{/if}}
+    <th scope="col">Pays</th>
+    {{#if params.sort == 'population'}}
+    <th scope="col" class="num" aria-sort="ascending"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-population">Population <span aria-hidden="true">▲</span></a></th>
+    {{else if params.sort == 'name' or params.sort == '-name'}}
+    <th scope="col" class="num"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population</a></th>
+    {{else}}
+    <th scope="col" class="num" aria-sort="descending"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population <span aria-hidden="true">▼</span></a></th>
+    {{/if}}
+  </tr></thead>
+  <tbody>
+    {{#each rank.rows as c}}{{> row c=c}}{{/each}}
+    {{> qrows}}
+  </tbody>
+</table>
+</div>
+{{#if flags.qmode}}
+{{> pager cnt=q_count}}
+{{else}}
+{{> pager cnt=rank_count}}
+{{/if}}
+{{else}}
+<p class="error" data-testid="form-error" role="alert">Filtre invalide : le nom cherché compte de 2 à 50 caractères, le pays est un code connu en majuscules, le tri vaut name, -name, population ou -population, la taille 25, 50 ou 100, la page un entier à partir de 1.</p>
+{{/if}}
