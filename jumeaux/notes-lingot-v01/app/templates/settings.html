@@ -1,0 +1,12 @@
+<h1>Réglages</h1>
+<section class="card stack">
+  <h2>Jetons d'API</h2>
+  <p class="muted">Un jeton s'envoie dans l'en-tête <code>Authorization: Bearer …</code>. Il n'est affiché qu'une fois ; les précédents restent valables.</p>
+  {{#if request.result.token}}
+  <p>Nouveau jeton : <code data-testid="token-value">{{request.result.token}}</code></p>
+  {{/if}}
+  <form lingot-action="auth_create_token">
+    <input type="hidden" name="label" value="api">
+    <button data-testid="create-token" class="btn">Créer un jeton</button>
+  </form>
+</section>

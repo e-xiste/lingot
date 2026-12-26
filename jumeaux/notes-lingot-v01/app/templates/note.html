@@ -1,0 +1,88 @@
+<div data-testid="note-detail" data-note-id="{{note.id}}">
+  <p class="crumbs"><a data-testid="notebook-link" href="/notebooks/{{note.notebook_id}}">{{note.notebook_name}}</a></p>
+  <h1 data-testid="note-title">{{note.title}}</h1>
+  <p class="meta">
+    <span data-testid="note-version" data-version="{{note.version}}" class="tag">v{{note.version}}</span>
+    <span data-testid="note-updated-at" data-updated-at="{{note.updated_at}}" class="muted">{{note.updated_at}}</span>
+    <span data-testid="note-author" data-email="{{note.author_email}}" class="muted">{{note.author_email}}</span>
+    <span data-testid="note-pinned" data-pinned="{{note.pinned}}" class="muted">{{#if note.pinned}}★ épinglée{{/if}}</span>
+    <span data-testid="note-remind-on" data-remind-on="{{note.remind_on}}" class="muted">{{#if note.remind_on}}Rappel : {{note.remind_on}}{{/if}}</span>
+    <a data-testid="history-link" href="/notes/{{note.id}}/history">Historique</a>
+  </p>
+  <div class="kw">
+    {{#each note.keywords as w}}
+    <span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}
+      {{#if note.role != 'reader'}}
+      <form lingot-action="remove_keyword" class="inline-form">
+        <input type="hidden" name="note_id" value="{{note.id}}">
+        <input type="hidden" name="word" value="{{w}}">
+        <button data-testid="keyword-remove" class="x" aria-label="Retirer {{w}}">×</button>
+      </form>
+      {{/if}}
+    </span>
+    {{/each}}
+  </div>
+  <div data-testid="note-body" class="body card">{{note.body}}</div>
+</div>
+
+<h2>Pièces jointes</h2>
+<ul class="list">
+  {{#each attachments.rows as a}}
+  <li data-testid="attachment" data-attachment-id="{{a.id}}" class="row">
+    <a data-testid="attachment-link" href="/attachments/{{a.id}}">{{a.name}}</a>
+    <span data-testid="attachment-size" data-bytes="{{a.bytes}}" class="muted">{{a.bytes}} octets</span>
+    {{#if note.role != 'reader'}}
+    <form lingot-action="remove_attachment" class="end">
+      <input type="hidden" name="attachment_id" value="{{a.id}}">
+      <button data-testid="attachment-remove" class="btn ghost">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune pièce jointe.</li>
+  {{/each}}
+</ul>
+
+{{#if note.role != 'reader'}}
+<form lingot-action="add_attachment" class="card inline">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <label class="grow">Fichier (2 Mio au plus) <input data-testid="attachment-file" type="file" name="file" class="field"></label>
+  <button data-testid="attachment-submit" class="btn">Joindre</button>
+</form>
+
+<h2>Modifier</h2>
+<form lingot-action="f_update_note" class="card stack">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <input type="hidden" name="version" value="{{note.version}}">
+  <label>Titre <input data-testid="edit-title" name="title" value="{{note.title}}" class="field"></label>
+  <label>Texte <textarea data-testid="edit-body" name="body" rows="10" class="field">{{note.body}}</textarea></label>
+  <button data-testid="edit-submit" class="btn">Enregistrer</button>
+</form>
+
+<div class="grid2">
+  <form lingot-action="set_pinned" class="card">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    {{#if note.pinned}}
+    <input type="hidden" name="pinned" value="false">
+    <button data-testid="unpin" class="btn ghost">Désépingler</button>
+    {{else}}
+    <input type="hidden" name="pinned" value="true">
+    <button data-testid="pin" class="btn ghost">Épingler</button>
+    {{/if}}
+  </form>
+  <form lingot-action="add_keyword" class="card inline">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <label class="grow">Mot-clé <input data-testid="keyword-input" name="word" class="field"></label>
+    <button data-testid="keyword-submit" class="btn ghost">Ajouter</button>
+  </form>
+  <form lingot-action="set_reminder" class="card inline">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <label class="grow">Rappel <input data-testid="remind-input" type="date" name="remind_on" value="{{note.remind_on}}" class="field"></label>
+    <button data-testid="remind-submit" class="btn ghost">Enregistrer</button>
+  </form>
+  <form lingot-action="f_delete_note" class="card">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <button data-testid="delete-note" class="btn danger">Supprimer la note</button>
+  </form>
+</div>
+{{/if}}

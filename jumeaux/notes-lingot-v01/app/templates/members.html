@@ -1,0 +1,57 @@
+<p class="crumbs"><a href="/">Mes carnets</a> › <a href="/notebooks/{{notebook.id}}">{{notebook.name}}</a></p>
+<h1>Membres</h1>
+<ul class="list">
+  {{#each members.rows as m}}
+  <li data-testid="member-row" data-user-id="{{m.user_id}}" data-email="{{m.email}}" data-role="{{m.role}}" class="row wrapline">
+    <span class="strong">{{m.name}}</span>
+    <span class="muted">{{m.email}}</span>
+    <span class="tag">{{m.role}}</span>
+    {{#if notebook.role == 'owner' and m.user_id != session.user_id}}
+    <span class="end actions">
+      <form lingot-action="f_set_role" class="inline">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <label class="sr-only" for="role-{{m.user_id}}">Rôle</label>
+        <select id="role-{{m.user_id}}" data-testid="role-select" name="role" class="field">
+          <option value="editor" {{#if m.role == 'editor'}}selected{{/if}}>editor</option>
+          <option value="reader" {{#if m.role == 'reader'}}selected{{/if}}>reader</option>
+        </select>
+        <button data-testid="role-submit" class="btn ghost">Changer</button>
+      </form>
+      <form lingot-action="f_remove_member">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button data-testid="remove-member" class="btn ghost">Retirer</button>
+      </form>
+      <form lingot-action="f_transfer_owner">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button data-testid="transfer-owner" class="btn ghost">Transférer la propriété</button>
+      </form>
+    </span>
+    {{/if}}
+  </li>
+  {{/each}}
+</ul>
+{{#if members.next_cursor}}
+<p><a data-testid="next-page" href="/notebooks/{{notebook.id}}/members?cursor={{members.next_cursor}}" class="btn ghost">Membres suivants</a></p>
+{{/if}}
+
+{{#if notebook.role == 'owner'}}
+<form lingot-action="f_invite_member" class="card inline">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label class="grow">Inviter (adresse) <input data-testid="invite-email" type="email" name="email" class="field"></label>
+  <label>Rôle
+    <select data-testid="invite-role" name="role" class="field">
+      <option value="editor">editor</option>
+      <option value="reader">reader</option>
+    </select>
+  </label>
+  <button data-testid="invite-submit" class="btn">Inviter</button>
+</form>
+{{else}}
+<form lingot-action="f_leave">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <button data-testid="leave" class="btn danger">Quitter le carnet</button>
+</form>
+{{/if}}

@@ -1,0 +1,24 @@
+predicate is_member(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate owns(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate reads_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id);
+
+predicate edits_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));

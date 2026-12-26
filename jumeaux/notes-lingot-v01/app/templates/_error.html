@@ -1,0 +1,18 @@
+{{#if request.error}}
+<p data-testid="form-error" class="alert" role="alert">
+{{#if request.error == 'invalid'}}Saisie invalide : vérifiez les champs.
+{{else if request.error == 'conflict'}}La note a été modifiée entre-temps : rechargez-la avant d'enregistrer.
+{{else if request.error == 'forbidden'}}Votre rôle ne permet pas cette action.
+{{else if request.error == 'invalid_credentials'}}Adresse ou mot de passe incorrect.
+{{else if request.error == 'email_taken'}}Cette adresse a déjà un compte.
+{{else if request.error == 'email_invalid'}}Adresse e-mail invalide.
+{{else if request.error == 'password_too_short'}}Mot de passe trop court (8 caractères au moins).
+{{else if request.error == 'name_length'}}Le nom affiché doit faire de 1 à 50 caractères.
+{{else if request.error == 'file_too_large'}}Fichier trop gros (2 Mio au plus).
+{{else if request.error == 'file_empty'}}Fichier vide.
+{{else if request.error == 'too_many_attachments'}}Une note porte au plus 10 pièces jointes.
+{{else if request.error == 'too_many_keywords'}}Une note porte au plus 10 mots-clés.
+{{else}}Action refusée ({{request.error}}).
+{{/if}}
+</p>
+{{/if}}

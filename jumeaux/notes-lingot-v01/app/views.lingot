@@ -1,0 +1,247 @@
+-- Forme JSON d'une note (annexe B).
+columns note_cols(n, u, p) as
+  n.id, n.notebook_id, n.title, n.body,
+  u.email as author.email, p.name as author.name,
+  n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
+  array(select nk.word from note_keywords nk where nk.note_id = n.id
+        order by nk.word limit 10) as keywords,
+  (select count(*) from attachments na where na.note_id = n.id) as attachment_count;
+
+-- Utilisateur courant, lu par le gabarit commun.
+view me() returns one as
+  select u.email, p.name
+  from auth_user u join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy me: public;
+
+view api_me() returns one as
+  select u.email, p.name
+  from auth_user u join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+policy api_me: authenticated;
+
+-- Mes carnets, par nom puis id.
+view my_notebooks() as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from members m join notebooks b on b.id = m.notebook_id
+  where m.user_id = session.user_id
+  order by b.name, b.id
+  limit 1000;
+policy my_notebooks: authenticated;
+
+view notebook(notebook_id id) returns one as
+  select b.id, b.name, m.role, b.note_count, b.created_at
+  from notebooks b join members m on m.notebook_id = b.id
+  where b.id = :notebook_id and m.user_id = session.user_id;
+policy notebook: is_member(:notebook_id) else not_found;
+
+-- Notes d'un carnet sans filtre de mot-clé.
+view nb_notes(notebook_id id, pinned bool = null, keyword text = null) as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+policy nb_notes: is_member(:notebook_id) and :keyword is null;
+
+-- Notes d'un carnet qui portent un mot-clé.
+view nb_notes_kw(notebook_id id, pinned bool = null, keyword text = null) as
+  select note_cols(n, u, p)
+  from note_keywords k
+  join notes n on n.id = k.note_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where k.notebook_id = :notebook_id and k.word = :keyword
+    and (:pinned is null or k.pinned = :pinned)
+  order by k.pinned desc, k.updated_at desc, k.note_id desc, k.id desc
+  page 20 max 100;
+policy nb_notes_kw: is_member(:notebook_id) else not_found;
+
+view nb_keywords(notebook_id id) as
+  select k.word, k.n
+  from notebook_keywords k
+  where k.notebook_id = :notebook_id and k.n > 0
+  order by k.word, k.id
+  limit 1000;
+policy nb_keywords: is_member(:notebook_id) else not_found;
+
+view members_list(notebook_id id) as
+  select m.user_id, m.email, m.name, m.role
+  from members m
+  where m.notebook_id = :notebook_id
+  order by m.rank, m.email, m.id
+  page 1000;
+policy members_list: is_member(:notebook_id) else not_found;
+
+view member(notebook_id id, user_id id) returns one as
+  select m.user_id, m.email, m.name, m.role
+  from members m
+  where m.notebook_id = :notebook_id and m.user_id = :user_id;
+policy member: is_member(:notebook_id) else not_found;
+
+view note_api(note_id id) returns one as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.id = :note_id;
+policy note_api: reads_note(:note_id) else not_found;
+
+view note_page(note_id id) returns one as
+  select n.id, n.notebook_id, n.title, n.body, u.email as author_email,
+         n.version, n.updated_at, n.pinned, n.remind_on,
+         array(select k.word from note_keywords k where k.note_id = n.id
+               order by k.word limit 10) as keywords,
+         b.name as notebook_name, m.role
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join notebooks b on b.id = n.notebook_id
+  join members m on m.notebook_id = n.notebook_id
+  where n.id = :note_id and m.user_id = session.user_id;
+policy note_page: reads_note(:note_id) else not_found;
+
+view note_attachments(note_id id) as
+  select a.id, a.name, a.bytes
+  from attachments a
+  where a.note_id = :note_id
+  order by a.id
+  limit 10;
+policy note_attachments: reads_note(:note_id) else not_found;
+
+view attachment_file(attachment_id id) returns one as
+  select a.data from attachments a where a.id = :attachment_id;
+policy attachment_file: exists (select 1 from attachments a
+  where a.id = :attachment_id and reads_note(a.note_id)) else not_found;
+
+view note_history(note_id id) as
+  select v.version, u.email as author, v.created_at, v.title is null as current
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+policy note_history: reads_note(:note_id) else not_found;
+
+view note_versions_api(note_id id) as
+  select v.version, coalesce(v.title, n.title) as title, coalesce(v.body, n.body) as body,
+         u.email as author.email, p.name as author.name, v.created_at
+  from note_versions v
+  join notes n on n.id = v.note_id
+  join auth_user u on u.id = v.author_id
+  join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+policy note_versions_api: reads_note(:note_id) else not_found;
+
+view note_version(note_id id, version int) returns one as
+  select v.version, coalesce(v.title, n.title) as title, coalesce(v.body, n.body) as body,
+         n.id as note_id
+  from note_versions v
+  join notes n on n.id = v.note_id
+  where v.note_id = :note_id and v.version = :version;
+policy note_version: reads_note(:note_id) else not_found;
+
+-- Recherche : chaque mot contenu dans le titre ou le texte, dans mes carnets.
+view search_api(q text = null) as
+  check length(trim(coalesce(:q, ''))) between 2 and 100 else 'invalid'
+  check not (contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' a ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' b ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' c ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' d ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' e ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' f ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' g ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' h ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' i ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' j ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' k ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' l ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' m ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' n ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' o ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' p ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' q ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' r ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' s ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' t ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' u ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' v ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' w ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' x ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' y ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' z ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 0 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 1 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 2 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 3 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 4 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 5 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 6 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 7 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 8 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 9 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' à ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' â ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ä ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' é ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' è ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ê ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ë ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' î ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ï ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ô ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ö ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ù ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' û ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ü ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ÿ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ç ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' œ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' æ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ñ ')) else 'invalid'
+  select note_cols(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and contains_all(lower(n.title || ' ' || n.body), lower(:q))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100;
+policy search_api: authenticated;
+
+-- Statut du terme pour la page : null sans terme, sinon admis ou non.
+view search_status(q text = null) returns one as
+  select app_q_ok(:q) as ok
+  from profiles p
+  where p.user_id = session.user_id;
+policy search_status: authenticated;
+
+view reminders_api() as
+  select note_cols(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id and n.remind_on >= '0001-01-01'
+  order by n.remind_on, n.id
+  page 20 max 100;
+policy reminders_api: authenticated;
+
+view reminders_page() as
+  select n.id, n.title, n.remind_on, n.remind_on < today() as overdue,
+         b.name as notebook_name
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join notebooks b on b.id = n.notebook_id
+  where m.user_id = session.user_id and n.remind_on >= '0001-01-01'
+  order by n.remind_on, n.id
+  page 50;
+policy reminders_page: authenticated;
+
+-- Page de recherche : la vue ne lit les notes que pour un terme de bonne
+-- longueur ; sinon la vue vide répond (aucun parcours).
+view search_page(q text = null) as
+  select note_cols(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and contains_all(lower(n.title || ' ' || n.body), lower(:q))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100;
+policy search_page: exists (select 1 from profiles x where x.user_id = session.user_id)
+  and length(trim(coalesce(:q, ''))) between 2 and 100;
+
+view search_none(q text = null) as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.notebook_id = 0 and n.author_id = session.user_id
+  order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+policy search_none: authenticated;
+
+-- Membre d'un très grand carnet, terme d'un seul mot : parcours de toutes les
+-- notes par date, présélectionné par l'index de trigrammes, filtré par
+-- l'appartenance. Les autres cas passent par la fusion de mes carnets.
+predicate in_big_notebook() as
+  exists (select 1 from members bm join notebooks bb on bb.id = bm.notebook_id
+          where bm.user_id = session.user_id and bb.note_count >= 20000);
+
+view search_big(q text = null) as
+  check length(trim(coalesce(:q, ''))) between 2 and 100 else 'invalid'
+  check not (contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' a ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' b ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' c ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' d ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' e ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' f ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' g ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' h ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' i ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' j ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' k ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' l ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' m ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' n ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' o ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' p ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' q ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' r ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' s ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' t ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' u ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' v ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' w ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' x ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' y ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' z ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 0 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 1 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 2 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 3 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 4 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 5 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 6 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 7 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 8 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' 9 ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' à ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' â ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ä ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' é ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' è ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ê ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ë ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' î ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ï ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ô ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ö ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ù ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' û ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ü ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ÿ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ç ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' œ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' æ ') or contains(' ' || lower(trim(coalesce(:q, ''))) || ' ', ' ñ ')) else 'invalid'
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and is_member(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_big: in_big_notebook() and not contains(trim(coalesce(:q, '')), ' ');
+
+view search_big_page(q text = null) as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where (contains(lower(n.title), lower(trim(:q))) or contains(lower(n.body), lower(trim(:q))))
+    and is_member(n.notebook_id)
+  order by n.updated_at desc, n.id desc
+  page 20 max 100 scan (notes);
+policy search_big_page: in_big_notebook() and not contains(trim(coalesce(:q, '')), ' ')
+  and length(trim(coalesce(:q, ''))) between 2 and 100;

@@ -1,0 +1,55 @@
+<p class="crumbs"><a href="/">Mes carnets</a></p>
+<h1 data-testid="notebook-title">{{notebook.name}}</h1>
+<p class="meta">
+  <span data-testid="my-role" data-role="{{notebook.role}}" class="tag">{{notebook.role}}</span>
+  <span class="muted">{{notebook.note_count}} notes</span>
+  <a data-testid="members-link" href="/notebooks/{{notebook.id}}/members">Membres</a>
+</p>
+
+{{#if notebook.role == 'owner'}}
+<section class="card">
+  <h2>Gérer le carnet</h2>
+  <form lingot-action="f_rename_notebook" class="inline">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <label class="grow">Nom <input data-testid="rename-name" name="name" value="{{notebook.name}}" class="field"></label>
+    <button data-testid="rename-submit" class="btn">Renommer</button>
+  </form>
+  <form lingot-action="f_delete_notebook">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <button data-testid="delete-notebook" class="btn danger">Supprimer le carnet</button>
+  </form>
+</section>
+{{/if}}
+
+{{#if notebook.role != 'reader'}}
+<form lingot-action="f_create_note" class="card stack">
+  <input type="hidden" name="nb" value="{{notebook.id}}">
+  <label>Titre <input data-testid="new-note-title" name="title" class="field"></label>
+  <label>Texte <textarea data-testid="new-note-body" name="body" rows="3" class="field"></textarea></label>
+  <button data-testid="new-note-submit" class="btn">Ajouter la note</button>
+</form>
+{{/if}}
+
+<nav class="filters">
+  <a href="/notebooks/{{notebook.id}}">Toutes</a>
+  <a data-testid="filter-pinned" href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
+  {{#each keywords.rows as k}}
+  <a data-testid="keyword-filter" data-word="{{k.word}}" data-count="{{k.n}}" href="/notebooks/{{notebook.id}}?keyword={{k.word}}" class="tag">#{{k.word}} <span class="muted">{{k.n}}</span></a>
+  {{/each}}
+</nav>
+
+<ul class="list">
+  {{#each notes.rows as n}}
+  <li data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}" class="row">
+    {{#if n.pinned}}<span class="pin" title="Épinglée">★</span>{{/if}}
+    <a data-testid="note-link" href="/notes/{{n.id}}" class="strong">{{n.title}}</a>
+    {{#each n.keywords as w}}<span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}</span>{{/each}}
+    <span data-testid="note-updated-at" data-updated-at="{{n.updated_at}}" class="muted end">{{n.updated_at}}</span>
+  </li>
+  {{else}}
+  <li class="muted">Aucune note.</li>
+  {{/each}}
+</ul>
+{{#if notes.next_cursor}}
+<p><a data-testid="next-page" href="/notebooks/{{notebook.id}}?pinned={{params.pinned}}&amp;keyword={{params.keyword}}&amp;cursor={{notes.next_cursor}}" class="btn ghost">Page suivante</a></p>
+{{/if}}
