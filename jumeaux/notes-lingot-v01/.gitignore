@@ -1,0 +1,6 @@
+data/
+app/data/
+app/ext-src/norm/target/
+app/ext-src/norm/Cargo.lock
+*.log
+*.pid

@@ -1,0 +1,34 @@
+name = "notes"
+
+[server]
+port = 8080
+# Recherche par sous-chaîne dans les carnets d'un membre du grand carnet
+# (200 000 notes) : la lecture dépasse la borne par défaut.
+max_rows_read = 2000000
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+signups_per_minute = 1000
+login_attempts_per_minute = 1000
+
+[data]
+path = "data/notes.redb"
+
+[uploads]
+max_file_bytes = 2097152
+
+[extensions]
+caller_waiting = 1024
+caller_share_percent = 100
+
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+bad_path = "invalid"
+unique_violation = "invalid"
+foreign_key_violation = "invalid"
+unauthenticated = "unauthorized"

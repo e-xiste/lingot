@@ -1,0 +1,25 @@
+<h1>Recherche</h1>
+<form method="get" action="/search" class="card inline">
+  <label class="grow">Mots cherchés <input data-testid="search-q" type="search" name="q" value="{{params.q}}" class="field"></label>
+  <button data-testid="search-submit" class="btn">Chercher</button>
+</form>
+{{#if params.q}}
+{{#if status.ok}}
+<ul class="list">
+  {{#each found.rows as n}}
+  <li data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}" class="row">
+    <a data-testid="note-link" href="/notes/{{n.id}}" class="strong">{{n.title}}</a>
+    {{#each n.keywords as w}}<span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}</span>{{/each}}
+    <span data-testid="note-updated-at" data-updated-at="{{n.updated_at}}" class="muted end">{{n.updated_at}}</span>
+  </li>
+  {{else}}
+  <li class="muted">Aucune note ne contient ces mots.</li>
+  {{/each}}
+</ul>
+{{#if found.next_cursor}}
+<p><a data-testid="next-page" href="/search?q={{params.q}}&amp;cursor={{found.next_cursor}}" class="btn ghost">Page suivante</a></p>
+{{/if}}
+{{else}}
+<p data-testid="form-error" class="alert" role="alert">Terme refusé : 2 à 100 caractères, 1 à 5 mots de 2 caractères au moins.</p>
+{{/if}}
+{{/if}}

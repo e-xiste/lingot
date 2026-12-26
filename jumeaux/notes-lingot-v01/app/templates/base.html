@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Notes</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+  {{#if session.user_id}}
+  <header class="bar">
+    <nav class="bar-in">
+      <a href="/" class="brand">Notes</a>
+      <a href="/reminders">Rappels</a>
+      <a href="/settings">Réglages</a>
+      <form method="get" action="/search" class="grow">
+        <label class="sr-only" for="top-q">Rechercher</label>
+        <input id="top-q" type="search" name="q" placeholder="Rechercher…" class="field">
+      </form>
+      <span data-testid="current-user" data-email="{{me.email}}" class="muted">{{me.name}}</span>
+      <form lingot-action="auth_logout" lingot-then="/login">
+        <button data-testid="logout" class="btn ghost">Déconnexion</button>
+      </form>
+    </nav>
+  </header>
+  {{/if}}
+  <main class="wrap">
+    {{> error}}
+    {{> content}}
+  </main>
+</body>
+</html>
