@@ -6,6 +6,17 @@ export default function (host, data, lingot) {
   const $$ = (s, r = d) => Array.from(r.querySelectorAll(s));
   const tid = (t, r) => $(`[data-testid="${t}"]`, r);
   d.documentElement.classList.add("js");
+
+  // Page 400 de Lingot (page < 1 avec la pagination numérotée) : le dire comme un filtre refusé.
+  const bad = $('h1[data-lingot-status="400"]');
+  if (bad && location.pathname === "/cities") {
+    const p = d.createElement("p");
+    p.className = "error";
+    p.dataset.testid = "form-error";
+    p.setAttribute("role", "alert");
+    p.textContent = "Filtre invalide : la page est un entier à partir de 1.";
+    bad.after(p);
+  }
   const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
 
   // Dialogue modal : focus dedans, Tab piégé, Échap ferme et rend le focus.

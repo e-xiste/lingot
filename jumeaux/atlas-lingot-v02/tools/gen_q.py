@@ -1,6 +1,6 @@
-"""Écrit app/qmode.lingot et app/templates/_qmode.html : douze vues du filtre q
-(4 tris x 3 tailles), chacune avec son curseur, car un paramètre implicite
-(sort, limit, page numbered) refusé rendrait toute la page /cities en 400."""
+"""Écrit app/qmode.lingot et app/templates/_qrows.html : douze vues du filtre q
+(4 tris x 3 tailles, page N numérotée), sans `sort` ni `limit` implicites qu'une
+valeur refusée changerait en page 400."""
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,22 +20,15 @@ for key, sort, order in SORTS:
     and contains(lower(c.name), lower(trim(:q)))
     and (:country is null or c.country = :country)
   order by {order}
-  page {n} scan (cities);
+  page {n} numbered 200000 scan (cities);
 policy {v}: public;
 """)
-        params.append(f"{cur} text = null")
-        loads.append(f"  load {v} = {v}(q => :q, country => :country, s => :sort, size => :size, cursor => :{cur})")
-        rows.append(f"{{{{#if flags.page == 1 or params.{cur}}}}}{{{{#each {v}.rows as c}}}}{{{{> row c=c}}}}{{{{/each}}}}{{{{/if}}}}")
-        base = "/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}"
-        pager.append(f"""{{{{#if flags.page == 1 or params.{cur}}}}}{{{{#if {v}.next_cursor}}}}<a data-testid="page-next" rel="next" href="{base}&amp;page={{{{flags.next}}}}&amp;{cur}={{{{{v}.next_cursor}}}}&amp;back={{{{params.{cur}}}}}">Page suivante →</a>{{{{/if}}}}{{{{/if}}}}""")
-        pager.append(f"""{{{{#if flags.prev > 1}}}}{{{{#if params.{cur}}}}}{{{{#if params.back}}}}<a data-testid="page-prev" rel="prev" href="{base}&amp;page={{{{flags.prev}}}}&amp;{cur}={{{{params.back}}}}">← Page précédente</a>{{{{/if}}}}{{{{/if}}}}{{{{/if}}}}""")
+        loads.append(f"  load {v} = {v}(q => :q, country => :country, s => :sort, size => :size, page => :page)")
+        rows.append(f"{{{{#each {v}.rows as c}}}}{{{{> row c=c}}}}{{{{/each}}}}")
 
 with open(os.path.join(HERE, "..", "app", "qmode.lingot"), "w") as f:
-    f.write("-- Généré par tools/gen_q.py : filtre q, 4 tris x 3 tailles, un curseur par vue.\n\n")
+    f.write("-- Généré par tools/gen_q.py : filtre q, 4 tris x 3 tailles, page N numérotée.\n\n")
     f.write("\n".join(views))
 with open(os.path.join(HERE, "..", "app", "templates", "_qrows.html"), "w") as f:
     f.write("\n".join(rows) + "\n")
-with open(os.path.join(HERE, "..", "app", "templates", "_qpager.html"), "w") as f:
-    f.write("\n".join(pager) + "\n")
-print(",\n                ".join(params))
 print("\n".join(loads))

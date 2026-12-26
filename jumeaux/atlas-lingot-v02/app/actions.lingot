@@ -6,7 +6,7 @@ begin
   check :field <> 'country' or exists (select 1 from countries k where k.code = trim(:value)) else 'country_unknown';
   check length(trim(coalesce(:comment, ''))) <= 500 else 'comment_length';
   check :observed is null or :observed <= today() else 'date_future';
-  check exists (select 1 from cities c where c.id = :city_id) else 'city_unknown';
+  check exists (select 1 from cities c where c.id = :city_id) else 'not_found' status 404;
   let id = insert into corrections (city_id, field, value, comment, observed)
     values (:city_id, :field, trim(:value), trim(coalesce(:comment, '')), :observed) returning id;
   return :id as id;
@@ -15,10 +15,12 @@ policy propose: public;
 
 action withdraw(cid id) as
 begin
-  delete from corrections where id = :cid;
+  let n = delete from corrections where id = :cid and visitor = session.visitor;
+  check :n = 1 else 'not_found' status 404;
 end;
 policy withdraw: exists (select 1 from corrections p
-  where p.id = :cid and p.visitor = session.visitor);
+  where p.id = :cid and p.visitor = session.visitor)
+  or not exists (select 1 from corrections p where p.id = :cid);
 
 action set_theme(theme theme_key) as
 begin

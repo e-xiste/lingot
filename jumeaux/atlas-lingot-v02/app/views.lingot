@@ -69,5 +69,7 @@ view my_correction(city_id id, cid id) returns one as
   select x.id, x.city_id, x.field, x.value, c.name as city_name
   from corrections x join cities c on c.id = x.city_id
   where x.id = :cid and x.city_id = :city_id;
+-- Proposition inexistante : la règle laisse passer, la vue vide répond 404.
 policy my_correction: exists (select 1 from corrections p
-  where p.id = :cid and p.visitor = session.visitor);
+  where p.id = :cid and p.visitor = session.visitor)
+  or not exists (select 1 from corrections p where p.id = :cid);

@@ -15,36 +15,24 @@ page "/countries/{code}" (code text)
   render "country.html" layout "base.html";
 
 page "/cities" (q text = null, country text = null, sort text = null,
-                size int = null else 'invalid', page int = 1 else 'invalid', back text = null,
-                q_pd25_cursor text = null,
-                q_pd50_cursor text = null,
-                q_pd100_cursor text = null,
-                q_pa25_cursor text = null,
-                q_pa50_cursor text = null,
-                q_pa100_cursor text = null,
-                q_na25_cursor text = null,
-                q_na50_cursor text = null,
-                q_na100_cursor text = null,
-                q_nd25_cursor text = null,
-                q_nd50_cursor text = null,
-                q_nd100_cursor text = null)
+                size int = null else 'invalid', page int = 1 else 'invalid')
   load flags = cities_flags(q => :q, country => :country, size => :size, pg => :page, sort => :sort)
   load countries = all_countries()
   load rank = rows_rank(s => :sort, country => :country, size => :size, pg => :page, q => :q)
   load rank_count = count_rank(s => :sort, country => :country, size => :size, pg => :page)
   load q_count = count_q(q => :q, country => :country, size => :size, pg => :page)
-  load q_pd25 = q_pd25(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pd25_cursor)
-  load q_pd50 = q_pd50(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pd50_cursor)
-  load q_pd100 = q_pd100(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pd100_cursor)
-  load q_pa25 = q_pa25(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pa25_cursor)
-  load q_pa50 = q_pa50(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pa50_cursor)
-  load q_pa100 = q_pa100(q => :q, country => :country, s => :sort, size => :size, cursor => :q_pa100_cursor)
-  load q_na25 = q_na25(q => :q, country => :country, s => :sort, size => :size, cursor => :q_na25_cursor)
-  load q_na50 = q_na50(q => :q, country => :country, s => :sort, size => :size, cursor => :q_na50_cursor)
-  load q_na100 = q_na100(q => :q, country => :country, s => :sort, size => :size, cursor => :q_na100_cursor)
-  load q_nd25 = q_nd25(q => :q, country => :country, s => :sort, size => :size, cursor => :q_nd25_cursor)
-  load q_nd50 = q_nd50(q => :q, country => :country, s => :sort, size => :size, cursor => :q_nd50_cursor)
-  load q_nd100 = q_nd100(q => :q, country => :country, s => :sort, size => :size, cursor => :q_nd100_cursor)
+  load q_pd25 = q_pd25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pd50 = q_pd50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pd100 = q_pd100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa25 = q_pa25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa50 = q_pa50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_pa100 = q_pa100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na25 = q_na25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na50 = q_na50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_na100 = q_na100(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd25 = q_nd25(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd50 = q_nd50(q => :q, country => :country, s => :sort, size => :size, page => :page)
+  load q_nd100 = q_nd100(q => :q, country => :country, s => :sort, size => :size, page => :page)
   render "cities.html" layout "base.html";
 
 page "/cities/{id}" (id id, tab text = null)

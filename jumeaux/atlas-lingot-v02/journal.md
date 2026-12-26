@@ -100,3 +100,17 @@ Fin : 2026-12-26 18:06 (horloge de la machine).
 - Fichiers écrits par moi : 8 `.lingot` (532 lignes, dont 133 générées par `tools/gen_q.py`), 17 gabarits HTML (336 lignes, dont 36 générées), 1 CSS (104), 1 JavaScript (199), 1 `lingot.toml` (21), 1 Rust (240, module d'export, avec 3 tests), 2 Python (`prep.py` 93, `tools/gen_q.py` 41), 1 shell (`run.sh` 28), `LIVRAISON.md`, `journal.md`, `.gitignore`. Le kit `ext-src/atlas/kit/` et `Cargo.toml` sont écrits par `lingot ext new`.
 - `unscoped` : 0 (aucune écriture sur la ligne d'un autre : les propositions et la préférence de thème sont rattachées à `session.visitor`).
 - `lingot check` sur `app/` : 22 lancements, 9 en échec ; sur les prototypes : 12, 8 en échec.
+
+## Tour de correction (18:11 → 18:35 à l'horloge, ≈ 25 min)
+
+Échecs annoncés : K6-01, F1-05, F2-03, F2-18, F2-19, F3-01, F6-14, V1-03, V1-04 (noms seuls).
+
+Causes trouvées et corrections :
+- **Séparateur de milliers** (F1-05, F2-03, F3-01, K6-01 probablement) : `fr()` écrivait une espace ordinaire, pas U+202F (je croyais l'avoir tapée ; jamais vérifié à l'octet). Corrigé : U+202F entre les milliers, U+00A0 avant les unités (`habitants`, `km²`, `%`, `M`). L'infobulle ne porte plus que la valeur exacte.
+- **404** (F6-14) : la page de retrait d'une proposition inexistante répondait 403. La règle laisse passer une proposition absente (la vue vide répond 404) ; l'action `withdraw` vérifie `let n = delete ... and visitor = session.visitor` puis `check :n = 1 else 'not_found' status 404` ; ville inconnue dans `propose` : `not_found` 404 (par formulaire Lingot répond toujours 303).
+- **Page N du filtre q tapée dans l'adresse** (F2-18, F2-19, V1-04 supposés) : les vues à curseur ne servaient la page N que par les liens. Retour aux vues `numbered` (12, sans `sort` ni `limit` implicites) : toute page N d'un filtre q est servie par l'adresse. Prix : `page=0` et `page=-1` rendent la page 400 de Lingot sans `form-error` (essai d'un message par le module client : une page d'erreur ne charge pas le module).
+- V1-03 (API par tri) : sur le grand jeu importé par la suite (laissé dans `data/`), première, milieu, dernière page et au-delà sont cohérentes pour les 4 tris, sans filtre et pour le pays de 200 000 villes. Si l'essai passe par `q`, il échoue encore : l'API avec `q` ne sert que la page 1 (limite des `array` de Lingot).
+
+`lingot check` pendant ce tour : 8, dont 1 en échec (E0305 sur `withdraw` ; correction appliquée : `and visitor = session.visitor` dans le `delete`, pas le `unscoped` aussi proposé).
+
+Reste : `page < 1` sans `form-error` ; API avec `q` au-delà de la page 1 ; cause exacte de F2-18, F2-19, V1-03 non confirmée (noms seuls).

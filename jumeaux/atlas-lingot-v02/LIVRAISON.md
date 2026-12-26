@@ -30,8 +30,7 @@ Les données vivent dans `data/atlas.redb` (hors git). Grand jeu (249 pays, 1 00
 
 ## Écarts connus au cahier
 
-- **Filtre `q`, page N tapée dans l'adresse.** Dans le mode `q`, la page suivante et la précédente se suivent par les liens (curseur de Lingot) ; une adresse `?q=…&page=3` tapée sans curseur montre zéro ligne (le nombre de résultats reste exact). Sans `q`, toute page N est servie directement.
-- **Lien « page précédente » en mode `q`** : exact pour la page 2 et pour la page juste quittée ; plus loin en arrière, il mène à la page N−1 sans curseur (zéro ligne).
+- **Page < 1 ou au-delà de 200 000** (`page=0`, `page=-1`) : page 400 de Lingot dans le gabarit commun, sans `form-error` (la pagination numérotée du filtre `q` valide `page` avant toute garde, et une page d'erreur ne charge pas le module client). Les autres paramètres refusés (`2.0`, taille, tri, pays, longueur de `q`) donnent bien `form-error` et aucune ligne.
 - **API `/api/cities` avec `q`** : `count` exact, `rows` de la page 1 seulement (page > 1 : `rows` vide).
 - **Export avec `q`** : coupé à 10 000 lignes par le module, mais toutes les villes trouvées sont lues avant ; un `q` très fréquent sur le grand jeu est lent (1 à 2 s).
 - **Propositions d'une ville** : les 1 000 plus récentes sur la page (borne d'une vue `limit` de Lingot).
@@ -39,7 +38,7 @@ Les données vivent dans `data/atlas.redb` (hors git). Grand jeu (249 pays, 1 00
 
 ## Manques de Lingot rencontrés
 
-- Pas de pagination par numéro de page sur un résultat filtré sans valider les paramètres implicites (`page`, `sort`, `limit`) avant toute garde : une vue paginée chargée par la page rend toute la page 400 même quand elle ne sert pas. D'où les 12 vues à curseur.
+- Une vue paginée chargée par la page valide ses paramètres implicites (`page`, `sort`, `limit`) avant toute garde : elle rend toute la page 400 même quand elle ne sert pas. D'où 12 vues numérotées (4 tris × 3 tailles, sans `sort` ni `limit` implicites), et `page=0` en 400. Le gabarit de cette page 400 ne se personnalise pas (seul `404.html` existe).
 - Pas d'`offset` ni de `limit` variable dans un `array(...)` : la réponse `{"count", "page", "rows"}` filtrée par `q` ne sait servir que la page 1.
 - Pas de type flottant : `lat`/`lon` rangés en `json` pour sortir des nombres JSON, et leur forme française (`45,7578`) calculée à l'import.
 - Pas de formatage de nombre dans les gabarits : fonctions `fr()` et `abbr()` écrites dans la source.

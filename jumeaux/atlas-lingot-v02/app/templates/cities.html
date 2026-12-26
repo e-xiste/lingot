@@ -19,9 +19,9 @@
 {{#if flags.ok and not request.error}}
 <div class="toolbar">
   {{#if flags.qmode}}
-  <p data-testid="result-count" data-count="{{q_count.n}}"><strong>{{q_count.n_fr}}</strong> villes</p>
+  <p data-testid="result-count" data-count="{{q_count.n}}"><strong>{{q_count.n_fr}}</strong> villes</p>
   {{else}}
-  <p data-testid="result-count" data-count="{{rank_count.n}}"><strong>{{rank_count.n_fr}}</strong> villes</p>
+  <p data-testid="result-count" data-count="{{rank_count.n}}"><strong>{{rank_count.n_fr}}</strong> villes</p>
   {{/if}}
   <div class="menu-wrap">
     <button type="button" class="btn menu-button" id="export-button" data-testid="export-button" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu">Exporter</button>
@@ -58,12 +58,7 @@
 </table>
 </div>
 {{#if flags.qmode}}
-<nav class="pager" aria-label="Pagination">
-  {{#if flags.prev == 1}}<a data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}">← Page précédente</a>{{/if}}
-  {{#if flags.prev > 1}}{{#if not params.back}}<a data-testid="page-prev" rel="prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}&amp;size={{params.size}}&amp;page={{flags.prev}}">← Page précédente</a>{{/if}}{{/if}}
-  <span data-testid="page-current" data-page="{{flags.page}}" aria-current="page">Page {{flags.page}}</span>
-  {{> qpager}}
-</nav>
+{{> pager cnt=q_count}}
 {{else}}
 {{> pager cnt=rank_count}}
 {{/if}}
