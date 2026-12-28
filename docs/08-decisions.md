@@ -6850,3 +6850,22 @@ Tous deux ont échoué à F1-05 et F2-03.
 - Le plafond est 100 000 lignes : une réponse de cette taille fait déjà quelques Mo de JSON. Pour un fichier, `download ... as csv` lit par paquets sans borne de mémoire.
 
 **Face à l'objectif.** Capacité : une liste entière de plus de 1 000 lignes devient possible, par une déclaration que l'erreur écrit pour l'agent. Rapidité et coût de développement : une ligne de `lingot.toml` remplace un contournement qui n'existait pas (l'agent de Notes avait dû accepter l'écart). Performance : la borne par défaut ne change pas, une application qui ne la relève pas ne change en rien. Celle qui la relève paie des réponses plus lourdes, son choix déclaré. Aucune capacité retirée.
+
+## Présélection par trigrammes dans une page fusionnée (28 décembre 2026)
+
+**Manque.** `lingot explain` annonçait `Preselect by trigrams` sous la table menée d'une page fusionnée (« les notes de mes carnets »), mais l'exécution (`merge_step`) ne l'appelait jamais et parcourait chaque intervalle en entier. L'agent neuf de Notes v0.2 a mesuré 360 ms pour un mot absent dans un carnet de 200 000 notes, contre 1 ms en vue `scan`, et l'a contourné par une seconde vue choisie par la règle.
+
+**Changement.**
+- La page fusionnée présélectionne comme les autres parcours. Les `id` candidats sont lus une fois, puis leurs clés d'index sont calculées et triées. Chaque intervalle en prend sa tranche, depuis sa position (curseur ou bord), dans le sens de lecture.
+- Les filtres de la vue s'appliquent toujours à chaque ligne : le résultat, l'ordre et les curseurs sont exactement ceux du parcours. Un mot trop fréquent ne présélectionne rien et laisse le parcours d'avant.
+- Test : pages à l'endroit et à rebours comparées à un calcul naïf (`contains`, `contains_all`, mot fréquent). Un mot absent ne lit que les abonnements ; sans la correction, le même test lit 306 lignes.
+
+**Mesures** (grand jeu de Notes, membre du carnet de 200 000 notes, `GET /api/search` par la jointure fusionnée, même base, binaire d'avant → d'après) :
+
+| Terme | Avant | Après |
+|---|---|---|
+| Mot absent (4 essais) | 870 à 1 400 ms | 0,3 à 2,4 ms |
+| Mot courant (20 lignes) | 0,8 ms | 0,8 ms |
+| Trigrammes fréquents, aucune ligne (`the`, replié en « thé ») | 940 ms | 940 ms (pas de présélection) |
+
+**Face à l'objectif.** Performance de l'application : une recherche rare dans un grand ensemble passe d'une seconde à moins d'une milliseconde. Rapidité et coût de développement : le plan dit enfin vrai, et l'agent n'écrit plus de seconde vue `scan` choisie par la règle pour contourner l'exécution. Capacité : rien de retiré, aucune source à changer. Reste : un terme aux trigrammes fréquents mais absent lit encore tout (issue #32).

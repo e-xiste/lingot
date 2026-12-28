@@ -1702,3 +1702,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - #42 : index de trigrammes versé par tranche, insertion en un passage dans les listes encodées. Modifications réalistes sur la base de Notes (1 M notes) : 123 → 222 écr./s, arrêts 7,7 s → 0,4–0,7 s ; créations 2,5× plus rapides. Reste la validation avec `fsync` d'un versement (~18 Mo de listes).
 - `replace`, `substring`, `split_part`, `strpos` (sémantique de PostgreSQL, en caractères).
 - `[server] max_view_rows` : `limit` et `page ... max` relevables de 1 000 à 100 000 lignes, la correction d'E0402 écrit la clé (retours de Notes v0.2 et d'Atlas v0.3).
+- Page fusionnée : la présélection par trigrammes annoncée par `explain` s'applique enfin. Mot absent dans un carnet de 200 000 notes (grand jeu de Notes) : ~900 ms → 0,3 ms.

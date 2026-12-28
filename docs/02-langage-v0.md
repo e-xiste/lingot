@@ -1131,6 +1131,7 @@ where (:q is null or contains(lower(b.client_key), lower(:q)) or contains(lower(
 **Dans une liste, et plusieurs mots (issue #41, 26 décembre 2026).** Deux extensions de la même présélection.
 - `contains_all(x.col, mots)` est servi comme `contains` sur la table parcourue : les candidats de chaque mot sont intersectés. Un mot trop fréquent ne borne rien (la ligne le vérifie) ; si aucun mot ne borne, le parcours se fait comme avant. `contains_all` sur une table jointe n'est pas présélectionné.
 - Une table bornée par une égalité qui garde plusieurs lignes (`n.notebook_id = :id`) est présélectionnée elle aussi, mais seulement si l'index de trigrammes de la colonne existe déjà, demandé par une vue qui parcourt la table. Lingot n'en crée pas pour elle : un `contains` dans une liste ne coûte rien de plus à l'écriture. Avec une vue de recherche globale, une recherche rare dans un carnet de 200 000 notes ne lit plus le carnet entier ; sans elle, rien ne change. Aucune note de `lingot check` dans ce cas.
+- Page fusionnée (`Merge` dans `lingot explain`, « les notes de mes carnets ») : la table menée est présélectionnée de même (28 décembre 2026 ; avant, le plan l'annonçait et l'exécution parcourait chaque intervalle). Les candidats sont lus une fois, puis chaque intervalle en prend sa part dans l'ordre de la vue : curseurs et pages à rebours inchangés.
 
 Ce n'est pas `matches` : `contains` cherche une suite de caractères n'importe où, `matches` des mots entiers ou leur début, classés par pertinence (section « Recherche plein texte »).
 

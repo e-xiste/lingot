@@ -1977,8 +1977,25 @@ impl<'a, R: Reader> Exec<'a, R> {
         // Tas des têtes d'intervalle, par fin de clé : la plus petite d'abord
         // à l'endroit, la plus grande à rebours.
         let mut heap: std::collections::BinaryHeap<(MergeKey, usize)> = std::collections::BinaryHeap::new();
+        // Présélection par trigrammes de la table menée (retours de Notes
+        // v0.2, 28 décembre 2026) : `lingot explain` l'annonçait, la page
+        // fusionnée l'ignorait et parcourait chaque intervalle en entier
+        // (360 ms pour un mot absent d'un carnet de 200 000 notes). Les clés
+        // d'index des candidats se calculent une fois, puis chaque intervalle
+        // en prend sa tranche.
+        let picked = if runs.is_empty() {
+            None
+        } else {
+            match self.preselect(q, li, s)? {
+                Some(ids) => Some(self.keyed(t, idx, &ids, Bound::Unbounded, Bound::Unbounded)?),
+                None => None,
+            }
+        };
         for (n, run) in runs.iter_mut().enumerate() {
-            self.merge_fill(idx, run, back)?;
+            match &picked {
+                Some(keys) => merge_picked(idx, run, keys, back),
+                None => self.merge_fill(idx, run, back)?,
+            }
             if let Some((k, _)) = run.buf.front() {
                 heap.push((MergeKey::new(&k[run.cut..], back), n));
             }
@@ -3566,6 +3583,43 @@ fn text_fn(f: lingot_check::ir::TextFn, vals: &[Value]) -> Value {
             (Some(t), Some(p)) => Value::Int(t.find(p).map_or(0, |b| t[..b].chars().count() as i64 + 1)),
             _ => Value::Null,
         },
+    }
+}
+
+/// Remplit un intervalle de page fusionnée par les clés présélectionnées
+/// (triées, toutes tables confondues) qui tombent dans son intervalle, à
+/// partir de sa position (curseur ou bord), dans le sens de lecture. Mêmes
+/// bornes que `merge_fill` ; l'intervalle est alors entièrement lu.
+fn merge_picked(idx: &IndexDef, run: &mut MergeRun, keys: &[(Vec<u8>, [u8; 8])], back: bool) {
+    run.done = true;
+    let Some((pos, excl)) = run.pos.take() else {
+        return;
+    };
+    let lo = keys.partition_point(|(k, _)| k.as_slice() < run.start.as_slice());
+    let hi = match &run.end {
+        Some(e) => keys.partition_point(|(k, _)| k.as_slice() < e.as_slice()),
+        None => keys.len(),
+    };
+    let slice = &keys[lo..hi.max(lo)];
+    let entry = |(k, id): &(Vec<u8>, [u8; 8])| (k.clone(), if idx.unique { id.to_vec() } else { Vec::new() });
+    if back {
+        let n = slice.partition_point(|(k, _)| {
+            if excl {
+                k.as_slice() < pos.as_slice()
+            } else {
+                k.as_slice() <= pos.as_slice()
+            }
+        });
+        run.buf.extend(slice[..n].iter().rev().map(entry));
+    } else {
+        let n = slice.partition_point(|(k, _)| {
+            if excl {
+                k.as_slice() <= pos.as_slice()
+            } else {
+                k.as_slice() < pos.as_slice()
+            }
+        });
+        run.buf.extend(slice[n..].iter().map(entry));
     }
 }
 
