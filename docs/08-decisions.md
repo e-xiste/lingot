@@ -6869,3 +6869,16 @@ Tous deux ont échoué à F1-05 et F2-03.
 | Trigrammes fréquents, aucune ligne (`the`, replié en « thé ») | 940 ms | 940 ms (pas de présélection) |
 
 **Face à l'objectif.** Performance de l'application : une recherche rare dans un grand ensemble passe d'une seconde à moins d'une milliseconde. Rapidité et coût de développement : le plan dit enfin vrai, et l'agent n'écrit plus de seconde vue `scan` choisie par la règle pour contourner l'exécution. Capacité : rien de retiré, aucune source à changer. Reste : un terme aux trigrammes fréquents mais absent lit encore tout (issue #32).
+
+## Filtre facultatif servi par un index (28 décembre 2026)
+
+**Manque.** `(:p is null or x.col = :p)`, la seule forme d'un filtre facultatif, n'était jamais servi par un index. Une vue de liste à filtres (pays, statut, catégorie) parcourait sa table dans l'ordre de la page en filtrant. L'agent neuf d'Atlas v0.3 l'a relevé : il a dû écrire plusieurs vues, choisies par des gardes, une par combinaison de filtres. Un pays rare parcourait jusqu'au million de villes.
+
+**Changement.**
+- Pour chaque terme de cette forme au premier niveau du `where`, sur la première table, Lingot compile une variante de la vue où le terme devient `x.col = :p`. À l'exécution, la variante répond quand `:p` est donné. Même règle, mêmes `check`, mêmes lignes, même ordre, mêmes curseurs : seule la lecture change. L'index de la variante se déduit comme tout autre (`col`, puis l'ordre).
+- Deux termes au plus par vue, sans combinaison : le premier paramètre donné choisit, l'autre terme filtre son intervalle. Chaque variante coûte un index par ordre, tris de `sort (...)` compris. Les combinaisons multipliaient les index (24 sur une table pour deux filtres et quatre tris) ; elles sont écartées.
+- Une variante qui ne lit pas mieux que le plan écrit, ou qui ne compile pas, n'existe pas, sans erreur : c'est une optimisation, pas une règle.
+- `lingot explain` montre chaque variante et ses index. Dans le dépôt, la Todo de référence gagne une variante (`?done=` sur une liste) ; toutes les applications passent `lingot check` sans changement de source.
+- Test : 1 500 villes, pages à l'endroit et à rebours comparées à un calcul naïf, avec et sans chaque paramètre, pour l'ordre écrit et pour un tri déclaré. Un pays rare lit moins de 20 lignes, 1 011 sans la variante.
+
+**Face à l'objectif.** Performance : une liste filtrée par une valeur rare lit ses lignes au lieu de la table. Rapidité et coût de développement : l'agent écrit la forme naturelle, une vue pour tous les filtres, au lieu d'une vue par combinaison choisie par des gardes. Le coût en écriture est réel : un index par filtre et par ordre. Il est borné (deux filtres) et visible dans `explain`, au même titre que ce qu'ajouterait un développeur SQL. Une application déjà remplie passe par `lingot migrate` pour construire ces index. Capacité : rien de retiré, aucune source à changer.

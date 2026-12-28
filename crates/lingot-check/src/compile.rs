@@ -163,6 +163,9 @@ pub struct Compiler<'a> {
     pub max_rows_read: u64,
     /// `[server] max_view_rows` : borne de `limit n` et de `page n max m`.
     pub max_view_rows: u64,
+    /// Compilation d'une variante de filtre facultatif : pas de variante
+    /// dans la variante (28 décembre 2026).
+    pub in_optional: bool,
     /// Issue #11 : `= absent` admis (paramètres d'une action).
     pub allow_absent: bool,
     /// Rapport n° 84, M4 : les paramètres `= absent` écrits par `set` dans

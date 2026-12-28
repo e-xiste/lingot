@@ -3401,6 +3401,9 @@ fn view_admitted<R: Reader>(
     cursor: Option<&str>,
     limit: Option<u64>,
 ) -> Result<ViewResult, ExecError> {
+    // Filtre facultatif donné : la variante servie par son index (28
+    // décembre 2026). Même règle, mêmes `check`, mêmes lignes.
+    let view = view.for_params(ex.params);
     for k in &view.checks {
         if !matches!(ex.eval(&k.cond, s)?, Value::Bool(true)) {
             return Err(ExecError::Failed(k.code.clone()));
@@ -3462,6 +3465,7 @@ pub fn run_view_export<R: Reader>(
     now: i64,
 ) -> Result<ViewResult, ExecError> {
     let ex = Exec::new(schema, r, params, user, now);
+    let view = view.for_params(params);
     let mut s = Slots::new(view.nslots);
     check_rule(
         &ex,

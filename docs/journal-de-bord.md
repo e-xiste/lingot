@@ -1703,3 +1703,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - `replace`, `substring`, `split_part`, `strpos` (sémantique de PostgreSQL, en caractères).
 - `[server] max_view_rows` : `limit` et `page ... max` relevables de 1 000 à 100 000 lignes, la correction d'E0402 écrit la clé (retours de Notes v0.2 et d'Atlas v0.3).
 - Page fusionnée : la présélection par trigrammes annoncée par `explain` s'applique enfin. Mot absent dans un carnet de 200 000 notes (grand jeu de Notes) : ~900 ms → 0,3 ms.
+- Filtre facultatif `(:p is null or x.col = :p)` servi par un index quand `:p` est donné (variante compilée de la vue, deux filtres au plus, tris compris). Retour d'Atlas v0.3.

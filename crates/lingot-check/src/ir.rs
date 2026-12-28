@@ -1540,6 +1540,24 @@ pub struct View {
     /// La clé que l'ordre écrit sert déjà, si sa première colonne est
     /// triable : la colonne montrée triée quand `sort` est absent.
     pub default_sort: Option<String>,
+    /// Filtres facultatifs servis par un index (28 décembre 2026) : pour un
+    /// terme `(:p is null or x.col = :p)` de la table menante, (rang de `p`,
+    /// la vue où le terme devient `x.col = :p`). Prise quand `p` n'est pas
+    /// nul (la première de la liste dont le paramètre est donné).
+    pub filtered: Vec<(usize, View)>,
+}
+
+impl View {
+    /// La variante qui sert ces paramètres : la première dont le paramètre
+    /// est donné, puis ses propres variantes ; sinon la vue elle-même.
+    pub fn for_params(&self, params: &[Value]) -> &View {
+        for (p, v) in &self.filtered {
+            if params.get(*p).is_some_and(|x| !x.is_null()) {
+                return v.for_params(params);
+            }
+        }
+        self
+    }
 }
 
 /// Condition d'entrée d'une vue. Elle échoue si `cond` ne vaut pas `true`

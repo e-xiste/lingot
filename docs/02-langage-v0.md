@@ -144,7 +144,7 @@ Sous-ensemble de `select` accepté :
 | Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` ; alias pointé `as objet.clé` pour un objet imbriqué (section « Forme des réponses de l'API ») |
 | `from` | une table avec alias, ou une suite `generate_series(a, b[, pas]) g` (section « Requêtes », 6 décembre 2026), puis `join` et `left join` sur des égalités de colonnes |
 | `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `||`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
-| Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
+| Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise ; sur une égalité de la première table, servi par un index quand `:p` est donné (section « Filtre facultatif servi par un index ») |
 | Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
 | `group by` | colonnes ou expressions sans agrégat ni sous-requête (section « Requêtes ») |
 | `order by` | colonnes, expressions sans sous-requête ou alias d'une colonne projetée ; `asc` ou `desc`, `nulls first` ou `nulls last` (section « Requêtes ») |
@@ -1721,6 +1721,14 @@ Ligne unique absente : liste vide. Restent refusés : colonne non unique ou part
 Vrai si `t` commence par `p`, octet pour octet ; `null` si l'un est `null` ; vrai pour tout texte non nul si `p` est vide. Dans un `where`, sur une colonne, c'est un intervalle sur cette colonne : même plan et mêmes index qu'une paire d'inégalités, et comme elles il ne borne pas la table à lui seul.
 
 Un paramètre texte envoyé vide vaut `null` : `starts_with(x.w, :q)` ne rend alors aucune ligne. Pour « champ vide = toute la liste » : `starts_with(x.w, coalesce(:q, ''))`.
+
+**Filtre facultatif servi par un index (28 décembre 2026).** Un terme `(:p is null or x.col = :p)` au premier niveau du `where` (sous des `and`), où `x` est la première table de la vue, est servi par un index quand `:p` est donné. Lingot compile pour lui une variante de la vue où le terme devient `x.col = :p` : la table est alors atteinte par cette égalité, et l'index déduit (`col`, puis les colonnes de l'ordre) sert la page, son curseur et la page précédente. `:p` absent ou nul, la vue suit son plan écrit (parcours déclaré par `scan (...)`, ou intervalle d'une autre égalité). Les lignes rendues, leur ordre et les curseurs sont les mêmes dans les deux cas ; seule la lecture change.
+
+- Deux termes au plus par vue (les deux premiers de la source). Le premier paramètre donné choisit sa variante ; l'autre terme filtre l'intervalle lu. Aucune combinaison : chaque variante coûte un index tenu à chaque écriture de la table.
+- Une vue à `sort (...)` a ses variantes pour chaque tri : un index par terme, par colonne et par sens.
+- Une variante qui ne lit pas mieux que le plan écrit (même nombre d'égalités sur l'index), ou qui ne compile pas, n'existe pas ; aucune erreur.
+- Ni vue `returns one`, ni vue groupée, ni vue menée par une suite.
+- `lingot explain` écrit le plan de chaque variante sous la vue (`When `:country` is not null (optional filter served by an index)`) et liste ses index. Ajouter un tel terme à une application déjà remplie change le schéma : `lingot migrate` construit les index.
 
 **Préfixe dans l'ordre d'un autre index (issue #32, 26 décembre 2026).** Quand la vue est triée par d'autres colonnes de la table parcourue (`where starts_with(c.name_lower, :q) order by c.population desc, c.id limit 10 scan (cities)`), le plan suit l'index du tri et s'arrête à la page ; le `starts_with` y pose une présélection par l'index de sa colonne, déduit lui aussi. Peu de lignes commencent par le préfixe (au plus la borne des trigrammes, `sqrt(lignes × page) / 2` entre 32 et 4 096) : elles sont lues par leur `id` et rangées dans l'ordre du tri. Beaucoup : l'index du tri est lu, filtré, jusqu'à la page. Un préfixe rare ne lit donc jamais toute la table, un préfixe fréquent jamais toutes ses lignes. `lingot explain` écrit `Preselect by prefix`. Une clé `0 - x.n` sur une colonne `int` se lit `x.n desc` (les nuls gardent leur place) : l'index de la colonne sert le tri.
 

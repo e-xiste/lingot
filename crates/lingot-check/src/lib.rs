@@ -1039,6 +1039,7 @@ pub fn check(src: &SourceSet) -> Checked {
         max_view_rows: config
             .as_ref()
             .map_or(ir::DEFAULT_MAX_VIEW_ROWS, |cfg| cfg.max_view_rows),
+        in_optional: false,
         allow_absent: false,
         absent_not_null: Vec::new(),
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
@@ -1111,7 +1112,7 @@ pub fn check(src: &SourceSet) -> Checked {
         // Présélection par trigrammes (15 décembre 2026) : les index que
         // demandent les vues filtrées par `contains`.
         for v in views.iter().flatten() {
-            for q in std::iter::once(&v.query).chain(v.sorts.iter().map(|s| &s.1.query)) {
+            for q in all_queries(v) {
                 if let prefilter::Verdict::Plan(found) = prefilter::analyse(&c.schema, q) {
                     found.request(&c.schema, q, &mut c.search_reqs, &mut c.reqs);
                 }
@@ -1164,6 +1165,7 @@ pub fn check(src: &SourceSet) -> Checked {
     }
     for v in views.iter_mut().flatten().filter(|_| c.errs.is_empty()) {
         compile::index_only(&c.schema, &mut v.query);
+        for_variants(v, &mut |w| compile::index_only(&c.schema, &mut w.query));
     }
     if c.errs.is_empty() {
         for (decl, v) in d.views.iter().zip(views.iter_mut()) {
@@ -1176,11 +1178,17 @@ pub fn check(src: &SourceSet) -> Checked {
                 }
                 prefilter::Verdict::Nothing => {}
             }
-            for (_, sorted) in &mut v.sorts {
-                if let prefilter::Verdict::Plan(found) = prefilter::analyse(&c.schema, &sorted.query) {
-                    found.plan(&c.schema, &mut sorted.query);
+            let schema = &c.schema;
+            let mut plan = |w: &mut View| {
+                if let prefilter::Verdict::Plan(found) = prefilter::analyse(schema, &w.query) {
+                    found.plan(schema, &mut w.query);
                 }
+            };
+            for (_, sorted) in &mut v.sorts {
+                plan(sorted);
+                for_variants(sorted, &mut plan);
             }
+            for_variants(v, &mut plan);
             compile::counted_plans(&c.schema, &mut v.query);
         }
         capped.dedup();
@@ -3343,7 +3351,10 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         nslots: unit.nslots,
         sorts: Vec::new(),
         default_sort: None,
+        filtered: Vec::new(),
     };
+    view.filtered = optional_variants(c, v, policy_decl, &view);
+    view.nslots = view.filtered.iter().map(|s| s.1.nslots).fold(view.nslots, usize::max);
     if !v.sort.is_empty() {
         let (sorts, default) = view_sorts(c, v, policy_decl, &view)?;
         view.nslots = sorts.iter().map(|s| s.1.nslots).fold(view.nslots, usize::max);
@@ -3351,6 +3362,163 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         view.default_sort = default;
     }
     Some(view)
+}
+
+/// Les requêtes d'une vue : la sienne, celles de ses tris et de ses filtres
+/// facultatifs, et de leurs propres filtres facultatifs.
+fn all_queries(v: &View) -> Vec<&Query> {
+    let mut out = vec![&v.query];
+    for (_, w) in &v.sorts {
+        out.extend(all_queries(w));
+    }
+    for (_, w) in &v.filtered {
+        out.extend(all_queries(w));
+    }
+    out
+}
+
+/// Applique `f` à chaque variante de filtre facultatif d'une vue, et à
+/// leurs propres variantes (pas aux tris : l'appelant les parcourt).
+fn for_variants(v: &mut View, f: &mut dyn FnMut(&mut View)) {
+    for (_, w) in &mut v.filtered {
+        f(w);
+        for_variants(w, f);
+    }
+}
+
+/// Filtres facultatifs d'une vue servis par un index, au plus.
+const OPTIONAL_MAX: usize = 2;
+
+/// Termes `(:p is null or x.col = :p)` du `where` (sous des `and`
+/// seulement) dont `x` est la première table : (rang du terme, nom de `p`,
+/// colonne).
+fn optional_terms(v: &ast::ViewDecl) -> Vec<(usize, String, String)> {
+    fn parts<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
+        match &e.kind {
+            ExprKind::And(a, b) => {
+                parts(a, out);
+                parts(b, out);
+            }
+            _ => out.push(e),
+        }
+    }
+    let alias = &v.select.from.alias.name;
+    let mut all = Vec::new();
+    if let Some(w) = &v.select.where_ {
+        parts(w, &mut all);
+    }
+    let mut out: Vec<(usize, String, String)> = Vec::new();
+    for (i, e) in all.iter().enumerate() {
+        let ExprKind::Or(a, b) = &e.kind else { continue };
+        let (ExprKind::IsNull { expr, negated: false }, ExprKind::Cmp(ast::CmpOp::Eq, l, r)) = (&a.kind, &b.kind)
+        else {
+            continue;
+        };
+        let ExprKind::Param(p) = &expr.kind else { continue };
+        let col = match (&l.kind, &r.kind) {
+            (ExprKind::Column { table: Some(t), name }, ExprKind::Param(q))
+            | (ExprKind::Param(q), ExprKind::Column { table: Some(t), name })
+                if t == alias && q == p =>
+            {
+                name.clone()
+            }
+            _ => continue,
+        };
+        if !out.iter().any(|(_, q, _)| q == p) {
+            out.push((i, p.clone(), col));
+        }
+    }
+    out
+}
+
+/// Filtre facultatif servi par un index (retours d'Atlas v0.3, 28 décembre
+/// 2026). Pour chaque terme `(:p is null or x.col = :p)` de la table menante,
+/// la vue est recompilée avec `x.col = :p` à sa place : la table est alors
+/// atteinte par cette égalité, et l'index déduit (`col` puis l'ordre) sert la
+/// page. La variante n'est gardée que si elle lit par un index plus d'égalités
+/// que la vue ; sinon, ou si elle ne compile pas, elle disparaît sans erreur
+/// (c'est une optimisation, pas une règle). Deux termes au plus, sans
+/// combinaison : chaque variante coûte un index par ordre (et par tri
+/// déclaré). Le premier paramètre donné choisit ; les autres termes filtrent
+/// son intervalle.
+fn optional_variants(
+    c: &mut Compiler,
+    v: &ast::ViewDecl,
+    policy: Option<&ast::PolicyDecl>,
+    view: &View,
+) -> Vec<(usize, View)> {
+    if c.in_optional || view.returns_one || view.query.grouped || view.query.series.is_some() {
+        return Vec::new();
+    }
+    let eqs = |q: &Query| match q.steps.get(q.lead()).map(|s| &s.access) {
+        Some(Access::Range { eq, .. }) => eq.len(),
+        Some(Access::Point { .. }) => usize::MAX,
+        _ => 0,
+    };
+    let base = eqs(&view.query);
+    let mut out = Vec::new();
+    for (at, p, col) in optional_terms(v).into_iter().take(OPTIONAL_MAX) {
+        let Some(slot) = v.params.iter().position(|x| x.name.name == p) else {
+            continue;
+        };
+        let mut d = v.clone();
+        d.sort = Vec::new();
+        // L'égalité borne la table : son `scan` devient inutile (E0406).
+        let from = v.select.from.table.name.clone();
+        d.scan.retain(|t| t.name != from);
+        let mut all = Vec::new();
+        fn split(e: ast::Expr, out: &mut Vec<ast::Expr>) {
+            match e.kind {
+                ExprKind::And(a, b) => {
+                    split(*a, out);
+                    split(*b, out);
+                }
+                _ => out.push(e),
+            }
+        }
+        if let Some(w) = d.select.where_.take() {
+            split(w, &mut all);
+        }
+        let span = all[at].span;
+        all[at] = ast::Expr {
+            kind: ExprKind::Cmp(
+                ast::CmpOp::Eq,
+                Box::new(ast::Expr {
+                    kind: ExprKind::Column {
+                        table: Some(v.select.from.alias.name.clone()),
+                        name: col,
+                    },
+                    span,
+                }),
+                Box::new(ast::Expr {
+                    kind: ExprKind::Param(p),
+                    span,
+                }),
+            ),
+            span,
+        };
+        d.select.where_ = all.into_iter().reduce(|a, b| {
+            let span = a.span;
+            ast::Expr {
+                kind: ExprKind::And(Box::new(a), Box::new(b)),
+                span,
+            }
+        });
+        let (errs, notes, reqs, searches) = (c.errs.len(), c.role_notes.len(), c.reqs.clone(), c.search_reqs.clone());
+        c.in_optional = true;
+        let var = compile_view(c, &d, policy);
+        c.in_optional = false;
+        match var {
+            Some(var) if c.errs.len() == errs && eqs(&var.query) > base => out.push((slot, var)),
+            _ => {
+                c.errs.truncate(errs);
+                c.role_notes.truncate(notes);
+                c.reqs = reqs;
+                c.search_reqs = searches;
+            }
+        }
+    }
+    out
 }
 
 /// Plus de colonnes triables par une vue : chacune donne deux plans, et deux

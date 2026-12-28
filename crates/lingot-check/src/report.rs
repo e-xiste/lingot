@@ -3965,6 +3965,31 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         ex.line(0, format!("Sort `{key}` (parameter `sort={key}`)"));
         ex.query(&sv.query, &sv.params, 1);
     }
+    // Filtres facultatifs servis par un index (28 décembre 2026) : le plan
+    // de la variante prise quand le paramètre est donné.
+    fn variants(ex: &mut Ex<'_>, v: &View, depth: usize, given: &str) {
+        for (p, fv) in &v.filtered {
+            let name = &v.params[*p].name;
+            let given = if given.is_empty() {
+                format!("`:{name}`")
+            } else {
+                format!("{given} and `:{name}`")
+            };
+            ex.line(
+                depth,
+                format!("When {given} is not null (optional filter served by an index)"),
+            );
+            ex.query(&fv.query, &fv.params, depth + 1);
+            variants(ex, fv, depth + 1, &given);
+        }
+    }
+    variants(&mut ex, v, 0, "");
+    for (key, sv) in &v.sorts {
+        if !sv.filtered.is_empty() {
+            ex.line(0, format!("Sort `{key}`, with an optional filter"));
+            variants(&mut ex, sv, 1, "");
+        }
+    }
     let rows_read_bound = v
         .sorts
         .iter()
