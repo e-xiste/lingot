@@ -104,6 +104,7 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 28, 2026</dt>
+<dd><p><strong>Ingesting for the proven row.</strong> A <code>json_each</code> ingestion may join the note the action's rule proved (<code>n.id = :note_id</code>): no more re-reading through <code>let</code> or copied column.</p></dd>
 <dd><p><strong>Fewer false access alerts.</strong> <code>lingot check</code> recognizes membership written as a join and a rule that guards the row read: on Notes, 7 notes out of 8 go away, the last one gives the equality to write.</p></dd>
 <dd><p><strong>JSON exports.</strong> <code>download ... as json</code>, a declared cut (<code>max 10000</code>), the chosen sort and a CSV without BOM: no extension module needed anymore.</p></dd>
 <dd><p><strong>Indexed optional filters.</strong> <code>(:country is null or c.country = :country)</code> reads the country index when the filter is given instead of scanning the table: one view is enough.</p></dd>

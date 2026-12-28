@@ -104,6 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>28 décembre 2026</dt>
+<dd><p><strong>Ingérer pour la ligne prouvée.</strong> Une ingestion <code>json_each</code> peut joindre la note que la règle de l'action a prouvée (<code>n.id = :note_id</code>) : plus de relecture par <code>let</code> ni de colonne recopiée.</p></dd>
 <dd><p><strong>Moins de fausses alertes d'accès.</strong> <code>lingot check</code> reconnaît l'appartenance écrite par une jointure et la règle qui garde la ligne lue : sur Notes, 7 notes sur 8 tombent, la dernière donne l'égalité à écrire.</p></dd>
 <dd><p><strong>Exports JSON.</strong> <code>download ... as json</code>, une coupe déclarée (<code>max 10000</code>), le tri choisi et un CSV sans BOM : plus besoin d'un module d'extension.</p></dd>
 <dd><p><strong>Filtres facultatifs indexés.</strong> <code>(:country is null or c.country = :country)</code> lit l'index du pays quand le filtre est donné, au lieu de parcourir la table : une seule vue suffit.</p></dd>

@@ -6914,3 +6914,20 @@ Une note fausse coûte cher : l'agent récrit une vue correcte, ou la fait taire
 - Mesure sur toutes les applications du dépôt : Notes v0.2 passe de 7 notes à 1, Notes v0.1 de 9 à 1, les autres ne changent pas. La Todo de référence aurait gagné une note fausse (un `left join tasks`) sans la règle du `left join`.
 
 **Face à l'objectif.** Rapidité et coût de développement : moins de fausses alertes, donc moins de vues récrites et moins de déclarations `unguarded` de complaisance ; la note qui reste dit quoi écrire. Performance : sans effet, l'analyse est faite à la compilation. Capacité : rien de retiré. La note reste une comparaison d'écritures et ne prouve rien ; `lingot access` reste la revue.
+
+## E0409 : une ingestion peut joindre la ligne que la règle prouve (28 décembre 2026)
+
+**Manque.** L'agent neuf de Notes v0.2 voulait ajouter les mots-clés d'une note à partir d'une liste JSON : `insert into note_keywords ... select n.id, n.notebook_id, ... from json_each(:kws, '') e join notes n on n.id = :note_id`, sous `policy: can_edit_note(:note_id)`. E0409 refusait `notes` parce qu'elle n'a pas de colonne de compte. Les corrections proposées ne convenaient pas : ajouter une colonne de compte, ou `unscoped (notes)`. L'agent a relu la note par un `let` et dénormalisé `notebook_id` sans `references`, ce qui lui a coûté 4 minutes et un schéma moins sûr. Notes v0.1 avait contourné de la même façon, par `unscoped (notes)`.
+
+Après le rapport n° 32 (B3), la règle avait été écrite « plus stricte qu'E0305 » : un paramètre que la règle contrôle ne liait pas une table lue par un flux. Le testeur jugeait pourtant ce cas sans risque, et la règle n'avait été qu'écrite, sans faille à fermer.
+
+**Changement.**
+- Une table désignée au premier niveau par sa clé, ou par une référence de confiance, égalée à un paramètre que la règle contrôle pour ce domaine, est à l'utilisateur. C'est la forme (C) d'E0305 (`ingest::rule_tied`).
+- Le flux ne choisit pas cette ligne : la règle l'a prouvée avant l'ingestion.
+- Un compte reste exclu : `x.owner = :me` sous `:me = session.user_id` ne lie pas, puisque `session.user_id` s'écrit directement.
+- Le cas (E) de la mise à jour sur conflit ne change pas.
+- Tests : la note prouvée est admise ; restent refusées une autre note (`n.id = :other`), une règle sans preuve, et une note nommée par le flux (`json_id`). Le binaire précédent refusait le cas admis.
+
+**Conséquence.** Notes v0.1, livrée et gelée, ne compile plus avec ce binaire. Son `unscoped (notes)` est devenu superflu, et Lingot refuse une exemption superflue (E0305 « nothing to exempt »), qui ferait taire un vrai défaut plus tard. La correction se résume à retirer `notes` de `unscoped`. La règle est gardée et le jumeau n'est pas touché.
+
+**Face à l'objectif.** Rapidité et coût de développement : la forme qu'un agent écrit d'abord compile, sans détour par `let` ni colonne recopiée. Capacité : aucune perte, et une exemption de moins à déclarer. Sécurité : la ligne reste prouvée par la règle, et les formes que le flux choisit restent refusées. Défavorable : une application qui avait contourné l'ancien refus doit retirer son exemption, et le compilateur le lui dit.

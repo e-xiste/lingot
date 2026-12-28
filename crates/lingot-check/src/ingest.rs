@@ -65,17 +65,39 @@ pub(crate) fn own_tied(schema: &Schema, q: &Query, slot: usize, trust: &Trust) -
         || tied_steps(schema, q, &eqs, trust, true).contains(&slot)
 }
 
+/// Retours de Notes v0.2 (28 décembre 2026) : l'étape `slot` désigne une
+/// ligne par sa clé, ou par une référence de confiance, égalée au premier
+/// niveau à un paramètre `:p` que la règle de l'action contrôle pour ce
+/// domaine (forme (C) des écritures : `policy add_keywords:
+/// can_edit_note(:note_id);` et `join notes n on n.id = :note_id`). La
+/// ligne est celle que la règle a prouvée : le flux ne la choisit pas.
+pub(crate) fn rule_tied(schema: &Schema, q: &Query, slot: usize, trust: &Trust, policy: &Policy) -> bool {
+    top_eqs(q).iter().any(|e| {
+        let (true, CExpr::Param(p)) = (e.slot == slot, e.rhs) else {
+            return false;
+        };
+        let Some(d) = crate::writes::domain(schema, e.table, e.col) else {
+            return false;
+        };
+        d != TABLE_AUTH_USER
+            && (e.col == 0 || trust.holds(e.table, e.col))
+            && crate::writes::policy_controls(schema, policy, *p, trust)
+                .iter()
+                .any(|c| c.covers(d))
+    })
+}
+
 /// Tables d'une ingestion `json_each` qui ne sont pas à l'utilisateur : vide
 /// si la requête n'est pas menée par `json_each`. Une action `public` n'a
 /// pas d'utilisateur : toutes ses tables le sont.
-pub fn untied(schema: &Schema, q: &Query, public: bool, trust: &Trust) -> Vec<Untied> {
+pub fn untied(schema: &Schema, q: &Query, public: bool, trust: &Trust, policy: &Policy) -> Vec<Untied> {
     if q.series.as_ref().is_none_or(|g| g.each.is_none()) {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut check = |sub: &Query, nested: bool| {
         for s in &sub.steps {
-            if public || !own_tied(schema, sub, s.slot, trust) {
+            if public || !(own_tied(schema, sub, s.slot, trust) || rule_tied(schema, sub, s.slot, trust, policy)) {
                 out.push(Untied {
                     slot: s.slot,
                     table: s.table,

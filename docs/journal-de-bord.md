@@ -1706,3 +1706,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Filtre facultatif `(:p is null or x.col = :p)` servi par un index quand `:p` est donné (variante compilée de la vue, deux filtres au plus, tris compris). Retour d'Atlas v0.3.
 - #38 : `download ... as json`, `max n` (coupe déclarée), `as csv plain` (sans BOM), `sort => :sort` dans un export.
 - Note « reads `T` without `P` » : appartenance écrite par jointure, règle dont le prédicat garde la ligne lue et égalités de proche en proche reconnues ; la note restante donne l'égalité à écrire. Notes v0.2 : 7 notes → 1, v0.1 : 9 → 1 ; aucune autre application ne change.
+- E0409 : une ingestion `json_each` peut joindre la ligne que la règle de l'action prouve (`n.id = :note_id` sous `can_edit_note(:note_id)`) ; Notes v0.1 (gelée) garde un `unscoped (notes)` devenu superflu, refusé par E0305.

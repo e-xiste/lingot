@@ -408,7 +408,7 @@ policy v: public;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
 policy a: authenticated;
 # E0409 Table lue par un flux sans lien avec l'utilisateur
-Hors `operator`, chaque table lue sous `json_each` porte `x.<compte> = session.user_id`, ou un `exists` sur `x.id` d'une table de membres aux écritures contrôlées, sans chaîne. Nommer d'autres comptes : `unscoped (t)` (ni `auth_user`, ni `public`). Recette `mentions`.
+Hors `operator`, chaque table lue sous `json_each` porte `x.<compte> = session.user_id`, ou un `exists` sur `x.id` d'une table de membres aux écritures contrôlées, ou `x.id = :p` que la règle prouve (`can_edit_note(:p)`), sans chaîne. Nommer d'autres comptes : `unscoped (t)` (ni `auth_user`, ni `public`). Recette `mentions`.
 --- bad lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
 policy a: authenticated;

@@ -4777,7 +4777,7 @@ fn check_writes(
         let public = act.policy == Policy::Public;
         for (k, query) in ingests.enumerate() {
             let sel = sources.get(k).copied();
-            for u in ingest::untied(&c.schema, query, public, trust) {
+            for u in ingest::untied(&c.schema, query, public, trust, &act.policy) {
                 // Une table que le flux a le droit de nommer chez autrui,
                 // déclarée par `unscoped (t)` : l'auteur répond lui-même du
                 // contrôle (rapport n° 33, H1). Depuis le banc n° 1 (10
@@ -4840,7 +4840,7 @@ fn check_writes(
                     (String::new(), String::new())
                 } else {
                     let culprits = trust.culprits(&c.schema, |t| {
-                        !ingest::untied(&c.schema, query, false, t)
+                        !ingest::untied(&c.schema, query, false, t, &act.policy)
                             .iter()
                             .any(|v| v.slot == u.slot && v.sub == u.sub)
                     });
