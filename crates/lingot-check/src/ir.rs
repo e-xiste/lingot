@@ -2513,6 +2513,10 @@ pub struct Unguarded {
     pub table: String,
     pub predicate: String,
     pub by: usize,
+    /// La correction exacte quand la règle de la vue appelle déjà le
+    /// prédicat sur un paramètre : `n.notebook_id = :notebook_id`
+    /// (retours de Notes v0.2).
+    pub tie: Option<String>,
 }
 
 /// Mise en forme d'une sortie de gabarit.

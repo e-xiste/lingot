@@ -6894,3 +6894,23 @@ Tous deux ont échoué à F1-05 et F2-03.
 - `sort => :sort` : un export suit un tri que la vue déclare, comme un `load` ; une clé inconnue répond 400.
 
 **Face à l'objectif.** Capacité : un export JSON et une coupe métier s'écrivent sans module d'extension. Rapidité et coût de développement : une ligne au lieu d'un module wasm de 215 lignes, de sa compilation et de son budget de carburant. Performance : le flux par paquets et la mémoire bornée sont gardés, et la coupe arrête la lecture plus tôt. Rien de retiré : `as csv` ne change pas.
+
+## Note des vues sans prédicat : appartenance par jointure et règle qui garde la même ligne (28 décembre 2026)
+
+**Manque.** L'agent neuf de Notes v0.2 a reçu sept notes « reads `notes` without `is_member` » de `lingot check`, toutes fausses. Trois formes sûres n'étaient pas reconnues :
+- l'appartenance écrite en ligne : `from members m join notes n on n.notebook_id = m.notebook_id where m.user_id = session.user_id` ;
+- une règle dont le prédicat garde lui-même la ligne lue : `policy note: can_read_note(:note_id)` et `where n.id = :note_id` ;
+- un paramètre lié de proche en proche : `v.note_id = :note_id and n.id = v.note_id`.
+
+Une note fausse coûte cher : l'agent récrit une vue correcte, ou la fait taire par `unguarded`, et cette déclaration masquerait un vrai oubli plus tard.
+
+**Changement.**
+- Un prédicat de la forme `exists (select 1 from T x where x.c = :p ... and x.u = session.user_id)` peut s'écrire en ligne. Il faut une seule table, sans jointure, et chaque condition doit être une égalité à un paramètre ou à la session. Une jointure sur `T` bornée au compte, avec les mêmes égalités, garde alors l'autre alias comme l'appel du prédicat.
+- Les égalités entre colonnes valent de proche en proche.
+- Le côté gardé peut être joint par un `left join`, puisque sa condition filtre ses lignes. Le côté `T`, lui, doit être une jointure interne.
+- Une règle qui appelle un prédicat sur le paramètre égalé à `t.id` reçoit les gardes que le corps de ce prédicat donne à sa propre lecture de la ligne.
+- Une autre table bornée au compte (`profiles me join notes n on n.lang = me.lang`) n'est pas une appartenance : la vue reste notée.
+- Quand la règle appelle déjà le prédicat sur un paramètre et qu'aucune égalité n'y lie la table lue, la note donne l'égalité à écrire, par exemple « add `n.notebook_id = :notebook_id` to its `where` » (JSON : `tie`). C'est le cas de la seule note qui reste sur Notes : la note y est jointe par `note_keywords.notebook_id`, une colonne recopiée sans `references`.
+- Mesure sur toutes les applications du dépôt : Notes v0.2 passe de 7 notes à 1, Notes v0.1 de 9 à 1, les autres ne changent pas. La Todo de référence aurait gagné une note fausse (un `left join tasks`) sans la règle du `left join`.
+
+**Face à l'objectif.** Rapidité et coût de développement : moins de fausses alertes, donc moins de vues récrites et moins de déclarations `unguarded` de complaisance ; la note qui reste dit quoi écrire. Performance : sans effet, l'analyse est faite à la compilation. Capacité : rien de retiré. La note reste une comparaison d'écritures et ne prouve rien ; `lingot access` reste la revue.

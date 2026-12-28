@@ -323,11 +323,12 @@ fn main() -> ExitCode {
                         .iter()
                         .map(|u| {
                             format!(
-                                "{{\"view\":{},\"table\":{},\"predicate\":{},\"applied_by\":{}}}",
+                                "{{\"view\":{},\"table\":{},\"predicate\":{},\"applied_by\":{}{}}}",
                                 q(&u.view),
                                 q(&u.table),
                                 q(&u.predicate),
-                                u.by
+                                u.by,
+                                u.tie.as_ref().map(|t| format!(",\"tie\":{}", q(t))).unwrap_or_default()
                             )
                         })
                         .collect();

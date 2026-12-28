@@ -1705,3 +1705,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Page fusionnée : la présélection par trigrammes annoncée par `explain` s'applique enfin. Mot absent dans un carnet de 200 000 notes (grand jeu de Notes) : ~900 ms → 0,3 ms.
 - Filtre facultatif `(:p is null or x.col = :p)` servi par un index quand `:p` est donné (variante compilée de la vue, deux filtres au plus, tris compris). Retour d'Atlas v0.3.
 - #38 : `download ... as json`, `max n` (coupe déclarée), `as csv plain` (sans BOM), `sort => :sort` dans un export.
+- Note « reads `T` without `P` » : appartenance écrite par jointure, règle dont le prédicat garde la ligne lue et égalités de proche en proche reconnues ; la note restante donne l'égalité à écrire. Notes v0.2 : 7 notes → 1, v0.1 : 9 → 1 ; aucune autre application ne change.

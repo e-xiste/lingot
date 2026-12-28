@@ -474,6 +474,226 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
             _ => out.push(e),
         }
     }
+    /// Les conditions qui filtrent toutes les lignes d'une requête : le
+    /// `where` et les conditions des jointures internes.
+    fn filters(s: &Select) -> Vec<&Expr> {
+        let mut parts = Vec::new();
+        if let Some(w) = &s.where_ {
+            conjuncts(w, &mut parts);
+        }
+        for j in s.joins.iter().filter(|j| !j.left) {
+            conjuncts(&j.on, &mut parts);
+        }
+        parts
+    }
+    /// `x.c = <autre>` ou `<autre> = x.c` : l'autre côté.
+    fn eq_col<'a>(part: &'a Expr, alias: &str, col: &str) -> Vec<&'a Expr> {
+        let ExprKind::Cmp(CmpOp::Eq, a, b) = &part.kind else {
+            return Vec::new();
+        };
+        [(a, b), (b, a)]
+            .into_iter()
+            .filter(|(x, _)| matches!(&x.kind, ExprKind::Column { table: Some(t), name } if t == alias && name == col))
+            .map(|(_, y)| &**y)
+            .collect()
+    }
+    // Retours de Notes v0.2 (28 décembre 2026) : un prédicat d'appartenance
+    // (`is_member(notebook_id)` = `exists (select 1 from members m where
+    // m.notebook_id = :notebook_id and m.user_id = session.user_id)`) peut
+    // s'écrire en ligne, par une jointure : `from members m join notes n on
+    // n.notebook_id = m.notebook_id where m.user_id = session.user_id`. La
+    // jointure garde `n` comme l'appel `is_member(n.notebook_id)`. Le corps
+    // reconnu : une table, sans jointure, chaque condition une égalité d'une
+    // colonne à un paramètre (tous les paramètres) ou à `session.user_id`
+    // (une au moins).
+    struct Inline<'a> {
+        name: &'a str,
+        table: &'a str,
+        /// La colonne égalée à chaque paramètre, dans l'ordre.
+        params: Vec<&'a str>,
+        session: Vec<&'a str>,
+    }
+    let bodies: Vec<&lingot_syntax::ast::PredicateDecl> = decls
+        .iter()
+        .filter_map(|d| match d {
+            Decl::Predicate(p) if !p.value => Some(p),
+            _ => None,
+        })
+        .collect();
+    fn exists_body(p: &lingot_syntax::ast::PredicateDecl) -> Option<&Select> {
+        match &p.body.kind {
+            ExprKind::Exists { select, negated: false } if select.series.is_none() => Some(select.as_ref()),
+            _ => None,
+        }
+    }
+    let inlines: Vec<Inline> = bodies
+        .iter()
+        .filter_map(|p| {
+            let s = exists_body(p)?;
+            if !s.joins.is_empty() || p.params.is_empty() {
+                return None;
+            }
+            let x = s.from.alias.name.as_str();
+            let mut params: Vec<Option<&str>> = vec![None; p.params.len()];
+            let mut session = Vec::new();
+            for part in filters(s) {
+                let ExprKind::Cmp(CmpOp::Eq, a, b) = &part.kind else {
+                    return None;
+                };
+                let mut known = false;
+                for (c, y) in [(a, b), (b, a)] {
+                    let ExprKind::Column { table: Some(t), name } = &c.kind else {
+                        continue;
+                    };
+                    if t != x {
+                        continue;
+                    }
+                    match &y.kind {
+                        ExprKind::Param(q) => {
+                            if let Some(i) = p.params.iter().position(|d| d.name.name == *q) {
+                                params[i] = Some(name.as_str());
+                                known = true;
+                            }
+                        }
+                        ExprKind::SessionUserId => {
+                            session.push(name.as_str());
+                            known = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if !known {
+                    return None;
+                }
+            }
+            let params: Option<Vec<&str>> = params.into_iter().collect();
+            Some(Inline {
+                name: p.name.name.as_str(),
+                table: s.from.table.name.as_str(),
+                params: params?,
+                session,
+            })
+            .filter(|i| !i.session.is_empty())
+        })
+        .collect();
+    /// Les colonnes égales à `alias.col` par des égalités entre colonnes,
+    /// de proche en proche (`b.id = n.notebook_id and m.notebook_id =
+    /// n.notebook_id` : `b.id` est `m.notebook_id`).
+    fn same_as<'a>(parts: &[&'a Expr], alias: &'a str, col: &'a str) -> Vec<(&'a str, &'a str)> {
+        let mut seen: Vec<(&str, &str)> = vec![(alias, col)];
+        let mut i = 0;
+        while i < seen.len() {
+            let (a, c) = seen[i];
+            for y in parts.iter().flat_map(|p| eq_col(p, a, c)) {
+                if let ExprKind::Column { table: Some(t), name } = &y.kind
+                    && !seen.contains(&(t.as_str(), name.as_str()))
+                {
+                    seen.push((t.as_str(), name.as_str()));
+                }
+            }
+            i += 1;
+        }
+        seen.remove(0);
+        seen
+    }
+    /// Les appels de prédicat d'appartenance écrits en ligne dans une
+    /// requête : (alias gardé, prédicat, colonnes reçues).
+    fn inlined<'a>(s: &'a Select, inlines: &[Inline<'a>]) -> Vec<(&'a str, &'a str, Vec<Option<&'a str>>)> {
+        let mut aliases: Vec<(&str, &str)> = vec![(s.from.alias.name.as_str(), s.from.table.name.as_str())];
+        if s.series.is_some() {
+            aliases.clear();
+        }
+        aliases.extend(
+            s.joins
+                .iter()
+                .filter(|j| !j.left)
+                .map(|j| (j.table.alias.name.as_str(), j.table.table.name.as_str())),
+        );
+        let parts = filters(s);
+        let mut out = Vec::new();
+        for (a, table) in &aliases {
+            for q in inlines.iter().filter(|q| q.table == *table) {
+                let bound = q.session.iter().all(|c| {
+                    parts.iter().any(|p| {
+                        eq_col(p, a, c)
+                            .iter()
+                            .any(|y| matches!(y.kind, ExprKind::SessionUserId))
+                    })
+                });
+                if !bound {
+                    continue;
+                }
+                // Le côté gardé peut être joint par un `left join` : sa
+                // condition filtre ses propres lignes (jamais celles des
+                // autres alias).
+                let outer = s
+                    .joins
+                    .iter()
+                    .filter(|j| j.left)
+                    .map(|j| (j.table.alias.name.as_str(), Some(&j.on)));
+                let sides = aliases.iter().map(|(b, _)| (*b, None)).chain(outer);
+                for (b, on) in sides.filter(|(b, _)| b != a) {
+                    let mut with = parts.clone();
+                    if let Some(on) = on {
+                        conjuncts(on, &mut with);
+                    }
+                    let sig: Option<Vec<&str>> = q
+                        .params
+                        .iter()
+                        .map(|c| same_as(&with, a, c).into_iter().find(|x| x.0 == b).map(|x| x.1))
+                        .collect();
+                    if let Some(sig) = sig {
+                        out.push((b, q.name, sig.into_iter().map(Some).collect()));
+                    }
+                }
+            }
+        }
+        out
+    }
+    // Retours de Notes v0.2 : la règle `can_read_note(:note_id)` d'une vue
+    // qui lit `notes n where n.id = :note_id` garde `n` comme le corps du
+    // prédicat garde sa propre lecture de la même ligne (`notes x where x.id
+    // = :note_id` et `is_member(x.notebook_id)`, appelé ou en ligne). Par
+    // prédicat : (table, rang du paramètre égalé à `id`, gardes héritées,
+    // bornée au compte).
+    type Heir<'a> = (&'a str, usize, Vec<(&'a str, Sig<'a>)>, bool);
+    let heirs: Vec<(&str, Heir)> = bodies
+        .iter()
+        .filter_map(|p| {
+            let s = exists_body(p)?;
+            let parts = filters(s);
+            let mut aliases = vec![(s.from.alias.name.as_str(), s.from.table.name.as_str())];
+            aliases.extend(
+                s.joins
+                    .iter()
+                    .filter(|j| !j.left)
+                    .map(|j| (j.table.alias.name.as_str(), j.table.table.name.as_str())),
+            );
+            let (x, table, i) = aliases.iter().find_map(|(x, t)| {
+                parts
+                    .iter()
+                    .flat_map(|part| eq_col(part, x, "id"))
+                    .find_map(|y| match &y.kind {
+                        ExprKind::Param(q) => p.params.iter().position(|d| d.name.name == *q).map(|i| (*x, *t, i)),
+                        _ => None,
+                    })
+            })?;
+            let mut calls: Vec<(&str, Sig)> = Vec::new();
+            let mut own = false;
+            for part in &parts {
+                let (c, o) = guards(part, &preds);
+                calls.extend(c.into_iter().filter(|c| c.0 == x).map(|c| (c.1, c.2)));
+                own |= o.contains(&x);
+            }
+            calls.extend(
+                inlined(s, &inlines)
+                    .into_iter()
+                    .filter(|c| c.0 == x)
+                    .map(|c| (c.1, c.2)),
+            );
+            (own || !calls.is_empty()).then_some((p.name.name.as_str(), (table, i, calls, own)))
+        })
+        .collect();
     // Une lecture d'une table par une vue : ce qui la garde.
     struct Occ<'a> {
         /// (prédicat, colonnes reçues, par la règle de la vue). Un appel
@@ -483,12 +703,16 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
         /// oublié.
         sigs: Vec<(&'a str, Sig<'a>, bool)>,
         own: bool,
+        alias: &'a str,
     }
     struct Read<'a> {
         view: &'a str,
         table: &'a str,
         occ: Vec<Occ<'a>>,
         declared: bool,
+        /// Les appels de prédicat de la règle : (prédicat, paramètre passé
+        /// à chaque argument).
+        rule: Vec<(&'a str, Vec<Option<&'a str>>)>,
     }
     let mut reads: Vec<Read> = Vec::new();
     for d in decls {
@@ -525,6 +749,17 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                     }
                 }
             }
+            // De proche en proche (retours de Notes v0.1) : `v.note_id =
+            // :note_id and n.id = v.note_id` lie aussi `n.id` au paramètre.
+            let all = filters(&v.select);
+            let direct = bound.clone();
+            for (p, t, col) in direct {
+                for (t2, c2) in same_as(&all, t, col) {
+                    if !bound.contains(&(p, t2, c2)) {
+                        bound.push((p, t2, c2));
+                    }
+                }
+            }
             let mut parts = Vec::new();
             conjuncts(rule, &mut parts);
             for part in parts {
@@ -548,6 +783,25 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                     if sig.iter().any(Option::is_some) {
                         by_rule.push((alias, name, sig));
                     }
+                }
+            }
+        }
+        let mut rule_calls: Vec<(&str, Vec<Option<&str>>)> = Vec::new();
+        if let Some(PolicyRule::Expr(rule)) = policy.map(|p| &p.rule) {
+            let mut parts = Vec::new();
+            conjuncts(rule, &mut parts);
+            for part in parts {
+                if let ExprKind::Call { name, args, .. } = &part.kind
+                    && let Some(name) = preds.iter().find(|p| **p == name.as_str()).copied()
+                {
+                    let params = args
+                        .iter()
+                        .map(|a| match &a.kind {
+                            ExprKind::Param(q) => Some(q.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    rule_calls.push((name, params));
                 }
             }
         }
@@ -583,6 +837,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                     own.extend(o2);
                 }
             }
+            calls.extend(inlined(s, &inlines));
             let ruled: &[(&str, &str, Sig)] = if k == 0 { &by_rule } else { &[] };
             // Deux alias de la même table liés par `a.id = b.id` nomment la
             // même ligne : la garde de l'un garde l'autre.
@@ -622,6 +877,16 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                             .iter()
                             .any(|t| (t.0 == *alias && t.1 == other) || (t.1 == *alias && t.0 == other))
                 };
+                // La règle appelle un prédicat dont le corps garde la même
+                // ligne (`id` égalé au même paramètre) : ses gardes valent ici.
+                let inherited: Vec<&Heir> = ruled
+                    .iter()
+                    .filter(|c| same(c.0))
+                    .filter_map(|c| {
+                        let (_, h) = heirs.iter().find(|h| h.0 == c.1)?;
+                        (h.0 == *table && c.2.get(h.1).copied().flatten() == Some("id")).then_some(h)
+                    })
+                    .collect();
                 let occ = Occ {
                     sigs: calls
                         .iter()
@@ -634,8 +899,14 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                                 .map(|c| (c.1, c.2.clone(), false)),
                         )
                         .chain(ruled.iter().filter(|c| same(c.0)).map(|c| (c.1, c.2.clone(), true)))
+                        .chain(
+                            inherited
+                                .iter()
+                                .flat_map(|h| h.2.iter().map(|c| (c.0, c.1.clone(), false))),
+                        )
                         .collect(),
-                    own: own.iter().any(|o| same(o)) || outer_own.contains(alias),
+                    own: own.iter().any(|o| same(o)) || outer_own.contains(alias) || inherited.iter().any(|h| h.3),
+                    alias,
                 };
                 match reads.iter_mut().find(|r| r.view == v.name.name && r.table == *table) {
                     Some(r) => r.occ.push(occ),
@@ -644,6 +915,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                         table,
                         occ: vec![occ],
                         declared: policy.is_some_and(|p| p.unguarded.iter().any(|t| t.name == *table)),
+                        rule: rule_calls.clone(),
                     }),
                 }
             }
@@ -706,6 +978,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
             // moins appliquent à la table.
             let mut bare = false;
             let mut other_args = false;
+            let mut tie: Option<String> = None;
             for o in r.occ.iter().filter(|o| !o.own) {
                 let with_usual = o.sigs.iter().any(|x| x.0 == p && (x.1 == *usual || !settled));
                 let other_guard = o.sigs.iter().any(|x| x.0 != p && count(x.0) >= 2);
@@ -716,6 +989,18 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                     other_args = true;
                 } else {
                     bare = true;
+                }
+                // La règle appelle déjà `p(:a)` : égaler la colonne usuelle
+                // de l'alias au même paramètre lie les lignes lues à la règle.
+                if tie.is_none() {
+                    tie = r.rule.iter().filter(|c| c.0 == p).find_map(|c| {
+                        let eqs: Vec<String> = usual
+                            .iter()
+                            .zip(&c.1)
+                            .filter_map(|(col, q)| Some(format!("{}.{} = :{}", o.alias, (*col)?, (*q)?)))
+                            .collect();
+                        (eqs.len() == usual.len()).then(|| eqs.join(" and "))
+                    });
                 }
             }
             if r.declared {
@@ -741,6 +1026,7 @@ pub(crate) fn unguarded(decls: &[Decl]) -> (Vec<crate::ir::Unguarded>, Vec<(Stri
                     // Les autres vues : celle-ci ne se compte pas quand
                     // elle appelle le prédicat autrement.
                     by: n - usize::from(applies(r, p)),
+                    tie,
                 });
             }
         }

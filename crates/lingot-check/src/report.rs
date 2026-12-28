@@ -4526,6 +4526,12 @@ pub fn unneeded_unguarded_notes(p: &Program) -> Vec<String> {
 }
 
 pub fn unguarded_note(u: &Unguarded) -> String {
+    if let Some(tie) = &u.tie {
+        return format!(
+            "view `{}` reads `{}` without `{}`, which {} other views apply to it; its rule already calls `{}` on a parameter, but nothing ties the rows of `{}` it reads to that parameter: add `{tie}` to its `where`; if the view reads them all on purpose, say so in its rule, `policy {}: <rule> unguarded ({});`",
+            u.view, u.table, u.predicate, u.by, u.predicate, u.table, u.view, u.table
+        );
+    }
     format!(
         "view `{}` reads `{}` without `{}`, which {} other views apply to it: if its rows are not meant for everyone, add the predicate; if the view reads them all on purpose, say so in its rule, `policy {}: <rule> unguarded ({});`; `lingot access` lists what each rule lets read",
         u.view, u.table, u.predicate, u.by, u.view, u.table
