@@ -1840,7 +1840,8 @@ impl<'a> Parser<'a> {
         }
         // `as image` ou `as csv` : les deux options, lues sans réserver les
         // mots `image` et `csv`.
-        let (mut image, mut csv, mut csv_local) = (false, false, false);
+        let (mut image, mut csv, mut csv_local, mut csv_plain, mut json) = (false, false, false, false, false);
+        let mut max_rows = None;
         let mut through = None;
         let mut through_type = None;
         // `through f [type "..."]` : lu sans réserver les mots.
@@ -1852,8 +1853,11 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("as") {
             if self.eat_kw("csv") {
                 csv = true;
-                // `local` : lu sans réserver le mot.
+                // `local`, `plain` : lus sans réserver les mots.
                 csv_local = self.eat_kw("local");
+                csv_plain = !csv_local && self.eat_kw("plain");
+            } else if self.eat_kw("json") {
+                json = true;
             } else {
                 self.expect_kw(
                     "image",
@@ -1871,9 +1875,28 @@ impl<'a> Parser<'a> {
                 "`type \"...\"` only follows `through f`: it declares the type of a file made by a module (`download \"/e.csv\" () from v() through f type \"text/csv\";`); `as csv` and `as image` have their own type, and a stored file keeps the type read from its content",
             );
         }
-        if (csv || image) && matches!(self.peek(), Tok::Word { .. }) && !self.is_kw("limit") {
+        // `max n` (issue #38) : la coupe déclarée d'un export.
+        if (csv || json) && self.is_kw("max") {
+            self.eat_kw("max");
+            let at = self.span();
+            match self.peek().clone() {
+                Tok::Int(n) if n.parse::<u64>().is_ok_and(|n| n >= 1) => {
+                    self.bump();
+                    max_rows = n.parse::<u64>().ok().map(|n| (n, at));
+                }
+                _ => {
+                    return self.unexpected(
+                        "a number of rows",
+                        "write `max 10000` after `as csv` or `as json`: the file holds the first 10000 rows in the order of the view, complete",
+                    );
+                }
+            }
+        }
+        if (csv || image || json) && matches!(self.peek(), Tok::Word { .. }) && !self.is_kw("limit") {
             let fix = if csv {
-                "write `as csv;` (comma and decimal point, for programs) or `as csv local;` (the form of the language, for a spreadsheet); `local` is the only word allowed after `as csv`"
+                "write `as csv;` (comma and decimal point, for programs), `as csv local;` (the form of the language, for a spreadsheet) or `as csv plain;` (without the byte order mark), then `max n` to keep the first n rows"
+            } else if json {
+                "write `as json;` or `as json max 10000;`: nothing else follows `as json`"
             } else {
                 "write `as image;`: nothing follows it; `local` only follows `as csv`"
             };
@@ -1894,6 +1917,9 @@ impl<'a> Parser<'a> {
             image,
             csv,
             csv_local,
+            csv_plain,
+            json,
+            max_rows,
             through,
             through_type,
         })

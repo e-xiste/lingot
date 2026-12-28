@@ -410,6 +410,16 @@ pub struct DownloadDecl {
     /// la langue de la requête (`;` et virgule décimale en français). Sans
     /// `local`, la forme RFC 4180, lisible par une machine.
     pub csv_local: bool,
+    /// `as csv plain` (issue #38) : sans la marque d'ordre des octets, pour
+    /// un programme qui lit l'en-tête tel quel.
+    pub csv_plain: bool,
+    /// `as json` (issue #38) : `{"rows": [...]}`, chaque ligne écrite comme
+    /// par l'API.
+    pub json: bool,
+    /// `max n` après `as csv` ou `as json` (issue #38) : les n premières
+    /// lignes dans l'ordre de la vue, le fichier complet ; sans `max`, au-delà
+    /// de `[server] max_export_rows`, la réponse est interrompue.
+    pub max_rows: Option<(u64, Span)>,
     /// `through f` : le résultat de la vue, en JSON, passe par la fonction
     /// d'extension `f`, qui rend le fichier servi (11 décembre 2026).
     pub through: Option<Ident>,

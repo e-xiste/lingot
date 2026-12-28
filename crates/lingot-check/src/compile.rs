@@ -166,6 +166,8 @@ pub struct Compiler<'a> {
     /// Compilation d'une variante de filtre facultatif : pas de variante
     /// dans la variante (28 décembre 2026).
     pub in_optional: bool,
+    /// `[server] max_export_rows` : borne de `max n` d'un export.
+    pub max_export_rows: u64,
     /// Issue #11 : `= absent` admis (paramètres d'une action).
     pub allow_absent: bool,
     /// Rapport n° 84, M4 : les paramètres `= absent` écrits par `set` dans

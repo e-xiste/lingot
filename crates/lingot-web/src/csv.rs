@@ -188,10 +188,11 @@ pub fn write_row(
     out.extend_from_slice(b"\r\n");
 }
 
-/// La marque d'ordre des octets et la ligne d'en-têtes : le nom de chaque
-/// colonne, ou son message dans la langue de la requête.
-pub fn head(program: &Program, headers: &[CsvHeader], lang: usize, f: Format) -> Vec<u8> {
-    let mut out = BOM.to_vec();
+/// La marque d'ordre des octets (sauf `as csv plain`) et la ligne
+/// d'en-têtes : le nom de chaque colonne, ou son message dans la langue de
+/// la requête.
+pub fn head(program: &Program, headers: &[CsvHeader], lang: usize, f: Format, bom: bool) -> Vec<u8> {
+    let mut out = if bom { BOM.to_vec() } else { Vec::new() };
     for (i, h) in headers.iter().enumerate() {
         if i > 0 {
             out.push(f.sep);
@@ -437,6 +438,9 @@ pub struct Job {
     /// Carburant qu'il reste à l'export pour ces appels : tous ses paquets
     /// partagent `[extensions] fuel`, la borne d'une action.
     pub ext_left: u64,
+    /// `sort => :sort` (issue #38) : la clé du tri choisi, vérifiée avant le
+    /// premier paquet.
+    pub sort: Option<String>,
 }
 
 /// Erreur d'un paquet : celle de la vue, ou la borne des lignes dépassée.
@@ -459,11 +463,18 @@ impl Job {
         let Some(csv) = dl.csv.as_ref() else {
             return Ok(None);
         };
-        let view = &program.views[dl.view];
+        let declared = &program.views[dl.view];
+        let view = declared.sorted(self.sort.as_deref()).unwrap_or(declared);
         let r = app.read(program).map_err(|e| Stop::View(ExecError::Store(e)))?;
         let now = app.clock.at(lingot_store::value::now_micros());
+        // `max n` (issue #38) : la coupe déclarée ; le fichier finit à la
+        // n-ième ligne, complet.
+        let cap = csv.max.map(|m| m.min(max));
         // Une ligne de plus que la borne : savoir qu'il y en a trop.
-        let size = CHUNK_ROWS.min(max.saturating_sub(self.sent) + 1);
+        let size = match cap {
+            Some(m) => CHUNK_ROWS.min(m.saturating_sub(self.sent)).max(1),
+            None => CHUNK_ROWS.min(max.saturating_sub(self.sent) + 1),
+        };
         let budget = (self.ext_left, program.config.ext.fuel);
         let (read, spent) = app.metered(program, self.user, false, Some(self.peer), Some(budget), || {
             lingot_exec::run_view_export(
@@ -478,33 +489,59 @@ impl Job {
             )
         });
         self.ext_left = self.ext_left.saturating_sub(spent);
-        let ViewResult { rows, next_cursor, .. } = read.map_err(Stop::View)?;
+        let ViewResult {
+            mut rows, next_cursor, ..
+        } = read.map_err(Stop::View)?;
         drop(r);
-        if self.sent + rows.len() as u64 > max {
+        let mut cut = false;
+        if let Some(m) = cap {
+            let room = m.saturating_sub(self.sent) as usize;
+            if rows.len() >= room {
+                rows.truncate(room);
+                cut = true;
+            }
+        } else if self.sent + rows.len() as u64 > max {
             return Err(Stop::TooLarge);
         }
-        let tz = lingot_store::tz::current();
-        let mut out = if self.first {
-            head(program, &csv.headers, self.lang, self.format)
+        let next = if view.paged() && !cut { next_cursor } else { None };
+        let mut out = Vec::with_capacity(rows.len() * 64 + 16);
+        if csv.json {
+            // `{"rows":[` au premier paquet, `]}` au dernier.
+            if self.first {
+                out.extend_from_slice(b"{\"rows\":[");
+            }
+            let mut s = String::new();
+            for (i, row) in rows.iter().enumerate() {
+                if self.sent > 0 || i > 0 {
+                    s.push(',');
+                }
+                lingot_exec::bind::json_object(row, &view.out, &self.live.enums, &mut s);
+            }
+            out.extend_from_slice(s.as_bytes());
+            if next.is_none() {
+                out.extend_from_slice(b"]}");
+            }
         } else {
-            Vec::new()
-        };
-        out.reserve(rows.len() * 64);
-        let mut s = String::new();
-        for row in &rows {
-            write_row(
-                row,
-                &csv.types,
-                self.format,
-                &self.live.enums,
-                tz.as_deref(),
-                &mut s,
-                &mut out,
-            );
+            let tz = lingot_store::tz::current();
+            if self.first {
+                out = head(program, &csv.headers, self.lang, self.format, !csv.plain);
+            }
+            let mut s = String::new();
+            for row in &rows {
+                write_row(
+                    row,
+                    &csv.types,
+                    self.format,
+                    &self.live.enums,
+                    tz.as_deref(),
+                    &mut s,
+                    &mut out,
+                );
+            }
         }
         self.first = false;
         self.sent += rows.len() as u64;
-        self.cursor = if view.paged() { next_cursor } else { None };
+        self.cursor = next;
         Ok(Some(out))
     }
 }

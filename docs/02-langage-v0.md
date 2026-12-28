@@ -2675,6 +2675,17 @@ Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) as 
 
 **Borne.** `[server] max_export_rows` (1 000 000 par défaut, de 1 000 à 10 000 000) : lignes envoyées au plus. Au-delà, comme pour toute erreur après le premier paquet (règle qui refuse désormais, budget, arrêt du serveur, client qui ne lit plus rien pendant 30 secondes), la réponse est **interrompue** : la connexion se ferme sans le dernier morceau, le navigateur affiche un téléchargement échoué. Jamais un fichier tronqué qui aurait l'air complet. Le journal note `export_too_large`, `export_idle`, `export_stopped`, `policy` ou le code de la vue. Pour un volume plus grand : filtrer par les paramètres de la route (période, statut), ou `lingot export` côté exploitation.
 
+**Formes (issue #38, 28 décembre 2026).**
+- `as csv plain` : le même fichier sans la marque d'ordre des octets, pour un programme qui lit l'en-tête tel quel. Exclusif de `local` (E0101).
+- `as json` : `{"rows": [...]}`, chaque ligne écrite comme le ferait l'API (`expose`) : objet imbriqué d'un alias pointé, liste d'un `array(...)` (admis ici, une cellule CSV ne le porte pas). Le nom du fichier finit par `.json` (E0605). `Content-Type: application/json`, mêmes en-têtes de sécurité, mêmes paquets, mêmes places. Les en-têtes traduits et `local` ne s'y appliquent pas.
+- `max n` après `as csv [local|plain]` ou `as json` : les n premières lignes dans l'ordre de la vue, puis le fichier se termine normalement. C'est la coupe déclarée d'un cahier des charges (« au plus 10 000 lignes »), pas une erreur. n va de 1 à `[server] max_export_rows` (E0605 au-delà, avec la valeur à écrire ou la clé à relever).
+- `sort => :sort` : un export suit le tri que la route reçoit, parmi ceux que la vue déclare par `sort (...)`, comme un `load`. Une clé inconnue répond 400 `invalid_param`. `cursor` et `limit` restent refusés (E0605).
+
+```
+download "/cities/export.csv" (q text = null, sort text = null) from cities_page(q => :q, sort => :sort) as csv plain max 10000;
+download "/cities/export.json" (q text = null, sort text = null) from cities_page(q => :q, sort => :sort) as json max 10000;
+```
+
 **Places.** 8 exports en cours au plus dans le serveur, 2 par compte (par adresse pour un visiteur anonyme d'une vue `public`) : au-delà, 503 `busy`, `Retry-After: 5`. Un client parti rend sa place.
 
 **Dans `lingot access`.** La route paraît sous l'origine `csv`, avec la règle de la vue ; la vue liste `csv get /exports/entries.csv` dans ses routes.

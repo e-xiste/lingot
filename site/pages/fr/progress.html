@@ -104,6 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>28 décembre 2026</dt>
+<dd><p><strong>Exports JSON.</strong> <code>download ... as json</code>, une coupe déclarée (<code>max 10000</code>), le tri choisi et un CSV sans BOM : plus besoin d'un module d'extension.</p></dd>
 <dd><p><strong>Filtres facultatifs indexés.</strong> <code>(:country is null or c.country = :country)</code> lit l'index du pays quand le filtre est donné, au lieu de parcourir la table : une seule vue suffit.</p></dd>
 <dd><p><strong>Recherche dans « mes carnets ».</strong> Un mot absent d'un carnet de 200 000 notes répond en 0,3 ms au lieu de 900 ms : la présélection par trigrammes sert aussi dans une page fusionnée.</p></dd>
 <dd><p><strong>Listes entières de plus de 1 000 lignes.</strong> Une ligne de <code>lingot.toml</code>, <code>[server] max_view_rows</code>, relève la borne d'une vue jusqu'à 100 000 lignes ; l'erreur du compilateur l'écrit pour l'agent.</p></dd>

@@ -1040,6 +1040,9 @@ pub fn check(src: &SourceSet) -> Checked {
             .as_ref()
             .map_or(ir::DEFAULT_MAX_VIEW_ROWS, |cfg| cfg.max_view_rows),
         in_optional: false,
+        max_export_rows: config
+            .as_ref()
+            .map_or(ir::DEFAULT_MAX_EXPORT_ROWS, |cfg| cfg.max_export_rows),
         allow_absent: false,
         absent_not_null: Vec::new(),
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },

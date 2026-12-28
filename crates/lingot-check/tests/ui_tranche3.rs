@@ -204,7 +204,14 @@ fn structural_rules_of_the_new_components() {
 
 #[test]
 fn csv_downloads_and_or_calls_refuse_or_match_sorts() {
+    // Règle changée le 28 décembre 2026 (issue #38, docs/08 « Exports :
+    // `as json`, `max n`, `as csv plain`, tri choisi ») : un export suit le
+    // tri que la route reçoit, parmi ceux que la vue déclare. Avant, E0605.
     let dl = "download \"/countries.csv\" (sort text = null) from list(sort => :sort) as csv;";
+    let got = codes(&app(VIEW, &format!("{PAGE}{dl}")), TABLE);
+    assert!(got.is_empty(), "{got:?}");
+    // `cursor` reste refusé.
+    let dl = "download \"/countries.csv\" (cursor text = null) from list(cursor => :cursor) as csv;";
     let got = codes(&app(VIEW, &format!("{PAGE}{dl}")), TABLE);
     assert!(got.contains(&"E0605"), "{got:?}");
 }

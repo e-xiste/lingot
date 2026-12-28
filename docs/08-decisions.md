@@ -6882,3 +6882,15 @@ Tous deux ont échoué à F1-05 et F2-03.
 - Test : 1 500 villes, pages à l'endroit et à rebours comparées à un calcul naïf, avec et sans chaque paramètre, pour l'ordre écrit et pour un tri déclaré. Un pays rare lit moins de 20 lignes, 1 011 sans la variante.
 
 **Face à l'objectif.** Performance : une liste filtrée par une valeur rare lit ses lignes au lieu de la table. Rapidité et coût de développement : l'agent écrit la forme naturelle, une vue pour tous les filtres, au lieu d'une vue par combinaison choisie par des gardes. Le coût en écriture est réel : un index par filtre et par ordre. Il est borné (deux filtres) et visible dans `explain`, au même titre que ce qu'ajouterait un développeur SQL. Une application déjà remplie passe par `lingot migrate` pour construire ces index. Capacité : rien de retiré, aucune source à changer.
+
+## Exports : `as json`, `max n`, `as csv plain`, tri choisi (issue #38, 28 décembre 2026)
+
+**Manque.** Le cahier d'Atlas demande un export de la vue courante en CSV et en JSON, « au plus 10 000 lignes dans l'ordre du tri ». `download ... as csv` n'avait pas de forme JSON. Il ne savait pas couper : au-delà de `max_export_rows`, il interrompt la réponse, ce qui est juste pour une borne de sûreté mais faux pour une règle métier. Il refusait `sort =>` et imposait la marque d'ordre des octets (BOM). L'agent neuf d'Atlas v0.3 a écrit un module Rust de 215 lignes pour tout cela.
+
+**Changement.**
+- `as json` : `{"rows": [...]}`, chaque ligne écrite par la fonction de l'API, `array(...)` admis. Fichier `.json`. Mêmes paquets de 1 000 lignes, mêmes places, mêmes en-têtes de sécurité.
+- `max n` : les n premières lignes, puis le fichier se termine normalement. La borne est déclarée, donc annoncée, jamais silencieuse. n est au plus `max_export_rows` (E0605).
+- `as csv plain` : sans BOM, pour un programme. `as csv` garde la BOM pour Excel.
+- `sort => :sort` : un export suit un tri que la vue déclare, comme un `load` ; une clé inconnue répond 400.
+
+**Face à l'objectif.** Capacité : un export JSON et une coupe métier s'écrivent sans module d'extension. Rapidité et coût de développement : une ligne au lieu d'un module wasm de 215 lignes, de sa compilation et de son budget de carburant. Performance : le flux par paquets et la mémoire bornée sont gardés, et la coupe arrête la lecture plus tôt. Rien de retiré : `as csv` ne change pas.

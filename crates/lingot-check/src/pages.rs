@@ -933,7 +933,7 @@ pub fn compile_pages(
         // Rapport n° 66 : des vues de colonnes différentes donnent un
         // fichier dont l'en-tête change selon l'appelant. Une note : ce
         // peut être voulu (l'administrateur voit une colonne de plus).
-        if (d.csv || d.through.is_some()) && !d.alts.is_empty() {
+        if (d.csv || d.json || d.through.is_some()) && !d.alts.is_empty() {
             let cols = |name: &str| {
                 views
                     .iter()
@@ -1902,12 +1902,12 @@ fn file_name_of(path: &str) -> Option<&str> {
     path.rsplit('/').next().filter(|s| !s.is_empty() && !s.starts_with('{'))
 }
 
-/// Nom de fichier d'un export CSV admis : minuscules, chiffres, `.`, `_`,
-/// `-`, fini par `.csv`, sans point en tête, 100 caractères au plus.
-fn csv_file_name_ok(name: &str) -> bool {
-    name.len() > 4
+/// Nom de fichier d'un export : minuscules, chiffres, `.`, `_`, `-`, fini
+/// par `ext`, sans point en tête, 100 caractères au plus.
+fn file_name_ok(name: &str, ext: &str) -> bool {
+    name.len() > ext.len()
         && name.len() <= 100
-        && name.ends_with(".csv")
+        && name.ends_with(ext)
         && !name.starts_with('.')
         && name
             .bytes()
@@ -2077,6 +2077,7 @@ fn through_download(
         csv: None,
         through: Some(func),
         through_type,
+        sort: None,
     })
 }
 
@@ -2097,7 +2098,12 @@ fn csv_download(
     mut ok: bool,
     file_name: Option<&str>,
 ) -> Option<Download> {
-    let example = "`download \"/exports/posts.csv\" () from my_posts() as csv;`";
+    let (ext, kind) = if d.json { (".json", "JSON") } else { (".csv", "CSV") };
+    let example = if d.json {
+        "`download \"/exports/posts.json\" () from my_posts() as json;`"
+    } else {
+        "`download \"/exports/posts.csv\" () from my_posts() as csv;`"
+    };
     if view.returns_one {
         c.err(
             "E0605",
@@ -2115,7 +2121,8 @@ fn csv_download(
         );
         return None;
     }
-    if let Some(f) = view.out.iter().find(|f| !matches!(f.ty, Ty::Scalar(_))) {
+    // Une liste tient dans un objet JSON, pas dans une cellule.
+    if let Some(f) = view.out.iter().find(|f| !d.json && !matches!(f.ty, Ty::Scalar(_))) {
         c.err(
             "E0605",
             d.view.span,
@@ -2137,17 +2144,17 @@ fn csv_download(
         return None;
     }
     let file_name = match file_name {
-        Some(n) if csv_file_name_ok(n) => n.to_string(),
+        Some(n) if file_name_ok(n, ext) => n.to_string(),
         _ => {
             c.err(
                 "E0605",
                 d.span,
                 format!(
-                    "the last segment of CSV export \"{}\" must be its file name: a literal name ending in `.csv`",
+                    "the last segment of {kind} export \"{}\" must be its file name: a literal name ending in `{ext}`",
                     d.path
                 ),
                 format!(
-                    "end the path with a file name of lowercase letters, digits, `.`, `_` or `-`, ending in `.csv`, as in {example}; parameters go before it (\"/lists/{{list_id}}/items.csv\") or in the query string"
+                    "end the path with a file name of lowercase letters, digits, `.`, `_` or `-`, ending in `{ext}`, as in {example}; parameters go before it (\"/lists/{{list_id}}/items{ext}\") or in the query string"
                 ),
             );
             return None;
@@ -2155,23 +2162,36 @@ fn csv_download(
     };
     let (args, (cursor, limit, sort), args_ok) =
         view_args(c, view, &d.args, &params, d.view.span, "download", "cursor");
-    if cursor.is_some() || limit.is_some() || sort.is_some() {
+    if cursor.is_some() || limit.is_some() {
         c.err(
             "E0605",
             d.view.span,
             format!(
-                "CSV export \"{}\" passes `{}` to view `{}`",
+                "{kind} export \"{}\" passes `{}` to view `{}`",
                 d.path,
-                if cursor.is_some() {
-                    "cursor"
-                } else if limit.is_some() {
-                    "limit"
-                } else {
-                    "sort"
-                },
+                if cursor.is_some() { "cursor" } else { "limit" },
                 view.name
             ),
-            "remove `cursor => ...`, `limit => ...` and `sort => ...`: a CSV export reads every page of the view itself, in the order of the view, up to `[server] max_export_rows`",
+            "remove `cursor => ...` and `limit => ...`: an export reads every page of the view itself, in the order of the view (or the one `sort => :sort` chooses), up to `max n` or `[server] max_export_rows`",
+        );
+        ok = false;
+    }
+    // Issue #38 : `sort => :sort` choisit un tri que la vue déclare, comme
+    // pour un `load` (view_args a vérifié `sort (...)`).
+    if let Some((n, sp)) = d.max_rows
+        && n > c.max_export_rows
+    {
+        c.err(
+            "E0605",
+            sp,
+            format!(
+                "{kind} export \"{}\" keeps {n} rows, more than `[server] max_export_rows` ({})",
+                d.path, c.max_export_rows
+            ),
+            format!(
+                "write `max n` with n at most {}, or raise `[server] max_export_rows` in `lingot.toml` to {n}",
+                c.max_export_rows
+            ),
         );
         ok = false;
     }
@@ -2297,9 +2317,13 @@ fn csv_download(
             headers,
             types,
             local: d.csv_local,
+            json: d.json,
+            plain: d.csv_plain,
+            max: d.max_rows.map(|m| m.0),
         }),
         through: None,
         through_type: None,
+        sort,
     })
 }
 
@@ -5735,7 +5759,7 @@ fn compile_download(
         return;
     };
     let Some(view) = views[vi].as_ref() else { return };
-    if d.csv {
+    if d.csv || d.json {
         if let Some(dl) = csv_download(c, d, view, vi, segs, params, ok, file_name_of(&d.path)) {
             dls.push(dl);
         }
@@ -5787,6 +5811,7 @@ fn compile_download(
             csv: None,
             through: None,
             through_type: None,
+            sort: None,
         });
     }
 }

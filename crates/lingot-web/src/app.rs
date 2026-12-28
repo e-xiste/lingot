@@ -5115,7 +5115,18 @@ impl App {
         };
         if dl.csv.is_some() {
             drop(r);
-            return self.csv_export(live, idx, args, client.user, headers, peer, head, trace);
+            // `sort => :sort` (issue #38) : une clé que la vue déclare.
+            let sort = dl.sort.and_then(|pi| match &params[pi] {
+                Value::Text(t) if !t.is_empty() => Some(t.to_string()),
+                _ => None,
+            });
+            if view.sorted(sort.as_deref()).is_err() {
+                return bad_param_page(&BadParam {
+                    param: dl.params[dl.sort.unwrap_or_default()].name.clone(),
+                    expected: view.sort_expected(),
+                });
+            }
+            return self.csv_export(live, idx, args, sort, client.user, headers, peer, head, trace);
         }
         if let Some(func) = &dl.through {
             drop(r);
@@ -5589,6 +5600,7 @@ impl App {
         live: &Arc<Live>,
         idx: usize,
         args: Vec<Value>,
+        sort: Option<String>,
         user: Option<u64>,
         headers: &HeaderMap,
         peer: IpAddr,
@@ -5634,6 +5646,7 @@ impl App {
             sent: 0,
             peer,
             ext_left: program.config.ext.fuel,
+            sort,
         };
         let max = program.config.max_export_rows;
         let started = Instant::now();
@@ -5658,7 +5671,12 @@ impl App {
         } else {
             (Bytes::new(), Some(Bytes::from(chunk)))
         };
-        let mut r = base(StatusCode::OK, "text/csv; charset=utf-8; header=present", body);
+        let kind = if csv.json {
+            "application/json"
+        } else {
+            "text/csv; charset=utf-8; header=present"
+        };
+        let mut r = base(StatusCode::OK, kind, body);
         let h = r.headers_mut();
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         h.insert(

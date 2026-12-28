@@ -2318,6 +2318,9 @@ pub struct Download {
     /// `through f type "..."` (issue #7) : le type servi, pris dans
     /// `THROUGH_TYPES` ; `None` : le type reconnu au contenu.
     pub through_type: Option<String>,
+    /// `sort => :p` d'un export (issue #38) : le rang du paramètre de la
+    /// route qui choisit le tri parmi ceux que la vue déclare.
+    pub sort: Option<usize>,
 }
 
 /// Types qu'un `download ... through f type "..."` peut déclarer, avec
@@ -2359,6 +2362,13 @@ pub struct Csv {
     /// `as csv local` (issue #8) : la forme de la langue de la requête ;
     /// sinon RFC 4180 (virgule, point décimal), quelle que soit la langue.
     pub local: bool,
+    /// `as json` (issue #38) : `{"rows": [...]}`, chaque ligne écrite comme
+    /// par l'API ; `headers`, `types` et `local` ne servent pas.
+    pub json: bool,
+    /// `as csv plain` (issue #38) : sans marque d'ordre des octets.
+    pub plain: bool,
+    /// `max n` (issue #38) : les n premières lignes, le fichier complet.
+    pub max: Option<u64>,
 }
 
 /// En-tête d'une colonne CSV : le nom de la colonne (`author.handle` pour un
