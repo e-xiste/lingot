@@ -3548,12 +3548,7 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
         None
     };
     if v.returns_one {
-        return fault(
-            c,
-            first,
-            format!("view `{vname}` returns one row: there is nothing to sort"),
-            "remove `sort (...)`; only a view with `page n` or `limit n` lets the caller choose its order".into(),
-        );
+        return array_sorts(c, v, policy);
     }
     if let Some(st) = view.query.steps.first()
         && matches!(st.access, Access::Search { .. })
@@ -3765,6 +3760,178 @@ fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDe
         }
         if !ok {
             return None;
+        }
+    }
+    Some((out, default))
+}
+
+/// Retours d'Atlas v0.3 (29 décembre 2026) : une vue `returns one` qui
+/// projette un seul `array(select ...)` laisse l'appelant choisir l'ordre de
+/// cet `array` par `sort (...)` : `?sort=name`, `?sort=-population`, à l'API
+/// comme sur une page. Les clés nomment des colonnes projetées par
+/// l'`array`, prises dans sa première table ; chaque clé, dans chaque sens,
+/// compile une variante de la vue dont l'`array` est trié par cette colonne
+/// puis par `id` croissant (l'ordre écrit pour la clé qu'il sert déjà).
+/// Avec `offset`, l'ordre de chaque variante est servi par un index, comme
+/// celui de l'`array` écrit.
+fn array_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<ViewSorts> {
+    let vname = &v.name.name;
+    let first = v.sort.first().map_or(v.name.span, |i| i.span);
+    let fault = |c: &mut Compiler, sp: Span, msg: String, fix: String| {
+        c.err("E0410", sp, msg, fix);
+        None
+    };
+    let arrays: Vec<usize> = v
+        .select
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| matches!(it.expr.kind, ExprKind::Array(_)))
+        .map(|(i, _)| i)
+        .collect();
+    let [at] = arrays[..] else {
+        return fault(
+            c,
+            first,
+            if arrays.is_empty() {
+                format!("view `{vname}` returns one row: there is nothing to sort")
+            } else {
+                format!(
+                    "view `{vname}` projects {} `array(...)`: `sort (...)` would not say which one it orders",
+                    arrays.len()
+                )
+            },
+            if arrays.is_empty() {
+                "remove `sort (...)`; a view with `page n` or `limit n`, or a `returns one` view that projects one `array(select ...)`, lets the caller choose its order".into()
+            } else {
+                "keep one `array(...)` in the view that sorts, and move the others to their own views".into()
+            },
+        );
+    };
+    let ExprKind::Array(sel) = &v.select.items[at].expr.kind else {
+        return None;
+    };
+    if v.sort.len() > SORT_MAX {
+        return fault(
+            c,
+            v.sort[SORT_MAX].span,
+            format!("view `{vname}` sorts by more than {SORT_MAX} columns"),
+            format!("keep at most {SORT_MAX} columns in `sort (...)`: each one adds two plans"),
+        );
+    }
+    let alias = sel.from.alias.name.clone();
+    let out_name = |it: &ast::SelectItem| -> Option<String> {
+        match (&it.alias, &it.expr.kind) {
+            (Some(a), _) => Some(a.name.clone()),
+            (None, ExprKind::Column { name, .. }) => Some(name.clone()),
+            _ => None,
+        }
+    };
+    let names: Vec<String> = sel.items.iter().filter_map(out_name).collect();
+    let col = |name: &str, span: Span| ast::Expr {
+        kind: ExprKind::Column {
+            table: Some(alias.clone()),
+            name: name.into(),
+        },
+        span,
+    };
+    let mut keys: Vec<(&ast::Ident, String)> = Vec::new();
+    for id in &v.sort {
+        let key = id.name.as_str();
+        if keys.iter().any(|k| k.0.name == key) {
+            return fault(
+                c,
+                id.span,
+                format!("column `{key}` is written twice in `sort (...)`"),
+                "name each column once: it sorts both ways (`?sort=name` and `?sort=-name`)".into(),
+            );
+        }
+        let Some(item) = sel.items.iter().find(|it| out_name(it).as_deref() == Some(key)) else {
+            let list = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            return fault(
+                c,
+                id.span,
+                format!("the `array(...)` of view `{vname}` projects no column `{key}` to sort by"),
+                format!("`sort (...)` of a `returns one` view names columns of its `array(...)`: {list}"),
+            );
+        };
+        match &item.expr.kind {
+            ExprKind::Column { name, .. } if name == "id" => {
+                return fault(
+                    c,
+                    id.span,
+                    format!("column `{key}` of the `array(...)` of view `{vname}` is an `id`"),
+                    "remove it from `sort (...)`: the order by `id` is the order of creation, already the tie-break of every sort".into(),
+                );
+            }
+            ExprKind::Column { table, name } if table.as_deref().is_none_or(|t| t == alias) => {
+                keys.push((id, name.clone()));
+            }
+            _ => {
+                return fault(
+                    c,
+                    id.span,
+                    format!(
+                        "column `{key}` of the `array(...)` of view `{vname}` is not a column of its first table `{}`",
+                        sel.from.table.name
+                    ),
+                    format!(
+                        "sort by a column `{alias}.<col>` of the first table of the `array(...)`, whose index serves the order"
+                    ),
+                );
+            }
+        }
+    }
+    let same = |e: &ast::Expr, name: &str| matches!(&e.kind, ExprKind::Column { table, name: n } if n == name && table.as_deref().is_none_or(|t| t == alias));
+    let default = sel.order_by.first().and_then(|o| {
+        keys.iter().find(|(_, n)| same(&o.expr, n)).map(|(id, _)| {
+            if o.desc {
+                format!("-{}", id.name)
+            } else {
+                id.name.clone()
+            }
+        })
+    });
+    let mut out = Vec::new();
+    for (id, name) in &keys {
+        for desc in [false, true] {
+            let key = if desc { format!("-{}", id.name) } else { id.name.clone() };
+            let order = if default.as_deref() == Some(key.as_str()) {
+                sel.order_by.clone()
+            } else {
+                vec![
+                    ast::OrderItem {
+                        expr: col(name, id.span),
+                        desc,
+                        nulls_first: None,
+                    },
+                    ast::OrderItem {
+                        expr: col("id", id.span),
+                        desc: false,
+                        nulls_first: None,
+                    },
+                ]
+            };
+            let mut d = v.clone();
+            d.sort = Vec::new();
+            if let ExprKind::Array(s) = &mut d.select.items[at].expr.kind {
+                s.order_by = order;
+            }
+            let before = c.errs.len();
+            match compile_view(c, &d, policy) {
+                Some(var) if c.errs.len() == before => out.push((key, var)),
+                _ => {
+                    if c.errs.len() == before {
+                        c.err(
+                            "E0410",
+                            id.span,
+                            format!("view `{vname}` cannot be sorted by `{}`", id.name),
+                            "remove the column from `sort (...)`",
+                        );
+                    }
+                    return None;
+                }
+            }
         }
     }
     Some((out, default))

@@ -416,7 +416,7 @@ policy a: authenticated;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
 # E0410 `sort (...)` invalide
-`sort (c1, c2)` suit `page n` ou `limit n` : la page passe `sort => :sort`, `?sort=c1` ou `?sort=-c1` choisit un plan compilé (clé inconnue : 400 `invalid_param`). Chaque nom est une colonne projetée, une fois, 8 au plus, sans sous-requête ; vue `page n` : une colonne de la première table, pas `id`. Ni `returns one` ni recherche. Colonne de `sort` ajoutée ou retirée : `lingot migrate`. `lingot://recettes/tableau`.
+`sort (c1, c2)` suit `page n` ou `limit n` : la page passe `sort => :sort`, `?sort=c1` ou `?sort=-c1` choisit un plan compilé (clé inconnue : 400 `invalid_param`). Chaque nom est une colonne projetée, une fois, 8 au plus, sans sous-requête ; vue `page n` : une colonne de la première table, pas `id`. Pas de recherche ; une vue `returns one` trie son seul `array(...)`, par ses colonnes (recette `collections`). Colonne de `sort` ajoutée ou retirée : `lingot migrate`. `lingot://recettes/tableau`.
 --- bad lingot
 view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (titl);
 policy v: authenticated;

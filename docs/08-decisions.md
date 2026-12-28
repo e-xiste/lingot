@@ -6931,3 +6931,20 @@ Après le rapport n° 32 (B3), la règle avait été écrite « plus stricte qu'
 **Conséquence.** Notes v0.1, livrée et gelée, ne compile plus avec ce binaire. Son `unscoped (notes)` est devenu superflu, et Lingot refuse une exemption superflue (E0305 « nothing to exempt »), qui ferait taire un vrai défaut plus tard. La correction se résume à retirer `notes` de `unscoped`. La règle est gardée et le jumeau n'est pas touché.
 
 **Face à l'objectif.** Rapidité et coût de développement : la forme qu'un agent écrit d'abord compile, sans détour par `let` ni colonne recopiée. Capacité : aucune perte, et une exemption de moins à déclarer. Sécurité : la ligne reste prouvée par la règle, et les formes que le flux choisit restent refusées. Défavorable : une application qui avait contourné l'ancien refus doit retirer son exemption, et le compilateur le lui dit.
+
+## L'ordre d'un `array` choisi par `?sort=` (29 décembre 2026)
+
+**Manque.** Le cahier d'Atlas demande `GET /api/cities` sous la forme `{"count", "page", "rows"}`, triée selon `sort` dans quatre ordres (nom ou population, dans les deux sens). Une vue `page n` sait trier par `sort (...)`, mais elle ne rend pas ce contrat. Une vue `returns one` le rend par `array(... limit ... offset ...)`, mais `sort (...)` y était refusé (E0410).
+
+L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de chaque ville dans chacun des quatre tris, soit 4 000 000 de lignes. L'import du grand jeu est passé de 75 s à 2 min 20, et cette table devait rester à jour à chaque écriture.
+
+**Changement.**
+- Une vue `returns one` qui projette un seul `array(select ...)` prend `sort (...)` après son `where`.
+- Les clés nomment des colonnes projetées par l'`array`, prises dans sa première table, autres que `id`.
+- Chaque clé, dans chaque sens, compile une variante de la vue (`View.sorts`). Dans cette variante, l'`array` trie par la colonne puis par `id` croissant ; la clé que l'ordre écrit sert déjà garde cet ordre.
+- Rien ne change à l'exécution : `?sort=` choisit le plan à l'API comme sur une page, et une clé inconnue répond 400.
+- Avec `offset`, chaque variante doit être servie par un index, déduit comme pour une vue `page n`.
+- Refusés (E0410) : aucun `array`, plusieurs `array` (le tri ne dirait pas lequel), une colonne absente de l'`array`, `id`, une colonne d'une autre table.
+- Test : 300 villes, quatre tris parcourus par pages de 80 et comparés à un tri naïf ; une clé inconnue répond 400.
+
+**Face à l'objectif.** Capacité : le contrat d'API trié s'écrit en une ligne. Rapidité et coût de développement : plus de table de positions, plus d'import triplé, plus de 4 millions de lignes à tenir. Performance : chaque tri a son index ; une clé ajoute deux plans et jusqu'à deux index, comme pour une vue `page n`. Rien de retiré.
