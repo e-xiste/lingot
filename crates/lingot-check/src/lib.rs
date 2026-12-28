@@ -1036,6 +1036,9 @@ pub fn check(src: &SourceSet) -> Checked {
         max_rows_read: config
             .as_ref()
             .map_or(ir::DEFAULT_MAX_ROWS_READ, |cfg| cfg.max_rows_read),
+        max_view_rows: config
+            .as_ref()
+            .map_or(ir::DEFAULT_MAX_VIEW_ROWS, |cfg| cfg.max_view_rows),
         allow_absent: false,
         absent_not_null: Vec::new(),
         link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
@@ -3234,22 +3237,24 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
                 );
                 ok = false;
             }
-            if !(1..=1000).contains(&n) {
+            // Borne relevable (28 décembre 2026) : `[server] max_view_rows`.
+            let most = c.max_view_rows;
+            if !(1..=most).contains(&n) {
                 c.err(
                     "E0402",
                     sp,
                     format!("page size {n} is out of range"),
-                    "use a page size between 1 and 1000",
+                    format!("use a page size between 1 and {most}{}", raise_rows(most, n)),
                 );
                 ok = false;
             }
             if let Some((m, msp)) = v.page_max {
-                if !(n..=1000).contains(&m) {
+                if !(n..=most).contains(&m) {
                     c.err(
                         "E0402",
                         msp,
                         format!("maximum page size {m} is out of range"),
-                        format!("write `page {n} max m` with m between {n} (the default size) and 1000; without `max`, the page size is fixed and the view takes no `limit`"),
+                        format!("write `page {n} max m` with m between {n} (the default size) and {most}{}; without `max`, the page size is fixed and the view takes no `limit`", raise_rows(most, m)),
                     );
                     ok = false;
                 }
@@ -3295,12 +3300,16 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
             p.query.page = Some(n);
         }
         (false, None, Some((n, sp))) => {
-            if !(1..=1000).contains(&n) {
+            let most = c.max_view_rows;
+            if !(1..=most).contains(&n) {
                 c.err(
                     "E0402",
                     sp,
                     format!("limit {n} is out of range"),
-                    "use `limit n` with n between 1 and 1000, or `page n` for more rows",
+                    format!(
+                        "use `limit n` with n between 1 and {most}, or `page n` for more rows{}",
+                        raise_rows(most, n)
+                    ),
                 );
                 ok = false;
             }
@@ -3310,7 +3319,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
                 "E0402",
                 v.name.span,
                 format!("view `{name}` has neither `page` nor `limit`"),
-                "end the view with `page 50` (cursor pagination) or `limit n` (n ≤ 1000), or declare it `returns one`",
+                format!("end the view with `page 50` (cursor pagination) or `limit n` (n ≤ {}), or declare it `returns one`", c.max_view_rows),
             );
             ok = false;
         }
@@ -5762,5 +5771,18 @@ fn on_user(e: &CExpr) -> bool {
                 && (on_user(els) || matches!(**els, CExpr::Const(Value::Null | Value::Bool(false))))
         }
         _ => compile::any_child(e, &on_user, &|q| compile::each_query_cond(q, &on_user)),
+    }
+}
+
+/// Suite d'une correction E0402 : la borne d'une vue se relève par
+/// `[server] max_view_rows` (28 décembre 2026) quand la valeur demandée tient
+/// sous le plafond.
+fn raise_rows(most: u64, wanted: u64) -> String {
+    if wanted > most && wanted <= ir::MAX_VIEW_ROWS_CEILING {
+        format!(
+            ", or raise the bound in `lingot.toml`: `[server] max_view_rows = {wanted}` (every read of the view may then send that many rows)"
+        )
+    } else {
+        String::new()
     }
 }

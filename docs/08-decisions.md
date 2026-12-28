@@ -6837,3 +6837,16 @@ Tous deux ont échoué à F1-05 et F2-03.
 - Leurs noms deviennent réservés (E0207). Aucune application du dépôt ne les employait.
 
 **Face à l'objectif.** Capacité : quatre opérations courantes passent du module WebAssembly à une ligne de la source. Rapidité et coût de développement : l'agent écrit ce qu'il sait déjà écrire, sans lire la documentation des extensions. Le coût est quatre noms de plus dans la liste des fonctions.
+
+## Borne d'une liste relevable : `[server] max_view_rows` (28 décembre 2026)
+
+**Manque.** `limit n` et `page n max m` s'arrêtaient à 1 000 lignes, sans recours. L'agent neuf de Notes v0.2 devait rendre la liste « non paginée » des membres d'un carnet de 5 000 membres : il n'en montrait que 1 000, écart consigné à sa livraison. Atlas v0.3 butait sur la même borne.
+
+**Changement.**
+- Nouvelle clé `[server] max_view_rows` (1 000 par défaut, de 1 000 à 100 000) : le plus grand `limit n` ou `page n max m` qu'une vue peut déclarer.
+- Au-delà de la borne, E0402 garde son message. Sa correction donne la ligne exacte à écrire (`max_view_rows = 2000`) quand la valeur tient sous le plafond.
+- L'exécution ne supposait nulle part 1 000 lignes. Le budget de lecture (`max_rows_read`) et le temps (`max_exec_ms`) bornent toujours le coût d'une lecture.
+- Un graphique reste à 1 000 points au plus. Si sa vue rend plus, la correction d'E0549 propose une vue à lui ou un `group by`, au lieu d'un `data-chart-max` qu'on ne pourrait pas écrire.
+- Le plafond est 100 000 lignes : une réponse de cette taille fait déjà quelques Mo de JSON. Pour un fichier, `download ... as csv` lit par paquets sans borne de mémoire.
+
+**Face à l'objectif.** Capacité : une liste entière de plus de 1 000 lignes devient possible, par une déclaration que l'erreur écrit pour l'agent. Rapidité et coût de développement : une ligne de `lingot.toml` remplace un contournement qui n'existait pas (l'agent de Notes avait dû accepter l'écart). Performance : la borne par défaut ne change pas, une application qui ne la relève pas ne change en rien. Celle qui la relève paie des réponses plus lourdes, son choix déclaré. Aucune capacité retirée.

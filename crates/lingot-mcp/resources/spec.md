@@ -69,7 +69,7 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000).
+- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000, relevée par `[server] max_view_rows`).
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias, puis `join` / `left join` sur une égalité entre colonnes ou avec un paramètre.
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.

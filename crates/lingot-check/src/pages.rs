@@ -3256,10 +3256,19 @@ fn chart(
                 "the view of this chart returns up to {limit} rows{}, the chart draws {max} points at most",
                 if paged { " a page" } else { "" }
             ),
-            format!(
-                "declare the bound on the chart, `data-chart-max=\"{limit}\"` (the page grows with it: a mark and a row of the table for each point), or lower the `{}` of the view to {max}, or group its rows (`group by`) so that it returns fewer",
-                if paged { "page ... max" } else { "limit" }
-            ),
+            if limit <= lingot_ui::components::CHART_MAX_DECLARED {
+                format!(
+                    "declare the bound on the chart, `data-chart-max=\"{limit}\"` (the page grows with it: a mark and a row of the table for each point), or lower the `{}` of the view to {max}, or group its rows (`group by`) so that it returns fewer",
+                    if paged { "page ... max" } else { "limit" }
+                )
+            } else {
+                format!(
+                    "a chart draws {} points at most: give it its own view with a `{}` of {} or less, or group the rows (`group by`) so that it returns fewer",
+                    lingot_ui::components::CHART_MAX_DECLARED,
+                    if paged { "page ... max" } else { "limit" },
+                    lingot_ui::components::CHART_MAX_DECLARED
+                )
+            },
         );
         ok = false;
     }

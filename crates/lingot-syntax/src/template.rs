@@ -7709,7 +7709,7 @@ impl<'a> P<'a> {
                             at,
                             "`data-chart-max` is not a number of points",
                             format!(
-                                "write how many points the chart may draw, a whole number from 1 to {} (no view returns more rows): `data-chart-max=\"1000\"`; without it, a chart draws {} points at most",
+                                "write how many points the chart may draw, a whole number from 1 to {}: `data-chart-max=\"1000\"`; without it, a chart draws {} points at most",
                                 lingot_ui::components::CHART_MAX_DECLARED,
                                 lingot_ui::components::CHART_MAX_POINTS
                             ),

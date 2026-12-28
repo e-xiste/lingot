@@ -910,8 +910,9 @@ pub const CHART_LABELS_MORE: usize = 2;
 
 /// Points dessinés par un graphique, au plus, sans `data-chart-max`.
 pub const CHART_MAX_POINTS: usize = 500;
-/// La plus grande borne qu'un `data-chart-max` déclare : celle d'une vue
-/// (`limit` et `page ... max` vont jusqu'à 1 000 ; rapport n° 69, A-m1).
+/// La plus grande borne qu'un `data-chart-max` déclare (rapport n° 69,
+/// A-m1). Une vue peut rendre plus de lignes depuis `[server]
+/// max_view_rows` (28 décembre 2026) : elle se groupe ou se réduit alors.
 pub const CHART_MAX_DECLARED: usize = 1_000;
 
 /// Couleurs de série d'un graphique : au-delà, le reste est regroupé.

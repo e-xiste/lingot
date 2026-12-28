@@ -60,6 +60,9 @@ pub struct Config {
     pub max_image_input_bytes: usize,
     /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
     pub max_rows_read: u64,
+    /// `[server] max_view_rows` (28 décembre 2026) : borne de `limit n` et
+    /// de `page n max m` ; 1 000 par défaut, relevable jusqu'à 100 000.
+    pub max_view_rows: u64,
     /// `[server] max_exec_ms` (issue #1) : temps qu'une requête HTTP peut
     /// passer à lire, depuis son arrivée ; au-delà, `too_costly`.
     pub max_exec_ms: u64,
@@ -722,6 +725,11 @@ impl Default for ExtBounds {
 }
 
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
+/// Lignes qu'une vue rend au plus (`limit`, `page ... max`) quand la
+/// configuration n'en dit rien ; `[server] max_view_rows` la relève.
+pub const DEFAULT_MAX_VIEW_ROWS: u64 = 1_000;
+/// Plafond de `[server] max_view_rows`.
+pub const MAX_VIEW_ROWS_CEILING: u64 = 100_000;
 /// Temps de lecture d'une requête quand la configuration n'en dit rien.
 pub const DEFAULT_MAX_EXEC_MS: u64 = 10_000;
 /// Processeur d'une action quand la configuration n'en dit rien.

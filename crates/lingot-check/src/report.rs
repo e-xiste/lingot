@@ -1334,6 +1334,11 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         }
     };
     num("[server] max_rows_read", c.max_rows_read, DEFAULT_MAX_ROWS_READ);
+    num(
+        "[server] max_view_rows",
+        c.max_view_rows,
+        crate::ir::DEFAULT_MAX_VIEW_ROWS,
+    );
     num("[server] max_exec_ms", c.max_exec_ms, crate::ir::DEFAULT_MAX_EXEC_MS);
     num(
         "[server] max_action_ms",
