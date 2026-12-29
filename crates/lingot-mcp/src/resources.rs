@@ -541,8 +541,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/fonctions",
-        2_200,
-        "27 décembre 2026 : `replace`, `substring`, `split_part`, `strpos` et leurs deux cas aux bornes ; la liste des noms pris doit rester entière (E0207)",
+        2_350,
+        "30 décembre 2026 : `trim_ascii` et `only_alnum`, que cinq agents de Notes sur cinq avaient écrits en module. 27 décembre 2026 : `replace`, `substring`, `split_part`, `strpos` et leurs deux cas aux bornes ; la liste des noms pris doit rester entière (E0207)",
     ),
     (
         "lingot://recettes/site",

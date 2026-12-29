@@ -3393,7 +3393,12 @@ impl Ex<'_> {
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::ContainsAll(a, b) => format!("contains_all({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
-            CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Only(a, b) => match a.as_ref() {
+                CExpr::Unary(UnOp::StripAlnum, t) => {
+                    format!("only_alnum({}, {})", self.expr(t, params), self.expr(b, params))
+                }
+                _ => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
+            },
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
@@ -3431,6 +3436,8 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::Trunc(u), a) => format!("date_trunc('{}', {})", u.name(), self.expr(a, params)),
             CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Trim, a) => format!("trim({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::TrimAscii, a) => format!("trim_ascii({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::StripAlnum, a) => format!("strip_alnum({})", self.expr(a, params)),
             CExpr::Unary(UnOp::WordCount, a) => format!("word_count({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Unaccent, a) => format!("unaccent({})", self.expr(a, params)),
             // La conversion en texte ne s'écrit pas dans la source ; un calcul

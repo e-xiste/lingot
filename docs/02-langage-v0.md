@@ -247,6 +247,7 @@ Jusqu'ici `||` était refusé par E0110 et il n'existait que `lower` et `length`
 |---|---|
 | `upper(text)` | le texte en majuscules (Unicode : `ß` devient `SS`) |
 | `trim(text)` | le texte sans les espaces blancs de début et de fin (espaces blancs Unicode : espace, tabulation, saut de ligne, espace insécable...). PostgreSQL ne retire que l'espace ordinaire |
+| `trim_ascii(text)` | le texte sans les blancs ASCII de début et de fin (espace, tabulation, saut de ligne, retour chariot, saut de page) ; une espace insécable reste (30 décembre 2026) |
 | `lpad(x, n, 'c')` | `x` complété à gauche par le caractère `c` jusqu'à `n` caractères. `x` est un `text` ou un `int` (converti comme pour `\|\|`), `n` un littéral entier de 1 à 100, `'c'` un littéral d'un seul caractère |
 | `length(text)` | inchangé : un nombre de caractères (points de code Unicode), pas d'octets |
 | `replace(text, a, b)` | chaque `a` remplacé par `b` ; `a` vide ne change rien (27 décembre 2026, comme les trois suivantes) |
@@ -1648,6 +1649,8 @@ Comme un prédicat, mais de n'importe quel type : le corps ne lit que ses param�
 ### `only(t, caractères)`
 
 Vrai si chaque caractère de `t` figure dans la liste ; `null` si l'un des deux est `null` (un paramètre envoyé vide vaut `null`) ; un texte vide donne vrai ; la comparaison se fait par point de code Unicode. « 3 à 20 caractères parmi `A-Z` et `0-9` » : `length(:code) between 3 and 20 and only(:code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')`. Pas d'expression régulière.
+
+`only_alnum(t, autres)` (30 décembre 2026) : vrai si chaque caractère de `t` est une lettre ou un chiffre Unicode (propriétés `Alphabetic` et `Numeric`), ou figure dans `autres`. « Lettres de toute langue, chiffres, `-` et `_` » : `only_alnum(:word, '-_')`. Mêmes règles que `only` pour `null` et le texte vide. Une lettre écrite en forme décomposée (`e` suivi de l'accent combinant U+0301) est refusée : l'accent seul n'est pas une lettre. Les navigateurs envoient la forme composée.
 
 ### `layout ... load`
 

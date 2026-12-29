@@ -7052,3 +7052,19 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 **Pourquoi.** Le 29 décembre, `when` avait été refusé sur `expose`, avec pour voie de sortie « une route par vue ». Elle ne vaut pas quand le choix vient de la chaîne de requête : `GET /api/notebooks/{id}/notes?keyword=x` reste une seule route, fixée par le contrat de l'application. L'agent de Notes v0.4 a donc filtré par un `exists` évalué note par note dans la vue du carnet. Sa page, elle, lisait l'index du mot-clé grâce à `load ... when`.
 
 **Face à l'objectif.** Rapidité et coût de développement : une seule forme pour la page et pour l'API, déjà apprise ; plus de seconde vue lente ni de détour. Performance de l'application : la route lit l'index du filtre au lieu de parcourir le carnet (Notes : un carnet de 200 000 notes). Capacité : une route dont le contrat fixe le chemin peut maintenant servir chaque filtre par son plan. Rien n'est retiré, et le coût est une ligne de plus dans la fiche E0607 et dans la recette `api`, dont le plafond passe de 2 550 à 2 650 octets.
+
+## `trim_ascii(t)` et `only_alnum(t, autres)` (30 décembre 2026)
+
+**Décision.** Deux fonctions de texte :
+- `trim_ascii(t)` retire les blancs ASCII de début et de fin (espace, tabulation, saut de ligne, retour chariot, saut de page) et garde l'espace insécable ;
+- `only_alnum(t, autres)` est vraie si chaque caractère est une lettre ou un chiffre Unicode, ou figure dans `autres`.
+
+Elles se compilent sans nouveau nœud d'expression : `trim_ascii` est un opérateur unaire, `only_alnum(t, x)` devient `only(<t sans ses lettres ni ses chiffres>, x)`. Les deux noms sont réservés (E0207).
+
+**Pourquoi.** Les cinq agents qui ont écrit Notes en Lingot (v0 à v0.4) ont tous construit un module WebAssembly pour deux règles du cahier :
+- « retrait des espaces, tabulations et sauts de ligne » : `trim` retire aussi l'espace insécable, que le cahier garde ;
+- « un mot-clé fait de lettres (toute lettre Unicode), de chiffres, de `-` et de `_` » : `only` exige la liste des caractères, impossible pour toutes les lettres.
+
+Chaque module a coûté un crate Rust, `lingot ext build`, de 20 à 50 Ko de WebAssembly et un appel par valeur. La fin de ligne `\r\n` était déjà ramenée à `\n` à la réception (`bind.rs`). Les modules la traitaient quand même, faute de le savoir ; la recette `fonctions` ne le dit pas encore, à reprendre avec la prochaine campagne.
+
+**Face à l'objectif.** Rapidité et coût de développement : une ligne au lieu d'un module à écrire, construire et déclarer (l'agent de Notes v0.4 y a passé plusieurs allers-retours, dont une erreur d'API du kit). Performance de l'application : un appel natif au lieu d'une traversée WebAssembly par valeur. Capacité : rien n'est retiré. Le langage gagne deux mots, mais pas d'expression régulière : ils couvrent les deux règles les plus courantes des formulaires (blancs de bord, lettres de toute langue) sans ouvrir une syntaxe de motifs à vérifier.

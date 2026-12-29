@@ -1272,6 +1272,17 @@ impl<'a, R: Reader> Exec<'a, R> {
                         Value::text(cut)
                     }
                 }
+                (UnOp::TrimAscii, Value::Text(t)) => {
+                    let cut = t.trim_ascii();
+                    if cut.len() == t.len() {
+                        Value::Text(t)
+                    } else {
+                        Value::text(cut)
+                    }
+                }
+                (UnOp::StripAlnum, Value::Text(t)) => {
+                    Value::text(&t.chars().filter(|c| !c.is_alphanumeric()).collect::<String>())
+                }
                 (UnOp::Lpad(width, pad), Value::Text(t)) => lpad(t, *width, *pad, self.text_cap.get())?,
                 // Lus dans la référence : le contenu n'est jamais chargé.
                 (UnOp::FileName, Value::File(f)) => Value::Text(f.name),

@@ -1094,6 +1094,15 @@ pub enum UnOp {
     Upper,
     /// `trim(text)` : sans les espaces blancs de début et de fin.
     Trim,
+    /// `trim_ascii(text)` (30 décembre 2026, cinq agents de Notes sur cinq
+    /// avaient écrit un module pour cela) : sans les blancs ASCII de début
+    /// et de fin (espace, tabulation, saut de ligne, retour chariot, saut de
+    /// page) ; une espace insécable reste.
+    TrimAscii,
+    /// Opérande gauche de `only_alnum(t, autres)`, jamais écrit : `t` sans
+    /// ses lettres ni ses chiffres Unicode. `only_alnum(t, '-_')` se compile
+    /// en `only(<t sans lettres ni chiffres>, '-_')`.
+    StripAlnum,
     /// Forme texte d'un `int`, d'une `date`, d'un `timestamp` ou d'une
     /// énumération : celle de l'API JSON. Jamais écrite dans la source : c'est
     /// l'opérande non textuel de `||` ou de `lpad`.

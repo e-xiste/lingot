@@ -2425,7 +2425,7 @@ impl<'a> Compiler<'a> {
             "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" | "json_id" => {
                 self.json_read(unit, scopes, penv, e, name, args, aggs)
             }
-            "lower" | "length" | "word_count" | "upper" | "trim" | "unaccent" => {
+            "lower" | "length" | "word_count" | "upper" | "trim" | "trim_ascii" | "unaccent" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
                 }
@@ -2434,37 +2434,40 @@ impl<'a> Compiler<'a> {
                     self.mismatch(args[0].span, &format!("argument of `{name}`"), ColType::Text, t.ty);
                     return None;
                 }
-                Some(if name == "upper" || name == "trim" || name == "unaccent" {
-                    unit.arith = true;
-                    let op = match name {
-                        "upper" => UnOp::Upper,
-                        "trim" => UnOp::Trim,
-                        _ => UnOp::Unaccent,
-                    };
-                    Typed {
-                        e: CExpr::Unary(op, Box::new(t.e)),
-                        ty: Some(ColType::Text),
-                        nullable: t.nullable,
-                    }
-                } else if name == "word_count" {
-                    Typed {
-                        e: CExpr::Unary(UnOp::WordCount, Box::new(t.e)),
-                        ty: Some(ColType::Int),
-                        nullable: t.nullable,
-                    }
-                } else if name == "lower" {
-                    Typed {
-                        e: CExpr::Lower(Box::new(t.e)),
-                        ty: Some(ColType::Text),
-                        nullable: t.nullable,
-                    }
-                } else {
-                    Typed {
-                        e: CExpr::Length(Box::new(t.e)),
-                        ty: Some(ColType::Int),
-                        nullable: t.nullable,
-                    }
-                })
+                Some(
+                    if name == "upper" || name == "trim" || name == "trim_ascii" || name == "unaccent" {
+                        unit.arith = true;
+                        let op = match name {
+                            "upper" => UnOp::Upper,
+                            "trim" => UnOp::Trim,
+                            "trim_ascii" => UnOp::TrimAscii,
+                            _ => UnOp::Unaccent,
+                        };
+                        Typed {
+                            e: CExpr::Unary(op, Box::new(t.e)),
+                            ty: Some(ColType::Text),
+                            nullable: t.nullable,
+                        }
+                    } else if name == "word_count" {
+                        Typed {
+                            e: CExpr::Unary(UnOp::WordCount, Box::new(t.e)),
+                            ty: Some(ColType::Int),
+                            nullable: t.nullable,
+                        }
+                    } else if name == "lower" {
+                        Typed {
+                            e: CExpr::Lower(Box::new(t.e)),
+                            ty: Some(ColType::Text),
+                            nullable: t.nullable,
+                        }
+                    } else {
+                        Typed {
+                            e: CExpr::Length(Box::new(t.e)),
+                            ty: Some(ColType::Int),
+                            nullable: t.nullable,
+                        }
+                    },
+                )
             }
             "contains" | "contains_all" => {
                 let all = name == "contains_all";
@@ -2600,8 +2603,17 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
-            "only" => {
-                if !arity(self, 2, "only(text, characters)") {
+            "only" | "only_alnum" => {
+                let alnum = name == "only_alnum";
+                if !arity(
+                    self,
+                    2,
+                    if alnum {
+                        "only_alnum(text, other characters)"
+                    } else {
+                        "only(text, characters)"
+                    },
+                ) {
                     return None;
                 }
                 let a = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs);
@@ -2610,12 +2622,17 @@ impl<'a> Compiler<'a> {
                 for (t, x, what) in [(&a, &args[0], "first"), (&b, &args[1], "second")] {
                     if t.ty != Some(ColType::Text) || matches!(t.e, CExpr::Const(Value::Null)) {
                         let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
-                        self.mismatch(x.span, &format!("{what} argument of `only`"), ColType::Text, got);
+                        self.mismatch(x.span, &format!("{what} argument of `{name}`"), ColType::Text, got);
                         return None;
                     }
                 }
+                let left = if alnum {
+                    CExpr::Unary(UnOp::StripAlnum, Box::new(a.e))
+                } else {
+                    a.e
+                };
                 Some(Typed {
-                    e: CExpr::Only(Box::new(a.e), Box::new(b.e)),
+                    e: CExpr::Only(Box::new(left), Box::new(b.e)),
                     ty: Some(ColType::Bool),
                     nullable: a.nullable || b.nullable,
                 })
