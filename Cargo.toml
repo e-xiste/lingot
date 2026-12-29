@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor/redb"]
 
 [workspace.package]
 version = "0.0.1"
@@ -20,3 +21,8 @@ debug = false
 
 [profile.dev]
 opt-level = 1
+
+# redb 5.0.1 et une méthode : `Database::release_read_cache` (issue #31,
+# docs/08). Le reste est la version publiée, à l'octet.
+[patch.crates-io]
+redb = { path = "vendor/redb" }

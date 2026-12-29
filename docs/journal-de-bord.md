@@ -1710,3 +1710,6 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Ordre d'un `array` choisi par `?sort=` : une vue `returns one` à un seul `array(...)` prend `sort (...)` (retours d'Atlas v0.3 : plus de table de 4 M de positions).
 - `load ... when (...) or ...` : une page choisit sa vue par ses paramètres (retours d'Atlas v0.3).
 - Décimal en nombre JSON écrit à la lettre (#37) ; `|| ''` pour une chaîne.
+- #31 : cache de stockage rendu après 5 min sans requête (Atlas 314 → 35 Mo) ; redb 5.0.1 copié dans vendor/redb avec deux méthodes.
+  Note : `poc/demo/Dockerfile.lingot` (gelé) ne copie pas `vendor/` ; reconstruire l'image du POC depuis main demande d'y ajouter `COPY vendor vendor`.
+- Test instable relevé le 29 décembre : `batches_guard::two_jobs_that_feed_each_other_end_with_the_rows_of_their_start` (ligne 350, 1 travail en file au lieu de 2), environ 1 fois sur 5 sous charge ; il échouait déjà avant #31. À examiner.

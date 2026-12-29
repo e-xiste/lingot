@@ -104,6 +104,7 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 29, 2026</dt>
+<dd><p><strong>Memory comes down at rest.</strong> After 5 minutes without a request, the server gives back its storage cache: Atlas with a million cities goes from 314 to 35 MB, with no measurable cost when traffic resumes.</p></dd>
 <dd><p><strong>Decimals as JSON numbers.</strong> An API returns <code>"price":12.50</code>, written digit for digit, instead of a string; <code>a.price || ''</code> keeps the string.</p></dd>
 <dd><p><strong>Choosing a view by a parameter.</strong> <code>load c = by_country(...) when (:country is not null) or all()</code>: a page switches on its parameters without loading every view.</p></dd>
 <dd><p><strong>API sorted by <code>?sort=</code>.</strong> A <code>returns one</code> view sorts its <code>array(...)</code> with <code>sort (...)</code>: Atlas's <code>{count, page, rows}</code> contract no longer needs a table of 4 million positions.</p></dd>

@@ -6,6 +6,7 @@ COPY Cargo.toml Cargo.lock ./
 # Réglage de compilation de mimalloc (issue #2).
 COPY .cargo .cargo
 COPY crates crates
+COPY vendor vendor
 COPY examples examples
 COPY kit/lingot-kit kit/lingot-kit
 RUN cargo build --release --locked -p lingot-cli

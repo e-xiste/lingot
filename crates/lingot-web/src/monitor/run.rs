@@ -18,6 +18,11 @@ use std::time::Duration;
 pub const TICK_SECS: u64 = 10;
 /// Écriture du fichier des séries, en secondes.
 pub const SAVE_EVERY_SECS: u64 = 300;
+/// Repos après lequel le cache de lecture du stockage est rendu (issue #31) :
+/// aucune requête pendant ce temps.
+pub const RELEASE_AFTER_SECS: u64 = 300;
+/// En deçà, le cache est gardé : le rendre ne vaut pas la relecture.
+const RELEASE_FLOOR: usize = 32 << 20;
 
 pub(crate) struct Guard(tokio::task::AbortHandle);
 
@@ -34,18 +39,84 @@ pub(crate) fn start(app: Arc<App>) -> Guard {
 async fn run(app: Arc<App>) {
     tick(&app);
     let mut saved = now_secs();
+    let mut quiet = Quiet::default();
     loop {
         let now = lingot_store::value::now_micros();
         let step = TICK_SECS as i64 * 1_000_000;
         let wait = step - now.rem_euclid(step);
         tokio::time::sleep(Duration::from_micros(wait as u64 + 1_000)).await;
         tick(&app);
+        if quiet.due(activity(&app), now_secs()) {
+            let app = app.clone();
+            let _ = tokio::task::spawn_blocking(move || release(&app)).await;
+        }
         if now_secs() >= saved + SAVE_EVERY_SECS {
             saved = now_secs();
             let app = app.clone();
             let _ = tokio::task::spawn_blocking(move || save(&app)).await;
         }
     }
+}
+
+/// Suivi du repos : le dernier compte d'activité vu, depuis quand il n'a
+/// pas bougé, et si le cache a déjà été rendu pendant ce repos.
+#[derive(Default)]
+struct Quiet {
+    seen: u64,
+    since: u64,
+    released: bool,
+}
+
+impl Quiet {
+    /// Vrai une seule fois par repos, quand il atteint `RELEASE_AFTER_SECS`.
+    fn due(&mut self, activity: u64, now: u64) -> bool {
+        if activity != self.seen || self.since == 0 {
+            *self = Quiet {
+                seen: activity,
+                since: now,
+                released: false,
+            };
+            return false;
+        }
+        if self.released || now < self.since + RELEASE_AFTER_SECS {
+            return false;
+        }
+        self.released = true;
+        true
+    }
+}
+
+/// Requêtes servies depuis le démarrage. Les validations n'y entrent pas :
+/// l'entretien du serveur en fait d'elles-mêmes, à peu près chaque minute,
+/// et un travail de fond qui a besoin du cache le remplit de nouveau.
+fn activity(app: &App) -> u64 {
+    let live = app.live();
+    live.routes.list.iter().map(|r| r.snap().requests()).sum()
+}
+
+/// Rend le cache de lecture du stockage s'il dépasse `RELEASE_FLOOR`.
+fn release(app: &App) {
+    if app.store.cache_bytes() < RELEASE_FLOOR {
+        return;
+    }
+    let (before, after) = app.store.release_cache();
+    eprintln!(
+        "lingot: no request for {} min; the storage cache gave back {} MiB",
+        RELEASE_AFTER_SECS / 60,
+        before.saturating_sub(after) >> 20
+    );
+    app.monitor.journal.event(
+        super::journal::Level::Info,
+        super::journal::EntryKind::Server,
+        "server",
+        "storage_cache_released",
+        &format!(
+            "no request for {} min: the storage cache gave back {} MiB ({} MiB kept)",
+            RELEASE_AFTER_SECS / 60,
+            before.saturating_sub(after) >> 20,
+            after >> 20
+        ),
+    );
 }
 
 fn now_secs() -> u64 {
@@ -195,4 +266,25 @@ pub fn load(app: &App, path: std::path::PathBuf) {
         }
     }
     *app.monitor.file.lock().unwrap_or_else(|p| p.into_inner()) = Some(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cache_is_released_once_per_rest_and_only_after_it() {
+        let mut q = Quiet::default();
+        let t0 = 1_000;
+        assert!(!q.due(5, t0), "the first look only notes the activity");
+        assert!(!q.due(5, t0 + RELEASE_AFTER_SECS - 1));
+        assert!(q.due(5, t0 + RELEASE_AFTER_SECS));
+        assert!(!q.due(5, t0 + 10 * RELEASE_AFTER_SECS), "once per rest");
+        // Une requête ouvre un nouveau repos.
+        let t1 = t0 + 11 * RELEASE_AFTER_SECS;
+        assert!(!q.due(6, t1));
+        assert!(!q.due(6, t1 + RELEASE_AFTER_SECS / 2));
+        assert!(!q.due(7, t1 + RELEASE_AFTER_SECS), "activity restarts the count");
+        assert!(q.due(7, t1 + 2 * RELEASE_AFTER_SECS));
+    }
 }

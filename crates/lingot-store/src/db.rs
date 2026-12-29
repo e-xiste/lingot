@@ -511,6 +511,25 @@ impl Store {
         Ok(())
     }
 
+    /// Octets que tient le cache de redb (pages lues et tampon d'écriture).
+    pub fn cache_bytes(&self) -> usize {
+        self.shared().db.as_ref().map_or(0, Database::cached_bytes)
+    }
+
+    /// Rend la mémoire du cache de lecture de redb (issue #31) : appelé par
+    /// le serveur après un long repos. Les pages se relisent ensuite du
+    /// fichier, que le système garde le plus souvent en mémoire. Rend les
+    /// octets du cache avant et après.
+    pub fn release_cache(&self) -> (usize, usize) {
+        let shared = self.shared();
+        let Some(db) = shared.db.as_ref() else {
+            return (0, 0);
+        };
+        let before = db.cached_bytes();
+        db.release_read_cache();
+        (before, db.cached_bytes())
+    }
+
     /// Rang de validation d'une lecture : celui que `read` a relevé avant
     /// d'ouvrir sa transaction (`ReadTx::seq`).
     pub fn seq(&self) -> u64 {

@@ -6976,3 +6976,22 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - Les tests qui figeaient la chaîne sont mis à jour, avec un commentaire daté. C'est un changement de règle délibéré, pas une correction pour faire passer un test.
 
 **Face à l'objectif.** Rapidité et coût : un cahier qui dit « nombre » s'écrit sans détour par `json` ni conversion. Une chaîne reste à un `|| ''` près, et les deux formes sont donc possibles, alors qu'une seule l'était. Performance : aucun coût. Capacité : gagnée. Défavorable : le contrat change pour une API déjà en service qui rendait des décimaux. C'est acceptable avant la v1 (#14), et dit dans l'avancement. Un client JavaScript lit un décimal de plus de 15 chiffres avec une perte : la recette le dit, avec la voie de la chaîne.
+
+## La mémoire du cache de stockage se rend au repos ; redb 5.0.1 copié dans `vendor/redb` avec une méthode (29 décembre 2026, #31)
+
+**Manque.** redb garde les pages de son cache jusqu'au plafond (`LINGOT_CACHE_MB`, 64 à 512 Mio) et n'a aucune fonction publique pour les rendre. Un serveur qui a connu un pic garde donc cette mémoire pour toujours : 798 Mo pour la Todo au million de tâches, 1 088 Mo pour Notes. Un plafond plus bas coûtait la moitié du débit (essai du 21 décembre). Le vidage existe dans redb (`clear_read_cache`, qui appelle `invalidate_cache_all`), et redb l'appelle lui-même en marche normale, mais il n'est visible que dans le crate.
+
+**Essais du 29 décembre.**
+- glibc seule : 200 000 pages de 4 Kio libérées, dont 2 % encore tenues, et le processus garde 808 Mo ; `malloc_trim` le ramène à 34 Mo. Le serveur alloue déjà par mimalloc, qui rend la mémoire libérée.
+- Le vidage du cache de redb suffit donc. Grand jeu d'Atlas (1,9 Go, un million de villes), chauffé par 20 700 requêtes : 314 Mo, puis 35 Mo une minute après la dernière requête (219 Mio rendus, avec un délai d'essai de 60 s).
+- Reprise : 2 000 pages de villes à 4,59 s juste après le vidage, 4,54 s à chaud. Les pages se relisent du cache du système.
+
+**Changement.**
+- `vendor/redb` est redb 5.0.1 publié, avec `Database::release_read_cache` et `Database::cached_bytes`. Le premier vide le cache de lecture ; le second rend les octets du cache sans la fonctionnalité `cache_metrics`, qui compte chaque lecture. Le branchement passe par `[patch.crates-io]`, et le dossier est hors de l'espace de travail : ni `fmt` ni `clippy` ne le réécrivent. Les essais, exemples et bancs de redb ne sont pas copiés.
+- `Store::cache_bytes` et `Store::release_cache` ajoutés.
+- L'échantillonneur de la supervision (toutes les 10 s) vide le cache après 5 minutes sans requête, une fois par repos, s'il dépasse 32 Mio. Il l'écrit au journal (`storage_cache_released`) et sur la sortie d'erreur.
+- Seules les requêtes comptent comme activité : l'entretien du serveur valide de lui-même environ chaque minute, ce qui empêchait tout repos au premier essai.
+- Le cache des résultats de vues (#27, 64 Mio au plus) est gardé : c'est lui qui sert vite le premier appel suivant.
+- Essais : `crates/lingot-store/tests/release_cache.rs` (vidage, lecture ouverte avant le vidage, relecture identique, écriture qui suit) et un essai unitaire de la règle de repos.
+
+**Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
