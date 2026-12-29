@@ -1,0 +1,56 @@
+predicate is_member(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate owns(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate note_member(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id);
+
+predicate can_edit_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+-- Terme de recherche (3.7) : blancs ramenés à des espaces simples.
+function q_norm(q text) as
+  replace(replace(replace(replace(replace(replace(replace(replace(replace(
+    replace(trim(:q), '	', ' '),
+    '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' '), '  ', ' ');
+
+function q_ok(q text) as
+  coalesce(length(trim(:q)) between 2 and 100
+    and word_count(:q) between 1 and 5
+    and length(split_part(q_norm(:q), ' ', 1)) <> 1
+    and length(split_part(q_norm(:q), ' ', 2)) <> 1
+    and length(split_part(q_norm(:q), ' ', 3)) <> 1
+    and length(split_part(q_norm(:q), ' ', 4)) <> 1
+    and length(split_part(q_norm(:q), ' ', 5)) <> 1, false);
+
+-- Mot-clé (3.5) : 1 à 30 caractères, lettres, chiffres, - et _.
+function kw_ok(w text) as
+  coalesce(length(:w) between 1 and 30
+    and word_count(:w) = 1 and not contains(:w, ' ')
+    and not contains(:w, '!') and not contains(:w, '"') and not contains(:w, '#')
+    and not contains(:w, '$') and not contains(:w, '%') and not contains(:w, '&')
+    and not contains(:w, '''') and not contains(:w, '(') and not contains(:w, ')')
+    and not contains(:w, '*') and not contains(:w, '+') and not contains(:w, ',')
+    and not contains(:w, '.') and not contains(:w, '/') and not contains(:w, ':')
+    and not contains(:w, ';') and not contains(:w, '<') and not contains(:w, '=')
+    and not contains(:w, '>') and not contains(:w, '?') and not contains(:w, '@')
+    and not contains(:w, '[') and not contains(:w, '\') and not contains(:w, ']')
+    and not contains(:w, '^') and not contains(:w, '`') and not contains(:w, '{')
+    and not contains(:w, '|') and not contains(:w, '}') and not contains(:w, '~')
+    and not contains(:w, ' ') and not contains(:w, '«') and not contains(:w, '»')
+    and not contains(:w, '€') and not contains(:w, '…') and not contains(:w, '’'), false);

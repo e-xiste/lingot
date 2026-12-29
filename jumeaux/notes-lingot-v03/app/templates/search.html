@@ -1,0 +1,14 @@
+<h1>Recherche</h1>
+<form method="get" action="/search" class="row">
+  <label>Mots cherchés <input name="q" value="{{params.q}}" data-testid="search-q"></label>
+  <button data-testid="search-submit">Chercher</button>
+</form>
+{{#if meta.ok}}{{else}}<p class="error" data-testid="form-error">Terme refusé : 2 à 100 caractères, 1 à 5 mots de 2 caractères au moins.</p>{{/if}}
+{{#if params.q}}
+<ul class="list">
+  {{#each found.rows as n}}{{> noterow n=n}}{{else}}<li class="muted">Aucune note.</li>{{/each}}
+</ul>
+{{#if found.next_cursor}}
+<p><a data-testid="next-page" href="/search?q={{params.q}}&amp;cursor={{found.next_cursor}}">Page suivante</a></p>
+{{/if}}
+{{/if}}

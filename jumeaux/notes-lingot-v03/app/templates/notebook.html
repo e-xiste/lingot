@@ -1,0 +1,39 @@
+<h1 data-testid="notebook-title">{{notebook.name}}</h1>
+<p class="muted">Mon rôle : <span data-testid="my-role" data-role="{{notebook.role}}">{{notebook.role}}</span>
+  · {{notebook.note_count}} notes · <a data-testid="members-link" href="/notebooks/{{notebook.id}}/members">Membres</a></p>
+
+<nav class="filters">
+  <a href="/notebooks/{{notebook.id}}">Toutes</a>
+  <a data-testid="filter-pinned" href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
+  {{#each kws.rows as k}}{{#if k.n > 0}}<a class="tag" data-testid="keyword-filter" data-word="{{k.word}}" data-count="{{k.n}}" href="/notebooks/{{notebook.id}}?keyword={{k.word}}">{{k.word}} ({{k.n}})</a>{{/if}}{{/each}}
+</nav>
+
+<ul class="list">
+  {{#each notes.rows as n}}{{> noterow n=n}}{{else}}<li class="muted">Aucune note.</li>{{/each}}
+</ul>
+{{#if notes.next_cursor}}
+<p><a data-testid="next-page" href="/notebooks/{{notebook.id}}?pinned={{params.pinned}}&amp;keyword={{params.keyword}}&amp;cursor={{notes.next_cursor}}">Page suivante</a></p>
+{{/if}}
+
+{{#if notebook.role != 'reader'}}
+<h2>Nouvelle note</h2>
+<form lingot-action="create_note" class="stack">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label>Titre <input name="title" data-testid="new-note-title"></label>
+  <label>Texte <textarea name="body" rows="6" data-testid="new-note-body"></textarea></label>
+  <button data-testid="new-note-submit">Ajouter la note</button>
+</form>
+{{/if}}
+
+{{#if notebook.role == 'owner'}}
+<h2>Carnet</h2>
+<form lingot-action="rename_notebook" class="row">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label>Nom <input name="name" value="{{notebook.name}}" data-testid="rename-name"></label>
+  <button data-testid="rename-submit">Renommer</button>
+</form>
+<form lingot-action="delete_notebook" lingot-then="/">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <button class="danger" data-testid="delete-notebook">Supprimer le carnet</button>
+</form>
+{{/if}}
