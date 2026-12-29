@@ -25,6 +25,7 @@ budgets_per_minute = 100000
 address_budgets_per_minute = 100000
 caller_waiting = 1024
 caller_share_percent = 100
+view_share_percent = 100
 
 [api.errors]
 unauthenticated = "unauthorized"

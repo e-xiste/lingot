@@ -152,7 +152,18 @@ view my_reminders() as
   join profiles p on p.user_id = n.author_id
   where m.user_id = session.user_id and n.remind_on is not null
   order by n.remind_on, n.id
-  page 50 max 100;
+  page 20 max 100;
+
+-- Page /reminders : 50 par page (l'API garde 20 par défaut).
+view reminders_page() as
+  select note_cols(n, u, p), n.remind_on < today() as overdue
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id and n.remind_on is not null
+  order by n.remind_on, n.id
+  page 50;
 
 -- Page de recherche : le terme est-il recevable ? (form-error sinon)
 view search_check(q text = null) returns one as

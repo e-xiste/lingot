@@ -42,6 +42,7 @@ policy version_detail: can_read_note(:note_id) else not_found;
 policy attachment_file: exists (select 1 from attachments a
                                where a.id = :id and can_read_note(a.note_id)) else not_found;
 policy my_reminders: authenticated;
+policy reminders_page: authenticated;
 policy search_check: authenticated;
 policy search_notes: authenticated;
 policy api_search: authenticated;

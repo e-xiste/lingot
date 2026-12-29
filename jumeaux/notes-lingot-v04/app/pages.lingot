@@ -41,7 +41,7 @@ page "/search" (q text = null, cursor text = null)
   render "search.html" layout "base.html";
 
 page "/reminders" (cursor text = null)
-  load reminders = my_reminders(cursor => :cursor)
+  load reminders = reminders_page(cursor => :cursor)
   render "reminders.html" layout "base.html";
 
 page "/settings" () authenticated render "settings.html" layout "base.html";
