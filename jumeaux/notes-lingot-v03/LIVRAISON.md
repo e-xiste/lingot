@@ -1,0 +1,98 @@
+# Livraison : Notes en Lingot (v0.3)
+
+Application du cahier `docs/12-notes-cahier-des-charges.md`, écrite en Lingot (binaire `lingot-34804e2`).
+
+## Prérequis
+
+- Le binaire Lingot, donné par la variable `LINGOT` (défaut : `lingot` dans le `PATH`).
+- Python 3 (bibliothèque standard seule) pour convertir les CSV de l'annexe C à l'import.
+- Bash. Aucune autre dépendance, aucun service extérieur : la base (redb) et les fichiers joints vivent dans `data/`.
+
+## Commandes
+
+```sh
+export LINGOT=/chemin/vers/lingot-34804e2
+./run.sh import <dossier>   # vide data/ (base, fichiers joints, jetons, sessions), convertit puis importe les CSV
+./run.sh start              # sert au premier plan sur $PORT (8080 par défaut), configuration de production
+```
+
+`run.sh` se place dans son propre dossier : les données vont toujours dans `data/` à côté de lui. L'arrêt se fait par SIGTERM ou SIGINT (les requêtes en cours finissent).
+
+## Contenu
+
+| Fichier | Rôle |
+|---|---|
+| `app/lingot.toml` | configuration (port, limites, codes d'erreur de l'API renommés vers ceux de l'annexe B) |
+| `app/schema.lingot` | tables |
+| `app/policies.lingot` | prédicats d'accès, fonctions de validation (terme de recherche, mot-clé) |
+| `app/views.lingot` | vues (lectures), toutes bornées par un index |
+| `app/actions.lingot` | actions (écritures), chacune une transaction |
+| `app/pages.lingot` | pages, téléchargement, routes de l'API |
+| `app/templates/*.html`, `app/static/*` | gabarits, feuille de style (1,8 Ko), icône |
+| `convert.py` | conversion des CSV de l'annexe C en un CSV par table |
+
+## Choix
+
+- **Rendu serveur, sans JavaScript** : chaque action est un formulaire ; Lingot ajoute le jeton CSRF à chaque formulaire et le vérifie, pose `HttpOnly` sur le cookie de session, une CSP `default-src 'self'` et échappe toute sortie. Aucune requête SQL n'est construite : le langage n'en a pas les moyens.
+- **Cloisonnement** : toute lecture et toute écriture passent par la table `members` (propriétaire compris). Un non-membre reçoit 404 (pages et API), un membre au-delà de son rôle 403. Les boutons réservés n'apparaissent qu'au rôle qui y a droit.
+- **Versions** : table `versions` (une ligne par version, `unique (note_id, version)`). Une modification porte le numéro de version ; il est contrôlé en premier (409 `conflict`), et la version suivante n'est écrite que si le titre ou le texte change. Les écritures Lingot sont sérialisées : sur N modifications simultanées d'une même version, une seule réussit (vérifié à 20).
+- **Texte courant** : rangé une seule fois, dans `versions` ; `notes.cur_vid` désigne la version courante. `notes.haystack` (titre et texte en minuscules) sert la recherche.
+- **Recherche** : `contains_all(haystack, lower(:q))`, donc sous-chaîne, sans sens spécial pour `_ % *`, accents gardés. Lingot tient un index de trigrammes sur `haystack` : un terme rare ou absent ne lit que les notes candidates (2 ms au lieu de 600 ms sur le grand jeu). Contrepartie mesurée : l'import et les écritures coûtent plus (voir Mesures).
+- **Mots-clés** : `keywords` (un mot par carnet) et `note_keywords`, qui recopie l'épingle et la date de dernière modification de sa note pour paginer le filtre `keyword=` sur un index, sans parcourir les 200 000 notes du gros carnet. Les compteurs (`note_count`, compteur par mot-clé) sont des agrégats lus sur des index comptés : exacts dès la réponse, même sous écritures simultanées (vérifié : 30 créations simultanées, +30).
+- **Pagination** : curseurs signés par Lingot (opaques ; forgés : 400 `invalid`), ordre fini par l'identifiant : chaque ligne une fois, même si des notes sont créées entre deux pages (vérifié).
+- **Rappels** : bornés par un index (`remind_on` non nul), 50 par page dans la page HTML, 20 par défaut dans l'API.
+- **Import** : `convert.py` écrit les CSV par table (comptes, profils, versions 1 avec l'auteur de la note et l'instant `updated_at`, mots-clés), puis `lingot import`. Les identifiants du fichier sont gardés ; ceux que l'application crée ensuite les suivent.
+- **Hachage des mots de passe importés** : `[auth] import_password_cost = "reduced"`, environ 40 fois moins coûteux que le coût normal ; la première connexion réussie de chaque compte refait le hachage au coût normal. Un mot de passe choisi à l'inscription est haché au coût normal de Lingot.
+- **Débit** : les limites de Lingot sur les connexions échouées et les inscriptions sont montées au maximum qu'il admet (1 000 par minute et par client) ; aucune autre limite de requêtes.
+
+## Mesures (machine de développement, 4 cœurs, client de charge sur la même machine)
+
+Grand jeu généré d'après l'annexe C : 50 000 comptes, 100 000 carnets, 300 000 membres (5 000 dans le carnet 1), 1 000 000 de notes (200 000 dans le carnet 1, texte de 385 caractères en moyenne), 1 500 887 mots-clés.
+
+- Import complet (`run.sh import`) : voir `journal.md` (conversion Python 28 s, puis `lingot import`). Base : 1,8 Go.
+- Démarrage à froid du serveur : moins de 0,4 s jusqu'à la première réponse.
+- 64 connexions, client `node` sur la même machine (latences vues du client) :
+
+| Scénario | Débit | p50 | p99 |
+|---|---|---|---|
+| Page du carnet de 200 000 notes | 5 530 req/s | 8,5 ms | 42 ms |
+| Page d'une note (au hasard parmi 200 000) | 6 731 req/s | 8,1 ms | 24 ms |
+| Liste de mes carnets | 5 334 req/s | 10,2 ms | 36 ms |
+| Recherche d'un terme rare (index de trigrammes) | 2 260 req/s | 24 ms | 72 ms |
+| Recherche de deux mots fréquents | 59 à 4 668 req/s | 12 ms à 0,9 s | selon l'état (voir écarts) |
+| Modifier une note (`PUT`, 64 rédacteurs) | 1 762 req/s | 23 ms | 298 ms |
+
+Côté serveur (journal de Lingot), les temps d'exécution p99 sont de 3 à 19 ms pour les pages ; l'écart avec le tableau vient surtout du client de charge qui partage les 4 cœurs.
+
+## Écarts connus au cahier
+
+- **Recherche de mots fréquents après beaucoup d'écritures** : les notes se parcourent par date de modification décroissante jusqu'à 20 résultats. Si les notes les plus récentes ne contiennent pas les mots (cas de mon essai de charge, qui remplace les textes), une recherche lit des dizaines de milliers de notes (40 ms seule, près d'une seconde à 64 connexions sur 4 cœurs). L'index de trigrammes ne sert que si les candidates sont peu nombreuses (4 096 au plus).
+- **Terme de recherche** : un mot d'un seul caractère séparé des autres par un saut de ligne (et non une espace ou une tabulation) n'est pas refusé : une chaîne Lingot ne peut pas contenir de saut de ligne, je ne peux donc pas le ramener à une espace avant le découpage. Les espaces et tabulations sont traitées.
+- **Mot-clé** : « toute lettre Unicode » n'a pas d'équivalent dans Lingot. J'accepte tout caractère qui n'est ni un blanc ni une ponctuation ASCII (ni `« » € … ’` et l'espace insécable) : `réunion`, `équipe`, `à-faire`, `x_2` passent ; `a b`, `a!`, `é.` sont refusés ; un symbole non ASCII rare (`©`, `→`) passerait.
+- **Nom d'une pièce jointe** : un navigateur (et `requests`) encode `"` en `%22` dans le nom de fichier envoyé ; le nom gardé est celui reçu.
+- **Mot-clé sans note** : quand sa dernière note le perd, la ligne `keywords` reste, mais elle n'est plus affichée (compteur à 0 filtré dans le gabarit).
+- **API, identifiant non numérique dans l'URL** (`/api/notebooks/abc`) : 400 `invalid` (paramètre mal formé), pas 404.
+- **Page des membres d'un carnet de 5 000 membres, vue par l'`owner`** : 9 Mo de HTML (156 Ko compressés), à cause des trois formulaires par ligne qu'exige l'annexe A.
+- La minuscule des textes importés (colonne de recherche) est faite par Python (`str.lower`, repli caractère par caractère si la longueur change) : identique à `lower()` de Lingot sauf cas rarissimes.
+
+## Manques de Lingot rencontrés
+
+- Pas de saut de ligne ni d'échappement dans une chaîne littérale (voir le terme de recherche).
+- Pas de classe « lettre Unicode » pour valider un mot (`only` prend une liste explicite).
+- `expose view` ne connaît pas `when (...)` (que `load` connaît) : j'ai choisi la vue par sa règle (`:keyword is not null`), avec la même liste de paramètres dans les deux vues.
+- Pas de tableau JSON validé élément par élément : j'insère les éléments refusés dans une table toujours vide (`kw_rejects`), puis un `check` sur leur nombre défait la transaction.
+- Un `let x = trim(:body)` fait perdre au corps de requête la limite relevée par la colonne `max_bytes` (413 pour 20 000 « é » d'un formulaire) : il faut écrire `trim(:body)` à chaque usage.
+- La sous-requête de total par ligne (`(select count(*) ...)` dans une vue `returns one`) est signalée comme lecture non gardée ; `unguarded (notes)` l'accepte.
+- Le serveur de développement mis à part, rien pour suivre les écritures lentes ; les p99 d'écriture (≈ 250–300 ms à 64 connexions) paraissent venir des validations sur disque.
+
+## `unscoped` (4) et `unguarded` (2)
+
+- `invite_member`, `set_role`, `transfer_owner` : `unscoped (members)`. Le rôle est donné par l'`owner` du carnet et doit survivre à un changement de propriétaire (le cahier ne lie pas un rôle à celui qui l'a donné).
+- `patch_note` : `unscoped (keywords)`. Le remplacement de la liste de mots-clés joint `keywords` par `notebook_id` de la note que la règle prouve (`can_edit_note(:note_id)`) ; Lingot ne voit pas ce lien à travers `json_each`.
+- `unguarded (notes)` : `notebook` (total des notes du carnet, dont la règle prouve l'appartenance) et `search_index` (vue jamais servie, qui fait seulement tenir l'index de trigrammes).
+
+## Vérifié / non vérifié
+
+Vérifié par `curl`, scripts Python et Chrome headless (avec et sans JavaScript) : toutes les pages et leurs `data-testid`, chaque règle de validation (entrées invalides comprises), droits des quatre rôles (owner, editor, reader, non-membre) en page et en API, requêtes forgées refusées sans effet, CSRF (sans jeton, jeton faux, origine étrangère : 403), CSP, cookie `HttpOnly`, conflit de version (page et API, 20 simultanés), restaurations simultanées sans doublon de numéro, compteur exact sous 30 créations simultanées, recherche multi-mots, au milieu d'un mot, `%` littéral, pièces jointes (octets exacts, `Content-Disposition: attachment`, `nosniff`, 2 Mio pile accepté, 2 Mio + 1 refusé, fichier vide, nom vide ou de 256 caractères refusé, 10 au plus), pagination stable, `run.sh import` puis `run.sh start` depuis un dossier propre.
+
+Non vérifié : comportement sous une charge mixte de longue durée (mes essais durent 8 à 10 s par scénario) ; mémoire du serveur sous charge mesurée seulement à l'œil ; la suite de tests cachée.

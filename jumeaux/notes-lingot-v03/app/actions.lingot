@@ -96,6 +96,8 @@ begin
   check length(:t) between 1 and 120 else 'invalid';
   check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
   check :pinned is not null else 'invalid';
+  check :keywords is null or (json_text(:keywords, '') is null and json_int(:keywords, '') is null
+    and json_bool(:keywords, '') is null) else 'invalid';
   let bad = insert into kw_rejects (word)
     select coalesce(json_text(e.value, ''), '') from json_each(:keywords, '') e
     where not kw_ok(lower(trim(coalesce(json_text(e.value, ''), ''))));
@@ -170,6 +172,8 @@ policy restore_version: note_member(:note_id) else not_found and can_edit_note(:
 action patch_note(note_id id, pinned bool = absent, remind_on date = absent, keywords json = absent) as
 begin
   check :pinned is absent or :pinned is not null else 'invalid';
+  check :keywords is null or (json_text(:keywords, '') is null and json_int(:keywords, '') is null
+    and json_bool(:keywords, '') is null) else 'invalid';
   let bad = insert into kw_rejects (word)
     select coalesce(json_text(e.value, ''), '') from json_each(:keywords, '') e
     where not kw_ok(lower(trim(coalesce(json_text(e.value, ''), ''))));
