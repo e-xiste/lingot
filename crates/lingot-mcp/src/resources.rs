@@ -245,6 +245,51 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "Action, form, error displayed, result read once",
         include_str!("../resources/en/recettes/formulaires.md"),
     ),
+    (
+        "api",
+        "expose, token, shapes of responses and errors",
+        include_str!("../resources/en/recettes/api.md"),
+    ),
+    (
+        "auth",
+        "Sign-up and login pages with the built-in actions",
+        include_str!("../resources/en/recettes/auth.md"),
+    ),
+    (
+        "oidc",
+        "Login through an identity provider (OIDC): [oidc.<name>] in lingot.toml, link /_lingot/oidc/<name>/start",
+        include_str!("../resources/en/recettes/oidc.md"),
+    ),
+    (
+        "visiteur",
+        "Rows tied to a browser without an account (cart, proposals): session.visitor, column default session.visitor, policy judged for any visitor",
+        include_str!("../resources/en/recettes/visiteur.md"),
+    ),
+    (
+        "comptes",
+        "Sign-up with a profile, login with a redirect according to the role (auth_signup, auth_login inside an action)",
+        include_str!("../resources/en/recettes/comptes.md"),
+    ),
+    (
+        "mot-de-passe",
+        "Password forgotten or changed: random_token(), auth_set_password",
+        include_str!("../resources/en/recettes/mot-de-passe.md"),
+    ),
+    (
+        "operateur",
+        "operator policy, secret header, full journeys, fixed clock, scheduling",
+        include_str!("../resources/en/recettes/operateur.md"),
+    ),
+    (
+        "fichiers",
+        "Uploaded file: file type, form, list, download",
+        include_str!("../resources/en/recettes/fichiers.md"),
+    ),
+    (
+        "images",
+        "Uploaded image displayed in a page: download ... as image, <img src>, cache",
+        include_str!("../resources/en/recettes/images.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
