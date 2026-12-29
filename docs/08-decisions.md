@@ -7065,6 +7065,6 @@ Elles se compilent sans nouveau nœud d'expression : `trim_ascii` est un opérat
 - « retrait des espaces, tabulations et sauts de ligne » : `trim` retire aussi l'espace insécable, que le cahier garde ;
 - « un mot-clé fait de lettres (toute lettre Unicode), de chiffres, de `-` et de `_` » : `only` exige la liste des caractères, impossible pour toutes les lettres.
 
-Chaque module a coûté un crate Rust, `lingot ext build`, de 20 à 50 Ko de WebAssembly et un appel par valeur. La fin de ligne `\r\n` était déjà ramenée à `\n` à la réception (`bind.rs`). Les modules la traitaient quand même, faute de le savoir ; la recette `fonctions` ne le dit pas encore, à reprendre avec la prochaine campagne.
+Chaque module a coûté un crate Rust, `lingot ext build`, de 20 à 50 Ko de WebAssembly et un appel par valeur. La fin de ligne `\r\n` était déjà ramenée à `\n` à la réception (`bind.rs`). Les modules la traitaient quand même, faute de le savoir : la recette `fonctions` le dit maintenant, à côté de `trim_ascii`.
 
 **Face à l'objectif.** Rapidité et coût de développement : une ligne au lieu d'un module à écrire, construire et déclarer (l'agent de Notes v0.4 y a passé plusieurs allers-retours, dont une erreur d'API du kit). Performance de l'application : un appel natif au lieu d'une traversée WebAssembly par valeur. Capacité : rien n'est retiré. Le langage gagne deux mots, mais pas d'expression régulière : ils couvrent les deux règles les plus courantes des formulaires (blancs de bord, lettres de toute langue) sans ouvrir une syntaxe de motifs à vérifier.

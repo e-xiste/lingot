@@ -15,7 +15,7 @@ insert into follows (followee, accepted) values (:user_id, :priv = false);
 Others:
 
 - `int`: `length(t)`, `word_count(t)`, `strpos(t, s)` (1 = start, 0 = absent), `extract(field from x)`, `count(*)`, `file_size(f)`, `json_int(j, '/p')`;
-- `text`: `lower`, `upper`, `trim`, `trim_ascii` (ASCII blanks only: a no-break space stays), `lpad(x, n, 'c')`, `replace(t, a, b)`, `substring(t, start, n)`, `split_part(t, sep, n)` (n < 0: from the end), `a || b`, `file_name(f)`, `file_type(f)`, `json_text(j, '/p')`, `random_token()` (alone in a `let`);
+- `text`: `lower`, `upper`, `trim`, `trim_ascii` (ASCII blanks only: a no-break space stays; a received `\r\n` is already `\n`), `lpad(x, n, 'c')`, `replace(t, a, b)`, `substring(t, start, n)`, `split_part(t, sep, n)` (n < 0: from the end), `a || b`, `file_name(f)`, `file_type(f)`, `json_text(j, '/p')`, `random_token()` (alone in a `let`);
 - `timestamp`: `now()`; `date`: `today()`, `date(ts)`;
 - `decimal`: `round(d, s)`, `json_decimal(j, '/p', 2)`; `json`: `json_get`; `id`: `json_id`;
 - the argument's type: `coalesce(a, b)`, `sum`, `min`, `max`, `case`.
