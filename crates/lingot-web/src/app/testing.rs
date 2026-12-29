@@ -197,6 +197,10 @@ impl Run {
                 self.caller = c.clone();
                 Ok(())
             }
+            TestKind::At(t) => {
+                self.app.clock.set(Some(*t));
+                Ok(())
+            }
             TestKind::Do { action, args } => {
                 let shown = format!("do {action}");
                 let pairs = self.pairs(args).map_err(|e| fail(&shown, "bound values".into(), e))?;

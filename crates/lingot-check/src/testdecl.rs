@@ -54,7 +54,11 @@ pub fn compile_tests(
             );
             ok = false;
         }
-        if !t.steps.iter().any(|s| !matches!(s.kind, TestStepKind::As(_))) {
+        if !t
+            .steps
+            .iter()
+            .any(|s| !matches!(s.kind, TestStepKind::As(_) | TestStepKind::At(_)))
+        {
             c.err(
                 "E1001",
                 t.span,
@@ -197,6 +201,18 @@ fn step(
                 "see",
             )
         }
+        TestStepKind::At(ts) => match lingot_store::value::parse_timestamp(ts) {
+            Some(t) => (ir::TestKind::At(t), None, "at"),
+            None => {
+                c.err(
+                    "E1001",
+                    s.span,
+                    format!("`{ts}` is not a timestamp"),
+                    "write it with its offset: `at '2027-03-01T08:00:00Z'`",
+                );
+                return None;
+            }
+        },
         TestStepKind::Get { path } => {
             if !path.starts_with('/') {
                 c.err(
@@ -220,12 +236,12 @@ fn step(
             TestExpect::Contains(_, sp) | TestExpect::Lacks(_, sp) => (*sp, what == "get"),
             TestExpect::Fields(items) => (items.first().map_or(s.span, |i| i.1), what == "do" || what == "see"),
         };
-        if what == "as" || !fit {
+        if what == "as" || what == "at" || !fit {
             c.err(
                 "E1001",
                 span,
                 format!("this expectation does not apply to a `{what}` step"),
-                "`do` takes `ok`, a status, a `'code'` and `(field = value)`; `see` the same and `rows n`; `get` a status, `contains 'text'` and `lacks 'text'`; `as` none",
+                "`do` takes `ok`, a status, a `'code'` and `(field = value)`; `see` the same and `rows n`; `get` a status, `contains 'text'` and `lacks 'text'`; `as` and `at` none",
             );
             ok = false;
             continue;

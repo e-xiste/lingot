@@ -123,7 +123,7 @@ begin
 end;
 {{/code}}
 <ul>
-<li><code>as '&lt;email&gt;'</code> plays the next steps as that account, created before the test; <code>as anonymous</code>, <code>as operator</code>.</li>
+<li><code>as '&lt;email&gt;'</code> plays the next steps as that account, created before the test; <code>as anonymous</code>, <code>as operator</code>. <code>at '2027-03-01T08:00:00Z'</code> fixes the application's clock (<code>now()</code>, <code>today()</code>) until the next <code>at</code>.</li>
 <li><code>do</code> takes the path of <code>lingot try</code>; <code>see</code> reads a view under its rule; <code>get</code> asks the server for a page or a route, with the account's session, without following redirects. <code>let x = ...</code> binds the action's <code>return</code> or the view's first row; <code>:x.field</code> and <code>&#123;x.field&#125;</code> reuse it.</li>
 <li><code>expect</code>: <code>ok</code>, a status, a code (<code>'invalid_title'</code>), <code>rows n</code>, <code>(field = value)</code>, <code>contains 'text'</code>, <code>lacks 'text'</code>. Without an expectation, the step must succeed.</li>
 <li><code>seed "tests/seed"</code> imports CSV files before the first step.</li>
@@ -136,7 +136,7 @@ FAIL  a reader cannot edit
       got:      200 ok
 0 passed, 1 failed (0.1 s)
 {{/code}}
-<p>Not in tests yet: sending a file, the later batches of an <code>in batches</code>, the clock.</p>
+<p>Not in tests yet: sending a file, the later batches of an <code>in batches</code>.</p>
 
 <h2 id="serve">Serving</h2>
 {{#code sh}}

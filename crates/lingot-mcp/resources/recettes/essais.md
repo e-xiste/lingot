@@ -20,12 +20,13 @@ end;
 ```
 
 - `as '<email>'` crée le compte avant la première étape ; `as anonymous`, `as operator`.
+- `at '2027-03-01T08:00:00Z'` fige l'horloge (`now()`, `today()`, `default now()`) jusqu'au `at` suivant.
 - `do` passe par le chemin de `lingot try` : règle, `check`, contraintes. Le résultat est le `return` de l'action.
 - `see` lit la vue sous sa règle ; `let` lie sa première ligne.
 - `get` envoie une requête au serveur avec la session du compte, sans suivre les redirections.
 - `expect` est suivi de : `ok`, un statut (`404`), un code (`'invalid_title'`), `rows n`, `(champ = valeur, ...)`, `contains 'texte'` ou `lacks 'texte'`. Sans attente, l'étape doit réussir. Les nombres se comparent par valeur (`12.5` vaut `12.50`).
 - `seed "<dossier>"` importe des CSV au format de `lingot import`.
 - Un `null` laisse le paramètre absent.
-- Hors essai : un fichier envoyé, les lots suivants d'un `in batches`, l'horloge.
+- Hors essai : un fichier envoyé, les lots suivants d'un `in batches`.
 
 Une étape en échec affiche sa position, l'attendu et le reçu ; l'essai s'arrête à la première.

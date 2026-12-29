@@ -3746,6 +3746,7 @@ end;
 ```
 
 - **Étapes.** `as '<email>'` fait jouer les étapes suivantes à ce compte, créé avant la première étape (il n'a pas de mot de passe utilisable). `as anonymous` les fait jouer sans compte, `as operator` par l'opérateur. Au départ, l'essai joue sans compte.
+  - `at '<timestamp>'` fige l'horloge de l'application à cet instant, jusqu'au `at` suivant (section « L'horloge » : `now()`, `today()`, les défauts de colonne ; pas les sessions). Au départ, l'horloge est réelle.
   - `[let x =] do <action>(<nom> => <valeur>, ...)` exécute l'action par le chemin de `lingot try` : paramètres lus comme des champs, règle, `check`, contraintes, transaction. La valeur liée est l'objet de son `return`.
   - `[let x =] see <vue>(...)` lit la vue sous sa règle et ses `check`, première page seulement. La valeur liée est sa première ligne (`null` s'il n'y en a pas).
   - `get "<chemin>"` envoie la requête au serveur de l'essai, sur un port de la boucle locale, avec la session du compte courant. Les redirections ne sont pas suivies : le statut d'une redirection est rendu, et son `Location` sert de texte. `{x.champ}` dans le chemin est remplacé par la valeur, encodée.
@@ -3763,14 +3764,15 @@ end;
   - `:x.champ` est lié plus haut, et le champ est rendu par l'action ou la vue ;
   - l'attente convient à l'étape, le chemin commence par `/` ;
   - le nom de l'essai est unique, l'essai a au moins une étape `do`, `see` ou `get` ;
-  - le dossier de `seed` reste dans l'application.
+  - le dossier de `seed` reste dans l'application ;
+  - l'instant d'un `at` est un `timestamp` RFC 3339 avec son décalage.
 
   Une action qui exige un `file` ne s'essaie pas : l'essai n'envoie pas de fichier. Le résumé de `lingot check` compte les essais.
 - **Exécution.** `lingot test <app> [<nom>] [--json]` vérifie l'application, puis joue chaque essai dont le nom contient `<nom>`, l'un après l'autre. Chaque essai a sa base neuve dans un dossier temporaire, effacé ensuite ; `seed` y importe d'abord les CSV du dossier, au format de `lingot import`.
   - La première étape en échec arrête l'essai. Elle est rapportée par sa position, l'étape (`do create_note`, `get /notes/3`), l'attendu et le reçu. Pour un refus, le reçu donne le statut, le code et la raison ; pour une page, le début de son texte visible.
   - `--json` rend `{"passed":n,"failed":m,"tests":[{"name","file","line","ms","ok","failure":{"line","column","step","expected","got"}}]}`.
   - Code de sortie : 0 si tout passe, 1 sinon, 1 aussi si aucun essai n'est déclaré ou si aucun nom ne contient `<nom>`.
-- **Hors essai** (pour l'instant) : un fichier envoyé, les lots suivants d'un `in batches` (le premier lot s'exécute dans l'action), l'horloge, les `schedule` (retirés du programme de l'essai, pour qu'un essai rende toujours le même résultat).
+- **Hors essai** (pour l'instant) : un fichier envoyé, les lots suivants d'un `in batches` (le premier lot s'exécute dans l'action), les `schedule` (retirés du programme de l'essai, pour qu'un essai rende toujours le même résultat).
 - **Ce que le serveur en fait.** Rien : un `test` ne change ni les routes, ni le schéma, ni le rapport d'accès.
 
 ### Mode `dev` et import

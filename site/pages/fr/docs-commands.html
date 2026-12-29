@@ -128,7 +128,7 @@ begin
 end;
 ```
 <ul>
-<li><code>as '&lt;email&gt;'</code> joue les étapes suivantes à ce compte, créé avant l'essai ; <code>as anonymous</code>, <code>as operator</code>.</li>
+<li><code>as '&lt;email&gt;'</code> joue les étapes suivantes à ce compte, créé avant l'essai ; <code>as anonymous</code>, <code>as operator</code>. <code>at '2027-03-01T08:00:00Z'</code> fige l'horloge de l'application (<code>now()</code>, <code>today()</code>) jusqu'au <code>at</code> suivant.</li>
 <li><code>do</code> passe par le chemin de <code>lingot try</code> ; <code>see</code> lit une vue sous sa règle ; <code>get</code> demande une page ou une route au serveur, avec la session du compte, sans suivre les redirections. <code>let x = ...</code> lie le <code>return</code> de l'action ou la première ligne de la vue ; <code>:x.champ</code> et <code>{x.champ}</code> le reprennent.</li>
 <li><code>expect</code> : <code>ok</code>, un statut, un code (<code>'invalid_title'</code>), <code>rows n</code>, <code>(champ = valeur)</code>, <code>contains 'texte'</code>, <code>lacks 'texte'</code>. Sans attente, l'étape doit réussir.</li>
 <li><code>seed "tests/seed"</code> importe des CSV avant la première étape.</li>
@@ -141,7 +141,7 @@ FAIL  a reader cannot edit
       got:      200 ok
 0 passed, 1 failed (0.1 s)
 ```
-<p>Hors essai pour l'instant : l'envoi d'un fichier, les lots suivants d'un <code>in batches</code>, l'horloge.</p>
+<p>Hors essai pour l'instant : l'envoi d'un fichier, les lots suivants d'un <code>in batches</code>.</p>
 
 <h2 id="serve">Servir</h2>
 ```sh

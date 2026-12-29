@@ -2231,7 +2231,7 @@ impl<'a> Parser<'a> {
     }
 
     fn test_step(&mut self) -> PResult<TestStep> {
-        let fix = "a step is `as '<email>'`, `as anonymous`, `as operator`, `[let x =] do <action>(name => value, ...)`, `[let x =] see <view>(name => value, ...)` or `get \"/path\"`, followed by `expect ...`";
+        let fix = "a step is `as '<email>'`, `as anonymous`, `as operator`, `at '<timestamp>'`, `[let x =] do <action>(name => value, ...)`, `[let x =] see <view>(name => value, ...)` or `get \"/path\"`, followed by `expect ...`";
         let span = self.span();
         let bind = if self.eat_kw("let") {
             let name = self.ident("a name")?;
@@ -2264,6 +2264,15 @@ impl<'a> Parser<'a> {
             let view = self.ident("a view name")?;
             let args = self.test_args()?;
             TestStepKind::See { view, args }
+        } else if self.eat_kw("at") {
+            let Tok::Str(ts) = self.peek().clone() else {
+                return self.unexpected(
+                    "a timestamp in single quotes",
+                    "write `at '2027-03-01T08:00:00Z'`: the clock of the application stays there until the next `at`",
+                );
+            };
+            self.bump();
+            TestStepKind::At(ts)
         } else if self.eat_kw("get") {
             let Tok::DStr(path) = self.peek().clone() else {
                 return self.unexpected(

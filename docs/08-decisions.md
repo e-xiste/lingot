@@ -7027,6 +7027,8 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - Les comptes sont créés sans mot de passe utilisable : `as` pose la session directement, et aucun hachage coûteux ne ralentit l'essai. La connexion elle-même s'essaie par `get` de sa page.
 - Les `schedule` sont retirés du programme d'un essai, pour que son résultat ne dépende pas de sa durée.
 
-**Écarté pour l'instant.** Envoi de fichier, lots suivants d'un `in batches`, horloge réglée par l'essai et `post` d'un formulaire brut. Chacun s'ajoutera quand un agent en aura besoin. L'essai de la page couvre déjà le rendu, et l'action couvre le formulaire.
+**Complément du même jour : `at '<timestamp>'`.** Une étape fige l'horloge de l'application de l'essai (le `Clock` de `clock_set`), pour essayer un rappel, une échéance ou un défaut `now()` sans attendre ni configurer `[operator]`. L'instant est vérifié par `lingot check`.
+
+**Écarté pour l'instant.** Envoi de fichier, lots suivants d'un `in batches` et `post` d'un formulaire brut. Chacun s'ajoutera quand un agent en aura besoin. L'essai de la page couvre déjà le rendu, et l'action couvre le formulaire.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'agent écrit ses essais dans la langue de sa source, en quelques lignes par parcours. Une faute de nom ou de type est trouvée par `lingot check` avant d'être jouée, et `lingot test` remplace les scripts jetables et le serveur à lancer puis arrêter. Performance : rien côté serveur, qui ignore les `test`. Capacité : gagnée, un parcours par rôle se prouve et se rejoue à chaque modification. Défavorable : une déclaration et un code d'erreur de plus à lire (recette de 1,8 Kio). Les limites ci-dessus obligent encore à un navigateur pour l'envoi de fichiers.

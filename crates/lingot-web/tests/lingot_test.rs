@@ -7,7 +7,7 @@ use std::path::PathBuf;
 const TOML: &str = "name = \"t\"\n[server]\nport = 8080\n[data]\npath = \"data/t.redb\"\n[auth]\nlogin_page = \"/login\"\n[operator]\nheader = \"X-Op\"\ntoken_env = \"T_OP\"\n";
 
 const SOURCE: &str = "
-table boards (id id primary key, owner id not null references auth_user(id) on delete cascade, name text not null, price decimal(2) not null default 0);
+table boards (id id primary key, owner id not null references auth_user(id) on delete cascade, name text not null, price decimal(2) not null default 0, created_at timestamp not null default now());
 table cards (id id primary key, board_id id not null references boards(id) on delete cascade, title text not null);
 table colors (id id primary key, name text not null, unique (name));
 
@@ -35,7 +35,7 @@ end;
 policy purge_cards: operator;
 
 view board(id id) returns one as
-  select b.id, b.name, b.price, u.email as owner.email from boards b join auth_user u on u.id = b.owner where b.id = :id;
+  select b.id, b.name, b.price, b.created_at, u.email as owner.email from boards b join auth_user u on u.id = b.owner where b.id = :id;
 policy board: owns(:id) else not_found;
 
 view cards_of(board_id id) as
@@ -255,6 +255,33 @@ fn a_test_is_parsed_with_its_syntax_errors_named() {
     assert!(
         errs.iter()
             .any(|e| e == "E1001 seed folder \"../data\" is not inside the application"),
+        "{errs:#?}"
+    );
+}
+
+#[test]
+fn at_fixes_the_clock_of_the_test() {
+    let _one = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let tests = r#"
+test "a board made at a fixed instant carries it" as
+begin
+  as 'ana@example.com';
+  at '2027-03-01T08:00:00Z';
+  let b = do create_board(name => 'Mars');
+  see board(id => :b.id) expect (created_at = '2027-03-01T08:00:00Z');
+  at '2026-01-02T00:00:00+01:00';
+  let c = do create_board(name => 'Janvier');
+  see board(id => :c.id) expect (created_at = '2026-01-01T23:00:00Z');
+end;
+"#;
+    let dir = app("at", tests);
+    let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let out = run_tests(&dir, &program, None).unwrap();
+    assert!(out[0].failure.is_none(), "{:?}", out[0].failure);
+    let _ = std::fs::remove_dir_all(&dir);
+    let errs = check_errors("at-bad", "test \"t\" as begin at 'demain'; get \"/login\"; end;");
+    assert!(
+        errs.iter().any(|e| e == "E1001 `demain` is not a timestamp"),
         "{errs:#?}"
     );
 }

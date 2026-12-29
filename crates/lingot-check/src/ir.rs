@@ -3248,6 +3248,8 @@ pub enum TestKind {
     Get {
         path: String,
     },
+    /// `at '...'` : l'horloge figée à cet instant, en microsecondes.
+    At(i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]

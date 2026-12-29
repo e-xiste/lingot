@@ -498,6 +498,8 @@ pub enum TestStepKind {
     See { view: Ident, args: Vec<(Ident, TestValue)> },
     /// `get "<chemin>"` : `{x.champ}` y est remplacé par la valeur liée.
     Get { path: String },
+    /// `at '<timestamp>'` : fige l'horloge de l'application.
+    At(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
