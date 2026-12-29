@@ -2087,8 +2087,8 @@ impl Action {
                     if !crate::compile::any_expr_all(expr, &|x| matches!(x, CExpr::Param(r) if *r == q)) {
                         continue;
                     }
-                    if q < np {
-                        if self.params[q].ty == ColType::Text && !deps.contains(&q) {
+                    if let Some(def) = self.params.get(q) {
+                        if def.ty == ColType::Text && !deps.contains(&q) {
                             deps.push(q);
                         }
                     } else if let Some(more) = from.get(q - np) {
