@@ -1,0 +1,11 @@
+# lingot-kit: the glue of a Lingot extension module, without dependency.
+# Written by `lingot ext new`; not meant to be edited.
+[package]
+name = "lingot-kit"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"

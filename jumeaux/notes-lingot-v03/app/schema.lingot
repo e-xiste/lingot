@@ -74,8 +74,3 @@ table attachments (
   created_at timestamp not null default now()
 );
 
--- Toujours vide : compte les mots-clés refusés d'une liste JSON, puis le `check` défait tout.
-table kw_rejects (
-  id   id primary key,
-  word text not null
-);

@@ -118,3 +118,14 @@ Fichiers et lignes écrits par moi :
 Hors livraison (essais, effacés à la fin) : générateur de jeux, client de charge `node`, scripts d'essais Python, pilote Chrome.
 
 `unscoped` : 4. `invite_member`, `set_role`, `transfer_owner` (`members`) : un rôle donné par l'owner survit à un changement de propriétaire ; `patch_note` (`keywords`) : la jointure par le carnet de la note prouvée n'est pas visible de Lingot à travers `json_each`. `unguarded` : 2 (`notebook`, `search_index`).
+
+## Tour de correction (2026-12-29, 22:37–22:45, environ 8 minutes)
+
+Échecs annoncés : F4-02, F5-02, F6-05, S4-05 (151/155).
+
+- Sondes par `curl`/Python sur une base vide : longueurs en points de code justes ; titre `\u00a0` refusé (le `trim()` de Lingot retire tous les blancs Unicode) → F4-02. PATCH : `["😀"]`, `null`, `{"a":1}` acceptés → F6-05. Formulaire de création avec un `notebook_id` ajouté (dernière valeur gardée par Lingot) → note créée dans un autre carnet → S4-05. Page de version : aucun écart trouvé → ajout de la route d'API d'une version (hypothèse).
+- Corrections : `ws_trim` (blancs Unicode non ASCII mis à l'abri autour de `trim()`), module d'extension Rust `kw` (validation des mots-clés), champs de formulaire `nb` et `base` (action `edit_note`), vue `version_api`.
+- `lingot check` : 3 lancés, 2 en échec : E0106 (expression de plus de 32 niveaux : correction proposée, fonctions nommées, appliquée) ; E0204/E0211 (mon script de modification avait coupé les actions des carnets : erreur de ma part, réparée depuis git). Le module d'extension a passé `check` du premier coup.
+- Ressources MCP relues ou lues : `lingot://recettes/extensions` (3 083 o), `lingot://recettes/extensions-kit` (3 224 o), soit 6 307 octets.
+- Lignes écrites en plus : Rust 99 (`app/ext-src/kw/src/lib.rs`, tests compris ; le kit est généré par `lingot ext new`) ; `.lingot` 659 → 674 ; `lingot.toml` 28 → 32. `unscoped` : toujours 4.
+- Ménage : serveur d'essai arrêté par PID, `data/` et fichiers d'essai effacés.

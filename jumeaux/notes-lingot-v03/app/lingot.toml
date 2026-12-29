@@ -26,3 +26,7 @@ bad_query = "invalid"
 bad_path = "not_found"
 unsupported_media_type = "invalid"
 unauthenticated = "unauthorized"
+
+[extensions]
+budgets_per_minute = 100000
+caller_waiting = 1024

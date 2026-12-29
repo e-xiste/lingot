@@ -51,9 +51,9 @@
 </form>
 
 <h2>Modifier</h2>
-<form lingot-action="update_note" lingot-then="/notes/{{note.id}}" class="stack">
+<form lingot-action="edit_note" lingot-then="/notes/{{note.id}}" class="stack">
   <input type="hidden" name="note_id" value="{{note.id}}">
-  <input type="hidden" name="version" value="{{note.version}}">
+  <input type="hidden" name="base" value="{{note.version}}">
   <label>Titre <input name="title" value="{{note.title}}" data-testid="edit-title"></label>
   <label>Texte <textarea name="body" rows="10" data-testid="edit-body">{{note.body}}</textarea></label>
   <button data-testid="edit-submit">Enregistrer</button>
