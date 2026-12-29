@@ -19,16 +19,8 @@
         </select>
         <button ui="button small secondary" data-testid="role-submit">Changer</button>
       </form>
-      <form lingot-action="transfer_owner">
-        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-        <input type="hidden" name="user_id" value="{{m.user_id}}">
-        <button ui="button small outlined" data-testid="transfer-owner">Transférer la propriété</button>
-      </form>
-      <form lingot-action="remove_member">
-        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-        <input type="hidden" name="user_id" value="{{m.user_id}}">
-        <button ui="button small danger outlined" data-testid="remove-member">Retirer</button>
-      </form>
+      <button ui="button small outlined" form="transfer-form" name="user_id" value="{{m.user_id}}" data-testid="transfer-owner">Transférer la propriété</button>
+      <button ui="button small danger outlined" form="remove-form" name="user_id" value="{{m.user_id}}" data-testid="remove-member">Retirer</button>
       {{/if}}{{/if}}
     </div>
   </li>
@@ -36,6 +28,12 @@
 </ul>
 
 {{#if notebook.role == 'owner'}}
+<form lingot-action="transfer_owner" id="transfer-form">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+</form>
+<form lingot-action="remove_member" id="remove-form">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+</form>
 <section ui="card" class="flex flex-col gap-3" aria-labelledby="invite">
   <h2 id="invite" class="text-lg font-semibold">Inviter</h2>
   <form lingot-action="invite_member" class="flex flex-wrap items-end gap-2">
