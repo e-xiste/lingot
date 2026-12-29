@@ -320,6 +320,36 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "Current user and menu in the shared layout: layout ... load",
         include_str!("../resources/en/recettes/gabarit-commun.md"),
     ),
+    (
+        "direct",
+        "Page updated live, without reload: lingot-live attribute",
+        include_str!("../resources/en/recettes/direct.md"),
+    ),
+    (
+        "verifications",
+        "Refuse a parameter in a view: check ... else 'code' [status n] before the select",
+        include_str!("../resources/en/recettes/verifications.md"),
+    ),
+    (
+        "historique",
+        "History of a row with its authors: table ... with history, view on history(t)",
+        include_str!("../resources/en/recettes/historique.md"),
+    ),
+    (
+        "recherche",
+        "Full-text search: matches(x.col, ..., :q), order by rank desc or id desc, bounded by the policy",
+        include_str!("../resources/en/recettes/recherche.md"),
+    ),
+    (
+        "geo",
+        "Geographic search: within(x.lat, x.lon, :lat, :lon, :km) by distance, inside(...) for a map rectangle",
+        include_str!("../resources/en/recettes/geo.md"),
+    ),
+    (
+        "modules-client",
+        "The application's JavaScript: client/<name>.js and the lingot-module host, a load's data as JSON, lingot.read, lingot.act, [client] hosts",
+        include_str!("../resources/en/recettes/modules-client.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.

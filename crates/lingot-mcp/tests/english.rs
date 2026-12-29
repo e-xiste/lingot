@@ -40,6 +40,9 @@ fn strip_comment(lang: &str, line: &str) -> String {
         "toml" | "sh" | "bash" => line
             .find(" # ")
             .or_else(|| line.trim_start().starts_with('#').then_some(0)),
+        "js" | "javascript" | "rust" | "c" => line
+            .find(" //")
+            .or_else(|| line.trim_start().starts_with("//").then_some(0)),
         "html" => line.find("<!--"),
         _ => None,
     };
