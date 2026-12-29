@@ -2707,6 +2707,20 @@ fn view_args(
                         ok = false;
                     }
                 },
+                // Retour de Notes v0.4 : `limit => 50` écrit en dur. La
+                // taille voulue devient le défaut d'un paramètre : la page
+                // montre 50 lignes, `?limit=` reste borné par `max`.
+                ExprKind::Int(n) => {
+                    c.err(
+                        "E0212",
+                        ae.span,
+                        format!("`limit` must be a {owner} parameter, not a literal"),
+                        format!(
+                            "declare `limit int = {n}` on the {owner} and pass `limit => :limit`: the {owner} shows {n} rows by default, and `?limit=` may ask for 1 to {max}"
+                        ),
+                    );
+                    ok = false;
+                }
                 _ => {
                     c.err("E0212", ae.span, format!("`limit` must be a {owner} parameter"), fix);
                     ok = false;

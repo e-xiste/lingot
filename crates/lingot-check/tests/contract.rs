@@ -674,8 +674,21 @@ fn limit_is_passed_only_to_a_view_with_max_and_only_from_an_int_parameter() {
         "is not paged",
     );
     // La valeur vient d'un paramètre `int` de la page.
+    // Un littéral (retour de Notes v0.4, 30 décembre 2026) : la correction
+    // en fait le défaut du paramètre, et cette forme compile.
     refused_with(
         &format!("{sized}\n{}", page("", ", limit => 10")),
+        html,
+        "E0212",
+        "`limit` must be a page parameter, not a literal",
+        "declare `limit int = 10` on the page and pass `limit => :limit`",
+    );
+    prog_with(
+        &format!("{sized}\n{}", page(", limit int = 10", ", limit => :limit")),
+        html,
+    );
+    refused_with(
+        &format!("{sized}\n{}", page("", ", limit => 'x'")),
         html,
         "E0212",
         "`limit` must be a page parameter",

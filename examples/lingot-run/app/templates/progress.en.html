@@ -81,7 +81,7 @@
 <li><span class="tag tag-todo">To do</span>Tests declared in the source.</li>
 <li><span class="tag tag-todo">To do</span>A permanent test bench: at every version, fresh agents write several applications.</li>
 <li><span class="tag tag-todo">To do</span>Language versions and a tool to move from one version to the next.</li>
-<li><span class="tag tag-todo">To do</span>Agent-facing documentation in English.</li>
+<li><span class="tag tag-done">Done</span>Agent-facing documentation in English.</li>
 </ul>
 
 <h3>6. Make the project exist</h3>
@@ -100,6 +100,7 @@
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 29, 2026</dt>
+<dd><p><strong>MCP documentation in English.</strong> <code>lingot mcp --lang en</code> serves the core, the references, the 63 recipes, the 113 error sheets and the component sheets in English. The addresses are the same, and the code examples identical except for comments, which a test checks: <a href="/docs/agents/#connect">connect the server</a>.</p></dd>
 <dd><p><strong>Tests written in Lingot.</strong> A <code>test</code> declaration plays a path per role (<code>as</code>, <code>do</code>, <code>see</code>, <code>get</code>, <code>expect</code>). <code>lingot check</code> checks it with the source, and <code>lingot test</code> replays it on a fresh data file. The agent has no more scripts to write in Python or <code>curl</code>: <a href="/docs/commands/#test">the command</a>.</p></dd>
 <dd><p><strong>Production.</strong> An MCP recipe for deploying in a container, checked command by command; <code>/_lingot/health</code> answers 503 when storage can no longer serve; at rest, the server gives back its cache (Atlas: 314 → 35 MB).</p></dd>
 <dd><p><strong>Feedback from Atlas.</strong> A page picks its view from its parameters (<code>load ... when (...) or ...</code>), an API sorts its <code>array(...)</code> by <code>?sort=</code>, and a decimal comes out as an exact JSON number.</p></dd>
