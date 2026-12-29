@@ -73,6 +73,8 @@ pub struct Server {
     dev: Option<Dev>,
     /// Dossier du journal d'usage ; `None` : pas de journal.
     log_dir: Option<std::path::PathBuf>,
+    /// Langue des ressources servies (issue #16).
+    lang: resources::Lang,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -103,7 +105,17 @@ const TOOLS: &str = r#"[{"name":"lingot_check","description":"Check a Lingot app
 
 impl Server {
     pub fn new(log_dir: Option<std::path::PathBuf>) -> Server {
-        Server { dev: None, log_dir }
+        Server {
+            dev: None,
+            log_dir,
+            lang: resources::Lang::Fr,
+        }
+    }
+
+    /// Le même serveur, ses ressources dans la langue `lang`.
+    pub fn with_lang(mut self, lang: resources::Lang) -> Server {
+        self.lang = lang;
+        self
     }
 
     /// Ajoute une ligne au journal d'usage.
@@ -491,7 +503,7 @@ impl Server {
             }
             "ping" => "{}".to_string(),
             "resources/list" => {
-                let items: Vec<String> = resources::fixed()
+                let items: Vec<String> = resources::fixed_in(self.lang)
                     .iter()
                     .map(|r| {
                         format!(
@@ -508,7 +520,7 @@ impl Server {
                 )
             }
             "resources/templates/list" => {
-                let items: Vec<String> = resources::TEMPLATES
+                let items: Vec<String> = resources::templates_in(self.lang)
                     .iter()
                     .map(|(uri, name, description)| {
                         format!(
@@ -538,7 +550,7 @@ impl Server {
                 let found = if uri.len() > MAX_URI {
                     None
                 } else {
-                    resources::read(uri)
+                    resources::read_in(self.lang, uri)
                 };
                 match found {
                     Some(text) => format!(
@@ -674,7 +686,7 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<Op
 
 /// Commande `lingot mcp`. Le journal d'usage va dans `.lingot/` du
 /// répertoire courant.
-pub fn run() {
-    let mut server = Server::new(Some(".lingot".into()));
+pub fn run(lang: resources::Lang) {
+    let mut server = Server::new(Some(".lingot".into())).with_lang(lang);
     server.serve(std::io::stdin().lock(), std::io::stdout().lock());
 }

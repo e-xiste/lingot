@@ -14,7 +14,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp [--lang en]"
     );
     ExitCode::from(2)
 }
@@ -570,9 +570,21 @@ fn main() -> ExitCode {
         ["ext", "new", app, name] => ext::new(app, name),
         ["ext", "build", app, name] => ext::build(app, name),
         ["mcp"] => {
-            lingot_mcp::run();
+            lingot_mcp::run(lingot_mcp::resources::Lang::Fr);
             ExitCode::SUCCESS
         }
+        ["mcp", "--lang", lang] => match lingot_mcp::resources::Lang::parse(lang) {
+            Some(l) => {
+                lingot_mcp::run(l);
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!(
+                    "error: unknown language `{lang}`\n  fix: write `lingot mcp --lang en` or `--lang fr` (the default)"
+                );
+                ExitCode::from(2)
+            }
+        },
         ["serve", app] => serve(app, lingot_web::Mode::Serve, args.iter().any(|a| a == "--takeover")),
         ["dev", app] => match dev_host(&args) {
             Ok(host) => serve_on(app, lingot_web::Mode::Dev, false, host),

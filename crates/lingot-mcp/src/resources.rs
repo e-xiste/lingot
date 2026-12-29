@@ -7,6 +7,27 @@
 //! commun est celui du chemin de démarrage ([`startup_bytes`]) : ce qu'un
 //! agent lit forcément avant d'écrire sa première ligne.
 
+/// Langue de la documentation servie (issue #16) : le français par défaut,
+/// l'anglais par `lingot mcp --lang en`. Les URI ne changent pas ; une
+/// ressource sans traduction est servie en français.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Lang {
+    #[default]
+    Fr,
+    En,
+}
+
+impl Lang {
+    /// `fr` ou `en`.
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s {
+            "fr" => Some(Lang::Fr),
+            "en" => Some(Lang::En),
+            _ => None,
+        }
+    }
+}
+
 pub struct Resource {
     pub uri: String,
     pub name: &'static str,
@@ -16,6 +37,70 @@ pub struct Resource {
 
 const SPEC: &str = include_str!("../resources/spec.md");
 const ERRORS: &str = include_str!("../resources/erreurs.txt");
+const SPEC_EN: &str = include_str!("../resources/en/spec.md");
+const ERRORS_EN: Option<&str> = None;
+
+/// Traductions anglaises (issue #16), même nom que la française :
+/// (nom, description, texte).
+const REFS_EN: &[(&str, &str, &str)] = &[
+    (
+        "donnees",
+        "Reference, data: file type, history, function, columns, parameter defaults",
+        include_str!("../resources/en/ref/donnees.md"),
+    ),
+    (
+        "vues",
+        "Reference, views: joins, aggregates, sorting, array, nested object, total per row, check, generate_series, scan, refused, performance",
+        include_str!("../resources/en/ref/vues.md"),
+    ),
+    (
+        "expressions",
+        "Reference, expressions: functions, contains, case, arithmetic, interval, extract, text",
+        include_str!("../resources/en/ref/expressions.md"),
+    ),
+    (
+        "actions",
+        "Reference, actions: let, on conflict, counted rows, redirect, error codes, built-in auth_* actions",
+        include_str!("../resources/en/ref/actions.md"),
+    ),
+    (
+        "acces",
+        "Reference, access policies: allowed writes (E0305), unscoped, roles, 403",
+        include_str!("../resources/en/ref/acces.md"),
+    ),
+    (
+        "pages",
+        "Reference, pages: query parameters, load ... or, layout ... load, reserved paths, download",
+        include_str!("../resources/en/ref/pages.md"),
+    ),
+    (
+        "gabarits",
+        "Reference, templates and forms: request.* paths, forbidden things, a form's error and input",
+        include_str!("../resources/en/ref/gabarits.md"),
+    ),
+    (
+        "api",
+        "Reference, JSON API: parameters, responses, errors, returns, rows only, several views on one route",
+        include_str!("../resources/en/ref/api.md"),
+    ),
+];
+const RECIPES_EN: &[(&str, &str, &str)] = &[];
+
+/// La version anglaise d'une référence ou d'une recette, si elle existe.
+fn english(
+    list: &'static [(&'static str, &'static str, &'static str)],
+    slug: &str,
+) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    list.iter().find(|r| r.0 == slug)
+}
+
+/// Les noms des références et recettes déjà traduites, pour les essais.
+pub fn translated() -> (Vec<&'static str>, Vec<&'static str>) {
+    (
+        REFS_EN.iter().map(|r| r.0).collect(),
+        RECIPES_EN.iter().map(|r| r.0).collect(),
+    )
+}
 
 /// Références par sujet : ce que le cœur ne dit pas, lu à la demande.
 /// (nom, description, texte)
@@ -767,9 +852,19 @@ pub const EXAMPLE: &[(&str, &str)] = example_files![
 
 /// L'application d'exemple, tous fichiers concaténés avec leur chemin.
 pub fn example() -> String {
-    let mut out = String::from(
-        "# Application d'exemple : carnets de notes partagés\n\nUne application Lingot complète. Chaque fichier est précédé de son chemin.\n",
-    );
+    example_in(Lang::Fr)
+}
+
+/// L'application d'exemple, son en-tête dans la langue demandée.
+pub fn example_in(lang: Lang) -> String {
+    let mut out = String::from(match lang {
+        Lang::Fr => {
+            "# Application d'exemple : carnets de notes partagés\n\nUne application Lingot complète. Chaque fichier est précédé de son chemin.\n"
+        }
+        Lang::En => {
+            "# Example application: shared notebooks\n\nA complete Lingot application. Each file is preceded by its path.\n"
+        }
+    });
     for (path, text) in EXAMPLE {
         out.push_str("\n=== app/");
         out.push_str(path);
@@ -791,8 +886,18 @@ pub struct Sheet {
 }
 
 pub fn sheets() -> Vec<Sheet> {
+    sheets_in(Lang::Fr)
+}
+
+/// Les fiches d'erreur dans la langue demandée (le français s'il n'y a pas
+/// de traduction).
+pub fn sheets_in(lang: Lang) -> Vec<Sheet> {
+    let text = match (lang, ERRORS_EN) {
+        (Lang::En, Some(en)) => en,
+        _ => ERRORS,
+    };
     let mut out = Vec::new();
-    for block in ERRORS.split("\n# ").map(|b| b.trim_start_matches("# ")) {
+    for block in text.split("\n# ").map(|b| b.trim_start_matches("# ")) {
         let Some((head, rest)) = block.split_once('\n') else {
             continue;
         };
@@ -820,6 +925,8 @@ pub fn sheets() -> Vec<Sheet> {
     out
 }
 
+const CONTEXT_EN: &str = "Context of the examples: a table `notes (id, owner, title, color, pinned, due)`, a view `my_notes()`, an action `add_note(title)` and a page `/` that loads `notes = my_notes()`.";
+
 const CONTEXT: &str = "Contexte des exemples : une table `notes (id, owner, title, color, pinned, due)`, une vue `my_notes()`, une action `add_note(title)` et une page `/` qui charge `notes = my_notes()`.";
 
 fn fence(kind: &str) -> &'static str {
@@ -832,16 +939,31 @@ fn fence(kind: &str) -> &'static str {
 
 /// Texte d'une fiche : cause, exemple fautif, exemple corrigé.
 pub fn sheet_text(s: &Sheet) -> String {
-    let mut out = format!("# {} : {}\n\n{}\n", s.code, s.title, s.cause);
+    sheet_text_in(Lang::Fr, s)
+}
+
+/// Texte d'une fiche, ses intitulés dans la langue demandée.
+pub fn sheet_text_in(lang: Lang, s: &Sheet) -> String {
+    let (sep, bad, good, drop, context) = match lang {
+        Lang::Fr => (
+            " : ",
+            "Fautif :",
+            "Corrigé :",
+            "Corrigé : supprime cette déclaration.",
+            CONTEXT,
+        ),
+        Lang::En => (": ", "Wrong:", "Fixed:", "Fixed: remove this declaration.", CONTEXT_EN),
+    };
+    let mut out = format!("# {}{sep}{}\n\n{}\n", s.code, s.title, s.cause);
     if s.bad.0 != "none" {
-        out.push_str(&format!("\nFautif :\n```{}\n{}\n```\n", fence(s.bad.0), s.bad.1));
+        out.push_str(&format!("\n{bad}\n```{}\n{}\n```\n", fence(s.bad.0), s.bad.1));
         if s.good.1.is_empty() {
-            out.push_str("\nCorrigé : supprime cette déclaration.\n");
+            out.push_str(&format!("\n{drop}\n"));
         } else {
-            out.push_str(&format!("\nCorrigé :\n```{}\n{}\n```\n", fence(s.good.0), s.good.1));
+            out.push_str(&format!("\n{good}\n```{}\n{}\n```\n", fence(s.good.0), s.good.1));
         }
         out.push('\n');
-        out.push_str(CONTEXT);
+        out.push_str(context);
         out.push('\n');
     }
     out
@@ -849,6 +971,62 @@ pub fn sheet_text(s: &Sheet) -> String {
 
 /// Ressources fixes (les fiches d'erreur passent par un gabarit d'URI).
 pub fn fixed() -> Vec<Resource> {
+    fixed_fr()
+}
+
+/// Ressources fixes dans la langue demandée : chacune en anglais si sa
+/// traduction existe, en français sinon.
+pub fn fixed_in(lang: Lang) -> Vec<Resource> {
+    let mut out = fixed_fr();
+    if lang == Lang::Fr {
+        return out;
+    }
+    for r in &mut out {
+        if r.uri == "lingot://spec" {
+            r.name = "Lingot v0: the core";
+            r.description = "The core, to read first: project, types, one declaration of each kind, templates, forms, tools, and the index that names the resource to read for each topic.";
+            r.text = SPEC_EN.to_string();
+        } else if r.uri == "lingot://exemples/notes" {
+            r.name = "Example application";
+            r.description = "A complete application (shared notebooks), every file with its path. Read it before your first application.";
+            r.text = example_in(Lang::En);
+        } else if let Some(slug) = r.uri.strip_prefix("lingot://ref/") {
+            if let Some(t) = english(REFS_EN, slug) {
+                r.name = "Reference";
+                r.description = t.1;
+                r.text = t.2.to_string();
+            }
+        } else if let Some(slug) = r.uri.strip_prefix("lingot://recettes/")
+            && let Some(t) = english(RECIPES_EN, slug)
+        {
+            r.name = "Recipe";
+            r.description = t.1;
+            r.text = t.2.to_string();
+        }
+    }
+    out
+}
+
+/// Gabarits d'URI dans la langue demandée.
+pub fn templates_in(lang: Lang) -> Vec<(&'static str, &'static str, &'static str)> {
+    match lang {
+        Lang::Fr => TEMPLATES.to_vec(),
+        Lang::En => vec![
+            (
+                TEMPLATES[0].0,
+                "Error sheet",
+                "Cause, wrong example and fixed example of a compiler error code (E0101 to E0803)",
+            ),
+            (
+                TEMPLATES[1].0,
+                "Component sheet",
+                "Element, options, requirements, rules and example of a ui=\"...\" component (names: lingot://ui)",
+            ),
+        ],
+    }
+}
+
+fn fixed_fr() -> Vec<Resource> {
     let mut out = vec![
         Resource {
             uri: "lingot://spec".into(),
@@ -896,6 +1074,34 @@ pub fn fixed() -> Vec<Resource> {
 
 /// Contenu d'une ressource, fiches d'erreur comprises.
 pub fn read(uri: &str) -> Option<String> {
+    read_in(Lang::Fr, uri)
+}
+
+/// Contenu d'une ressource dans la langue demandée (en français si elle n'a
+/// pas de traduction).
+pub fn read_in(lang: Lang, uri: &str) -> Option<String> {
+    if lang == Lang::En {
+        if let Some(code) = uri.strip_prefix("lingot://erreurs/") {
+            let code = code.to_ascii_uppercase();
+            return sheets_in(lang)
+                .iter()
+                .find(|s| s.code == code)
+                .map(|s| sheet_text_in(lang, s));
+        }
+        if let Some(slug) = uri.strip_prefix("lingot://recettes/")
+            && let Some(t) = english(RECIPES_EN, &slug.to_ascii_lowercase())
+        {
+            return Some(t.2.to_string());
+        }
+        if let Some(slug) = uri.strip_prefix("lingot://ref/")
+            && let Some(t) = english(REFS_EN, &slug.to_ascii_lowercase())
+        {
+            return Some(t.2.to_string());
+        }
+        if uri == "lingot://spec" || uri == "lingot://exemples/notes" {
+            return fixed_in(lang).into_iter().find(|r| r.uri == uri).map(|r| r.text);
+        }
+    }
     if uri.starts_with(crate::ui::SHEET_PREFIX) {
         return crate::ui::read(uri);
     }
