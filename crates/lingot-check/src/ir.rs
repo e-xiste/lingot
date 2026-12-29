@@ -2068,8 +2068,41 @@ impl Action {
     /// dans le calcul de la valeur (`values (:body)`, `set body =
     /// trim(:body)`, `do update set`), la limite de la colonne (la plus
     /// grande s'il en remplit plusieurs). Un paramètre passé par un `let`
-    /// n'y compte pas : un `let` s'arrête à 65 536 octets (`overflow`).
+    /// (`let b = trim(:body)`, puis `values (:b)`) compte aussi, pour la
+    /// limite de la colonne bornée à `TEXT_MAX_BYTES`, la plus grande valeur
+    /// qu'un `let` tienne (retours de Notes v0.3, 29 décembre 2026 : 20 000
+    /// « é » d'un formulaire répondaient 413).
     pub fn text_room(&self, schema: &Schema) -> usize {
+        let np = self.params.len();
+        // Pour chaque `let` (rangé après les paramètres), les paramètres
+        // `text` dont sa valeur dépend, de proche en proche.
+        let mut from: Vec<Vec<usize>> = vec![Vec::new(); self.nlets];
+        for st in &self.stmts {
+            if let CStmt::Let { param, expr } = st
+                && *param >= np
+                && *param - np < from.len()
+            {
+                let mut deps = Vec::new();
+                for q in 0..np + self.nlets {
+                    if !crate::compile::any_expr_all(expr, &|x| matches!(x, CExpr::Param(r) if *r == q)) {
+                        continue;
+                    }
+                    if q < np {
+                        if self.params[q].ty == ColType::Text && !deps.contains(&q) {
+                            deps.push(q);
+                        }
+                    } else if let Some(more) = from.get(q - np) {
+                        for &d in more {
+                            if !deps.contains(&d) {
+                                deps.push(d);
+                            }
+                        }
+                    }
+                }
+                from[*param - np] = deps;
+            }
+        }
+        let from = &from;
         let mut room: Vec<(usize, usize)> = Vec::new();
         let mut note = |table: usize, col: usize, e: &CExpr| {
             let Some(c) = schema.tables[table].cols.get(col) else {
@@ -2081,13 +2114,22 @@ impl Action {
             // Rapport n° 67 (m4) : le paramètre tel quel, ou pris dans le
             // calcul de la valeur écrite (`trim(:body)`, `:a || :b`), qui
             // suit lui aussi la limite de la colonne (`Exec::eval_into`).
+            let mut grant = |p: usize, max: usize| match room.iter_mut().find(|r| r.0 == p) {
+                Some(r) => r.1 = r.1.max(max),
+                None => room.push((p, max)),
+            };
             for (p, _) in self.params.iter().enumerate().filter(|(_, d)| d.ty == ColType::Text) {
-                if !crate::compile::any_expr_all(e, &|x| matches!(x, CExpr::Param(q) if *q == p)) {
-                    continue;
+                if crate::compile::any_expr_all(e, &|x| matches!(x, CExpr::Param(q) if *q == p)) {
+                    grant(p, max);
                 }
-                match room.iter_mut().find(|r| r.0 == p) {
-                    Some(r) => r.1 = r.1.max(max),
-                    None => room.push((p, max)),
+            }
+            for (k, deps) in from.iter().enumerate() {
+                if !deps.is_empty()
+                    && crate::compile::any_expr_all(e, &|x| matches!(x, CExpr::Param(q) if *q == np + k))
+                {
+                    for &p in deps {
+                        grant(p, max.min(TEXT_MAX_BYTES));
+                    }
                 }
             }
         };

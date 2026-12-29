@@ -238,3 +238,27 @@ fn a_table_with_history_keeps_the_limit_in_its_copy() {
     // La copie n'est pas une seconde ligne du rapport.
     assert_eq!(report::raised_columns(&p).len(), 1);
 }
+
+#[test]
+fn a_parameter_passed_through_a_let_still_opens_the_body() {
+    // Retours de Notes v0.3 (29 décembre 2026) : `let b = trim(:body)` puis
+    // `values (:b)` laissait le corps à 64 Kio, et 20 000 « é » envoyés par
+    // un formulaire (120 000 octets encodés) répondaient 413. Le `let`
+    // compte désormais, pour la limite de la colonne bornée à ce qu'un
+    // `let` tient (65 536 octets).
+    let extra = "
+action clean(body text, title text) as begin
+  let b = trim(:body);
+  let c = lower(:b);
+  insert into notes (body, title) values (:c, :title);
+end;
+policy clean: authenticated;
+";
+    let p = ok(
+        TOML,
+        &format!("{}{extra}", notes("body text not null max_bytes 4194304")),
+    );
+    let a = p.actions.iter().find(|a| a.name == "clean").unwrap();
+    assert_eq!(a.text_room(&p.schema), 65_536);
+    assert_eq!(a.body_bytes(&p.schema), 65_536 + 3 * 65_536);
+}
