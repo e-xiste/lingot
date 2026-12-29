@@ -1,0 +1,6 @@
+<li data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}">
+  {{#if n.pinned}}<span class="pin" title="Épinglée">📌</span>{{/if}}
+  <a data-testid="note-link" href="/notes/{{n.id}}">{{n.title}}</a>
+  <time class="muted" data-testid="note-updated-at" data-updated-at="{{n.updated_at}}">{{n.updated_at}}</time>
+  {{#each n.keywords as w}}<span class="tag" data-testid="keyword" data-word="{{w}}">{{w}}</span>{{/each}}
+</li>

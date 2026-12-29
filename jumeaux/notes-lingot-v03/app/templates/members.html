@@ -1,0 +1,51 @@
+<h1>Membres de {{notebook.name}}</h1>
+<p><a href="/notebooks/{{notebook.id}}">Retour au carnet</a></p>
+<ul class="list">
+  {{#each members.rows as m}}
+  <li data-testid="member-row" data-user-id="{{m.user_id}}" data-email="{{m.email}}" data-role="{{m.role}}">
+    <strong>{{m.name}}</strong> <span class="muted">{{m.email}} · {{m.role}}</span>
+    {{#if notebook.role == 'owner'}}{{#if m.role != 'owner'}}
+    <span class="actions">
+      <form lingot-action="set_role" class="inline">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <select name="role" data-testid="role-select" aria-label="Rôle">
+          <option value="editor" {{#if m.role == 'editor'}}selected{{/if}}>editor</option>
+          <option value="reader" {{#if m.role == 'reader'}}selected{{/if}}>reader</option>
+        </select>
+        <button data-testid="role-submit">Changer</button>
+      </form>
+      <form lingot-action="remove_member" class="inline">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button data-testid="remove-member">Retirer</button>
+      </form>
+      <form lingot-action="transfer_owner" class="inline">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button data-testid="transfer-owner">Transférer la propriété</button>
+      </form>
+    </span>
+    {{/if}}{{/if}}
+  </li>
+  {{/each}}
+</ul>
+
+{{#if notebook.role == 'owner'}}
+<h2>Inviter</h2>
+<form lingot-action="invite_member" class="row">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label>Adresse e-mail <input name="email" inputmode="email" data-testid="invite-email"></label>
+  <label>Rôle <select name="role" data-testid="invite-role">
+    <option value="editor">editor</option>
+    <option value="reader">reader</option>
+  </select></label>
+  <button data-testid="invite-submit">Inviter</button>
+</form>
+{{else}}
+<form lingot-action="remove_member" lingot-then="/">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input type="hidden" name="user_id" value="{{me.id}}">
+  <button data-testid="leave">Quitter le carnet</button>
+</form>
+{{/if}}
