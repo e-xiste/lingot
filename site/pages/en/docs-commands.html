@@ -162,6 +162,30 @@ acme_webroot = "/var/lib/lingot/acme"   # optional, for certbot --webroot
 <li>Ports 443 and 80: give the service the <code>CAP_NET_BIND_SERVICE</code> capability (see the systemd unit), never the root account.</li>
 </ul>
 
+<h3 id="container">In a container</h3>
+<p>Next to <code>app/</code>, the <code>lingot</code> binary and this <code>Dockerfile</code>. <code>lingot check</code> runs at build time: a faulty source gives no image. <code>[data] path</code> is read from the folder the server starts in, hence the <code>/srv/data</code> volume.</p>
+```dockerfile
+FROM debian:trixie-slim
+COPY lingot /usr/local/bin/lingot
+COPY app /srv/app
+WORKDIR /srv
+RUN lingot check app && mkdir data && chown 65534:65534 data
+USER 65534
+VOLUME /srv/data
+EXPOSE 8080
+CMD ["lingot", "serve", "app", "--port", "8080"]
+```
+<p>Updating: build, stop (<code>docker stop</code> sends SIGTERM and the requests in progress finish), migrate, start, check.</p>
+```sh
+docker build -t app:2 .
+docker stop -t 15 app && docker rm app
+docker run --rm -v app-data:/srv/data app:2 lingot migrate app --dry-run
+docker run --rm -v app-data:/srv/data app:2 lingot migrate app
+docker run -d --name app --restart unless-stopped -p 127.0.0.1:8080:8080 -v app-data:/srv/data app:2
+curl -fsS 127.0.0.1:8080/_lingot/health
+```
+<p><code>/_lingot/health</code> answers <code>ok</code>, or 503 with <code>storage_closed</code> or <code>storage_broken</code>. Hot backup: <code>docker exec app lingot backup app /srv/data/backup.lingot</code>. In a container, an update stops service for the length of the restart; for no downtime, see below.</p>
+
 <h3 id="update">Updating without downtime</h3>
 <p>A new binary or a new source takes over without losing a request. Replace the binary (at the same path) or the source, then send SIGUSR2 to the server:</p>
 ```sh

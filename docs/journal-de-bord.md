@@ -1713,3 +1713,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - #31 : cache de stockage rendu après 5 min sans requête (Atlas 314 → 35 Mo) ; redb 5.0.1 copié dans vendor/redb avec deux méthodes.
   Note : `poc/demo/Dockerfile.lingot` (gelé) ne copie pas `vendor/` ; reconstruire l'image du POC depuis main demande d'y ajouter `COPY vendor vendor`.
 - Test instable relevé le 29 décembre : `batches_guard::two_jobs_that_feed_each_other_end_with_the_rows_of_their_start` (ligne 350, 1 travail en file au lieu de 2), environ 1 fois sur 5 sous charge ; il échouait déjà avant #31. Défaut de l'essai : sous charge, `l2i` finit dans son action et n'inscrit pas de travail ; l'essai accepte maintenant un ou deux travaux, et les totaux vérifient toujours ce que `l2i` a copié.
+- #17 : recette `deploiement` (conteneur) vérifiée sur examples/notes ; `/_lingot/health` répond 503 `storage_closed` ou `storage_broken`.

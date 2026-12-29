@@ -78,8 +78,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://spec",
-        12_100,
-        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence. 23 décembre 2026 (issue #5) : l'index cite chaque recette, `recettes/visiteur` comprise",
+        12_150,
+        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence. 23 décembre 2026 (issue #5) : l'index cite chaque recette, `recettes/visiteur` comprise ; 29 décembre 2026 (#17) : `recettes/deploiement`",
     ),
     (
         "lingot://exemples/notes",
@@ -187,6 +187,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "lingot://recettes/exports",
         2_350,
         "28 décembre 2026 (issue #38) : `as json`, `max n`, `as csv plain` et `sort => :sort`, faute desquels l'agent d'Atlas v0.3 a écrit un module Rust de 215 lignes",
+    ),
+    (
+        "lingot://recettes/deploiement",
+        2_150,
+        "29 décembre 2026 (#17) : la chaîne entière (image, arrêt, migration, lancement, santé, import, sauvegarde), vérifiée commande par commande sur examples/notes ; la couper renverrait l'agent chercher dans trois recettes",
     ),
     (
         "lingot://recettes/exploitation",
@@ -421,6 +426,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "exploitation",
         "Servir, importer des CSV, essayer par HTTP",
         include_str!("../resources/recettes/exploitation.md"),
+    ),
+    (
+        "deploiement",
+        "Déployer en conteneur : Dockerfile, lingot check à la construction, migration, /_lingot/health, sauvegarde à chaud",
+        include_str!("../resources/recettes/deploiement.md"),
     ),
     (
         "production",

@@ -3989,7 +3989,12 @@ impl App {
             Found::Hit(Target::Api(i), _) if live.program.apis[i].operator && !self.operator(&live, req.headers()) => {
                 no_route(req.headers())
             }
-            Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+            // #17 : 503 et la raison quand le stockage ne peut plus servir,
+            // pour qu'un orchestrateur relance le service.
+            Found::Hit(Target::Health, _) => match self.store.health() {
+                Ok(()) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+                Err(why) => base(StatusCode::SERVICE_UNAVAILABLE, "text/plain; charset=utf-8", why),
+            },
             // Sans le secret de l'opérateur : la réponse d'une route inconnue.
             Found::Hit(Target::Jobs, _) => {
                 if !self.operator(&live, req.headers()) {

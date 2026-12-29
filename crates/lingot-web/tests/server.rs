@@ -939,3 +939,25 @@ async fn computed_text_and_values_read_in_an_action() {
         (400, "{\"error\":{\"code\":\"overflow\"}}")
     );
 }
+
+/// #17 (29 décembre 2026) : `/_lingot/health` dit 503 et pourquoi quand le
+/// stockage ne sert plus, pour qu'un orchestrateur relance le service.
+#[tokio::test]
+async fn health_says_503_once_the_storage_is_closed() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let program = lingot_web::load_program(&root.join("reference/todo/app")).unwrap();
+    let dir = std::env::temp_dir().join(format!("lingot-web-{}-health", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = App::new(store.clone(), program, None, false).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(lingot_web::serve_on(app, listener));
+    let r = send(port, "GET", "/_lingot/health", &[], "").await;
+    assert_eq!((r.status, r.body.as_str()), (200, "ok"));
+    store.close().unwrap();
+    let r = send(port, "GET", "/_lingot/health", &[], "").await;
+    assert_eq!((r.status, r.body.as_str()), (503, "storage_closed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

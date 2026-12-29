@@ -615,6 +615,22 @@ impl Store {
         Ok(())
     }
 
+    /// État pour `GET /_lingot/health` (#17) : `Err` si la base est fermée,
+    /// ou si le journal et le fichier ont tous deux refusé d'écrire
+    /// (`BROKEN`). N'attend jamais une écriture en cours : le journal tenu
+    /// par elle vaut un état sain.
+    pub fn health(&self) -> Result<(), &'static str> {
+        if self.shared().db.is_none() {
+            return Err("storage_closed");
+        }
+        let broken = match self.wal.try_lock() {
+            Ok(g) => g.as_ref().is_some_and(|w| w.broken),
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().as_ref().is_some_and(|w| w.broken),
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        };
+        if broken { Err("storage_broken") } else { Ok(()) }
+    }
+
     /// Exécute `f` dans une transaction d'écriture, validée si `f` rend `Ok`.
     /// `durable` : l'écriture dure avant que `write` rende la main (`fsync`
     /// du journal d'écriture, ou de redb sans journal).

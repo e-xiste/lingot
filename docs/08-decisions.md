@@ -6995,3 +6995,15 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - Essais : `crates/lingot-store/tests/release_cache.rs` (vidage, lecture ouverte avant le vidage, relecture identique, écriture qui suit) et un essai unitaire de la règle de repos.
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
+
+## Déployer en conteneur : une recette vérifiée, et une santé qui dit 503 (29 décembre 2026, #17)
+
+**Manque.** Le MCP disait comment servir derrière Caddy, en TLS natif et sous systemd, mais rien d'une chaîne conteneur. Un agent qui livre devait donc trouver seul où vit la base (`[data] path` se lit depuis le dossier de lancement ; je m'y suis moi-même trompé le même jour), quel utilisateur l'écrit, dans quel ordre arrêter et migrer, et comment sauvegarder à chaud. `/_lingot/health` répondait `ok` en toutes circonstances, même base fermée : un orchestrateur ne pouvait rien en tirer.
+
+**Changement.**
+- Recette `lingot://recettes/deploiement` : un Dockerfile de neuf lignes (`lingot check` à la construction, volume `/srv/data`, utilisateur sans droits), puis l'ordre de mise à jour (construire, arrêter, migrer à blanc, migrer, lancer, vérifier la santé), le premier import, la sauvegarde à chaud par `docker exec` et la restauration.
+- Chaque commande a été passée sur `examples/notes` avec Docker : construction, migration (`nothing to migrate`, code 0), santé `ok`, page de connexion en 200, sauvegarde par le socket du serveur, arrêt sur SIGTERM en 278 ms avec la base fermée, restauration qui garde l'ancienne base.
+- `Store::health` et `GET /_lingot/health` : 503 et `storage_closed` ou `storage_broken`. La santé lit le verrou du journal sans l'attendre : une écriture en cours vaut un état sain, et une sonde ne reste jamais bloquée derrière une écriture longue.
+- Essai : `server.rs`, `health_says_503_once_the_storage_is_closed`.
+
+**Face à l'objectif.** Rapidité et coût : l'agent qui livre copie une chaîne vérifiée au lieu de la reconstituer par essais. Les deux pièges (chemin des données, ordre arrêt puis migration) sont écrits là où il les rencontre. Performance : la santé ne fait aucune requête. Capacité : gagnée ; systemd et la reprise sans coupure restent dans la recette `production`. Défavorable : en conteneur, une mise à jour coupe le service le temps du redémarrage (moins d'une seconde mesurée ici), parce qu'une seule instance écrit la base. La recette le dit, avec la voie sans coupure.
