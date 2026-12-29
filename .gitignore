@@ -22,3 +22,4 @@ essais/
 /crates/lingot-ext/fixtures/fichiers/target/
 /crates/lingot-ext/fixtures/r63/target/
 /kit/lingot-kit/target/
+__pycache__/
