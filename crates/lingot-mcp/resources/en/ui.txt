@@ -1,0 +1,225 @@
+## button
+req: icon only: a name (`<span ui="tooltip">`, `<span class="sr-only">` or `aria-label`)
+req: `<a>`: an `href`
+rule: `<a href>` to go to a page, `<button>` to submit a form or open a dialog
+## input
+req: with `calendar`: `data-calendar-label`, the name of its button
+rule: `calendar`: `type="date"`, literal `min` ≤ `max`, no `step`, no `lingot-live`
+## textarea
+rule: a single field per `<label>`
+rule: `markdown`: `data-markdown-labels`, 10 labels separated by `|`; outside `lingot-live`; rendered by `{{markdown x}}` (`lingot://recettes/markdown`)
+## select
+rule: `filter`: no `multiple` (`ui="multiselect"`), no `size`, outside `lingot-live`
+rule: preselection: `{{#if}}` around `<option selected>`
+## multiselect
+req: `multiple`
+req: `data-multiselect-labels`: remove, none, one, `#` results
+rule: parameter `json = null`, the list of `id`s (`[3,8]`): `lingot://recettes/selecteurs`
+rule: outside `lingot-live`, without `size`
+## reference
+req: `data-reference-labels`: none, one, `#` results, failure
+rule: view: one `text` read by `matches`, `select x.id, <non-null text> as label`, `limit` ≤ 50; the action rereads it for the `id` received: `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`
+## checkbox
+rule: `name`: a `bool` parameter of the action; unticked, it sends `false`
+## radio
+rule: one `<label>` per button; the group in a `<fieldset>` with its `<legend>`
+## switch
+rule: like `checkbox`: a `bool` parameter, `false` when off
+## file
+rule: `name`: a `file` parameter of the action (`lingot://recettes/fichiers`)
+## label
+req: a text: it names the field
+rule: a single field per `<label>`; or `<label for="id">` outside the field
+## error
+req: right after its `ui` field with a literal `name`, in a `lingot-action` form
+rule: one per field, with a text, neither `hidden` nor `aria-hidden`, opened and closed in the same block; shown only if the submission fails on that field (`request.error_field`)
+## form
+req: `lingot-action`
+req: `data-form-offline`
+req: `data-form-failed`
+req: `data-form-expired`
+rule: with a field to type in: outside `lingot-live`, even included; without one (hidden fields, buttons): allowed in the zone, `data-form-*` texts optional
+rule: `autosave`: `-saving`, `-saved`, `-conflict`, `-kept`; optional: `-gone`, `-too-large`
+rule: `autosave`: `check ... status 409` on a column the `update` writes
+## message
+rule: a look that depends on the data: two elements in `{{#if}}`/`{{else}}`, never an interpolated `ui`
+## card
+rule: stacks its children in a column (`gap-3` sets the gap); a row: a child `<div class="flex gap-3">`, not `flex` on the card; a heading, and `aria-labelledby` to it
+## tag
+## badge
+## avatar
+req: `<img>`: `alt`
+req: `<img>`: integer `width` and `height`
+rule: `<img src>`: a file of `static/` that exists; the example reads `static/ada.png`
+## icon
+rule: the name first, an empty `<svg>`; names: `lingot://recettes/icones`
+rule: decorative; alone in a button or a link, name it (`ui="tooltip"`, `sr-only`)
+## accordion
+req: a `<summary>` first
+rule: the same `name` on several panels: only one open at a time
+## tabs
+req: `<div>`: the same `name` on each `<details>`
+rule: `<div>`: only `<details>` with a `<summary>`, one `open`; `<nav aria-label>`: only links, the active one `aria-current="page"`; no `{{> include}}` between the tabs
+## dialog
+req: a literal `id`
+req: a name: `aria-labelledby` to its heading, or `aria-label`
+rule: outside `{{#each}}`: for a row, on that row's page; no `open`
+rule: opened by `<button commandfor="id" command="show-modal">`, closed by `command="close"`
+## drawer
+req: a literal `id`
+req: a name: `aria-labelledby` or `aria-label`
+rule: like `dialog`: `commandfor` + `show-modal`, `close`; outside `{{#each}}` (E0517)
+## menu
+req: a literal `id`
+rule: opened by `<button popovertarget="id">`; links, buttons, `<p>` headings, `<hr>`; outside `{{#each}}`: a row's actions as links in the row
+## popover
+req: a literal `id`
+rule: opened by `<button popovertarget="id">`; Escape or a click elsewhere closes it; outside `{{#each}}`
+## tooltip
+rule: a direct child of a `<button>` or `<a>`, after its content; its text names that button
+## toast
+req: `sticky`: a `<dialog>` with an `id`
+req: `sticky`: a `command="close"` button
+rule: after an action: `{{#if request.result.id}}` (its `return ... as id`)
+## datatable
+rule: `<thead>` and `<tbody>`; rows by `{{#each <load>.rows as r}}`; `{{else}}`: a `ui="empty"` cell
+rule: sorting: `<th ui="sort col">`; pages: `ui="paginator"`
+rule: `editable`: named; `<td><form ui="form">` (recipe `tableau-editable`)
+rule: `stack`: `data-label` on each `<td>`
+## sort
+req: in the `<thead>` of a `ui="datatable"` of the same template
+rule: outside `{{#each}}`, one per column, only the column's text
+rule: the view declares the column in `sort (...)`; the page declares `sort text = null` and passes `sort => :sort`
+rule: `null` counts as the largest value: at the end of the list on `?sort=col`, at the top on `?sort=-col`
+## paginator
+req: a name: `aria-label`
+req: `<a rel="next">` with a text
+rule: only `<a rel="first">`, `<a rel="prev">`, `<a rel="next">`, without `href` (Lingot writes it)
+rule: a load of a `page n` view, to which the page passes `cursor => :cursor`; no `prev` for a search or distance view
+## empty
+rule: never in the body of an `{{#each}}`: in its `{{else}}`, or outside the loop; in a table, `<td colspan="n" ui="empty">` opened and closed in the same block
+## breadcrumb
+req: a name: `aria-label`
+rule: an `<ol>` of links; the current page `aria-current="page"`; no include
+## steps
+req: a current step `aria-current="step"`
+rule: one `<li>` per step, a link or a text; no include
+rule: steps as links with distinct addresses (`/cart`, `/pay` or `/order?step=1`, `/order?step=2`), those to come as text: Lingot marks the link of the page served, by its path then its parameters; a single one, nothing to write; at least one link leads to a declared page
+rule: step held by a column, a single address: a whole `<ol>` per step, each in its branch `{{#if x.step == 1}} ... {{else if x.step == 2}}`, `aria-current="step"` hard-coded; no conditional `aria-current`
+## progress
+req: a label
+rule: without `value`: in progress, animated
+## meter
+req: a label
+rule: `value min max low high optimum`: green in the `optimum` zone, then amber, then red
+## skeleton
+rule: empty: no text, element, `tabindex`, `role` or `aria-*`; size by classes (`h-4 w-48`)
+## map
+req: a name: `aria-label`
+req: `data-map-labels`: four texts
+req: a place: `<a href data-lat data-lon>`
+rule: `[map]` of `lingot.toml`: `tiles` and `attribution`
+rule: Leaflet embedded: `[ui] max_js_bytes = 170000`, `max_js_gzip_bytes = 52000`
+rule: `search`: page parameters `south`, `west`, `north`, `east`
+rule: more: `lingot://recettes/carte`
+## sidenav
+req: a name: `aria-label`
+rule: links (the active one `aria-current="page"`), `<p>` headings, `<hr>`; no include
+## divider
+rule: `<hr>`: without `start` or `end`; `<div>` (a short text): without `vertical`
+## fieldset
+req: a `<legend>` first
+rule: `<legend class="sr-only">` if the page already shows the name
+## panel
+req: a `<header>` first (heading, actions)
+rule: then the content and an optional `<footer>`; a surface without a header: `card`
+## chip
+req: remove button: a name
+rule: removal: a `<form lingot-action>` and its `<button>` inside the chip
+## inputgroup
+req: a `ui="input"` or `select` field
+rule: a single plain field (no `filter`, `calendar` or floating label), `<span>`s (text, icon) and buttons; `<span>` inside a `<label>`
+## iconfield
+req: an icon
+rule: an icon and a `ui="input"`; the icon first: at the start, last: at the end
+## floatlabel
+req: the text in a `<span>` after the field
+rule: a single `input` or `textarea` field, a direct child; no `placeholder` (Lingot sets `" "`); date or time: `iftalabel`
+## iftalabel
+req: the text in a `<span>` after the field
+rule: a single `input`, `textarea` or `select` field, a direct child
+## slider
+rule: literal `min`, `max`, `step`, `value`: numbers, `min` < `max` (0 and 100 not written), `step` > 0, `value` between them
+## selectbutton
+req: a `<legend>` first
+rule: then `<label>`s, each an `<input type="radio">` with the same `name` (or `checkbox`es) without `ui`, and its text (E0518)
+## togglebutton
+req: its checkbox
+rule: a text, or `aria-label` on the checkbox beside a lone icon
+rule: a checkbox without `ui`; tied to a `bool` parameter, `false` when released
+## listbox
+req: `size` of 2 at least (or `multiple`)
+rule: one line: `select`; several with a filter: `multiselect`
+## timeline
+rule: `<li>`s only; a single `<time>`, at the head of each, if wanted; `horizontal` scrolls and takes the focus
+## buttongroup
+req: a name: `aria-label`
+rule: split button: a `popovertarget` button, its `ui="menu"` after the group
+## overlaybadge
+req: a `ui="badge"`
+rule: the link around it says what the badge counts (`sr-only`)
+## scrolltop
+req: a name
+rule: without `href`: Lingot writes `href="#top"`
+## scrollpanel
+req: a name: `aria-label`
+rule: without `tabindex` or `role`: Lingot sets them; height by `max-h-*`
+## toolbar
+rule: two `<div>`s: the start and the end; Tab walks through the commands
+## carousel
+req: a name: `aria-label`
+rule: `<li>`s only; without `tabindex` (Lingot sets it)
+## tree
+req: the `<summary>` of a branch
+rule: branch: `<details>`; leaf: `<a>` or `<span>`; the current one `aria-current="page"`
+## password
+req: `autocomplete`: `current-password` or `new-password`
+req: `data-password-labels`: the name of the button
+rule: `meter` (with `new-password`, E0517): 4 texts, `Show password|Weak|Medium|Strong`; an indicative gauge (length, runs aside), the action judges: `check length(:password) >= 12`
+rule: without `value`; in a `<form lingot-action>` (or tied by `form=`), never outside a form nor `method="get"`
+## inputotp
+req: `maxlength` from 4 to 8: the number of boxes
+rule: a single field, in a `<form lingot-action>`, a `text` parameter (a code sometimes starts with 0); the action judges it: `check length(:code) = 6 and only(:code, '0123456789')`
+rule: option `text`: letters too; secret: outside `request.input`, empty after an error
+rule: drawing the code: `let code = random_code(6);`; attempts counted, expiry: `lingot://recettes/code`
+## rating
+req: to read: `aria-label`
+req: to read: `data-rating` (0 to 5 by halves, or `{{x}}` `int`, `decimal`)
+req: to choose: a `<legend>` first
+rule: to choose: 2 to 10 `<label>`s, each an `<input type="radio">` without `ui`, the same `name`, `value` 1, 2, 3…, then its text (hidden, read; E0518)
+rule: `{{x}}` `null`: struck out, not a zero
+## scheduler
+req: a name (`aria-label`)
+req: `data-scheduler-labels`: 7 texts, 8 (the view reached its `limit`) or 9 (after the count of "+N": `more`), or a `{{t}}`
+req: `data-start` on the link: `timestamp`, or `date` (whole day)
+req: without `[i18n]`: `lang`
+rule: content: an `{{#each}}` (without `{{else}}`) of an `<a href>`; Lingot writes header, days, hours, overlaps
+rule: link, text only: `data-end` (otherwise 1 h; an end before the start: an instant), `data-category` (`text` or `enum`: colour)
+rule: `data-scheduler-date="{{params.day}}"` (`day date = null`, today): links before, after; `data-scheduler-view="{{params.view}}"` (`text`): day, week, month links
+rule: the view bounds its rows around `coalesce(:day, today())`; the application's time zone; narrow: a list per day; more than 4 side by side: 3 and a "+N" link to the day, as a list
+## profile
+req: an avatar
+req: a heading (`<h1>` to `<h6>`)
+rule: children, in order: a cover `<img>` (optional; the example reads `static/ada.png`), avatar, heading `<div>`, actions `<div>`, `<dl>` of counters (`<div><dt><dd>`, the name then the value), one of each; no text outside them
+## chart
+req: a name (`aria-label` or `aria-labelledby`)
+req: `data-chart-labels`: 4 texts (axis, value, table caption, empty chart), 5th and 6th optional, or a `{{t}}`; not on a sparkline
+req: `data-y` on the `<data>`: `int` or `decimal`
+req: `data-x`: `text`, `enum`, `date`, `timestamp`, `int`, `decimal` (optional on a sparkline)
+req: without `[i18n]`: `lang` (numbers, dates); not on a sparkline
+rule: content: an `{{#each}}` (without `{{else}}`) of an empty `<data>`, each value a column of the row; Lingot writes axes, legend, `<title>` on hover and the data table (`<details>`, exact values)
+rule: `data-series` (`text`, `enum`): one colour per value; not on `pie`, `donut`, `sparkline`
+rule: `horizontal`: `bar`; `stacked`: `bar`, `area`; `zero`: `line`, `sparkline`; `sparkline`: on `<span>`
+rule: 500 points at most: a view whose `limit` or `page ... max` is larger declares `data-chart-max` (1000 at most)
+rule: place: not in `<p>`, a heading, `<button>`, `<a>`, `<em>` nor another phrasing element (a sparkline, yes), never in `<textarea>`, `<select>`, `<template>`; in `<tr>` or `<ul>`, under `<td>` or `<li>`
+rule: the view groups and orders; same `data-x` and same series: summed; `data-y` `null`: point left out; `data-x` or series `null`: kept, named by a 6th text (`—` otherwise); beyond 8 series or slices, the smallest under the 5th; `line`, `area` on dates or numbers: a continuous axis; 20rem wide if the parent says nothing (a `flex` row, a cell); without JavaScript, works in `lingot-live`

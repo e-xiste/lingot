@@ -1306,6 +1306,15 @@ pub fn fixed_in(lang: Lang) -> Vec<Resource> {
             r.name = "Example application";
             r.description = "A complete application (shared notebooks), every file with its path. Read it before your first application.";
             r.text = example_in(Lang::En);
+        } else if r.uri == "lingot://ui" {
+            r.name = "Interface components";
+            r.description = "Catalogue of the ui=\"...\" components: [ui], themes, palettes, one line per component (elements, options), common rules. A component's sheet: lingot://ui/composants/<name> or the ui_component tool.";
+            r.text = crate::ui::index_in(Lang::En);
+        } else if r.uri == "lingot://ui/classes" {
+            r.name = "Tailwind classes";
+            r.description =
+                "The subset of Tailwind 4 utilities in families and ranges; one precise class: the ui_class tool.";
+            r.text = crate::ui::classes_in(Lang::En);
         } else if let Some(slug) = r.uri.strip_prefix("lingot://ref/") {
             if let Some(t) = english(REFS_EN, slug) {
                 r.name = "Reference";
@@ -1414,12 +1423,16 @@ pub fn read_in(lang: Lang, uri: &str) -> Option<String> {
         {
             return Some(t.2.to_string());
         }
-        if uri == "lingot://spec" || uri == "lingot://exemples/notes" {
+        if uri == "lingot://spec"
+            || uri == "lingot://exemples/notes"
+            || uri == "lingot://ui"
+            || uri == "lingot://ui/classes"
+        {
             return fixed_in(lang).into_iter().find(|r| r.uri == uri).map(|r| r.text);
         }
     }
     if uri.starts_with(crate::ui::SHEET_PREFIX) {
-        return crate::ui::read(uri);
+        return crate::ui::read_in(lang, uri);
     }
     if let Some(code) = uri.strip_prefix("lingot://erreurs/") {
         let code = code.to_ascii_uppercase();

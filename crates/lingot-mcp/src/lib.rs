@@ -381,7 +381,7 @@ impl Server {
                     name,
                     &format!(",\"name\":{}", json_str(&lingot_ui::shown(names))),
                 );
-                match ui::component_tool(names) {
+                match ui::component_tool_in(self.lang, names) {
                     Ok(text) => tool_result(&text, false),
                     Err(e) => tool_error(&e),
                 }

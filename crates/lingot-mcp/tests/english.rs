@@ -192,3 +192,48 @@ fn the_server_serves_the_language_it_was_started_with() {
     // L'URI d'une fiche d'erreur ne change pas.
     assert!(read(Lang::En, "lingot://erreurs/E0101").contains("\"result\""));
 }
+
+/// Chaque fiche de composant anglaise suit la française : mêmes nombres
+/// d'éléments obligatoires et de règles, exemple identique, plafond tenu,
+/// aucun deux-points à la française dans la prose.
+#[test]
+fn every_english_component_sheet_matches_the_french_one() {
+    use lingot_mcp::resources::Lang;
+    use lingot_mcp::ui;
+    for c in lingot_ui::components::COMPONENTS {
+        let g = lingot_ui::guide::guide(c.name).expect("guide");
+        let (req, rules) = ui::guide_en(c.name).unwrap_or_else(|| panic!("{}: no English guide", c.name));
+        assert_eq!(req.len(), g.required.len(), "{}: required", c.name);
+        assert_eq!(rules.len(), g.rules.len(), "{}: rules", c.name);
+        for (e, f) in rules.iter().zip(g.rules) {
+            assert_ne!(*e, f.1, "{}: rule left in French", c.name);
+        }
+        let uri = format!("{}{}", ui::SHEET_PREFIX, c.name);
+        let fr = ui::read_in(Lang::Fr, &uri).unwrap();
+        let en = ui::read_in(Lang::En, &uri).unwrap();
+        assert_eq!(fences(&fr), fences(&en), "{}: example", c.name);
+        let prose = en.split("```").step_by(2).collect::<String>();
+        assert!(
+            !prose.contains(" : ") && !prose.contains(" ; "),
+            "{}: French punctuation is left: {prose}",
+            c.name
+        );
+        assert!(
+            en.len() <= fr.len() * 11 / 10 + 50,
+            "{}: {} > {}",
+            c.name,
+            en.len(),
+            fr.len()
+        );
+    }
+    for uri in ["lingot://ui", "lingot://ui/classes"] {
+        let en = lingot_mcp::resources::read_in(Lang::En, uri).unwrap();
+        let fr = lingot_mcp::resources::read(uri).unwrap();
+        assert_eq!(fences(&fr), fences(&en), "{uri}");
+        let prose = en.split("```").step_by(2).collect::<String>();
+        assert!(
+            !prose.contains(" : ") && !prose.contains(" ; "),
+            "{uri}: French punctuation is left"
+        );
+    }
+}

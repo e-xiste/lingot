@@ -569,22 +569,7 @@ fn main() -> ExitCode {
         },
         ["ext", "new", app, name] => ext::new(app, name),
         ["ext", "build", app, name] => ext::build(app, name),
-        ["mcp"] => {
-            lingot_mcp::run(lingot_mcp::resources::Lang::Fr);
-            ExitCode::SUCCESS
-        }
-        ["mcp", "--lang", lang] => match lingot_mcp::resources::Lang::parse(lang) {
-            Some(l) => {
-                lingot_mcp::run(l);
-                ExitCode::SUCCESS
-            }
-            None => {
-                eprintln!(
-                    "error: unknown language `{lang}`\n  fix: write `lingot mcp --lang en` or `--lang fr` (the default)"
-                );
-                ExitCode::from(2)
-            }
-        },
+        ["mcp"] | ["mcp", _] => mcp(&args),
         ["serve", app] => serve(app, lingot_web::Mode::Serve, args.iter().any(|a| a == "--takeover")),
         ["dev", app] => match dev_host(&args) {
             Ok(host) => serve_on(app, lingot_web::Mode::Dev, false, host),
@@ -642,6 +627,32 @@ fn take_port(args: &mut Vec<String>) -> Result<Option<u16>, ExitCode> {
 /// `lingot serve` et `lingot dev`. `takeover` : prendre la main sur le
 /// serveur en marche de la même base, sans coupure (aussi lancé par ce
 /// serveur au signal SIGUSR2).
+/// `lingot mcp [--lang en]` (#16) : `--lang en` ou `--lang=en` ; le
+/// découpage commun retire les mots en `--`, la langue se lit donc ici sur
+/// les arguments bruts.
+fn mcp(args: &[String]) -> ExitCode {
+    let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+    let lang = match rest.as_slice() {
+        [] => Some("fr"),
+        ["--lang", l] => Some(*l),
+        [one] => one.strip_prefix("--lang="),
+        _ => None,
+    };
+    match lang.and_then(lingot_mcp::resources::Lang::parse) {
+        Some(l) => {
+            lingot_mcp::run(l);
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!(
+                "error: `lingot mcp {}` is not understood\n  fix: write `lingot mcp --lang en`, or `lingot mcp` for French (the default)",
+                rest.join(" ")
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn serve(app: &str, mode: lingot_web::Mode, takeover: bool) -> ExitCode {
     serve_on(app, mode, takeover, None)
 }
