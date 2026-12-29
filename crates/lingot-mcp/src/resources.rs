@@ -160,6 +160,51 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "Icons: names from e to w",
         include_str!("../resources/en/recettes/icones-suite.md"),
     ),
+    (
+        "traductions",
+        "Several languages: catalogues messages/<code>.toml, {{t 'key'}}, plurals, dates and numbers, choosing the language",
+        include_str!("../resources/en/recettes/traductions.md"),
+    ),
+    (
+        "site",
+        "Public site: language in the path (/en/...), hreflang, cached pages, public/ files at the root, sitemap",
+        include_str!("../resources/en/recettes/site.md"),
+    ),
+    (
+        "migrations",
+        "Change the schema of a filled database: lingot migrate, migrate declarations",
+        include_str!("../resources/en/recettes/migrations.md"),
+    ),
+    (
+        "effets",
+        "Call an external service (e-mail, API): effect, perform, retries, secrets",
+        include_str!("../resources/en/recettes/effets.md"),
+    ),
+    (
+        "decimaux",
+        "Prices, rates, measures: the exact type decimal(s), round, division",
+        include_str!("../resources/en/recettes/decimaux.md"),
+    ),
+    (
+        "json",
+        "JSON documents: json type, reading a field, JSON response of an external service",
+        include_str!("../resources/en/recettes/json.md"),
+    ),
+    (
+        "flux",
+        "Ingest a partner feed: one row per element of a JSON array (json_each)",
+        include_str!("../resources/en/recettes/flux.md"),
+    ),
+    (
+        "upsert",
+        "Update the row already present under the same unique key: on conflict (k) do update",
+        include_str!("../resources/en/recettes/upsert.md"),
+    ),
+    (
+        "lots",
+        "Write or delete thousands of rows without holding back the other writes: in batches",
+        include_str!("../resources/en/recettes/lots.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
