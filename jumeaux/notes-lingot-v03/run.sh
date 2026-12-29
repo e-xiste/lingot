@@ -7,7 +7,7 @@ LINGOT="${LINGOT:-lingot}"
 case "${1:-}" in
   import)
     src="$(cd "${2:?usage: run.sh import <dossier>}" && pwd)"
-    rm -rf ./data/notes.redb ./data/.notes.redb.objects ./data/import-csv
+    rm -rf ./data
     mkdir -p ./data
     python3 convert.py "$src" ./data/import-csv
     "$LINGOT" import app --dir ./data/import-csv

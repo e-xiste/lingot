@@ -10,7 +10,10 @@ os.makedirs(dst, exist_ok=True)
 
 
 def low(s):
-    # Minuscules simples, caractère par caractère (3.1).
+    # Minuscules simples, caractère par caractère (3.1) ; str.lower() suffit hors cas rares.
+    t = s.lower()
+    if len(t) == len(s) and "Σ" not in s:
+        return t
     return "".join(c.lower() if len(c.lower()) == 1 else c for c in s)
 
 

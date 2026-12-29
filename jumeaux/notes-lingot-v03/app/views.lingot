@@ -182,3 +182,12 @@ view search_meta(q text = null) returns one as
   select u.id, :q is null or q_ok(:q) as ok
   from auth_user u where u.id = session.user_id;
 policy search_meta: authenticated;
+
+-- Jamais chargée ni exposée : sa seule présence fait tenir l'index de trigrammes de
+-- `notes.haystack`, que search_page et search_api lisent (« Preselect by trigrams »)
+-- quand un terme rare ne désigne que peu de notes.
+view search_index(q text = null) as
+  select n.id from notes n
+  where contains_all(n.haystack, lower(:q))
+  order by n.id desc page 20 scan (notes);
+policy search_index: authenticated unguarded (notes);

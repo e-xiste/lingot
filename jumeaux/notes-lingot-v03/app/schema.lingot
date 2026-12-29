@@ -31,7 +31,7 @@ table notes (
   title       text not null,
   haystack    text not null max_bytes 131072,
   version     int not null default 1,
-  cur_vid     id,
+  cur_vid     id references versions(id) on delete set null,
   pinned      bool not null default false,
   remind_on   date,
   created_at  timestamp not null default now(),
