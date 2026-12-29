@@ -1719,3 +1719,9 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
   Recette `api` complétée le même jour par ces trois refus (clé exigée sans défaut, `check ... is not absent` contre `PATCH {}`, `else not_found`), plafond 2 550 octets.
 - Corps d'une requête : un paramètre `text` passé par un `let` puis écrit dans une colonne `max_bytes` ouvre le corps (borne de 65 536 octets du `let`). Retour de Notes v0.3 (413 sur 20 000 « é » d'un formulaire). Essai : `text_limit.rs`.
 - #16 : documentation MCP en anglais par `lingot mcp --lang en` : cœur, 8 références, 63 recettes, 113 fiches d'erreur, index et fiches de composants (aussi par `ui_component`), commentaires de l'exemple. Essai de fidélité `tests/english.rs`, qui compare blocs de code, plafonds et ponctuation. Défaut trouvé en lançant le binaire : `--lang` était retiré par le découpage des arguments, d'où l'essai de bout en bout `tests/mcp_lang.rs`.
+- Notes v0.4 (agent neuf, binaire 7c291f4, #3) fusionnée. Livrée en 29 min avec environ 140 Ko de documentation MCP lue et 22 `lingot check`. Suite cachée : 151/155 en 1re passe, 153/155 après un tour de correction de 10 min (v0.3 : 152), 3/3 sur la suite lente. Restent F4-02 (longueurs, non reproduit par l'agent) et F5-02 (version ancienne).
+  Manques relevés par l'agent et suites données :
+  - corps élargi par un `let`, déjà corrigé par 21e21aa ;
+  - `limit => 50` littéral : la correction d'E0212 écrit maintenant `limit int = 50` ;
+  - `expose ... when` : #43 ;
+  - retrait limité aux blancs ASCII et test « lettres Unicode » : faits par un module d'extension, à reconsidérer.
