@@ -12,7 +12,7 @@ Le serveur MCP est la seule source de connaissance de l'agent A du POC : un mod�
 
 ## Transport
 
-Serveur local sur l'entrée et la sortie standard, lancé par `lingot mcp`. Vérifie sur crates.io le SDK Rust officiel du Model Context Protocol et sa version courante avant de choisir ; consigne le choix.
+Serveur local sur l'entrée et la sortie standard, lancé par `lingot mcp` (documentation en français) ou `lingot mcp --lang en` (en anglais : mêmes URI, mêmes plafonds, exemples de code identiques hors commentaires ; vérifié par `crates/lingot-mcp/tests/english.rs`). Vérifie sur crates.io le SDK Rust officiel du Model Context Protocol et sa version courante avant de choisir ; consigne le choix.
 
 ## Ressources
 
