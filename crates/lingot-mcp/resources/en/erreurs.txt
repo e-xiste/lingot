@@ -1,0 +1,750 @@
+# E0101 Unexpected token
+The text does not follow Lingot's grammar at this point. Two frequent causes: a reserved word (`group`, `order`, `set`, `values`, `session`, `left`...) taken as a name, which the message names and which you only need to rename (`grp`); a parameter written `$1`, `?` or `@name` instead of `:name`. `extract` is only `extract(year from x)`.
+--- bad lingot
+view v(a id) as select n.id from notes n where n.id = $1 limit 1;
+policy v: authenticated;
+--- good lingot
+view v(a id) as select n.id from notes n where n.id = :a and n.owner = session.user_id limit 1;
+policy v: authenticated;
+# E0102 `create ...` instead of the Lingot declaration
+Lingot has no SQL definition statements: a table is declared with `table`, without `create`.
+--- bad lingot
+create table drafts (id id primary key);
+--- good lingot
+table drafts (id id primary key);
+# E0103 Identifier with an upper-case letter
+Identifiers are written in lower case, digits and `_`.
+--- bad lingot
+table Drafts (id id primary key);
+--- good lingot
+table drafts (id id primary key);
+# E0104 Reserved prefix `auth_`
+Names that start with `auth_` belong to Lingot (`auth_user`, `auth_login`...).
+--- bad lingot
+table auth_profiles (id id primary key);
+--- good lingot
+table profiles (id id primary key);
+# E0105 Lexical error
+Unknown character, unclosed string, or a `/* */` comment. Comments start with `--`, strings are between single quotes.
+--- bad lingot
+/* brouillons */ enum mood ('calm');
+--- good lingot
+-- brouillons
+enum mood ('calm');
+# E0106 Nesting or condition too large
+More than 32 levels of parentheses or of `{{#if}}` blocks, or a condition of more than 1000 terms. Split into named predicates or into templates included with `{{> name}}`. An `{{else if}}` chain nests nothing; beyond 64 branches, choose the value in the view (`case when ... end`).
+--- bad none
+--- good none
+# E0107 Unreadable source file
+A `.lingot` file, a template or `lingot.toml` is not valid UTF-8. Rewrite the file in UTF-8.
+--- bad none
+--- good none
+# E0108 Static file refused
+`static/` is a flat folder. A name is written in lower case, digits, `.`, `_`, `-`. Extensions served: `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. No HTML or JavaScript. 2 MiB at most per file, 200 files at most. `public/` (served at the root: `robots.txt`, `llms.txt`, `favicon.ico`) also accepts `xml` and three levels of folders (`fonts/`, `.well-known/`; not `static`, `api`, nor a language code first), 1 MiB and 50 files at most; a file there does not have the address of a page or a `download`, nor `sitemap.xml` with `[seo] sitemap = true`. `public/` and `static/` are real folders of the application: never a symbolic link or a file.
+--- bad none
+--- good none
+# E0109 Invalid message catalogue
+`messages/<code>.toml`: one line `section.name = "text"` per message (lower-case keys joined by dots, no `[...]` section), escapes `\"` and `\\` only, parameters `{name}`, no HTML tag, never empty. A key does not extend another one (`a` and `a.b`). Plural: `key.one` and `key.other` (`.other` alone in `ja`, `zh`, `ko`); `one` and `other` are reserved for these forms. One catalogue per language of `[i18n] languages`, no other file in `messages/`, no catalogue without `[i18n]`. `lingot://recettes/traductions`.
+--- bad none
+--- good none
+# E0110 SQL construct outside the subset
+`distinct`, `union`, `with`, `having`, `like` and subqueries other than `exists`, `array` and `(select <aggregate> ...)` do not exist. The `fix` field names the closest allowed form. Duration: `:n * interval '1 minute'` (or `second`, `hour`, `day`), nothing else. Comparing a count: in an action, `let n = select count(*) from t x where ...;` then `check :n < 5 else 'code';`. A presence: `exists (select 1 ...)`.
+--- bad lingot
+view v(q text) as select n.id from notes n where n.owner = session.user_id and n.title like :q limit 10;
+policy v: authenticated;
+--- good lingot
+view v(q text) as select n.id from notes n where n.owner = session.user_id and lower(n.title) = lower(:q) limit 10;
+policy v: authenticated;
+# E0120 Template syntax
+Only `{{path}}`, `{{#if}}`, `{{else if c}}` (inside an `{{#if}}`), `{{#each x as y}}`, `{{else}}`, `{{> name [p=row]}}`, `{{date x}}`, `{{links x tag='/t/'}}`, `{{#head}}`, `{{#code language}}` exist. No `(eq a b)` helpers: write `a == b`. A `{{#code lingot}}...{{/code}}` block (`html`, `sh`, `toml`, `json`, `css`, `text`) is closed, outside a `<p>`, a link or a heading. `{{markdown x}}` goes where a `<div>` goes: not in `<p>`, `<a>`, a heading, not a direct child of `<table>`, `<tr>`, `<ul>`, `<select>`, not in `<template>`, `<noscript>`, even through an include or the layout's `{{> content}}`.
+--- bad home
+{{#if notes.rows}}a{{else unless notes.rows}}b{{/if}}
+--- good home
+{{#if notes.rows}}a{{else}}b{{/if}}
+# E0130 Invalid `lingot.toml`
+Unknown key, value out of bounds. Keys: `name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 to 100000000), `max_view_rows` (1000 to 100000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 to 1000), `[data] path`, `backup_dir` (not `/`, `path` nor its folder), `[uploads] max_file_bytes` (1 to 4294967296), `max_request_bytes` (at least the body of an action that fills a `text max_bytes`: the error gives the number), `[storage]`, `[extensions]` (`lingot://recettes/extensions`), `[operator] token_env` and `header` (both or neither), `[oidc.<name>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]`: `code = "name"` (`lingot://recettes/api-contrat`).
+--- bad toml
+name = "notes"
+colour = "red"
+--- good toml
+name = "notes"
+[server]
+port = 8080
+[auth]
+login_page = "/login"
+password_min_length = 8
+[data]
+path = "data/notes.redb"
+# E0201 Unknown table or alias
+The table is not declared, or the alias is not the one of the `from`. Every table of the `from` carries an alias, and columns are written `alias.column`.
+--- bad lingot
+view v() as select x.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0202 Unknown column
+The table has no such column. The message lists the table's columns.
+--- bad lingot
+view v() as select n.subject from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.title from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0203 Unknown parameter
+`:name` must be declared between the parentheses of the view, action, predicate or page, or created by `let`.
+--- bad lingot
+view v() as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
+policy v: authenticated;
+--- good lingot
+view v(note_id id) as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
+policy v: authenticated;
+# E0204 Unknown function or predicate, or wrong number of arguments
+Functions: `now()`, `today()`, `date(ts)`, `date_trunc('month', d)`, `extract(field from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `word_count(t)`, `coalesce(a, b)`, the aggregates, and the declared predicates. No `substr`, `replace`, `concat`: `||`. List: recipe `fonctions`. `columns c(p, a)`: alone in a projection, `select c(p, a), ...`, as many aliases of the view, without `as`.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id and substr(n.title, 1, 1) = 'x' limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id and lower(n.title) = 'x' limit 10;
+policy v: authenticated;
+# E0205 Incompatible types
+Both sides of a comparison, an inserted value and its column, an argument and its parameter have the same type. An enumeration compares with one of its values; `null`: `is null`; a parameter with a `null` default does not go into a `not null` column. An optional page parameter (`= null`) to a required view parameter: make it optional. `interval`: `extract(epoch from x)`. `||`: one side `text`, neither `bool` nor `id`. A `bool` (`only`) is written alone.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id and n.color = 'green' limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id and n.color = 'blue' limit 10;
+policy v: authenticated;
+# E0206 Selected expression without alias
+Everything that is not a plain column carries `as name` in the projection.
+--- bad lingot
+view v() as select lower(n.title) from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select lower(n.title) as title_lower from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0207 Duplicate name
+Two declarations, two columns, two parameters or two projected fields have the same name. Tables, views, actions and predicates share their names with their kind; functions, predicates, `extern function`, `columns` do not take a built-in name (`extract`, `count`: recipe `fonctions`).
+--- bad lingot
+view v() as select n.id, n.title as id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0208 Unknown type
+Types: `id`, `int`, `decimal(s)` (exact, `s` decimals, 1 to 9), `bool`, `text`, `date`, `timestamp`, `file`, or a declared enumeration. No `varchar`, `integer`, `float`, `numeric`. `interval` is neither a column nor a parameter: pass an `int` and write `:n * interval '1 minute'`.
+--- bad lingot
+table drafts (id id primary key, body varchar);
+--- good lingot
+table drafts (id id primary key, body text);
+# E0209 Invalid table definition
+The first column is `id id primary key`. `references t(id)` targets the `id` column and requires `on delete cascade`, `on delete restrict` or `on delete set null`. `max_bytes <n>`: once, on a `text`, between 65537 and 16777216 (`ref/donnees`); for less, `check length(:p) <= n`.
+--- bad lingot
+table drafts (body text);
+--- good lingot
+table drafts (id id primary key, body text);
+# E0210 Unqualified column
+In a `select`, every column is written with its table's alias.
+--- bad lingot
+view v() as select title from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.title from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0211 Unknown view or action
+A `load`, an `expose` or a `policy` names a view or an action that does not exist. A `load` loads a view, never an action.
+--- bad lingot
+page "/all" () load notes = all_notes() render "home.html";
+--- good lingot
+page "/all" () load notes = my_notes() render "home.html";
+# E0212 Invalid `load` argument
+Arguments are named (`param => value`), match the view's parameters, and every parameter without default is given. Value: a `:param` of the page, a literal or `session.user_id`. `cursor => :cursor`, from the page parameter `cursor text = null`, for a `page n` view (second paged list of the page: its parameter `<load>_cursor text = null`, never the same; the fix names it); `sort => :sort`, from the parameter `sort text = null`; `:cursor` and `:sort` go to no other parameter; in an `or`, `sort`, `cursor` and `limit` go to all the views or to none (E0607); `limit => :limit` (an `int` parameter) only for a `page n max m` view.
+--- bad lingot
+page "/all" () load notes = my_notes(owner => 1) render "home.html";
+--- good lingot
+page "/all" () load notes = my_notes() render "home.html";
+# E0213 Recursive predicate
+A predicate does not call itself, even indirectly.
+--- bad lingot
+predicate mine(note_id id) as mine(:note_id);
+--- good lingot
+predicate mine(note_id id) as exists (select 1 from notes n where n.id = :note_id and n.owner = session.user_id);
+# E0214 Invalid aggregate or grouping
+A column projected beside an aggregate appears in `group by`, which takes columns or expressions without aggregate or subquery (`group by date(n.created_at)`, projected identically). Sorting a grouped view: an expression of the `group by` or the alias of a projected aggregate. An aggregate is not written in a `where`, a `check` or an `exists (...)`: in an action, `let n = select count(*) from t x where ...;` then `:n`.
+--- bad lingot
+view v() as select n.color, count(*) as total from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.color, count(*) as total from notes n where n.owner = session.user_id group by n.color limit 10;
+policy v: authenticated;
+# E0215 Invalid default value
+The default has the type of the column or parameter: a literal, `now()` for a `timestamp`, `today()` for a `date`, `session.user_id` for an `id`. A parameter's default is a literal or `null`.
+--- bad lingot
+table drafts (id id primary key, day date default now());
+--- good lingot
+table drafts (id id primary key, day date default today());
+# E0216 Invalid write statement
+`insert` does not set `id`, gives a value to every `not null` column without default; `return` is the last statement; a `check` code has a single `status` per action; `let x = <expr>` reads no table; `auth_user` is not written. `let n = insert ...;` without `returning` counts the rows written (0 if `on conflict do nothing` set it aside), not with `in batches`. `let n = select ...` reads a single value without `as`, `group by`, `order by` or `limit`: an aggregate, or a row designated by `x.id = ...` or by a whole `unique` constraint.
+--- bad lingot
+action a() as begin insert into notes (owner) values (session.user_id); end;
+policy a: authenticated;
+--- good lingot
+action a() as begin insert into notes (owner, title) values (session.user_id, 'Sans titre'); end;
+policy a: authenticated;
+# E0217 `auth_*`, `random_token()` or `random_code(n)` call misplaced
+In an action, in these forms: `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<account>, :password);`, `auth_revoke_tokens(<account>, <label>);`, `let token = random_token();`, `let code = random_code(6);` (4 to 12 digits, a literal). Address and password: `text` parameters of the action, passed as is (no `trim(...)`, literal or `let` variable). A single `auth_signup` or `auth_login` per action. Logout, API tokens: built-in actions.
+--- bad lingot
+action enter(email text, password text) as begin let u = auth_login(lower(:email), :password); end;
+policy enter: public;
+--- good lingot
+action enter(email text, password text) as begin let u = auth_login(:email, :password); end;
+policy enter: public;
+# E0218 Password read outside an `auth_*` call
+A parameter named `password`, or passed as a password to an `auth_*` call, goes only there: last argument of `auth_signup`, `auth_login` or `auth_set_password`, which hash it. The only other read: `check length(:password) >= 12 else 'code';`. Never in `return`, `insert`, `update`, a `where`, a `let`, a comparison or the policy. A parameter that is not a password carries another name.
+--- bad lingot
+action enroll(email text, password text) as begin let uid = auth_signup(:email, :password); return :password as p; end;
+policy enroll: public;
+--- good lingot
+action enroll(email text, password text) as begin let uid = auth_signup(:email, :password); return :uid as id; end;
+policy enroll: public;
+# E0219 Invalid use of a `file`
+A `file` is a column or an action parameter. Read by `f is [not] null`, `file_name(f)`, `file_size(f)`, `file_type(f)`; written from the parameter (`set doc = :doc`); projected alone, by a `returns one` view served by `download`. No default, `unique`, comparison, sort, `let`, `return`, `insert ... select`, `load`; not a view, page or predicate parameter; 4 per action. Recipe `fichiers`.
+--- bad lingot
+table scans (id id primary key, doc file);
+view scan(id id) returns one as select s.id, s.doc from scans s where s.id = :id;
+policy scan: authenticated;
+--- good lingot
+table scans (id id primary key, doc file);
+view scan(id id) returns one as select s.id, file_name(s.doc) as name from scans s where s.id = :id;
+policy scan: authenticated;
+# E0220 Invalid dotted alias
+`<expr> as object.key` stores the column in a nested object of the JSON (`s.id as service.id` returns `"service": {"id": 3}`). A single level. Only in the projection of a view or of an `array(select ...)`: not `insert ... select`, `let`, `return`, `exists`, `(select <aggregate> ...)`. The object does not carry the name of a table alias. `lingot://recettes/api-contrat`.
+--- bad lingot
+view v() as select n.id, n.title as note.title.text from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title as note.title, n.color as note.color from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0221 Invalid view `check`
+A view judges its parameters before its `select`: `check <cond> else '<code>' [status n]`, without `;`, eight at most, after the access policy. The code is written in lower case, digits and `_`, and has a single `status` per view (400 by default, 403, 404, 409, 422). The condition reads the parameters, `session.user_id`, `now()`, `today()`, predicates and bounded `exists (...)`; no column of the view, no aggregate. `lingot://recettes/verifications`.
+--- bad lingot
+view v(n int) as check :n > 0 else 'Bad N' select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v(n int) as check :n > 0 else 'bad_n' select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0222 `on delete set null` on a `not null` column
+`on delete set null` sets the column to `null` when the referenced row is deleted: the column must be nullable. Remove `not null`, or keep it with `on delete cascade` (the row is deleted too) or `on delete restrict` (the deletion is refused).
+--- bad lingot
+table drafts (id id primary key, note_id id not null references notes(id) on delete set null);
+--- good lingot
+table drafts (id id primary key, note_id id references notes(id) on delete set null);
+# E0223 Invalid use of a `json`
+A `json` is not compared, sorted or indexed, and is neither a header, a path nor a `query` of an effect. Read a part of it: `json_text(j, '/a/0')`, `json_int`, `json_decimal(j, '/p', 2)`, `json_bool`, `json_get`. `lingot://recettes/json`.
+--- bad lingot
+table feeds (id id primary key, owner id not null references auth_user(id) on delete cascade, data json);
+view v() as select f.id from feeds f where f.owner = session.user_id order by f.data limit 10;
+policy v: authenticated;
+--- good lingot
+table feeds (id id primary key, owner id not null references auth_user(id) on delete cascade, data json);
+view v() as select f.id, json_text(f.data, '/t') as t from feeds f where f.owner = session.user_id order by f.id limit 10;
+policy v: authenticated;
+# E0224 Invalid history (`with history`, `history(t)`)
+`history(t)`: first table of a view, `h.row_id = :p` in the `where`, a policy that checks `:p` for `t`. No `scan`, bare `file`, `auth_user`. Retention: `keep 90 days`. `lingot://recettes/historique`.
+--- bad lingot
+table d (id id primary key, owner id references auth_user(id) on delete cascade, t text) with history;
+view v(p id) as select h.kind, h.t from history(d) h where h.row_id = :p order by h.id page 9;
+policy v: authenticated;
+--- good lingot
+table d (id id primary key, owner id references auth_user(id) on delete cascade, t text) with history;
+view v(p id) as select h.kind, h.t from history(d) h where h.row_id = :p order by h.id page 9;
+policy v: exists (select 1 from d x where x.id = :p and x.owner = session.user_id);
+# E0225 Invalid full-text search (`matches`)
+`matches(x.col, ..., :q)`: `text` columns of the first table of a view, a term of the `where` under `and`, `order by rank desc, x.id desc` or `order by x.id desc`. Without an equality that bounds the table: `public` or `operator` only. `lingot://recettes/recherche`.
+--- bad lingot
+view v(q text) as select n.id from notes n where matches(n.title, :q) order by n.id desc page 9;
+policy v: authenticated;
+--- good lingot
+view v(q text) as select n.id from notes n where n.owner = session.user_id and matches(n.title, :q) order by n.id desc page 9;
+policy v: authenticated;
+# E0226 Invalid geographic search (`within`, `inside`)
+`decimal` columns of the first table, a term of the `where` under `and`. Order: `order by distance, x.id` or `order by x.id desc` (the only one for `inside`). Without an equality that bounds the table: `public` or `operator`. `lingot://recettes/geo`.
+--- bad lingot
+table spots (id id primary key, lat decimal(6), lon decimal(6));
+view v(lat decimal(6), lon decimal(6)) as select s.id from spots s where within(s.lat, s.lon, :lat, :lon, 5) order by s.lat page 9;
+policy v: public;
+--- good lingot
+table spots (id id primary key, lat decimal(6), lon decimal(6));
+view v(lat decimal(6), lon decimal(6)) as select s.id, distance from spots s where within(s.lat, s.lon, :lat, :lon, 5) order by distance, s.id page 9;
+policy v: public;
+# E0227 Invalid message call
+`{{t 'key' name=path}}` names a key of the catalogues and passes exactly its parameters, each by a path of the page: text, `int`, `id`, `decimal`, `date`, `timestamp`. A plural is called by its key, without `.one` or `.other`, with `count=` (an `int`). Key between single quotes; never in a URL attribute. Without `[i18n] languages` in `lingot.toml`, no message. A boolean or an enumeration chooses its message: `{{#if n.pinned}}{{t 'note.pinned'}}{{else}}{{t 'note.free'}}{{/if}}`.
+--- bad none
+--- good none
+# E0228 Inconsistent catalogues or unused message
+Every key exists in every catalogue, with the same `{name}` parameters, plural everywhere or nowhere: a single call serves every language. A key that no template calls with `{{t '...'}}` is removed from all the catalogues. A missing key is reported in the catalogue that lacks it, with the text to translate; an unused key, with the call to write and its parameters. `lingot://recettes/traductions`.
+--- bad none
+--- good none
+# E0301 View or action without a policy
+Deny by default: every view and every action has exactly one `policy`.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id limit 10;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0302 Duplicate policy
+A view or an action has only one `policy`. Combine the conditions with `and` / `or` in a single policy.
+--- bad lingot
+policy my_notes: public;
+--- good lingot
+# E0303 Policy for an unknown or built-in target
+The `policy` names a declared view or action. The `auth_*`, `clock_set` and `clock_read` actions already have their policy: do not write one.
+--- bad lingot
+policy auth_login: public;
+--- good lingot
+# E0304 Policy that does not depend on the user
+A policy written as a condition reads `session.user_id`, directly, through a predicate or through `exists`. Otherwise it lets every signed-in user through: then write `authenticated`.
+--- bad lingot
+view v(a id) as select n.id from notes n where n.id = :a limit 1;
+policy v: exists (select 1 from notes x where x.id = :a);
+--- good lingot
+view v(a id) as select n.id from notes n where n.id = :a limit 1;
+policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
+# E0305 Write not covered by the policy
+Outside `operator`, the `where` of `update`/`delete` has under `and`: `column = session.user_id` (a free column or foreign key, written under `unscoped`: it proves nothing, the error names the action, `ref/acces`); a tied `exists` carrying it; `id = :p` if an `exists` of the policy ties `:p` to a column with the same target (each `or`); `id = :x` of `let x = insert ...`. A value copied from a row read by its key (`insert ... select r.notebook_id from requests r where r.id = :p`): the policy proves that row and that column (`ref/acces`, recipe `partage`). A proven global role (`can_manage(:id) or is_admin()`, `ref/acces`, recipe `roles`): it covers every write of whoever holds it; not proven, a single error names the action that lets it be taken and lists the actions. Account (`auth_set_password`): `session.user_id` alone. A guarded `insert`/`set`: a checked key. A tested role: written under a role at least equal; by a member, their row `on delete cascade`. Policy: members, not a table filled by them. A proven token (`update t set ..., invite = null where invite = :token and invite_until > now()`, conditions: `ref/acces`): covered under any policy, the error names the missing condition. A row found by token then copied elsewhere: not proven, a single error; the seat is the row without an account (`recettes/roles`). A role written under a proven global role: allowed if every test of the role admits `or <global role>`. Otherwise (stock, counter): `policy a: authenticated unscoped (notes);`, never as a precaution (the error gives the line to write). Also: `unguarded (t)` (a view that reads `t` on purpose without the others' predicate) on an action, or naming a table the view does not read.
+--- bad lingot
+action a(id id) as begin delete from notes where id = :id; end;
+policy a: authenticated;
+--- good lingot
+action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
+policy a: authenticated;
+# E0306 `operator` policy misused
+An `operator` view or action requires the `[operator]` section of `lingot.toml`, and is reached only by `expose` or `schedule`: no page `load`, no form. `clock_set` and `clock_read` exist only with that section.
+--- bad lingot
+view all_notes() as select n.id from notes n limit 10;
+policy all_notes: operator;
+--- good toml
+name = "notes"
+[server]
+port = 8080
+[auth]
+login_page = "/login"
+password_min_length = 8
+[data]
+path = "data/notes.redb"
+[operator]
+token_env = "OPS_TOKEN"
+header = "X-Ops-Token"
+# E0307 Invalid policy `limit`
+`policy a: <policy> limit <n> [failures] per interval '<duration>' [by account];`: `n` from 1 to 100,000, duration from one second to one day; after the policy, before `unscoped` / `unguarded` (E0101 otherwise, with the line); a page or a `download` carries none: the limit is the view's. Counted per client address; `by account` requires a non-`public` policy; an `operator` policy has no limit. Beyond: 429 `rate_limited`, `Retry-After`. `lingot://recettes/debit`.
+--- bad lingot
+action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
+policy a: authenticated limit 0 per interval '1 minute';
+--- good lingot
+action a(id id) as begin delete from notes where id = :id and owner = session.user_id; end;
+policy a: authenticated limit 30 per interval '1 minute' by account;
+# E0401 Full scan
+Every table is reached by an equality on a parameter, `session.user_id` or a join column. An inequality, an equality with a literal, an `or` or a join without equality bound nothing. Add the equality. If the view really must read its whole first table (catalogue, administration list), it says so last: `... limit 200 scan (notes);` (`lingot://recettes/listes`). Joined table, subquery and action stay bounded; only an `operator` unit is exempt.
+--- bad lingot
+view v() as select n.id from notes n where n.due > today() limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() limit 10;
+policy v: authenticated;
+# E0402 View without `page` or `limit`, or invalid bound
+A view that returns several rows ends with `page n` or `limit n` (n ≤ 1000, or `[server] max_view_rows`), never both. `page n max m` (n ≤ m ≤ that bound) lets the caller choose the size through `limit`; `max` only follows `page n`. `page n [max m] numbered k`: page N through `page`, k × size ≤ 100,000.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id limit 100;
+policy v: authenticated;
+# E0403 Invalid order, or paged order not served by an index
+`order by` takes columns, expressions without subquery or the alias of a projected column (an aggregate sorts by its alias); no position (`order by 1`) or constant. A `page` view sorts only on columns of its first table and ends with its `id` (except a merged page, `recettes/fil`). Sorting on an expression or a joined table happens in memory: use `limit`.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id order by n.title page 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
+policy v: authenticated;
+# E0404 Invalid `array(select ...)`
+`array(select ...)`: each table in it is tied to the outer row by an equality (`x.parent_id = p.id`), `generate_series` or not: under a policy other than `public`, an equality with `g.value` alone would read the table for everyone (the message gives the join to write). With `order by` and `limit` ≤ 100. A series without a table has nothing to tie. Aggregate: with `group by` only (series per row, `ref/vues`). Total per row: `(select count(*) from t x where x.p_id = p.id) as n`, a value made of aggregates (arithmetic, `coalesce`, `case`), an equality with the row, without `group by`, `order by`, `limit`. Total per value of a `generate_series`: a grouped join (`left join ... group by g.value`, `ref/vues`). A view's projection only.
+--- bad lingot
+view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
+policy v: authenticated;
+--- good lingot
+view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id limit 50) as notes from auth_user u where u.id = session.user_id limit 1;
+policy v: authenticated;
+# E0405 `returns one` on a view that may return several rows
+A `returns one` view designates its row by `id` or by a whole `unique` constraint.
+--- bad lingot
+view v() returns one as select n.id from notes n where n.owner = session.user_id;
+policy v: authenticated;
+--- good lingot
+view v(note_id id) returns one as select n.id from notes n where n.id = :note_id and n.owner = session.user_id;
+policy v: authenticated;
+# E0406 `scan (...)` misplaced or useless
+`scan (<table>)` closes a view and names its first table when no equality bounds it: the view declares that it reads it whole. Refused if an equality already bounds the table, if the table is joined or absent from the view, on a `returns one` view without aggregate, on an `operator` unit (already exempt), and outside a view: action, `let`, policy, predicate, subquery.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id order by n.id limit 10 scan (notes);
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title from notes n where n.pinned = true order by n.title, n.id limit 10 scan (notes);
+policy v: authenticated;
+# E0407 Invalid `generate_series`
+`from generate_series(a, b) g` or `(a, b, step)`: first source of a `from`, with an alias; `g.value` is an `int`. Bounds and step: `int`s that are never null, without a column (literals, parameters, computations), positive step, 1,000 values at most (at run time: `overflow`). No `page` (use `limit`). Subquery: at the head of an `array(select ... from generate_series(a, b) g ...)` only, never in `exists`. In an action: `insert ... select` or `let n = select <aggregate> ...`.
+--- bad lingot
+view v() as select g.value from generate_series(1, 5000) g order by g.value limit 10;
+policy v: public;
+--- good lingot
+view v(step int) as select g.value from generate_series(1, 10, :step) g order by g.value limit 10;
+policy v: public;
+# E0408 Invalid `json_each`
+`from json_each(j, '/p') e`: at the head of an action's `insert ... select` only (no view, `let` or subquery). `e.value` (`json`), `e.index` (`int`). A literal pointer; join by unique key (`x.id = json_id(e.value, '/p')`, see E0409); no `in batches`; 10,000 elements at most (`too_costly`).
+--- bad lingot
+view v(doc json) as select e.index from json_each(:doc, '/a') e limit 9;
+policy v: public;
+--- good lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
+policy a: authenticated;
+# E0409 Table read by a feed without a link to the user
+Outside `operator`, each table read under `json_each` carries `x.<account> = session.user_id`, or an `exists` on `x.id` of a members table with checked writes, or `x.id = :p` that the policy proves (`can_edit_note(:p)`), without a chain. Naming other accounts: `unscoped (t)` (neither `auth_user` nor `public`). Recipe `mentions`.
+--- bad lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
+policy a: authenticated;
+--- good lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
+policy a: authenticated;
+# E0410 Invalid `sort (...)`
+`sort (c1, c2)` follows `page n` or `limit n`: the page passes `sort => :sort`, `?sort=c1` or `?sort=-c1` chooses a compiled plan (unknown key: 400 `invalid_param`). Each name is a projected column, once, 8 at most, without subquery; a `page n` view: a column of the first table, not `id`. No search; a `returns one` view sorts its single `array(...)`, by its columns (recipe `collections`). A `sort` column added or removed: `lingot migrate`. `lingot://recettes/tableau`.
+--- bad lingot
+view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (titl);
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (title);
+policy v: authenticated;
+# E0501 Forbidden interpolation or tag
+`<script>`, the `on*` attributes, and any interpolation in `<style>`, `style=`, a comment, `<base>`, `<meta>` (except the `content` of a description or of an `og:` text) or an SVG animation (`<set>`, `<animate*>`, `<discard>`) are refused. No interpolation either in `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*` (`url(...)`): a literal or `{{#if}}`. `command` and `commandfor`: on a `<button>`, to a literal `id`. `[ui]`: no `style=` or `<style>`. Nothing interpolated in a tag or attribute name, no blanks around `=`. `og:url`, `og:image`: `{{request.url}}` or a hard-coded `https://`. Inside a tag, only `{{#if c}}checked{{/if}}` of a boolean attribute (`checked`, `selected`, `disabled`, `required`, `readonly`) is allowed, without `{{else}}`.
+--- bad home
+<p onclick="go()">Notes</p>
+--- good home
+<p>Notes</p>
+# E0502 URL not allowed
+A URL attribute starts with a literal `/`, `?` or `#`; interpolated values come after. Without interpolation, `https://`, `http://`, `mailto:` and `tel:` are allowed. With `[i18n] path = true`, no `.` or `..` segment after an interpolation (`/p/{{x}}/../y`).
+--- bad home
+{{#each notes.rows as n}}<a href="{{n.title}}">x</a>{{/each}}
+--- good home
+{{#each notes.rows as n}}<a href="/notes/{{n.id}}">{{n.title}}</a>{{/each}}
+# E0503 Unknown form field
+Every `name` of a `lingot-action` form is a parameter of the action.
+--- bad home
+<form lingot-action="add_note"><input name="title"><input name="subject"></form>
+--- good home
+<form lingot-action="add_note"><input name="title"></form>
+# E0504 Required parameter without a field
+Every parameter of the action without default has a field (`input`, `select`, `textarea`, possibly hidden). A `bool` may be missing: it is `false`.
+--- bad home
+<form lingot-action="add_note"><button>Ajouter</button></form>
+--- good home
+<form lingot-action="add_note"><input name="title"><button>Ajouter</button></form>
+# E0505 Unknown or wrongly typed template path
+The path leads nowhere. A `load` of a view with several rows is read through `.rows` in an `{{#each}}`; an enumeration compares with one of its values. `request.input.<field>` and `request.error_field == '<field>'` name a field of a form of the page, never a password or a file for `request.input`. `{{markdown x}}`, `{{links x}}` read a `text`; `{{date x 'fr'}}` a date, language named without `[i18n]`; `<`, `>`: numbers, dates; `{{> n p=x}}`: `x` is a row.
+--- bad home
+{{notes.title}}
+--- good home
+{{#each notes.rows as n}}{{n.title}}{{/each}}
+# E0506 Template not found
+The file named by `render`, `layout` or `{{> name}}` does not exist in `templates/` (`{{> name}}` reads `templates/_name.html`). Also: `{{#head}}` misplaced. Once, at the top level, `<title>`, `<meta>`, `<link>` only; a page's replaces the layout's, without text. Also: a per-language version (`docs.fr.html`) missing, or whose addresses (query included), forms, `ui`, values or `{{#if}}` conditions differ from those of another language: only the text and anchors change. No subfolder in `templates/`, no action form in `404.html`, no `{{> content}}` inside an action form.
+--- bad lingot
+page "/all" () load notes = my_notes() render "all.html";
+--- good lingot
+page "/all" () load notes = my_notes() render "home.html";
+# E0507 Invalid form
+`lingot-action` names a declared or built-in action; do not write `method` or `action` beside it. An `<input>` carries at most one `type`, a literal. `formmethod`: never in a `lingot-action` form, only `get` elsewhere (writing goes through an action). A `<select multiple name="p">` fills `p json = null` (a list of identifiers, `[3,8]`), without a `file` in the action nor a plain `p` field elsewhere. A field's `form="id"`: a literal, to a `<form id>` of the same template; the field is then judged with that form, like those of an `{{> include}}` written inside it.
+--- bad home
+<form lingot-action="remove_note"><button>x</button></form>
+--- good home
+<form lingot-action="add_note"><input name="title"><button>x</button></form>
+# E0508 Invalid page or page route
+Every `{name}` segment is a declared parameter without default; two pages do not have the same path; `/_action/`, `/_lingot/`, `/api/` and `/static/` are reserved; `login_page` (default `/login`) designates a declared page, required only if the application has accounts (an `authenticated` page, a view or action refused to the anonymous) or if `lingot.toml` names it. Without a `templates/login.html` template, the fix gives the declaration and the file. With `[i18n] path = true`, a page does not start with a language code: `page "/docs"` also serves `/en/docs`.
+--- bad lingot
+page "/notes/{note_id}" () render "login.html";
+--- good lingot
+page "/notes/{note_id}" (note_id id) render "login.html";
+# E0509 Unknown or interpolated static file
+A `/static/<name>` URL designates a file present in `static/`, written in full, without `{{...}}`: `<link rel="stylesheet" href="/static/app.css">`. `href="/static/{{params.theme}}.css"` is refused; to choose between two files, wrap whole tags in an `{{#if}}`.
+--- bad none
+--- good none
+# E0510 Invalid parameter `else`
+`page "/p" (day date = null else 'bad_day')`: malformed in the query string, the parameter takes its default, the page is rendered (200) and `{{request.error}}` holds the code (a form's message wins). Only on a page parameter, with a default, outside a path segment, of a type other than `text` (except `sort text = null` passed by `sort => :sort`). It also covers a well-formed value the view refuses: a number below 1, an unknown order; the code has the form of those of `check`. Without `else`, the page answers 400.
+--- bad lingot
+page "/day" (day date else 'bad_day') render "login.html";
+--- good lingot
+page "/day" (day date = null else 'bad_day') render "login.html";
+# E0511 Invalid `layout` declaration
+`layout "base.html" load me = who();`: what the shared layout loads for each page that names it. One declaration per file; literal arguments or `session.user_id`, never a page parameter. The view is `public` (the layout serves every visitor) and filters itself by `session.user_id`. `returns one` without a row: fields `null`, `{{#if me.email}}`.
+--- bad lingot
+view who() returns one as select u.email from auth_user u where u.id = session.user_id;
+policy who: authenticated;
+layout "login.html" load me = who();
+--- good lingot
+view who() returns one as select u.email from auth_user u where u.id = session.user_id;
+policy who: public;
+layout "login.html" load me = who();
+# E0512 Invalid `lingot-live` zone
+`lingot-live` is a bare attribute on the element that wraps what changes. A page has the same zones whatever its data: never inside an `{{#if}}` or an `{{#each}}` (put the attribute on the element that wraps the block), never inside another zone. The same through `{{> name}}` and `{{> content}}`: a template that carries a zone is included only outside a block and outside a zone; the error is at the include. `lingot://recettes/direct`.
+--- bad home
+{{#each notes.rows as n}}<p lingot-live>{{n.title}}</p>{{/each}}
+--- good home
+<div lingot-live>{{#each notes.rows as n}}<p>{{n.title}}</p>{{/each}}</div>
+# E0513 `<img>` to a `download` served as an attachment
+`<img src="/scans/{{s.id}}">` designates a `download` without `as image`: it answers as an attachment, and the browser shows nothing. End the declaration with `as image`: `download "/scans/{id}" (id id) from scan_file(id => :id) as image;`. The route then serves inline only png, jpeg, gif and webp (recognized from the content; any other file: 404); check `file_type(:doc) in ('png', 'jpeg', 'gif', 'webp')` at upload. For another file, keep an `<a href>` link. `lingot://recettes/images`.
+--- bad none
+--- good none
+# E0514 Login link to an unknown provider
+A `/_lingot/oidc/<name>/start` link names an identity provider that `lingot.toml` does not declare, or its path is interpolated. Declare `[oidc.<name>]`; only the query string (`?then=/...`) may vary. `lingot://recettes/oidc`.
+--- bad home
+<a href="/_lingot/oidc/acme/start">Acme</a>
+--- good toml
+name = "notes"
+[auth]
+login_page = "/login"
+[oidc.acme]
+issuer = "https://id.acme.example"
+client_id = "notes"
+client_secret = "ACME_CLIENT"
+redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
+# E0515 Invalid language link or `<html lang>`
+`/_lingot/lang/<code>` names a language of `[i18n] languages`, the code written in full; only the query string varies: `<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>` (`request.target`: path and query). The link sets the `lingot_lang` cookie and goes back to `then` (a path of the same site). An application that declares `[i18n]` writes `<html lang="{{request.lang}}">`, never a hard-coded language. With `[i18n] path = true`, the link is written without query or anchor, `href="/_lingot/lang/en"`: Lingot puts there the address of the page in that language.
+--- bad none
+--- good none
+# E0516 Hard-coded text in an application with several languages
+With two languages or more, a template writes no word: not in the content of elements, nor in `alt`, `title`, `placeholder`, `label`, `abbr`, the `aria-*` that carry text, the `value` of a button or of a text field without `name`, a CSS string shown (`content`, `quotes`, `list-style`, `@counter-style`...; also a `data-*` read by `attr()`, a `--variable` read by `var()`). Put the text in each catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) and write `{{t 'nav.home'}}`. Digits, punctuation, symbols and symbol references (`&nbsp;`, `&rarr;`) are not words (`&Eacute;`, `&#69;` are); data (`{{n.title}}`) is not translated. Also the `content` of a description or of an `og:title`: key `meta.description`, `content="{{t 'meta.description'}}"`. Long text: one template per language, `page.fr.html`, not read. `lingot://recettes/traductions`.
+--- bad none
+--- good none
+# E0517 Invalid `ui` attribute
+`ui="<component> <option>..."` requires `[ui]`. A literal, a known component, an allowed element, one option per group. Lingot sets `aria-*`, `role`, `popover`, `open`. A variable look: `{{#if}}`/`{{else}}`. No `{{> x}}` in `steps`, `sidenav`, `breadcrumb`, `paginator`, `skeleton` (empty), `<th ui="sort">`, nor between the tabs. Icon: an empty `<svg ui="icon name">`. `dialog`, `drawer`, `menu`, `popover`: a literal `id`, outside `{{#each}}`; `tooltip`, a direct child of a `<button>`/`<a>`; `tabs`, `<details>` sharing a `name`, one `open`; `toast sticky`, a `<dialog id>` with a `close` button; `select filter` without `multiple`, `multiselect` with it. Outside `lingot-live`, even included: `filter`, `calendar`, `markdown`, selectors, and `form` if it has a field to type in (without one, buttons and hidden fields: allowed in the zone). `form autosave`: a `check ... status 409` on a written column. `datatable editable`: `<td><form ui="form">`, one `ui` field, one button. `/_lingot/theme/<name>`: an offered theme. `lingot://recettes/interface-riche`.
+--- bad none
+--- good none
+# E0518 Field without a label or misplaced error message
+Every `ui` field has a non-empty label: inside its `<label>`, through `<label for="id">`, `aria-label` or `aria-labelledby`. A non-empty `<small ui="error">`, neither `hidden` nor `aria-hidden`, follows its `ui` field (no field or button between them) in a `lingot-action` form, one per field, closed in the same block. An icon-only `<button>`, `<a>`, `<summary>`, a `dialog`, an `editable` grid, has a name (`<span ui="tooltip">`, `sr-only`, `aria-label`), neither `hidden` nor inside an `{{#if}}` without `{{else}}`. `aria-labelledby` targets a non-empty `id` of the template. One field per `<label>` (checkbox ticked or not: a single tag, `{{#if x}}checked{{/if}}`). Non-empty texts: `data-calendar-label` of a `ui="input calendar"`; of a `ui="form"` with an input field, `data-form-offline`, `-failed`, `-expired`, with `autosave` `-saving`, `-saved`, to an action with a version (`status 409`) `-conflict`, `-kept`; optional `-gone`, `-too-large`. `data-markdown-labels`: 10 labels `|` (or `{{t}}`), selector 4.
+--- bad none
+--- good none
+# E0519 Class outside the Tailwind subset
+In a `[ui]` application, `class` contains only Tailwind 4 utilities from Lingot's list (layout, spacing, text, theme and palette colours, borders, radii, shadows), with the prefixes `sm:`, `md:`, `lg:`, `hover:`, `focus-visible:`, `print:` and `dark:` (only with `dark = "auto"`). The `fix` proposes the nearest class. A class of your own is allowed once a `static/*.css` stylesheet linked by the page declares it with a non-empty rule (`.chart { color: red }`; `:not(.chart)` declares nothing), without a prefix (`md:`); a typo gets the nearest one. Also refused: an interpolation in `class` (two elements in `{{#if}}`), a `ui-*` class written by hand (use `ui="..."`). `lingot://recettes/interface`.
+--- bad none
+--- good none
+# E0520 Page without a title, `<h1>`, language, or image without dimensions
+In a `[ui]` application, every page (its template, its layout, their includes) has a non-empty `<html lang="...">`, a `<head>` with `<title>` (`<meta name="viewport">` is set by Lingot if missing) (in the page's `{{#head}}` if it has one, and in each per-language version), and a visible `<h1>` outside `{{#if}}` and `{{#each}}`. Every `<img>` has `alt` (`alt=""` if decorative), positive integer `width` and `height` (the page does not jump while loading); `<input type="image">` has `alt`. A page title to hide: `<h1 class="sr-only">`. `lingot://recettes/interface`.
+--- bad none
+--- good none
+# E0521 Stylesheet or JavaScript over budget
+The stylesheet of a `[ui]` application weighs at most `max_css_bytes` (140000 by default) and `max_css_gzip_bytes` compressed (20000); a page's JavaScript (filtered list, calendar, live update) at most `max_js_bytes` (24000) and `max_js_gzip_bytes` (8000). The `static/*.css` stylesheets a page links count with Lingot's. `lingot check` shows the weights; for JavaScript, the error gives the values to write, both at once if both ceilings are exceeded. Reduce the number of distinct utilities (one spacing scale, few colours) or of components; raise the ceiling in `[ui]` only if the pages need it.
+--- bad none
+--- good none
+# E0522 Table or pagination without a load
+`<th ui="sort c">` of a `<table ui="datatable">` sorts the load of its `{{#each x.rows}}`: the view declares `c` in `sort (...)`, the page declares `sort text = null` and passes `sort => :sort`. `<nav ui="paginator x" aria-label="...">` names a load of the page from a `page n` view, to which the page passes `cursor => :cursor` (or `:x_cursor`: one cursor per list); it contains `<a rel="first">`, `<a rel="next">` and maybe `<a rel="prev">` (not for a view read by search or distance), without `href` (Lingot writes it). `lingot://recettes/tableau`.
+--- bad none
+--- good none
+# E0523 Page `cache` refused
+`cache interval '5 minutes'`, just before `render`, from 1 s to 1 day, makes the page `Cache-Control: public`: it is the same for everyone. It is rendered for an anonymous visitor. Refused if the page is `authenticated`, loads a view that is not `public` or that reads `session.user_id` anywhere (`order by`, `group by`, `filter (where ...)`, predicate, function), if its templates read `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, carry a `lingot-action` form (CSRF token) or a `lingot-live` zone, if the language comes from a cookie (two languages without `[i18n] path = true`) or the theme does (`[ui] themes`).
+--- bad none
+--- good none
+# E0524 `reference` field wrongly tied
+`<select ui="reference find_notes" name="id">` searches with `find_notes`: a single `text` parameter read by `matches`, `id` then a never-`null` `text` (or the call of an extension function) named `label`, `limit n` (50 at most), not `operator`. The action's parameter is an `id`, forgeable: the action rereads the view for it, same tables and conditions except the search (the view's policy included), for example `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`. The fix gives that `check`. `lingot://recettes/selecteurs`.
+--- bad none
+--- good none
+# E0540 Client module without a file
+`lingot-module="chart"` names the application's file `client/chart.js`, an ES module: `export default function (host, data, lingot) { ... }`. Create the file, or name a module that exists (the fix lists them). `lingot://recettes/modules-client`.
+--- bad home
+<div lingot-module="chart">Chart</div>
+--- good none
+# E0541 File of `client/` refused
+`client/` contains only modules: one `<name>.js` file per module (lower case, digits, `_`, 40 at most), in UTF-8, 1 MiB at most, with an `export default`, and named by a `lingot-module="<name>"` host of a template. No folder, link or other file; a module that nothing names is deleted. `lingot://recettes/modules-client`.
+--- bad none
+--- good none
+# E0542 `lingot-data` without a load
+`lingot-data="sales"` names a `load` of every page that renders this template: `page "/" () load sales = my_sales() render ...`. The module receives its rows as JSON (`{"rows": [...], "next_cursor"}`, or an object for `returns one`), under the view's access policy.
+--- bad home
+<div lingot-module="chart" lingot-data="sales">Chart</div>
+--- good none
+# E0543 `lingot-actions` names an action a module cannot call
+`lingot-actions="add_note pin_note"` lists declared actions, separated by a space, that the module calls with `lingot.act("add_note", {title})`. Refused: an unknown action, a built-in action (`auth_login` stays a form), an `operator` action, an action that receives a file.
+--- bad home
+<div lingot-module="chart" lingot-actions="auth_login">Chart</div>
+--- good none
+# E0544 Module host badly written
+The host is a `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>` or `<span>` with its fallback content, outside `{{#if}}` and `{{#each}}`, not a `ui` component. `lingot-module`, `lingot-data` and `lingot-actions` are names written as they are, without `{{...}}`; the last two do not go without the first. `data-lingot-json` and `data-lingot-csrf` are set by Lingot.
+--- bad home
+<p lingot-module="chart">Chart</p>
+--- good none
+# E0545 Map without a tile source
+A `ui="map"` requires `[map]` in `lingot.toml`: `tiles = "https://tiles.example.org/{z}/{x}/{y}.png"` (`https://`, one host, `{z}`, `{x}`, `{y}`) and `attribution = "© OpenStreetMap contributors"`. No server by default: `tile.openstreetmap.org` does not serve applications in production; choose a provider whose terms allow yours. Its host enters the `img-src` of pages with a map. `lingot://recettes/carte`.
+--- bad none
+--- good none
+# E0546 Malformed map
+A map contains at least one place, `<a href="..." data-lat="..." data-lon="...">Name</a>` (both coordinates, on a link, inside the map). A coordinate is a literal number (latitude from -90 to 90, longitude from -180 to 180) or a single `int` or `decimal` value (`{{p.lat}}`). `data-map-view="48.85,2.35,12"` is a literal (zoom from 0 to 19). No map inside a map nor inside a `lingot-live` zone (put `lingot-live` on the map). With `search`, the page declares `south`, `west`, `north`, `east` as `decimal` with a default. `lingot://recettes/carte`.
+--- bad none
+--- good none
+# E0547 Client module that imports another file
+A module is a single self-contained file: no `import ... from` or `export ... from` of another file (its address carries a fingerprint that a relative path does not follow, and the pages' policy blocks another host). The error gives the line: paste the imported code into the file (minified library included), then remove the `import`. `eval`, `Function(...)` and `import()` are not refused: the browser blocks them if the code goes there, and `lingot check` flags them with a `note` and their position.
+--- bad none
+--- good none
+# E0548 Malformed scheduler
+A `ui="scheduler"` contains a single `{{#each}}` (without `{{else}}`) whose every row is a link `<a href="..." data-start="{{m.starts_at}}">Title</a>`, without `class`; Lingot writes the rest. `data-start` and `data-end` read a `timestamp` or a `date` (whole day), `data-category` a `text` or an `enum`. `data-scheduler-date="{{params.day}}"` names a `date` parameter of the page, `data-scheduler-view="{{params.view}}"` a `text` parameter. Without `[i18n]`, the scheduler carries `lang="en"` (a language of Lingot). No scheduler inside a scheduler. Sheet: tool `ui_component`, `scheduler`.
+--- bad none
+--- good none
+# E0549 Malformed chart
+A `ui="chart"` contains a single `{{#each}}` (without `{{else}}`) whose every row is an empty `<data data-x="{{s.month}}" data-y="{{s.amount}}"></data>`, each value a column of the loop's row; Lingot writes the rest. `data-y` reads an `int` or a `decimal`, `data-x` a `text`, an `enum`, a `date`, a `timestamp` or a number, `data-series` a `text` or an `enum` (not on `pie`, `donut`, `sparkline`). Without `[i18n]`, the chart carries `lang="en"` (a language of Lingot). A chart draws 500 points: if the `limit` of its view (or its `page ... max`) is larger, declare `data-chart-max="<limit>"` (1000 at most) or group the view's rows. Place: not in `<p>`, a heading, `<button>`, `<a>`, `<em>`, `<small>`, `<pre>`, `<dt>` nor another phrasing element (a sparkline, yes); in `<tr>`, `<ul>`, under `<td>`, `<li>`; never in `<textarea>`, `<select>`, `<template>`, `<noscript>`. An option meaningless for the type (`horizontal` outside `bar`): E0517. Sheet: tool `ui_component`, `chart`.
+--- bad none
+--- good none
+# E0550 Extension module missing, invalid or not isolated
+`extern function f(...) returns <type> from "m.wasm";` names a file of `ext/`, next to `lingot.toml`: a plain name (lower case, digits, `_`, `-`, then `.wasm`), never a path. A real file (not a link), a valid WebAssembly module of 16 MiB at most, that exports its memory under the name `memory`, declares at most 32 MiB and 4 tables of 65,536 elements, imports nothing (no clock, randomness, file or network: target `wasm32-unknown-unknown`, without `wasm-bindgen` or WASI) and has no start function. Building and copying it: `lingot://recettes/extensions-module`.
+--- bad lingot
+extern function quote(base int) returns int from "tarifs.wasm";
+--- good none
+# E0551 Extension function not exported with the declared types
+The module exports the function under the declared name, with the types the declaration gives: `int` and `decimal(s)` are an `i64`, `bool` an `i32` (0 or 1), `text`, `json` and `file` two `i32`s (address, length); a `text`, `json` or `file` result is an `i64` (address << 32 | length, address 0 for `null`). A function that receives one of them requires the export `lingot_alloc(i32) -> i32`. The message gives the expected Rust signature and the functions the module exports. With the kit, the `export!` list repeats the declaration (`lingot://recettes/extensions-kit`); then `lingot ext build`. By hand: `lingot://recettes/extensions-module`.
+--- bad none
+--- good none
+# E0552 Invalid `extern function` declaration
+Only `int`, `decimal(s)`, `bool`, `text`, `json` and `file` cross a module's boundary, as parameter as well as result. An `id` does not go through: a module never names a row. No `date`, `timestamp` or enumeration (pass an `int` or a `text`). A parameter has no default value. `lingot://recettes/extensions`.
+--- bad none
+--- good none
+# E0553 Extension function call misplaced or wrongly typed
+An extension function is called in three places: the whole value of an action's `let`, `let v = f(:a, :b);`, the condition of a view's `check` (`check f(:q) else 'invalid'`, one call per read), or a whole column of a view's projection, `select f(x.col, :p) as v from ...` (one call per row returned, without `file`: `lingot://recettes/extensions-vues`). Refused in `where`, `order by`, `group by`, a subquery, a `values`, another expression: store the value in a column through an action, then filter or sort on the column. The arguments have the declared number and types and read no table (read first with `let x = select ...`). A `null` argument gives `null` without a call. A `file` argument is a `file` parameter of the action or the `file` of a previous call. A call that returns a `file` has only arguments known before the transaction (parameters, constants, results of calls): for a file drawn from stored rows, `download "/x" () from <view>() through f;`. `lingot://recettes/extensions`, `lingot://recettes/extensions-fichiers`.
+--- bad none
+--- good none
+# E0554 Extension module changed since `lingot check`
+`lingot serve` serves a module of `ext/` only if its SHA-256 fingerprint is the one the last check noted in `ext/modules.lock` (one line per module, in the `sha256sum` format). The module was rebuilt or replaced since, or the file is missing. Run `lingot check <app>` (or the `lingot_check` tool) again after each build of the module: it checks the module and rewrites the file; deliver both together. `lingot dev` does not make this check: it reloads on each build.
+--- bad none
+--- good none
+# E0601 API path outside `/api/` or malformed
+An `expose` lives under `/api/`, without a `.` or `..` segment. An `operator` view or action may also be exposed elsewhere, outside `/_action/`, `/_lingot/` and `/static/`.
+--- bad lingot
+expose view my_notes as get "/notes";
+--- good lingot
+expose view my_notes as get "/api/notes";
+# E0602 Conflicting routes
+Two `expose`s have the same method and the same path (two different parameter names at the same place are the same path), or an `operator` route takes a page's path.
+--- bad lingot
+expose view my_notes as get "/api/notes";
+expose view my_notes as get "/api/notes";
+--- good lingot
+expose view my_notes as get "/api/notes";
+# E0603 Invalid exposure
+A view is exposed as `get`, an action as `post`, `put`, `patch` or `delete` (`clock_read` as `get`, `clock_set` as `put` or `post`). A `{name}` segment is a parameter without default of the target. The built-in `auth_*` actions are not exposed, except `auth_revoke_tokens`, nor an action that calls `auth_signup` or `auth_login` (a session opens through a form), nor an action that requires a `file` (declare it `= null`).
+--- bad lingot
+expose view my_notes as post "/api/notes";
+--- good lingot
+expose view my_notes as get "/api/notes";
+# E0604 Invalid schedule
+`schedule <action> every interval '<n> <unit>';` targets an action of the application whose policy is `operator`, without required parameter or `auth_*` call, scheduled only once, at an interval from 1 second to 1 day. The right form: `policy purge: operator; schedule purge every interval '1 hour';`.
+--- bad lingot
+schedule add_note every interval '1 minute';
+--- good lingot
+# E0605 Invalid `download`
+`download "<path>" (<parameters>) from <view>(<arguments>);` serves over `GET` the single `file` of a `returns one` view, under its policy. A page path, outside `/api/`, `/static/`, `/_action/`, `/_lingot/`. `as csv`: a `page` or `limit` view without `array`, a path ending with a literal `x.csv`, without `cursor` or `limit`; `[i18n]`: one message `csv.<view>.<column>` per column. `through f`: `f` is an extension function `(doc json) returns file`, the view does not return a `file`, without `cursor`, `limit` or `sort`, and without a per-row call (then `as csv`) (`lingot://recettes/extensions-fichiers`).
+--- bad lingot
+download "/notes/{id}/file" (id id) from my_notes();
+--- good lingot
+table scans (id id primary key, owner id not null references auth_user(id) on delete cascade, doc file not null);
+view scan_file(id id) returns one as select s.doc from scans s where s.id = :id and s.owner = session.user_id;
+policy scan_file: authenticated;
+download "/scans/{id}" (id id) from scan_file(id => :id);
+# E0606 Invalid `returns` on an `expose`
+`expose action a as post "..." [status n] returns view(param => name);`: the response is the object of a `returns one` view, without `file`. Each `name`, without `:`, is a value of the action's `return` or one of its parameters (not both: rename one; neither password nor file). Every parameter of the view without default receives an argument. Not on an exposed view, nor on a built-in action.
+--- bad lingot
+expose action add_note as post "/api/notes" returns my_notes();
+--- good lingot
+view note_count() returns one as select count(*) as notes from notes n where n.owner = session.user_id;
+policy note_count: authenticated;
+expose action add_note as post "/api/notes" status 201 returns note_count();
+# E0607 Invalid `or` between views
+`expose view a or b as get "...";`, `load x = a(...) or b(...)`: two to four views; the first whose policy admits the caller answers. Same columns, same shape (`returns one`, `page`, `limit`); for `expose`, same parameters. A `public` view last; no `operator`, no action.
+--- bad lingot
+view all_notes() as select n.id from notes n order by n.id limit 100 scan (notes);
+policy all_notes: authenticated;
+expose view all_notes or my_notes as get "/api/notes";
+--- good lingot
+view all_notes() as select n.id, n.title, n.color from notes n order by n.title, n.id limit 100 scan (notes);
+policy all_notes: exists (select 1 from notes n where n.owner = session.user_id and n.pinned = true);
+expose view all_notes or my_notes as get "/api/notes";
+# E0608 `rows only` without a plain list
+`expose view v as get "..." rows only;` answers `{"rows": [...]}` without `next_cursor`. Only for a view with `limit`: a `page` view needs its cursor, a `returns one` view and an action answer with an object.
+--- bad lingot
+view paged() as select n.id from notes n where n.owner = session.user_id order by n.id page 10;
+policy paged: authenticated;
+expose view paged as get "/api/paged" rows only;
+--- good lingot
+view recent() as select n.id, n.title from notes n where n.owner = session.user_id order by n.id limit 20;
+policy recent: authenticated;
+expose view recent as get "/api/recent" rows only;
+# E0701 Invalid `migrate` declaration
+`lingot migrate <app>` brings the database to the source's schema: an added table or column goes through alone; deleted or renamed, only if the source declares it. `migrate drop table t;` and `migrate drop column t.c;` name what the source no longer has; `migrate rename table a to b;` and `migrate rename column t.a to b;` go from a name it no longer has to a name it declares (`t`: the table's current name). Never `auth_user`; one declaration per table or column. Once applied, the declaration may stay.
+--- bad lingot
+migrate drop table notes;
+--- good lingot
+migrate drop table drafts;
+# E0801 Invalid `effect` declaration
+`effect name(params) as <get|post|put|delete> "<url>" [query (k => :p)] [header "Name" = <text>]... [json (k => :p)] [retry n] [then action(...)] [else action(...)];`, in this order. A literal `https://` URL (`http://`: `localhost` only), `{param}` in the path. No `json` on `get` or `delete`. `retry`: 1 to 20. `then` and `else` target an `operator` action; arguments: `:param`, a literal, `response.status`, `response.body`. Neither `Host` nor `Content-Type` as `header`. No effect-action loop.
+--- bad lingot
+effect ping() as get "http://example.com/ping";
+--- good lingot
+effect ping(id id) as get "https://example.com/ping/{id}";
+# E0802 Invalid `perform`
+`perform effect(param => value, ...);`, in an action, records the call in its transaction: it leaves after the commit, never if the action fails. The effect is declared; every parameter without default receives a named argument, of the same type, non-null.
+--- bad lingot
+action nudge() as begin perform ping(); end;
+policy nudge: authenticated;
+--- good lingot
+effect ping(title text) as post "https://example.com/ping" json (title => :title);
+action nudge(title text) as begin perform ping(title => :title); end;
+policy nudge: authenticated;
+# E0803 `secret(...)` outside an effect header
+`secret('NAME')` is read only in a `header` of an `effect`. Its value comes from the environment variable `LINGOT_SECRET_NAME`; it enters neither the database, nor a page, nor a log.
+--- bad lingot
+view keys() as select n.id, secret('API_KEY') as k from notes n where n.owner = session.user_id limit 1;
+policy keys: authenticated;
+--- good lingot
+effect ping() as get "https://example.com/ping" header "Authorization" = 'Bearer ' || secret('API_KEY');
+# E0901 `in batches` misplaced
+`in batches` ends an action's `insert ... select`, `update` or `delete`: the statement runs after the action commits, in batches. It is refused on `insert ... values` (a single row), with `let n =` (the count does not exist yet), outside an action, and when the statement reads a `file` parameter.
+--- bad lingot
+action clear(t text) as begin insert into notes (owner, title) values (session.user_id, :t) in batches; end;
+policy clear: authenticated;
+--- good lingot
+action clear() as begin delete from notes where owner = session.user_id in batches; end;
+policy clear: authenticated;
+# E0902 Statement that cannot run `in batches`
+A batch resumes where the previous one stopped: rows are walked in the order of an index, like a `page` view. Refused: `limit`, aggregate, `group by`, `generate_series`, an order no index gives, a join that returns several rows per row walked, an `insert` that reads the table it writes.
+--- bad lingot
+action dup() as begin insert into notes (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id in batches; end;
+policy dup: authenticated;
+--- good lingot
+action dup() as begin insert into notes (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id; end;
+policy dup: authenticated;
+# E0903 `update ... in batches` moves the rows it walks
+The batch follows an index; changing a column of that index that the `where` does not pin with an equality moves the row ahead of or behind the cursor: it would be handled twice or never. Change another column, or filter that column with an equality.
+--- bad lingot
+action mark() as begin update notes set title = 'x' where owner = session.user_id and title > 'a' in batches; end;
+policy mark: authenticated;
+--- good lingot
+action mark() as begin update notes set pinned = true where owner = session.user_id and title > 'a' in batches; end;
+policy mark: authenticated;
+# E0904 `insert ... in batches` without `on conflict do nothing`
+A refused row stops the job after batches already committed. In a table that has a `unique` constraint, a duplicate must therefore be ignored: `on conflict do nothing`, written before `in batches`.
+--- bad lingot
+table tags (id id primary key, title text not null, unique (title));
+action tag() as begin insert into tags (title) select n.title from notes n where n.owner = session.user_id in batches; end;
+policy tag: authenticated;
+--- good lingot
+table tags (id id primary key, title text not null, unique (title));
+action tag() as begin insert into tags (title) select n.title from notes n where n.owner = session.user_id on conflict do nothing in batches; end;
+policy tag: authenticated;
+# E1001 Invalid `test` declaration
+A test (`lingot test`) is checked with the source: a declared action (not `auth_*`), a known view, arguments named by parameters and of the right type, required parameters given, `:x.field` bound by a `let` above and a field returned (an action's `return`, a view's column), an expectation that suits the step (`rows`: `see`; `contains`, `lacks`: `get`), an email with `@`, a unique test name, at least one `do`, `see` or `get` step.
+--- bad lingot
+test "a note is listed" as begin as 'ana@example.com'; do add_note(titel => 'Hi'); see my_notes() expect rows 1; end;
+--- good lingot
+test "a note is listed" as begin as 'ana@example.com'; do add_note(title => 'Hi'); see my_notes() expect rows 1 (title = 'Hi'); end;

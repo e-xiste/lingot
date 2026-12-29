@@ -38,7 +38,7 @@ pub struct Resource {
 const SPEC: &str = include_str!("../resources/spec.md");
 const ERRORS: &str = include_str!("../resources/erreurs.txt");
 const SPEC_EN: &str = include_str!("../resources/en/spec.md");
-const ERRORS_EN: Option<&str> = None;
+const ERRORS_EN: Option<&str> = Some(include_str!("../resources/en/erreurs.txt"));
 
 /// Traductions anglaises (issue #16), même nom que la française :
 /// (nom, description, texte).

@@ -127,6 +127,12 @@ fn every_english_error_sheet_matches_the_french_one() {
     assert_eq!(fr.len(), en.len());
     for (a, b) in fr.iter().zip(&en) {
         assert_eq!(a.code, b.code);
+        assert_ne!(a.cause, b.cause, "{}: cause left in French", a.code);
+        assert!(
+            !b.title.contains(" : ") && !b.cause.contains(" : "),
+            "{}: a French colon is left",
+            a.code
+        );
         // Les exemples sont du code : identiques, commentaires mis à part.
         for (x, y) in [(&a.bad, &b.bad), (&a.good, &b.good)] {
             assert_eq!(x.0, y.0, "{}", a.code);
