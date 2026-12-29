@@ -71,9 +71,50 @@ Binaire : `essais/bin/lingot-34804e2`. Seule spécification : `docs/12-notes-cah
 | 17 | 01:46 | ok (gabarits écrits d'un coup, passés du premier coup) | — | — |
 | 18–20 | 01:48–01:50 | ok | — (texte via `trim(:body)` direct) | — |
 | 21 | 02:00 | ok | — (vue `search_index`, index de trigrammes) | — |
+| 22 | 02:18 | ok | — (`cur_vid references versions(id) on delete set null`, pour ôter le « by value » de `lingot access`) | — |
+| 23 | 02:19 | ok | — (copie d'essai sans trigrammes) | — |
+| 24 | 02:21 | ok | — (liste de mots-clés non tableau refusée) | — |
 
 ## Blocages et temps perdu
 
 - 01:40, 2 min : pas de saut de ligne ni d'échappement dans une chaîne Lingot ; je ne peux pas ramener `\n` à une espace dans le terme de recherche. Contournement : tabulation littérale admise ; `word_count` découpe déjà à tous les blancs ; reste un écart minime (un mot d'un caractère séparé par un saut de ligne n'est pas refusé).
 - 01:48, 3 min : texte de 20 000 « é » refusé 413 `body_too_large` par un formulaire : le corps admis suit la colonne remplie par le paramètre, mais pas à travers un `let b = trim(:body)`. Contournement : écrire `trim(:body)` directement dans l'`insert` et l'`update`.
 - 01:52, 5 min : `data_file_in_use` à l'import ; un serveur relancé trop vite (port encore pris) avait laissé l'ancien tourner, et le `ps` filtré par RTK ne le montrait pas. Ma faute ; trouvé par `rtk proxy ps`, arrêté par son PID. `run.sh import` vide désormais tout `data/`.
+- 01:57–02:15, ~15 min : décision sur l'index de trigrammes. Mesuré sur le grand jeu, avec et sans (deux copies, deux imports) : sans, un terme absent coûte 0,5 à 3 s (balayage des 200 000 notes du gros carnet) ; avec, 2 ms, mais `lingot import` passe de ~80 s à ~130–190 s et les écritures de ~3 100 à ~800–2 300 req/s. Gardé : le pire cas de la recherche l'emporte. Dans ces essais, deux serveurs lancés par `(cd … && serveur &)` avaient un `$!` qui désignait le sous-shell : arrêtés ensuite par leur vrai PID (`rtk proxy ps`).
+- 02:16, 5 min : Chrome headless sur la page des membres du carnet de 5 000 membres (9 Mo de HTML vu par l'owner) : la capture d'écran dépasse mon délai ; le processus Chrome laissé a été arrêté par son PID.
+
+## Autres décisions
+
+- Conversion de l'import en Python (bibliothèque standard), car `lingot import` attend un CSV par table avec ses colonnes ; `str.lower()` plutôt qu'une boucle par caractère (70 s → 24 s).
+- Recherche : la page charge une vue sans `check` (terme refusé : liste vide) et une vue `search_meta` qui projette le drapeau `ok` pour afficher `form-error` avec un statut 200 ; l'API a sa vue avec `check q_ok(:q) else 'invalid'` (400).
+- Filtre `keyword=` : la page choisit la vue par `load ... when (:keyword is not null) or ...` ; l'API par `expose view keyword_notes or notebook_notes`, la règle de la première exigeant `:keyword is not null`.
+- Aucun composant `ui="..."` : une feuille de 1,8 Ko suffit à des pages légères, et les champs restent sans attributs HTML5 bloquants (`required`, `type=email`) pour que `form-error` soit joignable.
+
+## Mesures finales (grand jeu, base fraîche)
+
+Import 2 min 32 s (conversion 24 s, `lingot import` 128 s), base 1,85 Go ; démarrage à froid 40 ms ; mémoire 22 Mo au départ, 573 Mo après charge. À 64 connexions : carnet de 200 000 notes p99 14 ms, note p99 12,5 ms, mes carnets p99 12 ms, recherche de mots fréquents p99 61 ms, terme absent p99 14 ms, modification p50 16 ms / p99 389 ms. Détail dans `LIVRAISON.md`.
+
+## Bilan
+
+Fin du travail : 2026-12-29 02:25 (début 01:36), soit environ 50 minutes. Le ménage final (arrêt du serveur, effacement des fichiers d'essai, dernier commit) a été fait à 22:29 : la session est restée suspendue entre-temps, sans travail de ma part ; le serveur de mesure a tourné pendant cette pause.
+
+Ressources MCP lues : 33 lectures, 129 454 octets (dont 19 823 pour initialize + listes) ; plus le cahier des charges (23 494 octets).
+
+`lingot check` : 24 lancés à la main (plus 6 `explain` et 1 `access`), 9 en échec. Les corrections proposées ont compilé telles quelles sauf : saut de ligne dans une chaîne (aucune correction possible), `expose ... when` (n'existe pas), et un E0409 où ma propre tentative a échoué avant que j'applique l'option `unscoped` du `fix`.
+
+Fichiers et lignes écrits par moi :
+
+| Type | Fichiers | Lignes |
+|---|---|---|
+| `.lingot` | 5 | 659 |
+| gabarits HTML | 13 | 306 |
+| `lingot.toml` | 1 | 28 |
+| CSS | 1 | 31 |
+| SVG (icône) | 1 | 1 |
+| shell (`run.sh`) | 1 | 23 |
+| Python (`convert.py`) | 1 | 75 |
+| JavaScript | 0 | 0 |
+
+Hors livraison (essais, effacés à la fin) : générateur de jeux, client de charge `node`, scripts d'essais Python, pilote Chrome.
+
+`unscoped` : 4. `invite_member`, `set_role`, `transfer_owner` (`members`) : un rôle donné par l'owner survit à un changement de propriétaire ; `patch_note` (`keywords`) : la jointure par le carnet de la note prouvée n'est pas visible de Lingot à travers `json_each`. `unguarded` : 2 (`notebook`, `search_index`).

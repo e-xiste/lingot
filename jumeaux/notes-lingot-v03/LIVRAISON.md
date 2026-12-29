@@ -49,22 +49,24 @@ export LINGOT=/chemin/vers/lingot-34804e2
 
 Grand jeu généré d'après l'annexe C : 50 000 comptes, 100 000 carnets, 300 000 membres (5 000 dans le carnet 1), 1 000 000 de notes (200 000 dans le carnet 1, texte de 385 caractères en moyenne), 1 500 887 mots-clés.
 
-- Import complet (`run.sh import`) : voir `journal.md` (conversion Python 28 s, puis `lingot import`). Base : 1,8 Go.
-- Démarrage à froid du serveur : moins de 0,4 s jusqu'à la première réponse.
-- 64 connexions, client `node` sur la même machine (latences vues du client) :
+- Import complet (`run.sh import`) : 2 min 32 s (conversion Python 24 s, `lingot import` 128 s dont 10 s de hachage réduit ; mémoire maximale de l'import 2,3 Go). Base : 1,85 Go. Sans l'index de trigrammes, `lingot import` prenait 71 à 85 s.
+- Démarrage à froid du serveur : 40 ms jusqu'à la première réponse ; 22 Mo de mémoire résidente au démarrage, 573 Mo après les essais de charge (cache du stockage plafonné par Lingot à 512 Mo).
+- 64 connexions, 10 s par scénario, client `node` sur la même machine, base fraîchement importée (latences vues du client) :
 
 | Scénario | Débit | p50 | p99 |
 |---|---|---|---|
-| Page du carnet de 200 000 notes | 5 530 req/s | 8,5 ms | 42 ms |
-| Page d'une note (au hasard parmi 200 000) | 6 731 req/s | 8,1 ms | 24 ms |
-| Liste de mes carnets | 5 334 req/s | 10,2 ms | 36 ms |
-| Recherche d'un terme rare (index de trigrammes) | 2 260 req/s | 24 ms | 72 ms |
-| Recherche de deux mots fréquents | 59 à 4 668 req/s | 12 ms à 0,9 s | selon l'état (voir écarts) |
-| Modifier une note (`PUT`, 64 rédacteurs) | 1 762 req/s | 23 ms | 298 ms |
+| Page du carnet de 200 000 notes (`/notebooks/1`) | 9 489 req/s | 6,3 ms | 14,2 ms |
+| Page d'une note (au hasard parmi 200 000) | 11 103 req/s | 5,2 ms | 12,5 ms |
+| Liste de mes carnets (`/`) | 11 108 req/s | 5,3 ms | 12,3 ms |
+| Recherche de deux mots fréquents | 2 101 req/s | 30 ms | 61 ms |
+| Recherche d'un terme absent (index de trigrammes) | 9 318 req/s | 6,6 ms | 13,9 ms |
+| Modifier une note (`PUT`, 22 rédacteurs du carnet 1) | 2 267 req/s | 15,8 ms | 389 ms |
 
-Côté serveur (journal de Lingot), les temps d'exécution p99 sont de 3 à 19 ms pour les pages ; l'écart avec le tableau vient surtout du client de charge qui partage les 4 cœurs.
+Le p99 des écritures vient de pauses rares (max 0,9 s) que je n'ai pas su attribuer ; la médiane reste à 16 ms. Sans l'index de trigrammes, les écritures montaient à environ 3 100 req/s (p50 16 ms, p99 240 ms), mais un terme absent coûtait 0,5 à 3 s.
 
 ## Écarts connus au cahier
+
+- **Taille de la base** : 1,85 Go après l'import ; 3,7 Go après mes essais de charge (environ 22 000 modifications de notes) suivis de 20 h de serveur inactif. Non analysé (`lingot compact` rend les pages libres, serveur arrêté).
 
 - **Recherche de mots fréquents après beaucoup d'écritures** : les notes se parcourent par date de modification décroissante jusqu'à 20 résultats. Si les notes les plus récentes ne contiennent pas les mots (cas de mon essai de charge, qui remplace les textes), une recherche lit des dizaines de milliers de notes (40 ms seule, près d'une seconde à 64 connexions sur 4 cœurs). L'index de trigrammes ne sert que si les candidates sont peu nombreuses (4 096 au plus).
 - **Terme de recherche** : un mot d'un seul caractère séparé des autres par un saut de ligne (et non une espace ou une tabulation) n'est pas refusé : une chaîne Lingot ne peut pas contenir de saut de ligne, je ne peux donc pas le ramener à une espace avant le découpage. Les espaces et tabulations sont traitées.
