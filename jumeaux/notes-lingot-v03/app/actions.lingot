@@ -93,19 +93,18 @@ action create_note(notebook_id id, title text, body text = '', pinned bool = fal
                    remind_on date = null, keywords json = null) as
 begin
   let t = trim(:title);
-  let b = trim(coalesce(:body, ''));
   check length(:t) between 1 and 120 else 'invalid';
-  check length(:b) <= 20000 else 'invalid';
+  check length(trim(coalesce(:body, ''))) <= 20000 else 'invalid';
   check :pinned is not null else 'invalid';
   let bad = insert into kw_rejects (word)
     select coalesce(json_text(e.value, ''), '') from json_each(:keywords, '') e
     where not kw_ok(lower(trim(coalesce(json_text(e.value, ''), ''))));
   check :bad = 0 else 'invalid';
   let note_id = insert into notes (notebook_id, author_id, title, haystack, pinned, remind_on)
-    values (:notebook_id, session.user_id, :t, lower(:t) || ' ' || lower(:b), :pinned, :remind_on)
+    values (:notebook_id, session.user_id, :t, lower(:t) || ' ' || lower(trim(coalesce(:body, ''))), :pinned, :remind_on)
     returning id;
   let vid = insert into versions (note_id, version, title, body, author_id)
-    values (:note_id, 1, :t, :b, session.user_id) returning id;
+    values (:note_id, 1, :t, trim(coalesce(:body, '')), session.user_id) returning id;
   update notes set cur_vid = :vid where id = :note_id;
   insert into keywords (notebook_id, word)
     select :notebook_id, lower(trim(coalesce(json_text(e.value, ''), ''))) from json_each(:keywords, '') e
@@ -126,15 +125,14 @@ begin
   let cur = select n.version from notes n where n.id = :note_id;
   check :version = :cur else 'conflict' status 409;
   let t = trim(:title);
-  let b = trim(:body);
   check length(:t) between 1 and 120 else 'invalid';
-  check length(:b) <= 20000 else 'invalid';
+  check length(trim(:body)) <= 20000 else 'invalid';
   let cb = select v.body from versions v where v.note_id = :note_id and v.version = :cur;
   let changed = insert into versions (note_id, version, title, body, author_id)
-    select n.id, n.version + 1, :t, :b, session.user_id from notes n
-    where n.id = :note_id and (n.title <> :t or :cb <> :b);
+    select n.id, n.version + 1, :t, trim(:body), session.user_id from notes n
+    where n.id = :note_id and (n.title <> :t or :cb <> trim(:body));
   let vid = select v.id from versions v where v.note_id = :note_id and v.version = :cur + 1;
-  update notes set title = :t, haystack = lower(:t) || ' ' || lower(:b),
+  update notes set title = :t, haystack = lower(:t) || ' ' || lower(trim(:body)),
       version = case when :vid is null then version else version + 1 end,
       cur_vid = coalesce(:vid, cur_vid),
       updated_at = case when :vid is null then updated_at else now() end
