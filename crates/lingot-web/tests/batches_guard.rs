@@ -347,7 +347,12 @@ async fn two_jobs_that_feed_each_other_end_with_the_rows_of_their_start() {
     call(&app, Some(1), "i2l", args()).await;
     call(&app, Some(1), "l2i", args()).await;
     let queued = jobs(&app);
-    assert_eq!(queued.len(), 2);
+    // Défaut de l'essai corrigé le 29 décembre 2026 : il exigeait deux
+    // travaux. Sur une machine chargée, le premier lot de `i2l` copie moins
+    // de mille lignes, et `l2i` peut alors les recopier toutes dans son
+    // action, qui n'inscrit un travail que s'il reste des lignes. Environ un
+    // échec sur cinq sous la charge d'un autre agent.
+    assert!(matches!(queued.len(), 1 | 2), "{queued:?}");
     // Ce que le premier lot de `i2l` a copié dans son action (mille lignes,
     // moins sur une machine chargée) : `log` ne comptait que cela quand
     // `l2i` a été validée.
@@ -355,7 +360,10 @@ async fn two_jobs_that_feed_each_other_end_with_the_rows_of_their_start() {
     assert!(first > 0 && first <= 1000, "{first}");
     // La borne de chaque travail : le prochain identifiant de la table qu'il
     // lit, à son action.
-    assert_eq!((queued[0].bound, queued[1].bound), (3001, first + 1));
+    assert_eq!(queued[0].bound, 3001);
+    if let Some(l2i) = queued.get(1) {
+        assert_eq!(l2i.bound, first + 1);
+    }
     // Les deux finissent. Sans la borne, chacun lit devant son curseur les
     // lignes que l'autre vient d'écrire, sans fin.
     let batches = drain(&app, 2000).await;
@@ -364,7 +372,10 @@ async fn two_jobs_that_feed_each_other_end_with_the_rows_of_their_start() {
     assert!(done.iter().all(|j| j.state == State::Done), "{done:?}");
     // `i2l` a copié les 3000 lignes d'origine, pas celles que `l2i` a
     // ajoutées ; `l2i` a relu les copies qui existaient à son action.
-    assert_eq!((done[0].rows, done[1].rows), (3000, first));
+    assert_eq!(done[0].rows, 3000);
+    if let Some(l2i) = done.get(1) {
+        assert_eq!(l2i.rows, first);
+    }
     let t = totals(&app, 1).await;
     assert_eq!((t.0, t.1), (3000 + first as i64, 3000));
     assert_eq!(pending(&app), 0);
