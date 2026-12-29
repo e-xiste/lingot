@@ -1172,6 +1172,44 @@ pub fn example() -> String {
 }
 
 /// L'application d'exemple, son en-tête dans la langue demandée.
+/// Les commentaires de `examples/notes/`, en anglais (#16) : le reste de
+/// l'exemple est déjà en anglais. `tests/english.rs` vérifie qu'aucun
+/// commentaire ne reste en français.
+pub const EXAMPLE_COMMENTS_EN: &[(&str, &str)] = &[
+    (
+        "-- Sans `load`, une page est publique : `authenticated` la réserve.",
+        "-- Without `load`, a page is public: `authenticated` reserves it.",
+    ),
+    (
+        "-- API JSON, par jeton `Authorization: Bearer`.",
+        "-- JSON API, by `Authorization: Bearer` token.",
+    ),
+    (
+        "-- Crée le mot-clé dans le carnet de la note s'il manque, puis l'attache.",
+        "-- Creates the keyword in the note's notebook if it is missing, then attaches it.",
+    ),
+    (
+        "-- L'accès passe toujours par `members`, propriétaire compris.",
+        "-- Access always goes through `members`, owner included.",
+    ),
+    (
+        "-- Accueil : les carnets de l'utilisateur et leurs compteurs.",
+        "-- Home: the user's notebooks and their counters.",
+    ),
+    (
+        "-- Un carnet et le rôle de l'utilisateur courant. Zéro ligne : 404.",
+        "-- A notebook and the current user's role. Zero rows: 404.",
+    ),
+    (
+        "-- Notes d'un carnet : filtres optionnels, mots-clés imbriqués, pages de 20.",
+        "-- Notes of a notebook: optional filters, nested keywords, pages of 20.",
+    ),
+    (
+        "-- Rappels à venir, tous carnets accessibles confondus.",
+        "-- Upcoming reminders, across every accessible notebook.",
+    ),
+];
+
 pub fn example_in(lang: Lang) -> String {
     let mut out = String::from(match lang {
         Lang::Fr => {
@@ -1185,7 +1223,13 @@ pub fn example_in(lang: Lang) -> String {
         out.push_str("\n=== app/");
         out.push_str(path);
         out.push('\n');
-        out.push_str(text.trim_end());
+        let mut text = text.trim_end().to_string();
+        if lang == Lang::En {
+            for (fr, en) in EXAMPLE_COMMENTS_EN {
+                text = text.replace(fr, en);
+            }
+        }
+        out.push_str(&text);
         out.push('\n');
     }
     out

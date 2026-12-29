@@ -237,3 +237,32 @@ fn every_english_component_sheet_matches_the_french_one() {
         );
     }
 }
+
+/// L'exemple anglais : chaque commentaire traduit, le code inchangé.
+#[test]
+fn the_english_example_has_no_french_comment_left() {
+    use lingot_mcp::resources::{EXAMPLE_COMMENTS_EN, Lang, example_in};
+    let fr = example_in(Lang::Fr);
+    let en = example_in(Lang::En);
+    for (f, _) in EXAMPLE_COMMENTS_EN {
+        assert!(fr.contains(f), "comment no longer in the example: {f}");
+    }
+    for line in en.lines() {
+        let t = line.trim_start();
+        if t.starts_with("-- ") || t.starts_with("<!--") {
+            assert!(
+                !fr.lines().any(|l| l == line) || t.is_ascii(),
+                "French comment left: {line}"
+            );
+            assert!(!t.contains(" : "), "French comment left: {line}");
+        }
+    }
+    let strip = |s: &str| {
+        s.lines()
+            .filter(|l| !l.trim_start().starts_with("-- "))
+            .skip(3)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(strip(&fr), strip(&en));
+}
