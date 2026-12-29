@@ -1,0 +1,15 @@
+<div ui="message error" data-testid="form-error">
+  {{#if request.error == 'conflict'}}La note a été modifiée entre-temps : rechargez-la avant d'enregistrer.
+  {{else if request.error == 'invalid_email'}}Adresse e-mail invalide.
+  {{else if request.error == 'email_invalid'}}Adresse e-mail invalide.
+  {{else if request.error == 'email_taken'}}Cette adresse a déjà un compte.
+  {{else if request.error == 'password_too_short'}}Le mot de passe doit faire 8 caractères au moins.
+  {{else if request.error == 'invalid_name'}}Le nom doit faire de 1 à 50 caractères.
+  {{else if request.error == 'invalid_credentials'}}Adresse ou mot de passe incorrect.
+  {{else if request.error == 'file_too_large'}}Fichier trop gros (2 Mio au plus).
+  {{else if request.error == 'file_empty'}}Fichier vide.
+  {{else if request.error == 'too_many'}}Dix pièces jointes au plus par note.
+  {{else if request.error == 'invalid_file_name'}}Nom de fichier vide ou trop long (255 caractères au plus).
+  {{else}}Saisie refusée ({{request.error}}{{#if request.error_field}}, champ {{request.error_field}}{{/if}}).
+  {{/if}}
+</div>

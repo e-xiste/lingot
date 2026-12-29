@@ -1,0 +1,8 @@
+<li ui="card" data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}">
+  <div class="flex flex-wrap items-center gap-2">
+    {{#if n.pinned}}<span ui="tag warn">Épinglée</span>{{/if}}
+    <a data-testid="note-link" href="/notes/{{n.id}}" class="font-medium">{{n.title}}</a>
+    {{#each n.keywords as w}}<span ui="tag secondary" data-testid="keyword" data-word="{{w}}">{{w}}</span>{{/each}}
+    <span class="ml-auto text-xs text-surface-500 dark:text-surface-400" data-testid="note-updated-at" data-updated-at="{{n.updated_at}}">{{n.updated_at}}</span>
+  </div>
+</li>

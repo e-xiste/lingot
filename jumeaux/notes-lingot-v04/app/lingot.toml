@@ -1,0 +1,40 @@
+name = "notes"
+
+[server]
+port = 8080
+max_view_rows = 10000
+max_rows_read = 2000000
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+
+[data]
+path = "data/notes.redb"
+
+[ui]
+theme = "aura"
+primary = "indigo"
+
+[uploads]
+max_file_bytes = 2097152
+
+[extensions]
+budgets_per_minute = 100000
+address_budgets_per_minute = 100000
+caller_waiting = 1024
+caller_share_percent = 100
+view_share_percent = 100
+
+[api.errors]
+unauthenticated = "unauthorized"
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+bad_path = "not_found"
+unique_violation = "invalid"
+foreign_key_violation = "invalid"
+unsupported_media_type = "invalid"
+body_too_large = "invalid"

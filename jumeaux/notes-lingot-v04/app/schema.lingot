@@ -1,0 +1,83 @@
+-- Notes : carnets partagés. Tout accès passe par `members`, propriétaire compris.
+
+enum role ('owner', 'editor', 'reader');
+
+-- Règles de texte du cahier (module ext/txt.wasm, source ext-src/txt).
+extern function clean(t text) returns text from "txt.wasm";
+extern function fix(t text) returns text from "txt.wasm";
+extern function kw(t text) returns text from "txt.wasm";
+extern function kw_list(doc json) returns json from "txt.wasm";
+extern function email_ok(t text) returns bool from "txt.wasm";
+extern function search_ok(q text) returns bool from "txt.wasm";
+
+table profiles (
+  id      id primary key,
+  user_id id not null references auth_user(id) on delete cascade,
+  name    text not null,
+  unique (user_id)
+);
+
+table notebooks (
+  id         id primary key,
+  name       text not null,
+  created_at timestamp not null default now()
+);
+
+table members (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id     id not null references auth_user(id) on delete cascade,
+  role        role not null,
+  unique (notebook_id, user_id)
+);
+
+table notes (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  author_id   id not null references auth_user(id) on delete cascade,
+  title       text not null,
+  body        text not null default '' max_bytes 262144,
+  version     int not null default 1,
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now(),
+  updated_at  timestamp not null default now()
+);
+
+-- Toutes les versions, la courante comprise.
+table note_versions (
+  id         id primary key,
+  note_id    id not null references notes(id) on delete cascade,
+  version    int not null,
+  title      text not null,
+  body       text not null default '' max_bytes 262144,
+  author_id  id not null references auth_user(id) on delete cascade,
+  created_at timestamp not null default now(),
+  unique (note_id, version)
+);
+
+table keywords (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  word        text not null,
+  unique (notebook_id, word)
+);
+
+-- `pinned` et `updated_at` recopiés de la note : le filtre par mot-clé se
+-- pagine dans l'ordre du carnet sans relire toutes ses notes.
+table note_keywords (
+  id         id primary key,
+  note_id    id not null references notes(id) on delete cascade,
+  keyword_id id not null references keywords(id) on delete cascade,
+  pinned     bool not null default false,
+  updated_at timestamp not null default now(),
+  unique (note_id, keyword_id)
+);
+
+table attachments (
+  id         id primary key,
+  note_id    id not null references notes(id) on delete cascade,
+  name       text not null,
+  doc        file not null,
+  created_at timestamp not null default now()
+);
