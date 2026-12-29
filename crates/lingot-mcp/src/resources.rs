@@ -350,6 +350,56 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "The application's JavaScript: client/<name>.js and the lingot-module host, a load's data as JSON, lingot.read, lingot.act, [client] hosts",
         include_str!("../resources/en/recettes/modules-client.md"),
     ),
+    (
+        "carte",
+        "Map ui=\"map\" (embedded Leaflet): [map] tiles and attribution, places <a data-lat data-lon>, search tied to inside(...)",
+        include_str!("../resources/en/recettes/carte.md"),
+    ),
+    (
+        "extensions",
+        "Business code in Rust: extern function ... from \"m.wasm\", call let v = f(args) in an action, bounds and [extensions], where the call runs",
+        include_str!("../resources/en/recettes/extensions.md"),
+    ),
+    (
+        "extensions-kit",
+        "Write an extension module: lingot ext new, lingot ext build, ordinary Rust functions and export!, json and csv helpers",
+        include_str!("../resources/en/recettes/extensions-kit.md"),
+    ),
+    (
+        "extensions-fichiers",
+        "File passed to a module, file produced stored in a file column, export of a view through download ... through",
+        include_str!("../resources/en/recettes/extensions-fichiers.md"),
+    ),
+    (
+        "extensions-vues",
+        "Extension function called per row in a view: select f(x.col, :p) as v, allowed place, cost per row returned, view_fuel",
+        include_str!("../resources/en/recettes/extensions-vues.md"),
+    ),
+    (
+        "extensions-module",
+        "Extension module without the kit or in another language: bare calling convention, text/json/file glue, wasm32-unknown-unknown",
+        include_str!("../resources/en/recettes/extensions-module.md"),
+    ),
+    (
+        "gabarits",
+        "Templates: partial receiving a row, date in words, #word and @name links, < > comparisons, current tab",
+        include_str!("../resources/en/recettes/gabarits.md"),
+    ),
+    (
+        "fonctions",
+        "Built-in functions and returned type (only returns a bool), reserved names, file present or optional",
+        include_str!("../resources/en/recettes/fonctions.md"),
+    ),
+    (
+        "mentions",
+        "Notify the accounts named by their name or identifier in a JSON array (json_each, unscoped)",
+        include_str!("../resources/en/recettes/mentions.md"),
+    ),
+    (
+        "fil",
+        "Paged news feed: merged page (posts of those I follow, no write at publication), filtered again; reused columns (columns)",
+        include_str!("../resources/en/recettes/fil.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
