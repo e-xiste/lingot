@@ -661,7 +661,7 @@ view note_count() returns one as select count(*) as notes from notes n where n.o
 policy note_count: authenticated;
 expose action add_note as post "/api/notes" status 201 returns note_count();
 # E0607 `or` entre vues invalide
-`expose view a or b as get "...";`, `load x = a(...) or b(...)` : deux à quatre vues ; la première dont la règle admet l'appelant répond. Mêmes colonnes, même forme (`returns one`, `page`, `limit`) ; pour `expose`, mêmes paramètres. Une vue `public` en dernier ; ni `operator`, ni action.
+`expose view a or b as get "...";`, `load x = a(...) or b(...)` : deux à quatre vues ; la première dont la règle admet l'appelant répond. Mêmes colonnes, même forme (`returns one`, `page`, `limit`) ; pour `expose`, mêmes paramètres. Une vue `public` en dernier (sauf avec `when`) ; ni `operator`, ni action. `when (:p is not null)` après une vue, sauf la dernière : sautée si la condition ne tient pas ; formes : `is [not] null`, `=`, `<>`, `in` sur un paramètre, `and`, `or`, `not`.
 --- bad lingot
 view all_notes() as select n.id from notes n order by n.id limit 100 scan (notes);
 policy all_notes: authenticated;

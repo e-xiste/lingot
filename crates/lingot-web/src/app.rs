@@ -8570,10 +8570,29 @@ impl App {
             }
         }
         if api.is_view {
+            // `when (...)` (#43) : seules les vues dont la condition tient
+            // sur les paramètres reçus sont essayées ; la dernière n'en a
+            // jamais, il en reste donc toujours une.
+            let (target, alts): (usize, Vec<usize>) = if api.whens.is_empty() {
+                (api.target, api.alts.clone())
+            } else {
+                let open: Vec<usize> = std::iter::once(api.target)
+                    .chain(api.alts.iter().copied())
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        api.whens
+                            .get(*i)
+                            .and_then(Option::as_ref)
+                            .is_none_or(|w| w.holds(&args))
+                    })
+                    .map(|(_, v)| v)
+                    .collect();
+                (open[0], open[1..].to_vec())
+            };
             // La variante du tri demandé (la clé a été vérifiée plus haut ;
             // les vues d'un `or` déclarent les mêmes).
             let pick = |v: usize| program.views[v].sorted(sort).unwrap_or(&program.views[v]);
-            let mut view = pick(api.target);
+            let mut view = pick(target);
             let caller = if api.operator {
                 Caller::Operator
             } else {
@@ -8596,8 +8615,8 @@ impl App {
                         .unwrap_or_else(|| BAD_CURSOR.to_string())
                 })
             };
-            let limited = std::iter::once(api.target)
-                .chain(api.alts.iter().copied())
+            let limited = std::iter::once(target)
+                .chain(alts.iter().copied())
                 .map(|v| &program.views[v]);
             let passes = match self.limit_views(limited, user, api.operator, Some(peer)).await {
                 Ok(p) => p,
@@ -8608,8 +8627,8 @@ impl App {
             };
             let res = match self.read(program).map_err(ExecError::from) {
                 Err(e) => Err(e),
-                Ok(r) if api.alts.is_empty() => {
-                    let c = opened(api.target);
+                Ok(r) if alts.is_empty() => {
+                    let c = opened(target);
                     let call = crate::results::Call {
                         program,
                         view,
@@ -8626,16 +8645,16 @@ impl App {
                     trace.spent(fuel);
                     seal_next(
                         res,
-                        &key_of(api.target),
-                        &program.views[api.target].name,
+                        &key_of(target),
+                        &program.views[target].name,
                         sort_key,
-                        &cursor_args(&program.views[api.target], &args),
+                        &cursor_args(&program.views[target], &args),
                     )
                 }
                 // `or` : la première vue dont la règle admet l'appelant
                 // répond ; toutes reçoivent les mêmes paramètres.
                 Ok(r) => {
-                    let targets: Vec<usize> = std::iter::once(api.target).chain(api.alts.iter().copied()).collect();
+                    let targets: Vec<usize> = std::iter::once(target).chain(alts.iter().copied()).collect();
                     let cursors: Vec<Option<String>> = targets.iter().map(|&v| opened(v)).collect();
                     let calls: Vec<ViewCall> = targets
                         .iter()

@@ -468,7 +468,8 @@ fn max_bytes_written_twice_is_refused() {
 #[test]
 fn a_parameter_inside_the_computed_value_opens_the_body_too() {
     // m4 : `trim(:body)` suit la limite de la colonne, le corps aussi. Un
-    // `let` reste à 64 Kio.
+    // `let` reste à 64 Kio : depuis le 29 décembre 2026 (21e21aa, retour de
+    // Notes v0.3), le paramètre qu'il lit ouvre le corps de cette borne.
     let p = ok("
 table docs (id id primary key, body text max_bytes 4194304);
 action put(body text) as begin insert into docs (body) values (trim(:body) || '!'); end;
@@ -477,7 +478,7 @@ action put_let(body text) as begin let b = trim(:body); insert into docs (body) 
 policy put_let: public;");
     let act = |n: &str| p.actions.iter().find(|a| a.name == n).unwrap();
     assert_eq!(act("put").body_bytes(&p.schema), 65_536 + 3 * 4_194_304);
-    assert_eq!(act("put_let").body_bytes(&p.schema), 65_536);
+    assert_eq!(act("put_let").body_bytes(&p.schema), 65_536 + 3 * 65_536);
 }
 
 #[test]

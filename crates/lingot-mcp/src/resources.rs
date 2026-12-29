@@ -536,8 +536,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/api",
-        2_550,
-        "29 décembre 2026 (Notes v0.2 et v0.3) : trois refus que deux agents neufs ont manqués de la même façon (clé exigée, `PATCH {}`, 404 par `else not_found`). 24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",
+        2_650,
+        "30 décembre 2026 (#43, Notes v0.4) : `when` sur `expose`, une route qui choisit sa vue par `?q=`. 29 décembre 2026 (Notes v0.2 et v0.3) : trois refus que deux agents neufs ont manqués de la même façon (clé exigée, `PATCH {}`, 404 par `else not_found`). 24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",
     ),
     (
         "lingot://recettes/fonctions",
@@ -758,6 +758,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "lingot://erreurs/E0410",
         1_100,
         "29 décembre 2026 (retours d'Atlas v0.3) : une vue `returns one` trie son seul `array(...)` ; l'ancien refus disait l'inverse",
+    ),
+    (
+        "lingot://erreurs/E0607",
+        1_200,
+        "30 décembre 2026 (#43) : `when (...)` sur `load` et `expose`, ses formes et l'exception de la vue `public` ; la fiche ne le disait pas",
     ),
     (
         "lingot://erreurs/E0409",

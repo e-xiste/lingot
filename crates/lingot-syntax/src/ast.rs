@@ -370,6 +370,9 @@ pub struct ExposeDecl {
     /// `expose view a or b as get ...` : les vues suivantes. La première
     /// dont la règle admet l'appelant répond.
     pub alts: Vec<Ident>,
+    /// `when (...)` de chaque vue, dans l'ordre (`name` puis `alts`). Vide :
+    /// aucun.
+    pub whens: Vec<Option<Expr>>,
     /// Vrai pour `post` seulement ; `method` dit tout.
     pub method_post: bool,
     pub method: Method,

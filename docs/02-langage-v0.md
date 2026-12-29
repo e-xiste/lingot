@@ -1603,7 +1603,8 @@ page "/cities" (country text = null, size text = null)
 - Une vue `public` qui a un `when` peut précéder d'autres vues : elle ne répond qu'à sa condition.
 - Un paramètre que le `when` exige non nul au premier niveau (`is not null`, `=`, `in`, sous des `and`) se passe à un paramètre requis de la vue sans E0205.
 - Refusés (E0607) : `when` sans `or`, sur la dernière vue (elle répond quand aucune condition ne tient), un paramètre que la page ne déclare pas, un littéral d'un autre type, toute autre forme (`length(:q) > 1`).
-- Pas de `when` sur `expose` ni sur `download` : une route par vue, ou une vue dont le `where` porte chaque choix.
+- Sur `expose` aussi (30 décembre 2026, #43, retour de Notes v0.4) : `expose view a when (:keyword is not null) or b as get "/api/notes";`. La condition lit les paramètres de la route, communs à ses vues ; mêmes formes et mêmes refus. Une action exposée n'a pas de `when` (E0607).
+- Pas de `when` sur `download` : une route par vue, ou une vue dont le `where` porte chaque choix.
 
 Avant, une règle ne pouvant dépendre d'un paramètre seul (E0304), l'agent d'Atlas chargeait toutes les vues, chacune gardée par un filtre sur le paramètre.
 

@@ -1298,6 +1298,32 @@ pub fn compile_pages(
                 },
             }
         }
+        // `when (...)` (#43) : sur les paramètres des vues, communs à toutes.
+        if !e.is_view && !e.whens.is_empty() {
+            c.err(
+                "E0607",
+                e.name.span,
+                format!("`when` on action `{}`", e.name.name),
+                "`when (...)` chooses between the views of an `expose view a when (...) or b`; an action decides with `check` or `case`",
+            );
+            continue;
+        }
+        let named: Vec<&ast::Ident> = std::iter::once(&e.name).chain(e.alts.iter()).collect();
+        let site = WhenSite {
+            kind: "route",
+            path: &e.path,
+            what: format!("exposed path \"{}\"", e.path),
+            example: format!("expose view a when (:p is not null) or b as get \"{}\"", e.path),
+        };
+        let Some(whens) = whens_of(c, &e.whens, &named, tparams, &site) else {
+            continue;
+        };
+        let conditioned: Vec<&str> = named
+            .iter()
+            .zip(e.whens.iter())
+            .filter(|(_, w)| w.is_some())
+            .map(|(n, _)| n.name.as_str())
+            .collect();
         // `or` : les vues suivantes, de mêmes paramètres, colonnes et forme.
         let mut alts = Vec::new();
         if e.is_view
@@ -1306,7 +1332,7 @@ pub fn compile_pages(
         {
             let mut names = vec![first.name.as_str()];
             for an in &e.alts {
-                match or_view(c, views, an, &names, first, true, &[]) {
+                match or_view(c, views, an, &names, first, true, &conditioned) {
                     Some(alt) => {
                         names.push(views[alt].as_ref().map_or("", |v| v.name.as_str()));
                         alts.push(alt);
@@ -1381,6 +1407,7 @@ pub fn compile_pages(
                 operator: operator || clock,
                 target,
                 alts,
+                whens,
                 path: e.path.clone(),
                 segs,
                 status: e.status.unwrap_or(200),
@@ -1500,23 +1527,54 @@ fn narrowed(params: &[ParamDef], when: Option<&ast::Expr>) -> Vec<ParamDef> {
 /// <littéral>`, `:p <> <littéral>`, `:p [not] in (<littéraux>)`, `and`, `or`,
 /// `not`, un paramètre que la page ne déclare pas, un littéral d'un autre type.
 fn load_whens(c: &mut Compiler, l: &ast::Load, params: &[ParamDef], path: &str) -> Option<Vec<Option<When>>> {
-    if l.whens.is_empty() {
+    let named: Vec<&ast::Ident> = std::iter::once(&l.view).chain(l.alts.iter().map(|a| &a.0)).collect();
+    let site = WhenSite {
+        kind: "page",
+        path,
+        what: format!("load `{}`", l.name.name),
+        example: format!("load {} = a(...) when (:p is not null) or b(...)", l.name.name),
+    };
+    whens_of(c, &l.whens, &named, params, &site)
+}
+
+/// Où se lit un `when (...)` : un `load` de page, ou une route `expose`
+/// (#43, 30 décembre 2026).
+struct WhenSite<'a> {
+    /// `page` ou `route`.
+    kind: &'a str,
+    path: &'a str,
+    /// `load \`x\`` ou `exposed path "/api/..."`.
+    what: String,
+    /// La forme juste, pour les corrections.
+    example: String,
+}
+
+fn whens_of(
+    c: &mut Compiler,
+    whens: &[Option<ast::Expr>],
+    named: &[&ast::Ident],
+    params: &[ParamDef],
+    site: &WhenSite,
+) -> Option<Vec<Option<When>>> {
+    if whens.is_empty() {
         return Some(Vec::new());
     }
-    let named: Vec<&ast::Ident> = std::iter::once(&l.view).chain(l.alts.iter().map(|a| &a.0)).collect();
     let mut out = Vec::new();
     let mut ok = true;
-    for (i, w) in l.whens.iter().enumerate() {
+    for (i, w) in whens.iter().enumerate() {
         let Some(e) = w else {
             out.push(None);
             continue;
         };
-        if l.alts.is_empty() {
+        if named.len() < 2 {
             c.err(
                 "E0607",
                 e.span,
-                format!("`when` on load `{}`, which names one view", l.name.name),
-                format!("`when (...)` chooses between the views of an `or`: `load {} = a(...) when (:p is not null) or b(...)`; for one view, filter in its `where`", l.name.name),
+                format!("`when` on {}, which names one view", site.what),
+                format!(
+                    "`when (...)` chooses between the views of an `or`: `{}`; for one view, filter in its `where`",
+                    site.example
+                ),
             );
             return None;
         }
@@ -1524,12 +1582,15 @@ fn load_whens(c: &mut Compiler, l: &ast::Load, params: &[ParamDef], path: &str) 
             c.err(
                 "E0607",
                 e.span,
-                format!("the last view of the `or` of load `{}`, `{}`, has a `when`", l.name.name, named[i].name),
-                "remove it: the last view answers when no condition before it holds, so the page always has a view to read",
+                format!("the last view of the `or` of {}, `{}`, has a `when`", site.what, named[i].name),
+                format!(
+                    "remove it: the last view answers when no condition before it holds, so the {} always has a view to read",
+                    site.kind
+                ),
             );
             return None;
         }
-        match when_of(c, e, params, path) {
+        match when_of(c, e, params, site) {
             Some(x) => out.push(Some(x)),
             None => ok = false,
         }
@@ -1537,14 +1598,15 @@ fn load_whens(c: &mut Compiler, l: &ast::Load, params: &[ParamDef], path: &str) 
     ok.then_some(out)
 }
 
-fn when_of(c: &mut Compiler, e: &ast::Expr, params: &[ParamDef], path: &str) -> Option<When> {
+fn when_of(c: &mut Compiler, e: &ast::Expr, params: &[ParamDef], site: &WhenSite) -> Option<When> {
+    let (kind, path) = (site.kind, site.path);
     let forms = "`:p is null`, `:p is not null`, `:p = 'literal'`, `:p <> 'literal'`, `:p in ('a', 'b')`, joined by `and`, `or`, `not` and parentheses";
     let param = |c: &mut Compiler, x: &ast::Expr| -> Option<(usize, ColType)> {
         let ExprKind::Param(n) = &x.kind else {
             c.err(
                 "E0607",
                 x.span,
-                "a `when` of `load` compares a page parameter",
+                format!("a `when` compares a {kind} parameter"),
                 format!("write one of {forms}"),
             );
             return None;
@@ -1556,11 +1618,13 @@ fn when_of(c: &mut Compiler, e: &ast::Expr, params: &[ParamDef], path: &str) -> 
                 c.err(
                     "E0607",
                     x.span,
-                    format!("page \"{path}\" has no parameter `{n}`"),
-                    if names.is_empty() {
+                    format!("{kind} \"{path}\" has no parameter `{n}`"),
+                    if names.is_empty() && kind == "page" {
                         "declare it in the page's parameters: `page \"/path\" (p text = null)`".to_string()
+                    } else if names.is_empty() {
+                        "declare it in the parameters of the route's views: `view v(p text = null)`".to_string()
                     } else {
-                        format!("a `when` reads the page's parameters: {}", names.join(", "))
+                        format!("a `when` reads the {kind}'s parameters: {}", names.join(", "))
                     },
                 );
                 None
@@ -1614,21 +1678,21 @@ fn when_of(c: &mut Compiler, e: &ast::Expr, params: &[ParamDef], path: &str) -> 
             let vs: Option<Vec<Value>> = items.iter().map(|it| literal(c, it, &ty)).collect();
             Some(When::In(i, vs?))
         }
-        ExprKind::Not(x) => Some(When::Not(Box::new(when_of(c, x, params, path)?))),
+        ExprKind::Not(x) => Some(When::Not(Box::new(when_of(c, x, params, site)?))),
         ExprKind::And(a, b) => {
-            let (x, y) = (when_of(c, a, params, path), when_of(c, b, params, path));
+            let (x, y) = (when_of(c, a, params, site), when_of(c, b, params, site));
             Some(When::And(Box::new(x?), Box::new(y?)))
         }
         ExprKind::Or(a, b) => {
-            let (x, y) = (when_of(c, a, params, path), when_of(c, b, params, path));
+            let (x, y) = (when_of(c, a, params, site), when_of(c, b, params, site));
             Some(When::Or(Box::new(x?), Box::new(y?)))
         }
         _ => {
             c.err(
                 "E0607",
                 e.span,
-                "unsupported condition in a `when` of `load`",
-                format!("a `when` reads only the page's parameters: {forms}"),
+                "unsupported condition in a `when`",
+                format!("a `when` reads only the {kind}'s parameters: {forms}"),
             );
             None
         }

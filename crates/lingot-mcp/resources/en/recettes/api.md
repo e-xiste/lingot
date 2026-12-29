@@ -6,7 +6,7 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-A view is exposed as `get`, an action as `post`, `put`, `patch` or `delete`, under its policy (`policy`). `expose view a or b as get "..."`: the first view whose policy admits the caller answers (E0607).
+A view is exposed as `get`, an action as `post`, `put`, `patch` or `delete`, under its policy (`policy`). `expose view a or b as get "..."`: the first view whose policy admits the caller answers; `a when (:q is not null) or b` skips `a` without `?q=` (E0607).
 
 Token: the user creates it through an `auth_create_token` form (`lingot://recettes/formulaires`) and sends it in `Authorization: Bearer lgt_...`. Cookies are ignored under `/api/`. Revoking: an `auth_revoke_tokens` form (empty `label`: all their tokens).
 

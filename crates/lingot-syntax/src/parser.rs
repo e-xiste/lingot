@@ -2099,9 +2099,16 @@ impl<'a> Parser<'a> {
         };
         let name = self.ident("a view or action name")?;
         // `expose view a or b as get ...` : plusieurs vues, une route.
+        // `when (...)` après une vue (#43, 30 décembre 2026) : comme dans
+        // un `load`, la vue n'est essayée que si la condition tient.
+        let mut whens = vec![self.load_when()?];
         let mut alts = Vec::new();
         while self.eat_kw("or") {
             alts.push(self.ident("a view name")?);
+            whens.push(self.load_when()?);
+        }
+        if whens.iter().all(Option::is_none) {
+            whens.clear();
         }
         self.expect_kw("as", fix)?;
         let Some(method) = Method::ALL.into_iter().find(|m| self.is_kw(m.word())) else {
@@ -2147,6 +2154,7 @@ impl<'a> Parser<'a> {
             is_view,
             name,
             alts,
+            whens,
             method_post: method == Method::Post,
             method,
             path,

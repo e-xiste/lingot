@@ -2495,6 +2495,10 @@ pub struct Api {
     /// paramètres, colonnes et forme, essayées dans l'ordre quand la règle
     /// de la précédente refuse l'appelant. Vide pour une route ordinaire.
     pub alts: Vec<usize>,
+    /// `when (...)` de chaque vue (`target` puis `alts`), sur les paramètres
+    /// des vues (#43) : une vue dont la condition n'est pas vraie est
+    /// sautée. Vide : aucun.
+    pub whens: Vec<Option<When>>,
     pub path: String,
     pub segs: Vec<ApiSeg>,
     pub status: u16,
