@@ -42,13 +42,18 @@ view notebook_detail(notebook_id id) returns one as
   join members m on m.notebook_id = b.id
   where b.id = :notebook_id and m.user_id = session.user_id;
 
-view notebook_notes(notebook_id id, pinned bool = null) as
+-- La page filtre par mot-clé avec keyword_notes (paginée par l'index du mot) ;
+-- l'API n'a qu'une vue par route : le filtre y est un `exists` par note.
+view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
   select note_cols(n, u, p)
   from notes n
   join auth_user u on u.id = n.author_id
   join profiles p on p.user_id = n.author_id
   where n.notebook_id = :notebook_id
     and (:pinned is null or n.pinned = :pinned)
+    and (:keyword is null or exists (select 1 from note_keywords fk
+                                     join keywords fw on fw.id = fk.keyword_id
+                                     where fk.note_id = n.id and fw.word = :keyword))
   order by n.pinned desc, n.updated_at desc, n.id desc
   page 20 max 100;
 
@@ -75,13 +80,12 @@ view notebook_keywords(notebook_id id) as
   limit 1000;
 
 view notebook_members(notebook_id id) as
-  select m.user_id, u.email, p.name, m.role,
-         case when m.role = 'owner' then 0 else 1 end as rank
+  select m.user_id, u.email, p.name, m.role
   from members m
   join auth_user u on u.id = m.user_id
   join profiles p on p.user_id = m.user_id
   where m.notebook_id = :notebook_id
-  order by rank, u.email, m.id
+  order by case when m.role = 'owner' then 0 else 1 end, u.email, m.id
   limit 10000;
 
 view member_detail(notebook_id id, user_id id) returns one as

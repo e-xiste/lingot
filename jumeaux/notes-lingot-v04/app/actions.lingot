@@ -98,18 +98,19 @@ end;
 action create_note(notebook_id id, title text, body text = '', pinned bool = false,
                    remind_on date = null, keywords json = null) as
 begin
-  let t = clean(:title);
-  let b = clean(coalesce(:body, ''));
-  check :t is not null and :b is not null else 'invalid';
-  check length(:t) between 1 and 120 else 'invalid';
-  check length(:b) <= 20000 else 'invalid';
+  check :body is not null else 'invalid';
+  let tf = fix(:title);
+  let bf = fix(:body);
+  check length(coalesce(:tf, :title)) between 1 and 120 else 'invalid';
+  check length(coalesce(:bf, :body)) <= 20000 else 'invalid';
   let kws = kw_list(:keywords);
   check :keywords is null or :kws is not null else 'invalid';
   let note_id = insert into notes (notebook_id, author_id, title, body, pinned, remind_on)
-    values (:notebook_id, session.user_id, :t, :b, coalesce(:pinned, false), :remind_on)
+    values (:notebook_id, session.user_id, coalesce(:tf, :title), coalesce(:bf, :body),
+            coalesce(:pinned, false), :remind_on)
     returning id;
   insert into note_versions (note_id, version, title, body, author_id)
-    values (:note_id, 1, :t, :b, session.user_id);
+    values (:note_id, 1, coalesce(:tf, :title), coalesce(:bf, :body), session.user_id);
   insert into keywords (notebook_id, word)
     select :notebook_id, coalesce(json_text(e.value, ''), '') from json_each(:kws, '') e
     on conflict do nothing;
@@ -127,16 +128,17 @@ action update_note(note_id id, title text, body text, version int) as
 begin
   let cur = select n.version from notes n where n.id = :note_id;
   check :cur = :version else 'conflict' status 409;
-  let t = clean(:title);
-  let b = clean(:body);
-  check :t is not null and :b is not null else 'invalid';
-  check length(:t) between 1 and 120 else 'invalid';
-  check length(:b) <= 20000 else 'invalid';
-  let changed = select n.title <> :t or n.body <> :b from notes n where n.id = :note_id;
+  let tf = fix(:title);
+  let bf = fix(:body);
+  check length(coalesce(:tf, :title)) between 1 and 120 else 'invalid';
+  check length(coalesce(:bf, :body)) <= 20000 else 'invalid';
+  let changed = select n.title <> coalesce(:tf, :title) or n.body <> coalesce(:bf, :body)
+                from notes n where n.id = :note_id;
   insert into note_versions (note_id, version, title, body, author_id)
-    select n.id, n.version + 1, :t, :b, session.user_id
+    select n.id, n.version + 1, coalesce(:tf, :title), coalesce(:bf, :body), session.user_id
     from notes n where n.id = :note_id and :changed = true;
-  update notes set title = :t, body = :b, version = version + 1, updated_at = now()
+  update notes set title = coalesce(:tf, :title), body = coalesce(:bf, :body),
+                   version = version + 1, updated_at = now()
     where id = :note_id and :changed = true;
   update note_keywords set updated_at = now()
     where note_id = :note_id and :changed = true;
@@ -239,7 +241,7 @@ end;
 action attach(note_id id, doc file) as
 begin
   let nm = split_part(split_part(file_name(:doc), '/', -1), '\', -1);
-  check length(:nm) between 1 and 255 else 'invalid_name';
+  check length(:nm) between 1 and 255 else 'invalid_file_name';
   let cnt = select count(*) from attachments a where a.note_id = :note_id;
   check :cnt < 10 else 'too_many';
   insert into attachments (note_id, name, doc) values (:note_id, :nm, :doc);

@@ -4,6 +4,7 @@ enum role ('owner', 'editor', 'reader');
 
 -- Règles de texte du cahier (module ext/txt.wasm, source ext-src/txt).
 extern function clean(t text) returns text from "txt.wasm";
+extern function fix(t text) returns text from "txt.wasm";
 extern function kw(t text) returns text from "txt.wasm";
 extern function kw_list(doc json) returns json from "txt.wasm";
 extern function email_ok(t text) returns bool from "txt.wasm";

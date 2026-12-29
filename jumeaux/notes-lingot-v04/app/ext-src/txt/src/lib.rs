@@ -15,6 +15,13 @@ fn clean(t: &str) -> String {
     n.trim_matches(is_blank).to_string()
 }
 
+/// Le texte nettoyé s'il diffère, sinon `null` : la valeur s'écrit alors
+/// `coalesce(:fixed, :param)` et un long texte va tel quel à sa colonne.
+fn fix(t: &str) -> Option<String> {
+    let c = clean(t);
+    if c == t { None } else { Some(c) }
+}
+
 /// Minuscules simples, caractère par caractère.
 fn lower1(t: &str) -> String {
     t.chars()
@@ -98,6 +105,7 @@ fn search_ok(q: &str) -> bool {
 
 lingot_kit::export! {
     fn clean(t: text) -> text;
+    fn fix(t: text) -> text;
     fn kw(t: text) -> text;
     fn kw_list(doc: json) -> json;
     fn email_ok(t: text) -> bool;
@@ -112,6 +120,13 @@ mod tests {
     fn clean_trims_ascii_blanks_only() {
         assert_eq!(clean("  a\r\nb\r c \t\n"), "a\nb\n c");
         assert_eq!(clean("\u{a0}x\u{a0}"), "\u{a0}x\u{a0}");
+    }
+
+    #[test]
+    fn fix_only_when_changed() {
+        assert_eq!(fix("abc"), None);
+        assert_eq!(fix(" abc"), Some("abc".into()));
+        assert_eq!(fix("a\r\nb"), Some("a\nb".into()));
     }
 
     #[test]
