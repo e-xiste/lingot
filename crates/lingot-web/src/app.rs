@@ -4579,8 +4579,16 @@ impl App {
                     Ok(((view, args, cursor, limit), (declared.name.as_str(), sort_key, key)))
                 };
             let caller = Caller::User(client.user);
-            let (view, res) = if load.alts.is_empty() {
-                match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
+            // `when (...)` : les vues dont la condition ne tient pas sont
+            // sautées (la dernière n'en a jamais).
+            let opened: Vec<_> = load
+                .calls()
+                .enumerate()
+                .filter(|(i, _)| load.open(*i, &params))
+                .map(|(_, c)| c)
+                .collect();
+            let (view, res) = if let [(vi, srcs, cur, lim, srt)] = opened[..] {
+                match prepare(vi, srcs, cur, lim, srt) {
                     Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
                         let call = crate::results::Call {
                             program,
@@ -4613,8 +4621,8 @@ impl App {
                 }
             } else {
                 // `or` : la première vue dont la règle admet l'appelant.
-                let mut prepared = Vec::with_capacity(1 + load.alts.len());
-                for (vi, srcs, cursor, limit, sort) in load.calls() {
+                let mut prepared = Vec::with_capacity(opened.len());
+                for (vi, srcs, cursor, limit, sort) in opened {
                     match prepare(vi, srcs, cursor, limit, sort) {
                         Ok(p) => prepared.push(p),
                         Err(_) if anon => return Err(self.login_redirect(live)),

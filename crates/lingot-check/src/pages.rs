@@ -502,11 +502,12 @@ pub fn compile_pages(
             } else {
                 "cursor".to_string()
             };
+            let first_params = narrowed(&params, l.whens.first().and_then(Option::as_ref));
             let (args, (cursor, limit, sort), args_ok) = view_args(
                 c,
                 view,
                 &l.args,
-                if optional { none } else { &params },
+                if optional { none } else { &first_params },
                 l.view.span,
                 "page",
                 &cn,
@@ -516,15 +517,24 @@ pub fn compile_pages(
             let mut alts = Vec::new();
             let mut names = vec![view.name.as_str()];
             let first_nb = page_number_arg(view, &args);
-            for (an, aargs) in &l.alts {
-                let Some(alt) = or_view(c, views, an, &names, view, false) else {
+            for (k, (an, aargs)) in l.alts.iter().enumerate() {
+                let alt_params = narrowed(&params, l.whens.get(k + 1).and_then(Option::as_ref));
+                // Une vue qui a un `when` ne répond pas à tout le monde,
+                // même `public` : ce qui la suit reste essayé.
+                let conditioned: Vec<&str> = std::iter::once(&l.view)
+                    .chain(l.alts.iter().map(|a| &a.0))
+                    .zip(l.whens.iter())
+                    .filter(|(_, w)| w.is_some())
+                    .map(|(v, _)| v.name.as_str())
+                    .collect();
+                let Some(alt) = or_view(c, views, an, &names, view, false, &conditioned) else {
                     ok = false;
                     continue;
                 };
                 let Some(av) = views[alt].as_ref() else { continue };
                 names.push(av.name.as_str());
                 let (args, (alt_cursor, alt_limit, alt_sort), args_ok) =
-                    view_args(c, av, aargs, &params, an.span, "page", &cn);
+                    view_args(c, av, aargs, &alt_params, an.span, "page", &cn);
                 ok &= args_ok;
                 // Rapport n° 48 : le tri et le curseur vont à toutes les vues
                 // de l'`or`, ou à aucune. Sinon la vue qui répond ignore le
@@ -647,6 +657,10 @@ pub fn compile_pages(
                     LoadTy::Rows(view.out.clone(), view.paged())
                 },
             ));
+            let whens = load_whens(c, l, &params, &p.path);
+            if whens.is_none() {
+                ok = false;
+            }
             loads.push(Load {
                 name: l.name.name.clone(),
                 view: vi,
@@ -656,6 +670,7 @@ pub fn compile_pages(
                 sort,
                 alts,
                 optional,
+                whens: whens.unwrap_or_default(),
             });
         }
         // Une page qui exige déjà un compte (`authenticated`, ou un autre
@@ -1291,7 +1306,7 @@ pub fn compile_pages(
         {
             let mut names = vec![first.name.as_str()];
             for an in &e.alts {
-                match or_view(c, views, an, &names, first, true) {
+                match or_view(c, views, an, &names, first, true, &[]) {
                     Some(alt) => {
                         names.push(views[alt].as_ref().map_or("", |v| v.name.as_str()));
                         alts.push(alt);
@@ -1442,6 +1457,184 @@ fn page_else_codes(
 /// qu'elle a les colonnes et la forme de la première ; pour `expose`
 /// (`same_params`), les mêmes paramètres aussi. Rend son rang, ou `None`
 /// après avoir signalé une erreur (ou si la vue n'a pas compilé).
+/// Les paramètres de la page vus par une vue d'un `or` : un paramètre que
+/// son `when (...)` exige non nul au premier niveau (`:p is not null`, `:p =
+/// <littéral>`, `:p in (...)`, sous des `and`) n'est plus nullable pour elle.
+fn narrowed(params: &[ParamDef], when: Option<&ast::Expr>) -> Vec<ParamDef> {
+    fn walk(e: &ast::Expr, out: &mut Vec<String>) {
+        let name = |x: &ast::Expr| match &x.kind {
+            ExprKind::Param(n) => Some(n.clone()),
+            _ => None,
+        };
+        match &e.kind {
+            ExprKind::And(a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            ExprKind::IsNull { expr, negated: true } => out.extend(name(expr)),
+            ExprKind::Cmp(ast::CmpOp::Eq, a, b) => out.extend(name(a).or_else(|| name(b))),
+            ExprKind::InList(x, _) => out.extend(name(x)),
+            _ => {}
+        }
+    }
+    let mut set = Vec::new();
+    if let Some(w) = when {
+        walk(w, &mut set);
+    }
+    params
+        .iter()
+        .map(|d| {
+            let mut d = d.clone();
+            if set.contains(&d.name) {
+                d.nullable = false;
+            }
+            d
+        })
+        .collect()
+}
+
+/// Les `when (...)` d'un `load` (29 décembre 2026, retours d'Atlas v0.3) :
+/// une condition sur les paramètres de la page par vue de l'`or`. Refusés
+/// (E0607) : un `when` sans `or`, sur la dernière vue (elle répond quand
+/// aucune condition ne tient), une forme autre que `:p is [not] null`, `:p =
+/// <littéral>`, `:p <> <littéral>`, `:p [not] in (<littéraux>)`, `and`, `or`,
+/// `not`, un paramètre que la page ne déclare pas, un littéral d'un autre type.
+fn load_whens(c: &mut Compiler, l: &ast::Load, params: &[ParamDef], path: &str) -> Option<Vec<Option<When>>> {
+    if l.whens.is_empty() {
+        return Some(Vec::new());
+    }
+    let named: Vec<&ast::Ident> = std::iter::once(&l.view).chain(l.alts.iter().map(|a| &a.0)).collect();
+    let mut out = Vec::new();
+    let mut ok = true;
+    for (i, w) in l.whens.iter().enumerate() {
+        let Some(e) = w else {
+            out.push(None);
+            continue;
+        };
+        if l.alts.is_empty() {
+            c.err(
+                "E0607",
+                e.span,
+                format!("`when` on load `{}`, which names one view", l.name.name),
+                format!("`when (...)` chooses between the views of an `or`: `load {} = a(...) when (:p is not null) or b(...)`; for one view, filter in its `where`", l.name.name),
+            );
+            return None;
+        }
+        if i + 1 == named.len() {
+            c.err(
+                "E0607",
+                e.span,
+                format!("the last view of the `or` of load `{}`, `{}`, has a `when`", l.name.name, named[i].name),
+                "remove it: the last view answers when no condition before it holds, so the page always has a view to read",
+            );
+            return None;
+        }
+        match when_of(c, e, params, path) {
+            Some(x) => out.push(Some(x)),
+            None => ok = false,
+        }
+    }
+    ok.then_some(out)
+}
+
+fn when_of(c: &mut Compiler, e: &ast::Expr, params: &[ParamDef], path: &str) -> Option<When> {
+    let forms = "`:p is null`, `:p is not null`, `:p = 'literal'`, `:p <> 'literal'`, `:p in ('a', 'b')`, joined by `and`, `or`, `not` and parentheses";
+    let param = |c: &mut Compiler, x: &ast::Expr| -> Option<(usize, ColType)> {
+        let ExprKind::Param(n) = &x.kind else {
+            c.err(
+                "E0607",
+                x.span,
+                "a `when` of `load` compares a page parameter",
+                format!("write one of {forms}"),
+            );
+            return None;
+        };
+        match params.iter().position(|d| d.name == *n) {
+            Some(i) => Some((i, params[i].ty)),
+            None => {
+                let names: Vec<String> = params.iter().map(|d| format!("`:{}`", d.name)).collect();
+                c.err(
+                    "E0607",
+                    x.span,
+                    format!("page \"{path}\" has no parameter `{n}`"),
+                    if names.is_empty() {
+                        "declare it in the page's parameters: `page \"/path\" (p text = null)`".to_string()
+                    } else {
+                        format!("a `when` reads the page's parameters: {}", names.join(", "))
+                    },
+                );
+                None
+            }
+        }
+    };
+    let literal = |c: &mut Compiler, x: &ast::Expr, ty: &ColType| -> Option<Value> {
+        let v = match (&x.kind, ty) {
+            (ExprKind::Str(s), ColType::Text) => Some(Value::Text(s.as_str().into())),
+            (ExprKind::Int(n), ColType::Int) => Some(Value::Int(*n)),
+            (ExprKind::Int(n), ColType::Id) if *n > 0 => Some(Value::Id(*n as u64)),
+            (ExprKind::Bool(b), ColType::Bool) => Some(Value::Bool(*b)),
+            _ => None,
+        };
+        if v.is_none() {
+            c.err(
+                "E0607",
+                x.span,
+                format!(
+                    "a `when` compares a `{}` parameter to something else than a literal of that type",
+                    type_name(&c.schema, *ty)
+                ),
+                "compare to a literal of the parameter's type: `'text'`, `12`, `true`",
+            );
+        }
+        v
+    };
+    match &e.kind {
+        ExprKind::IsNull { expr, negated } => {
+            let (i, _) = param(c, expr)?;
+            let w = When::Null(i);
+            Some(if *negated { When::Not(Box::new(w)) } else { w })
+        }
+        ExprKind::Cmp(op @ (ast::CmpOp::Eq | ast::CmpOp::Ne), a, b) => {
+            let (p, lit) = if matches!(a.kind, ExprKind::Param(_)) {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let (i, ty) = param(c, p)?;
+            let v = literal(c, lit, &ty)?;
+            let w = When::Eq(i, v);
+            Some(if matches!(op, ast::CmpOp::Ne) {
+                When::Not(Box::new(w))
+            } else {
+                w
+            })
+        }
+        ExprKind::InList(x, items) => {
+            let (i, ty) = param(c, x)?;
+            let vs: Option<Vec<Value>> = items.iter().map(|it| literal(c, it, &ty)).collect();
+            Some(When::In(i, vs?))
+        }
+        ExprKind::Not(x) => Some(When::Not(Box::new(when_of(c, x, params, path)?))),
+        ExprKind::And(a, b) => {
+            let (x, y) = (when_of(c, a, params, path), when_of(c, b, params, path));
+            Some(When::And(Box::new(x?), Box::new(y?)))
+        }
+        ExprKind::Or(a, b) => {
+            let (x, y) = (when_of(c, a, params, path), when_of(c, b, params, path));
+            Some(When::Or(Box::new(x?), Box::new(y?)))
+        }
+        _ => {
+            c.err(
+                "E0607",
+                e.span,
+                "unsupported condition in a `when` of `load`",
+                format!("a `when` reads only the page's parameters: {forms}"),
+            );
+            None
+        }
+    }
+}
+
 fn or_view(
     c: &mut Compiler,
     views: &[Option<View>],
@@ -1449,6 +1642,7 @@ fn or_view(
     before: &[&str],
     first: &View,
     same_params: bool,
+    conditioned: &[&str],
 ) -> Option<usize> {
     let form = if same_params {
         "expose view a or b as get \"/api/...\";"
@@ -1503,7 +1697,7 @@ fn or_view(
     }
     // Une vue `public` admet tout le monde : ce qui la suit n'est jamais
     // essayé. Elle ne se place qu'en dernier.
-    if let Some(public) = before.iter().find(|b| {
+    if let Some(public) = before.iter().filter(|b| !conditioned.contains(b)).find(|b| {
         views
             .iter()
             .flatten()
@@ -5868,11 +6062,15 @@ fn closed_or_note(subject: &str, rules: &[&Policy], site: OrSite) -> String {
     } else {
         "a rule written as a condition, which implies `authenticated`, so a visitor without an account gets none of them"
     };
-    let split = match site {
-        OrSite::Page => "one page per view",
-        OrSite::Download | OrSite::Api => "one route per view",
+    let choose = match site {
+        OrSite::Page => {
+            "give each view but the last a condition on the page's parameters, `load x = a(...) when (:sort = 'name') or b(...)`, and make the views `public`"
+        }
+        OrSite::Download | OrSite::Api => {
+            "replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by one route per view"
+        }
     };
     format!(
-        "{subject}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, replace the `or` by one `public` view whose `where` holds each choice (`where (:sort = 'name' and ...) or (:sort = 'pop' and ...)`), or by {split}"
+        "{subject}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, {choose}"
     )
 }

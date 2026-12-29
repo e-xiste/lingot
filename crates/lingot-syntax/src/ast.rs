@@ -355,6 +355,11 @@ pub struct Load {
     /// `load x = a(...) or b(...)` : les vues suivantes, chacune avec ses
     /// arguments. La première dont la règle admet l'appelant répond.
     pub alts: Vec<(Ident, Vec<(Ident, Expr)>)>,
+    /// `a(...) when (<condition>) or b(...)` (29 décembre 2026, retours
+    /// d'Atlas v0.3) : la condition de chaque vue, dans l'ordre (la première,
+    /// puis chaque `or`), sur les paramètres de la page ; une vue dont la
+    /// condition est fausse est sautée. Vide : aucune condition.
+    pub whens: Vec<Option<Expr>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1642,6 +1642,20 @@ impl<'a> Parser<'a> {
     }
 
     /// `(param => valeur, ...)` : les arguments nommés d'une vue.
+    /// `when (<condition>)` après une vue d'un `load` : les parenthèses
+    /// sont exigées, le `or` qui suit appartient au `load`.
+    fn load_when(&mut self) -> PResult<Option<Expr>> {
+        if !self.eat_kw("when") {
+            return Ok(None);
+        }
+        let fix =
+            "write `load name = view_a(...) when (:p is not null) or view_b(...)`: the condition is in parentheses";
+        self.expect(Tok::LParen, fix)?;
+        let e = self.expr()?;
+        self.expect(Tok::RParen, fix)?;
+        Ok(Some(e))
+    }
+
     fn named_args(&mut self, fix: &str) -> PResult<Vec<(Ident, Expr)>> {
         self.expect(Tok::LParen, fix)?;
         let mut args = Vec::new();
@@ -1967,6 +1981,7 @@ impl<'a> Parser<'a> {
                 view,
                 args,
                 alts: Vec::new(),
+                whens: Vec::new(),
             });
         }
         if loads.is_empty() {
@@ -1988,14 +2003,26 @@ impl<'a> Parser<'a> {
             let view = self.ident("a view name")?;
             let args = self.named_args("write `load name = view(param => value, ...)`")?;
             // `or autre_vue(...)` : la première vue dont la règle admet
-            // l'appelant répond.
+            // l'appelant répond. `when (...)` après une vue : la condition
+            // sur les paramètres de la page qui la laisse répondre.
+            let mut whens = vec![self.load_when()?];
             let mut alts = Vec::new();
             while self.eat_kw("or") {
                 let fix = "write `load name = view_a(param => value, ...) or view_b(param => value, ...)`";
                 let alt = self.ident("a view name")?;
                 alts.push((alt, self.named_args(fix)?));
+                whens.push(self.load_when()?);
             }
-            loads.push(Load { name, view, args, alts });
+            if whens.iter().all(Option::is_none) {
+                whens.clear();
+            }
+            loads.push(Load {
+                name,
+                view,
+                args,
+                alts,
+                whens,
+            });
         }
         if self.is_kw("authenticated") {
             return self.unexpected("`render`", "write `authenticated` before the first `load`");

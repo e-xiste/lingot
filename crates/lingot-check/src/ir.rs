@@ -2221,6 +2221,59 @@ pub struct Load {
     /// Chargement d'une déclaration `layout` : une vue `returns one` sans
     /// ligne laisse ses champs à `null` au lieu de répondre 404.
     pub optional: bool,
+    /// `when (...)` de chaque vue de l'`or`, dans l'ordre de `calls()` :
+    /// une vue dont la condition n'est pas vraie est sautée. Vide : aucune.
+    pub whens: Vec<Option<When>>,
+}
+
+/// Condition d'un `when (...)` de `load` (29 décembre 2026, retours
+/// d'Atlas v0.3), sur les paramètres de la page (rang dans `Page.params`).
+/// Logique à trois valeurs, comme SQL : une comparaison à `null` n'est pas
+/// vraie, et `not` d'une comparaison inconnue non plus.
+#[derive(Clone, Debug, PartialEq)]
+pub enum When {
+    /// `:p is null`.
+    Null(usize),
+    /// `:p = <littéral>`.
+    Eq(usize, Value),
+    /// `:p in (<littéraux>)`.
+    In(usize, Vec<Value>),
+    Not(Box<When>),
+    And(Box<When>, Box<When>),
+    Or(Box<When>, Box<When>),
+}
+
+impl When {
+    /// Vrai, faux ou inconnu (`None`).
+    pub fn eval(&self, params: &[Value]) -> Option<bool> {
+        let get = |i: &usize| params.get(*i).unwrap_or(&Value::Null);
+        match self {
+            When::Null(i) => Some(matches!(get(i), Value::Null)),
+            When::Eq(i, v) => match get(i) {
+                Value::Null => None,
+                x => Some(x == v),
+            },
+            When::In(i, vs) => match get(i) {
+                Value::Null => None,
+                x => Some(vs.contains(x)),
+            },
+            When::Not(w) => w.eval(params).map(|b| !b),
+            When::And(a, b) => match (a.eval(params), b.eval(params)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            },
+            When::Or(a, b) => match (a.eval(params), b.eval(params)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            },
+        }
+    }
+
+    pub fn holds(&self, params: &[Value]) -> bool {
+        self.eval(params) == Some(true)
+    }
 }
 
 /// Une vue de plus d'un `load ... or ...` : mêmes colonnes et même forme que
@@ -2235,6 +2288,15 @@ pub struct LoadAlt {
 }
 
 impl Load {
+    /// La vue de rang `i` dans `calls()` peut-elle répondre, d'après son
+    /// `when (...)` ?
+    pub fn open(&self, i: usize, params: &[Value]) -> bool {
+        self.whens
+            .get(i)
+            .and_then(Option::as_ref)
+            .is_none_or(|w| w.holds(params))
+    }
+
     /// Les vues du chargement, dans l'ordre où elles sont essayées : (vue,
     /// arguments, curseur, taille, tri).
     #[allow(clippy::type_complexity)]

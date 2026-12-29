@@ -1586,6 +1586,25 @@ Les vues sont essayées dans l'ordre. La première dont la **règle** admet l'ap
 - même forme : `returns one`, `page n [max m]` ou `limit n` identiques ;
 - `expose` : mêmes paramètres (noms, types, défauts, ordre). `load` : chaque appel a ses propres arguments.
 
+**Choisir par un paramètre : `when (...)`** (29 décembre 2026, retours d'Atlas v0.3). Dans une page, chaque vue d'un `load ... or ...` sauf la dernière peut porter une condition sur les paramètres de la page :
+
+```sql
+page "/cities" (country text = null, size text = null)
+  load cities = country_cities(country => :country) when (:country is not null)
+             or big_cities() when (:size in ('big', 'huge'))
+             or all_cities()
+  render "cities.html";
+```
+
+- Une vue dont la condition n'est pas vraie est sautée ; parmi les autres, la première dont la règle admet l'appelant répond, comme sans `when`. Logique à trois valeurs : `:p = 'x'` avec `:p` nul n'est pas vrai, `not` non plus.
+- Formes admises : `:p is [not] null`, `:p = <littéral>`, `:p <> <littéral>`, `:p in (<littéraux>)`, `and`, `or`, `not`, parenthèses ; le littéral a le type du paramètre. Les parenthèses de `when (...)` sont exigées : le `or` qui suit est celui du `load`.
+- Une vue `public` qui a un `when` peut précéder d'autres vues : elle ne répond qu'à sa condition.
+- Un paramètre que le `when` exige non nul au premier niveau (`is not null`, `=`, `in`, sous des `and`) se passe à un paramètre requis de la vue sans E0205.
+- Refusés (E0607) : `when` sans `or`, sur la dernière vue (elle répond quand aucune condition ne tient), un paramètre que la page ne déclare pas, un littéral d'un autre type, toute autre forme (`length(:q) > 1`).
+- Pas de `when` sur `expose` ni sur `download` : une route par vue, ou une vue dont le `where` porte chaque choix.
+
+Avant, une règle ne pouvant dépendre d'un paramètre seul (E0304), l'agent d'Atlas chargeait toutes les vues, chacune gardée par un filtre sur le paramètre.
+
 Les lectures des règles essayées et de la vue retenue partagent un seul budget. `lingot access` montre le lien (`or: get /api/bookings: all_bookings or my_bookings`, clé JSON `or`) ; `lingot explain` l'écrit en tête du plan de chaque vue (`Or ...`).
 
 ### Expression d'agrégats dans une sous-requête scalaire

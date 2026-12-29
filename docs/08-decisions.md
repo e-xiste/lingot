@@ -6948,3 +6948,19 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - Test : 300 villes, quatre tris parcourus par pages de 80 et comparés à un tri naïf ; une clé inconnue répond 400.
 
 **Face à l'objectif.** Capacité : le contrat d'API trié s'écrit en une ligne. Rapidité et coût de développement : plus de table de positions, plus d'import triplé, plus de 4 millions de lignes à tenir. Performance : chaque tri a son index ; une clé ajoute deux plans et jusqu'à deux index, comme pour une vue `page n`. Rien de retiré.
+
+## `load ... when (...) or ...` : choisir une vue par un paramètre de la page (29 décembre 2026)
+
+**Manque.** Une page d'Atlas sert trois listes selon ses paramètres : par pays, par recherche, ou toutes. `load x = a(...) or b(...)` ne choisissait que par la règle d'accès, et une règle ne peut pas dépendre d'un paramètre seul (E0304), à juste titre : n'importe qui fixe un paramètre. L'agent d'Atlas v0.3 a donc chargé toutes les vues, chacune gardée par un filtre sur le paramètre, ce qui doublait les gabarits et les chargements. Il l'a appris à l'essai, et il a relevé ce manque dans ses retours.
+
+**Changement.**
+- Dans une page, chaque vue d'un `or` sauf la dernière peut porter `when (<condition>)` sur les paramètres de la page. Une vue dont la condition n'est pas vraie est sautée ; parmi les autres, la règle choisit comme avant. La logique est à trois valeurs, comme SQL.
+- Formes admises : `is [not] null`, `=` ou `<>` un littéral du type du paramètre, `in (...)`, `and`, `or`, `not`. Une forme fermée : la condition est évaluée sans requête.
+- Les parenthèses sont exigées, sans quoi le `or` du `load` serait lu comme celui de la condition.
+- Une vue `public` qui a un `when` peut précéder d'autres vues.
+- Un paramètre que la condition exige non nul (`is not null`, `=`, `in`, sous des `and`) se passe à un paramètre requis de la vue, sans E0205.
+- Refusés (E0607) : `when` sans `or`, sur la dernière vue, un paramètre inconnu, un littéral d'un autre type, une autre forme.
+- La note sur les `or` fermés aux visiteurs propose maintenant `when` pour une page.
+- `expose` et `download` restent sans `when` : une route par vue suffit.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'aiguillage s'écrit là où il se lit, sans gardes recopiées dans chaque vue ni gabarit dédoublé. Performance : seule la vue choisie est lue, et la condition coûte une comparaison. Capacité : rien de retiré, et les règles d'accès gardent leur sens (une condition sur un paramètre n'est pas une règle). Défavorable : un mot de plus dans le langage, limité aux pages.
