@@ -692,6 +692,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E1001",
+            "test \"t\" as begin as 'ana@example.com'; do add_note(titel => 'x'); end;",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

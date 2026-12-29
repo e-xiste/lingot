@@ -559,6 +559,21 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 }
 ```
 
+<h2 id="tests">Declared tests</h2>
+<p>A <code>test</code> declaration describes a path through the application and what it must give, in the language of the source. <code>lingot check</code> checks it with the rest (E1001), the server ignores it, and <code>lingot test</code> runs it on a fresh data file (<a href="/docs/commands/#test">the command</a>).</p>
+```lingot
+test "a stranger sees nothing" seed "tests/seed" as
+begin
+  as 'ana@example.com';
+  let b = do create_board(name => 'Courses', price => 12.50) expect ok;
+  see board(id => :b.id) expect (name = 'Courses', owner.email = 'ana@example.com');
+  as 'eve@example.com';
+  see board(id => :b.id) expect 404;
+  get "/boards/{b.id}" expect 404;
+end;
+```
+<p>Steps: <code>as</code> (an account, <code>anonymous</code> or <code>operator</code>), <code>do</code> (an action), <code>see</code> (a view), <code>get</code> (a page or a route). A step can bind its result with <code>let x =</code>, and carry expectations after <code>expect</code>: <code>ok</code>, a status, a code, <code>rows n</code>, <code>(field = value)</code>, <code>contains</code> and <code>lacks</code>. An argument is a literal or <code>:x.field</code>.</p>
+
 <h2 id="errors">Compiler errors</h2>
 <p>Every error has a stable code, a position, a message in English and a <code>fix</code> field that says what to write. <code>lingot check app --json</code> returns them in a form an agent can read, and the MCP server serves one sheet per code (<code>lingot://erreurs/E0305</code>): cause, faulty example, corrected example.</p>
 <div class="table-scroll">
@@ -572,6 +587,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E05xx</th><td>Pages, templates, forms, components, classes and cache (E0517 to E0523), client modules (E0540 to E0547), extension functions (E0550 to E0554)</td></tr>
 <tr><th>E06xx</th><td>Routes: <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx to E09xx</th><td>Migrations, external effects, batched writes</td></tr>
+<tr><th>E10xx</th><td>Declared tests (<code>test</code>)</td></tr>
 </tbody>
 </table>
 </div>

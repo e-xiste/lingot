@@ -1397,6 +1397,7 @@ Chaque erreur a cette forme en JSON :
 | E04xx | Performance | E0401 parcours complet ; E0402 vue sans `page` ni `limit` ; E0403 tri invalide ou tri paginé non servi par un index ; E0406 `scan (...)` mal placé ou inutile ; E0407 `generate_series` invalide |
 | E05xx | Pages | E0501 interpolation interdite ; E0502 URL non littérale ; E0503 champ inconnu ; E0504 paramètre obligatoire sans champ ; chemin de gabarit inconnu |
 | E06xx | Exposition | chemin hors de `/api/` ; routes en conflit |
+| E10xx | Essais | E1001 déclaration `test` invalide |
 
 Le champ `fix` est obligatoire. Pour E0110, il nomme la construction admise la plus proche.
 
@@ -1515,6 +1516,7 @@ Liste complète des codes :
 | E0902 | Instruction qui ne peut pas s'exécuter `in batches` |
 | E0903 | `update ... in batches` déplace les lignes qu'il parcourt |
 | E0904 | `insert ... in batches` sans `on conflict do nothing` |
+| E1001 | Déclaration `test` invalide (section « Essais déclarés : `lingot test` ») |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
@@ -1524,7 +1526,7 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), JavaScript côté navigateur, TLS intégré, sous-ensemble TypeScript pour les actions.
 
 ## Budget de lecture (6 décembre 2026)
 
@@ -3730,6 +3732,46 @@ lingot try <app> <action> [--as <email>] [nom=valeur ...]
 - **Jamais derrière un tunnel ni un relais.** Un tunnel (`ssh -R`, ngrok, cloudflared) ou un relais local se connecte depuis la boucle locale : seuls `Host` et les en-têtes de relais le trahissent, et un relais qui les réécrit rend la route à qui l'atteint, sans mot de passe. Un serveur `lingot dev` ne s'expose pas ; pour montrer une application, `lingot serve`.
 - **Écoute.** `lingot dev` n'écoute que `127.0.0.1`. `lingot dev <app> --host=0.0.0.0` (ou une autre adresse IPv4 de la machine) l'ouvre au réseau, par exemple pour un téléphone ; la route d'essai reste fermée aux connexions qui ne viennent pas de la machine. `GET /_lingot/dev/status` ne répond qu'à un `Host` écrit comme une adresse ou `localhost` (un nom étranger résolu vers la machine reçoit 404).
 - **Chemins joués** (essais du 11 décembre 2026) : une action `in batches` va à son terme sous le compte joué, un `perform` part et sa suite `then` s'exécute, une fonction d'extension est appelée ; les champs sont lus par la fonction du formulaire (même verdict pour un champ inconnu, un texte vide, un octet nul dans un `text`, que les deux chemins admettent). Ce que le chemin d'un formulaire fait en plus et que l'essai écarte : jeton CSRF, `Origin`, envoi de fichier, `403 not_declared` d'un module client. E0524 (champ de référence) est jugé à la vérification, donc pour les deux.
+
+### Essais déclarés : `lingot test` (issue #15, 29 décembre 2026)
+
+Les essais d'une application s'écrivent en Lingot, dans n'importe quel `.lingot` de l'application (`tests.lingot` par convention). Avant ce jour, la liste « Hors v0 » les excluait : un agent vérifiait son application par `curl` ou des scripts écrits dans un autre langage, qu'il relançait à la main et qui ne se vérifiaient pas contre la source.
+
+```
+test "<nom>" [seed "<dossier>"] as
+begin
+  <étape> [expect <attente> ...]...;
+  ...
+end;
+```
+
+- **Étapes.** `as '<email>'` fait jouer les étapes suivantes à ce compte, créé avant la première étape (il n'a pas de mot de passe utilisable). `as anonymous` les fait jouer sans compte, `as operator` par l'opérateur. Au départ, l'essai joue sans compte.
+  - `[let x =] do <action>(<nom> => <valeur>, ...)` exécute l'action par le chemin de `lingot try` : paramètres lus comme des champs, règle, `check`, contraintes, transaction. La valeur liée est l'objet de son `return`.
+  - `[let x =] see <vue>(...)` lit la vue sous sa règle et ses `check`, première page seulement. La valeur liée est sa première ligne (`null` s'il n'y en a pas).
+  - `get "<chemin>"` envoie la requête au serveur de l'essai, sur un port de la boucle locale, avec la session du compte courant. Les redirections ne sont pas suivies : le statut d'une redirection est rendu, et son `Location` sert de texte. `{x.champ}` dans le chemin est remplacé par la valeur, encodée.
+- **Valeurs.** Une valeur est un littéral (`'texte'`, `3`, `-2`, `12.50`, `true`, `false`, `null`) ou `:x.champ` (`:x.a.b` pour une clé d'objet imbriqué). `null` laisse le paramètre absent, comme un champ non envoyé.
+- **Attentes.** `expect` porte une ou plusieurs attentes jusqu'au `;`, et peut se répéter :
+  - `ok` ; un statut (`404`) ; un code de refus (`'invalid_title'`, `'not_found'`) ;
+  - `rows n` (`see`) ;
+  - `(champ = valeur, ...)` : `return` d'un `do`, première ligne d'un `see` ;
+  - `contains 'texte'`, `lacks 'texte'` (`get`) : le texte, tel quel ou échappé comme le fait un gabarit.
+
+  Sans attente de statut ni de code, l'étape doit réussir (200). Deux nombres sont égaux s'ils valent la même chose (`12.5` et `12.50`).
+- **Vérification.** `lingot check` juge chaque essai avec la source, sous le code E1001 :
+  - l'action est déclarée et n'est pas intégrée ; la vue existe ;
+  - chaque argument nomme un paramètre, une fois, avec un littéral de son type, et chaque paramètre obligatoire est donné ;
+  - `:x.champ` est lié plus haut, et le champ est rendu par l'action ou la vue ;
+  - l'attente convient à l'étape, le chemin commence par `/` ;
+  - le nom de l'essai est unique, l'essai a au moins une étape `do`, `see` ou `get` ;
+  - le dossier de `seed` reste dans l'application.
+
+  Une action qui exige un `file` ne s'essaie pas : l'essai n'envoie pas de fichier. Le résumé de `lingot check` compte les essais.
+- **Exécution.** `lingot test <app> [<nom>] [--json]` vérifie l'application, puis joue chaque essai dont le nom contient `<nom>`, l'un après l'autre. Chaque essai a sa base neuve dans un dossier temporaire, effacé ensuite ; `seed` y importe d'abord les CSV du dossier, au format de `lingot import`.
+  - La première étape en échec arrête l'essai. Elle est rapportée par sa position, l'étape (`do create_note`, `get /notes/3`), l'attendu et le reçu. Pour un refus, le reçu donne le statut, le code et la raison ; pour une page, le début de son texte visible.
+  - `--json` rend `{"passed":n,"failed":m,"tests":[{"name","file","line","ms","ok","failure":{"line","column","step","expected","got"}}]}`.
+  - Code de sortie : 0 si tout passe, 1 sinon, 1 aussi si aucun essai n'est déclaré ou si aucun nom ne contient `<nom>`.
+- **Hors essai** (pour l'instant) : un fichier envoyé, les lots suivants d'un `in batches` (le premier lot s'exécute dans l'action), l'horloge, les `schedule` (retirés du programme de l'essai, pour qu'un essai rende toujours le même résultat).
+- **Ce que le serveur en fait.** Rien : un `test` ne change ni les routes, ni le schéma, ni le rapport d'accès.
 
 ### Mode `dev` et import
 

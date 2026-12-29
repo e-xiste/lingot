@@ -26,6 +26,7 @@ pub enum Decl {
     Effect(EffectDecl),
     Extern(ExternDecl),
     Columns(ColumnsDecl),
+    Test(TestDecl),
 }
 
 /// `columns nom(a, b) as <colonnes>;` (banc n° 1, 10 décembre 2026) : une
@@ -458,6 +459,75 @@ impl Method {
             Method::Patch => "patch",
         }
     }
+}
+
+/// `test "<nom>" [seed "<dossier>"] as begin <étape>; ... end;` (issue #15,
+/// 29 décembre 2026) : un essai de l'application, joué par `lingot test` sur
+/// une base neuve. Le serveur l'ignore.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestDecl {
+    pub name: String,
+    pub span: Span,
+    /// Dossier de fichiers CSV importés avant la première étape, relatif au
+    /// dossier de l'application.
+    pub seed: Option<(String, Span)>,
+    pub steps: Vec<TestStep>,
+}
+
+/// Une étape d'un essai.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestStep {
+    pub span: Span,
+    /// `let <nom> = ...` : la valeur rendue par l'action, ou la première
+    /// ligne de la vue.
+    pub bind: Option<Ident>,
+    pub kind: TestStepKind,
+    pub expects: Vec<TestExpect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestStepKind {
+    /// `as '<email>'`, `as anonymous`, `as operator`.
+    As(TestCaller),
+    /// `do <action>(<nom> => <valeur>, ...)`.
+    Do {
+        action: Ident,
+        args: Vec<(Ident, TestValue)>,
+    },
+    /// `see <vue>(<nom> => <valeur>, ...)`.
+    See { view: Ident, args: Vec<(Ident, TestValue)> },
+    /// `get "<chemin>"` : `{x.champ}` y est remplacé par la valeur liée.
+    Get { path: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestCaller {
+    Anonymous,
+    Operator,
+    Email(String),
+}
+
+/// Valeur d'un argument ou d'une attente : un littéral, ou `:x.champ`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Dec(i64, u8),
+    Str(String),
+    Ref { name: Ident, path: Vec<String> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestExpect {
+    Ok(Span),
+    Status(u16, Span),
+    Code(String, Span),
+    Rows(u64, Span),
+    /// `(<champ> = <valeur>, ...)` ; un champ peut être pointé (`author.email`).
+    Fields(Vec<(Vec<String>, Span, TestValue)>),
+    Contains(String, Span),
+    Lacks(String, Span),
 }
 
 /// `schedule <action> every interval '<n> <unité>';`

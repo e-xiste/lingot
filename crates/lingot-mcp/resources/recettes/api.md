@@ -35,3 +35,8 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 | 404 | `not_found` | `returns one` sans ligne |
 
 Modification partielle (`patch`, paramètres `= absent`) : `lingot://ref/actions`.
+
+Refus souvent demandés :
+- Clé exigée : un paramètre sans défaut (`body text`). Absente du JSON : 400 `invalid_param`. Un champ de formulaire vide vaut `''`. Avec `= ''`, la clé absente passe.
+- `PATCH {}` refusé : `check :title is not absent or :body is not absent else 'invalid';`.
+- 404 pour une ligne absente comme pour un appelant refusé : `policy restore: can_edit_note(:note_id) else not_found;` (sans `else`, le refus répond 403).

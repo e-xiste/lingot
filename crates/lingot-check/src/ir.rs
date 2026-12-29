@@ -2903,6 +2903,8 @@ pub struct Program {
     /// Vues interrogées par un champ `ui="reference <vue>"` : servies sous
     /// `GET /_lingot/ui/reference/<vue>`.
     pub references: Vec<usize>,
+    /// Essais déclarés (`test`, issue #15) : `lingot test` seulement.
+    pub tests: Vec<Test>,
 }
 
 /// Une colonne qui désigne une ligne : une règle d'accès ne s'appuie sur
@@ -3205,4 +3207,67 @@ impl Program {
     pub fn declared_actions(&self) -> usize {
         self.actions.iter().filter(|a| a.builtin.is_none()).count()
     }
+}
+
+/// Un essai déclaré (`test`, issue #15) : joué par `lingot test` sur une
+/// base neuve, ignoré par le serveur.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Test {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    /// Dossier de CSV importés avant la première étape, relatif au dossier
+    /// de l'application.
+    pub seed: Option<String>,
+    pub steps: Vec<TestStep>,
+    /// Comptes nommés par les `as '<email>'` de l'essai, créés avant la
+    /// première étape (en minuscules).
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestStep {
+    pub line: u32,
+    pub col: u32,
+    pub bind: Option<String>,
+    pub kind: TestKind,
+    pub expects: Vec<TestExpect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestKind {
+    As(lingot_syntax::ast::TestCaller),
+    Do {
+        action: String,
+        args: Vec<(String, TestValue)>,
+    },
+    See {
+        view: String,
+        args: Vec<(String, TestValue)>,
+    },
+    Get {
+        path: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Dec(i64, u8),
+    Str(String),
+    /// `:x.a.b` : le champ d'une valeur liée par `let x = ...`.
+    Ref(String, Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestExpect {
+    Ok,
+    Status(u16),
+    Code(String),
+    Rows(u64),
+    Fields(Vec<(Vec<String>, TestValue)>),
+    Contains(String),
+    Lacks(String),
 }

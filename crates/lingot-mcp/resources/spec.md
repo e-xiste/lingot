@@ -181,4 +181,4 @@ Recettes, selon le besoin :
 - Gabarits : `recettes/formulaires` (erreur, saisie rendue), `recettes/gabarits` (partiel à argument, `{{date}}`, `{{links}}`), `recettes/gabarit-commun` (utilisateur courant), `recettes/formulaire-direct`, `recettes/direct` (`lingot-live`, bouton d'action sans rechargement), `recettes/traductions`, `recettes/site` (site public, cache), `recettes/modules-client` (JavaScript).
 - Fichiers : `recettes/fichiers`, `recettes/images`, `recettes/stockage`, `recettes/exports` (CSV, impression).
 - API : `recettes/api`, `recettes/api-contrat`.
-- Exploiter : `recettes/exploitation` (servir, importer, essayer), `recettes/migrations`, `recettes/operateur` (règle `operator`, horloge, `schedule`), `recettes/deploiement` (conteneur), `recettes/production`, `recettes/supervision`.
+- Exploiter : `recettes/essais` (`lingot test`), `recettes/exploitation` (servir, importer, essayer), `recettes/migrations`, `recettes/operateur` (règle `operator`, horloge, `schedule`), `recettes/deploiement` (conteneur), `recettes/production`, `recettes/supervision`.

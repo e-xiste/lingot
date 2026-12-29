@@ -31,6 +31,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "extern",
     "columns",
     "create",
+    "test",
 ];
 
 struct Abort;
@@ -478,6 +479,7 @@ impl<'a> Parser<'a> {
             "effect" => self.effect_decl().map(Decl::Effect),
             "extern" => self.extern_decl().map(Decl::Extern),
             "columns" => self.columns_decl().map(Decl::Columns),
+            "test" => self.test_decl().map(Decl::Test),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -2181,6 +2183,264 @@ impl<'a> Parser<'a> {
             self.expect(Tok::RParen, "close the argument list with `)`")?;
         }
         Ok(ExposeReturns { view, args })
+    }
+
+    /// `test "<nom>" [seed "<dossier>"] as begin <étape>; ... end;` (issue
+    /// #15). Étapes : `as '<email>'`, `as anonymous`, `as operator`,
+    /// `[let x =] do <action>(...)`, `[let x =] see <vue>(...)`,
+    /// `get "<chemin>"`, chacune suivie de ses `expect`.
+    fn test_decl(&mut self) -> PResult<TestDecl> {
+        self.bump();
+        let fix = "write `test \"<name>\" as begin <step>; ... end;`, each step one of `as '<email>'`, `do <action>(...)`, `see <view>(...)`, `get \"/path\"`, followed by its `expect`";
+        let span = self.span();
+        let Tok::DStr(name) = self.peek().clone() else {
+            return self.unexpected("the name of the test in double quotes", fix);
+        };
+        self.bump();
+        let seed = if self.eat_kw("seed") {
+            let at = self.span();
+            let Tok::DStr(dir) = self.peek().clone() else {
+                return self.unexpected(
+                    "a folder in double quotes",
+                    "write `seed \"<folder>\"`: a folder of CSV files, one per table, relative to the folder of the application",
+                );
+            };
+            self.bump();
+            Some((dir, at))
+        } else {
+            None
+        };
+        self.expect_kw("as", fix)?;
+        self.expect_kw("begin", fix)?;
+        let mut steps = Vec::new();
+        while !self.is_kw("end") {
+            if matches!(self.peek(), Tok::Eof) {
+                return self.unexpected("`end`", "close the test with `end;`");
+            }
+            steps.push(self.test_step()?);
+            self.expect(Tok::Semi, "end each step of a test with `;`")?;
+        }
+        self.bump();
+        self.end_decl("test")?;
+        Ok(TestDecl {
+            name,
+            span,
+            seed,
+            steps,
+        })
+    }
+
+    fn test_step(&mut self) -> PResult<TestStep> {
+        let fix = "a step is `as '<email>'`, `as anonymous`, `as operator`, `[let x =] do <action>(name => value, ...)`, `[let x =] see <view>(name => value, ...)` or `get \"/path\"`, followed by `expect ...`";
+        let span = self.span();
+        let bind = if self.eat_kw("let") {
+            let name = self.ident("a name")?;
+            self.expect(Tok::Eq, "write `let <name> = do ...` or `let <name> = see ...`")?;
+            Some(name)
+        } else {
+            None
+        };
+        let kind = if self.eat_kw("as") {
+            match self.peek().clone() {
+                Tok::Str(email) => {
+                    self.bump();
+                    TestStepKind::As(TestCaller::Email(email))
+                }
+                Tok::Word { text, .. } if text == "anonymous" => {
+                    self.bump();
+                    TestStepKind::As(TestCaller::Anonymous)
+                }
+                Tok::Word { text, .. } if text == "operator" => {
+                    self.bump();
+                    TestStepKind::As(TestCaller::Operator)
+                }
+                _ => return self.unexpected("an email in single quotes, `anonymous` or `operator`", fix),
+            }
+        } else if self.eat_kw("do") {
+            let action = self.ident("an action name")?;
+            let args = self.test_args()?;
+            TestStepKind::Do { action, args }
+        } else if self.eat_kw("see") {
+            let view = self.ident("a view name")?;
+            let args = self.test_args()?;
+            TestStepKind::See { view, args }
+        } else if self.eat_kw("get") {
+            let Tok::DStr(path) = self.peek().clone() else {
+                return self.unexpected(
+                    "a path in double quotes",
+                    "write `get \"/path\"`; `{x.field}` in it is replaced by a value bound by `let`",
+                );
+            };
+            self.bump();
+            TestStepKind::Get { path }
+        } else {
+            return self.unexpected("a step", fix);
+        };
+        let mut expects = Vec::new();
+        // `expect 200 contains 'a' lacks 'b'` : un `expect` porte une ou
+        // plusieurs attentes, jusqu'au `;`.
+        while self.eat_kw("expect") {
+            expects.push(self.test_expect()?);
+            while !matches!(self.peek(), Tok::Semi | Tok::Eof) && !self.is_kw("expect") {
+                expects.push(self.test_expect()?);
+            }
+        }
+        Ok(TestStep {
+            span,
+            bind,
+            kind,
+            expects,
+        })
+    }
+
+    /// `(<nom> => <valeur>, ...)`.
+    fn test_args(&mut self) -> PResult<Vec<(Ident, TestValue)>> {
+        let fix = "write the arguments by name: `(title => 'Hello', n => 3, note => :note.id)`";
+        self.expect(Tok::LParen, fix)?;
+        let mut args = Vec::new();
+        if self.eat(&Tok::RParen) {
+            return Ok(args);
+        }
+        loop {
+            let name = self.param_name("a parameter name")?;
+            self.expect(Tok::Arrow, fix)?;
+            args.push((name, self.test_value()?));
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "close the argument list with `)`")?;
+        Ok(args)
+    }
+
+    /// Littéral (`'a'`, `3`, `-2`, `12.50`, `true`, `false`, `null`) ou
+    /// `:x.champ`, valeur liée par un `let` plus haut.
+    fn test_value(&mut self) -> PResult<TestValue> {
+        let fix = "write a literal (`'text'`, `3`, `12.50`, `true`, `null`) or `:x.field`, a field of the value bound by `let x = ...`";
+        let span = self.span();
+        let negative = self.eat(&Tok::Minus);
+        let v = match self.peek().clone() {
+            Tok::Int(t) => {
+                let shown = if negative { format!("-{t}") } else { t.clone() };
+                match shown.parse::<i64>() {
+                    Ok(n) => TestValue::Int(n),
+                    Err(_) => {
+                        return self.fail(
+                            "E0101",
+                            span,
+                            format!("number {shown} does not fit in an `int`"),
+                            "an `int` is stored on 64 bits".into(),
+                        );
+                    }
+                }
+            }
+            Tok::Dec(t) => match self.decimal(&t, negative, span)? {
+                ExprKind::Dec(n, s) => TestValue::Dec(n, s),
+                _ => return Err(Abort),
+            },
+            _ if negative => return self.unexpected("a number after `-`", fix),
+            Tok::Str(t) => TestValue::Str(t),
+            Tok::Word { text, .. } if text == "true" => TestValue::Bool(true),
+            Tok::Word { text, .. } if text == "false" => TestValue::Bool(false),
+            Tok::Word { text, .. } if text == "null" => TestValue::Null,
+            Tok::Param(name) => {
+                self.bump();
+                let mut path = Vec::new();
+                while self.eat(&Tok::Dot) {
+                    path.push(self.param_name("a field name")?.name);
+                }
+                if path.is_empty() {
+                    return self.fail(
+                        "E1001",
+                        span,
+                        format!("`:{name}` names no field"),
+                        format!("write `:{name}.<field>`, a field of the value that `let {name} = ...` bound"),
+                    );
+                }
+                return Ok(TestValue::Ref {
+                    name: Ident { name, span },
+                    path,
+                });
+            }
+            _ => return self.unexpected("a value", fix),
+        };
+        self.bump();
+        Ok(v)
+    }
+
+    fn test_expect(&mut self) -> PResult<TestExpect> {
+        let fix = "write `expect ok`, `expect 404`, `expect 'code'`, `expect rows 3`, `expect (field = value, ...)`, `expect contains 'text'` or `expect lacks 'text'`";
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Word { text, .. } if text == "ok" => {
+                self.bump();
+                Ok(TestExpect::Ok(span))
+            }
+            Tok::Int(t) => {
+                self.bump();
+                match t.parse::<u16>() {
+                    Ok(n) if (100..=599).contains(&n) => Ok(TestExpect::Status(n, span)),
+                    _ => self.fail(
+                        "E1001",
+                        span,
+                        format!("{t} is not an HTTP status"),
+                        "write a status from 100 to 599, for example `expect 404`".into(),
+                    ),
+                }
+            }
+            Tok::Str(code) => {
+                self.bump();
+                Ok(TestExpect::Code(code, span))
+            }
+            Tok::Word { text, .. } if text == "rows" => {
+                self.bump();
+                let at = self.span();
+                match self.peek().clone() {
+                    Tok::Int(t) => {
+                        self.bump();
+                        match t.parse::<u64>() {
+                            Ok(n) => Ok(TestExpect::Rows(n, span)),
+                            Err(_) => self.fail("E0101", at, format!("{t} is too large"), "write a row count".into()),
+                        }
+                    }
+                    _ => self.unexpected("a number of rows", fix),
+                }
+            }
+            Tok::Word { text, .. } if text == "contains" || text == "lacks" => {
+                self.bump();
+                let Tok::Str(t) = self.peek().clone() else {
+                    return self.unexpected("a text in single quotes", fix);
+                };
+                self.bump();
+                Ok(if text == "contains" {
+                    TestExpect::Contains(t, span)
+                } else {
+                    TestExpect::Lacks(t, span)
+                })
+            }
+            Tok::LParen => {
+                self.bump();
+                let mut fields = Vec::new();
+                loop {
+                    let at = self.span();
+                    let mut path = vec![self.param_name("a field name")?.name];
+                    while self.eat(&Tok::Dot) {
+                        path.push(self.param_name("a field name")?.name);
+                    }
+                    self.expect(
+                        Tok::Eq,
+                        "compare each field with `=`: `(title = 'Hello', done = false)`",
+                    )?;
+                    fields.push((path, at, self.test_value()?));
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen, "close the list of fields with `)`")?;
+                Ok(TestExpect::Fields(fields))
+            }
+            _ => self.unexpected("an expectation", fix),
+        }
     }
 
     /// `schedule <action> every interval '<n> <unité>';`

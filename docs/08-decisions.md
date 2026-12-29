@@ -7007,3 +7007,26 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - Essai : `server.rs`, `health_says_503_once_the_storage_is_closed`.
 
 **Face à l'objectif.** Rapidité et coût : l'agent qui livre copie une chaîne vérifiée au lieu de la reconstituer par essais. Les deux pièges (chemin des données, ordre arrêt puis migration) sont écrits là où il les rencontre. Performance : la santé ne fait aucune requête. Capacité : gagnée ; systemd et la reprise sans coupure restent dans la recette `production`. Défavorable : en conteneur, une mise à jour coupe le service le temps du redémarrage (moins d'une seconde mesurée ici), parce qu'une seule instance écrit la base. La recette le dit, avec la voie sans coupure.
+
+## Essais déclarés en Lingot : `test` et `lingot test` (29 décembre 2026, #15)
+
+**Manque.** La liste « Hors v0 » excluait les tests écrits en Lingot. Pour vérifier son application, chaque agent des comparaisons écrivait donc ses propres scripts, en Python, en `node` ou en `curl`. Notes v0.3 en a écrit 40, Atlas et Réservations autant : des scripts à écrire, à relancer et à effacer à chaque livraison. Ils ne se vérifiaient pas contre la source, et un nom d'action mal écrit ne se voyait qu'à l'exécution. Le porteur du projet a ouvert le chantier le 29 décembre.
+
+**Changement.**
+- Déclaration `test "<nom>" [seed "<dossier>"] as begin <étape>; ... end;`. Étapes : `as '<email>'`, `as anonymous`, `as operator`, `[let x =] do <action>(...)`, `[let x =] see <vue>(...)` et `get "<chemin>"`. Chacune porte ses attentes : `ok`, statut, code de refus, `rows n`, `(champ = valeur)`, `contains` ou `lacks`.
+- `lingot check` juge chaque essai sous E1001 : noms, arguments et leurs types, paramètres obligatoires, `let` et champs rendus, attente qui convient à l'étape.
+- `lingot test <app> [<nom>] [--json]` joue chaque essai sur une base neuve, effacée ensuite. Les comptes nommés sont créés d'office.
+  - Une action passe par le chemin de `lingot try` (le cœur de `dev_try` devient `App::try_pairs`, partagé). Une vue passe par sa règle et ses `check`. Un `get` passe par le serveur réel, sur la boucle locale, avec une session posée pour le compte.
+  - La première étape en échec est rapportée par sa position, l'attendu et le reçu.
+- Recette MCP `essais`, fiche E1001, section de `docs/02`. Essais : `crates/lingot-web/tests/lingot_test.rs`.
+
+**Choix.**
+- La syntaxe est celle d'une action (`as begin ... end;`) et les arguments sont nommés (`=>`), comme partout dans Lingot. L'agent n'apprend aucune forme nouvelle pour appeler.
+- `see` lie la première ligne, parce que c'est ce qu'un essai compare presque toujours ; `rows n` compte la page.
+- Pas d'expression libre dans une attente (`expect :a > 3`) : l'égalité par champ couvre les cas des comparaisons faites jusqu'ici, et une expression demanderait un second évaluateur.
+- Les comptes sont créés sans mot de passe utilisable : `as` pose la session directement, et aucun hachage coûteux ne ralentit l'essai. La connexion elle-même s'essaie par `get` de sa page.
+- Les `schedule` sont retirés du programme d'un essai, pour que son résultat ne dépende pas de sa durée.
+
+**Écarté pour l'instant.** Envoi de fichier, lots suivants d'un `in batches`, horloge réglée par l'essai et `post` d'un formulaire brut. Chacun s'ajoutera quand un agent en aura besoin. L'essai de la page couvre déjà le rendu, et l'action couvre le formulaire.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent écrit ses essais dans la langue de sa source, en quelques lignes par parcours. Une faute de nom ou de type est trouvée par `lingot check` avant d'être jouée, et `lingot test` remplace les scripts jetables et le serveur à lancer puis arrêter. Performance : rien côté serveur, qui ignore les `test`. Capacité : gagnée, un parcours par rôle se prouve et se rejoue à chaque modification. Défavorable : une déclaration et un code d'erreur de plus à lire (recette de 1,8 Kio). Les limites ci-dessus obligent encore à un navigateur pour l'envoi de fichiers.

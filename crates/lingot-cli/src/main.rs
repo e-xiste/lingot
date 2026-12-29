@@ -14,7 +14,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -130,6 +130,97 @@ fn try_action(args: &[String]) -> ExitCode {
     }
 }
 
+/// `lingot test <app> [<nom>] [--json]` (issue #15) : vérifie l'application,
+/// puis joue ses essais déclarés (`test`), chacun sur une base neuve. Code
+/// de sortie 1 au premier essai en échec ou si le nom ne désigne aucun essai.
+fn run_tests(app: &str, name: Option<&str>, json: bool) -> ExitCode {
+    use lingot_syntax::json::Json;
+    let program = match checked(app, json) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    if program.tests.is_empty() {
+        eprintln!(
+            "lingot: `{app}` declares no test\n  fix: write `test \"<what it proves>\" as begin as 'ana@example.com'; do <action>(...) expect ok; end;` in a `.lingot` file of the application"
+        );
+        return ExitCode::from(1);
+    }
+    let started = std::time::Instant::now();
+    let outcomes = match lingot_web::app::testing::run_tests(Path::new(app), &program, name) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if outcomes.is_empty() {
+        let names: Vec<&str> = program.tests.iter().map(|t| t.name.as_str()).collect();
+        eprintln!(
+            "lingot: no test name contains `{}`\n  fix: name part of one of: {}",
+            name.unwrap_or_default(),
+            names.join(" | ")
+        );
+        return ExitCode::from(1);
+    }
+    let failed = outcomes.iter().filter(|o| o.failure.is_some()).count();
+    let passed = outcomes.len() - failed;
+    if json {
+        let num = |n: u64| Json::Num(n.to_string());
+        let tests = outcomes
+            .iter()
+            .map(|o| {
+                let mut items = vec![
+                    ("name".to_string(), Json::Str(o.name.clone())),
+                    ("file".to_string(), Json::Str(o.file.clone())),
+                    ("line".to_string(), num(u64::from(o.line))),
+                    ("ms".to_string(), num(o.micros / 1000)),
+                    ("ok".to_string(), Json::Bool(o.failure.is_none())),
+                ];
+                if let Some(f) = &o.failure {
+                    items.push((
+                        "failure".to_string(),
+                        Json::Obj(vec![
+                            ("line".to_string(), num(u64::from(f.line))),
+                            ("column".to_string(), num(u64::from(f.col))),
+                            ("step".to_string(), Json::Str(f.step.clone())),
+                            ("expected".to_string(), Json::Str(f.expected.clone())),
+                            ("got".to_string(), Json::Str(f.got.clone())),
+                        ]),
+                    ));
+                }
+                Json::Obj(items)
+            })
+            .collect();
+        let doc = Json::Obj(vec![
+            ("passed".to_string(), num(passed as u64)),
+            ("failed".to_string(), num(failed as u64)),
+            ("tests".to_string(), Json::Arr(tests)),
+        ]);
+        let mut out = String::new();
+        doc.write(&mut out);
+        println!("{out}");
+    } else {
+        for o in &outcomes {
+            match &o.failure {
+                None => println!("ok    {} ({} ms)", o.name, o.micros / 1000),
+                Some(f) => println!(
+                    "FAIL  {}\n      {}:{}:{} {}\n      expected: {}\n      got:      {}",
+                    o.name, o.file, f.line, f.col, f.step, f.expected, f.got
+                ),
+            }
+        }
+        println!(
+            "{passed} passed, {failed} failed ({:.1} s)",
+            started.elapsed().as_secs_f64()
+        );
+    }
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 /// Encodage pour-cent d'une valeur de formulaire ou d'un segment de chemin.
 fn pct(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -192,6 +283,8 @@ fn main() -> ExitCode {
         .map(|s| s.as_str())
         .collect();
     match pos.as_slice() {
+        ["test", app] => run_tests(app, None, json),
+        ["test", app, name] => run_tests(app, Some(name), json),
         ["check", app] => match checked(app, json) {
             Ok(p) => {
                 // Les tables déclarées : ni `auth_user`, ni les historiques.
@@ -402,6 +495,14 @@ fn main() -> ExitCode {
                             lingot_check::ext::LOCK_FILE
                         )
                     }
+                };
+                // Issue #15 : les essais déclarés, que `lingot test` joue.
+                let (sheet_text, sheet_json) = match p.tests.len() {
+                    0 => (sheet_text, sheet_json),
+                    n => (
+                        format!(", {n} test(s){sheet_text}"),
+                        format!(",\"tests\":{n}{sheet_json}"),
+                    ),
                 };
                 if json {
                     println!(

@@ -16,6 +16,7 @@ description: Les commandes du binaire lingot, la configuration lingot.toml, les 
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Rend le <a href="/docs/access/#relire">rapport de relecture</a> : règles, tables lues et écrites, routes, dérogations, réglages de sécurité, et les <a href="/docs/access/#devine">vues lues par un identifiant deviné</a> (<code>guessable</code>), chacune avec sa correction.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt; [--host=&lt;adresse&gt;] [--port &lt;n&gt;]</code></th><td>Sert l'application et la recharge à chaque fichier modifié. <code>--port 8081</code> écoute sur ce port à la place de <code>[server] port</code>, comme pour <code>lingot serve</code>. N'écoute que <code>127.0.0.1</code> ; <code>--host=0.0.0.0</code> l'ouvre au réseau.</td></tr>
 <tr><th><code>lingot try &lt;app&gt; &lt;action&gt; [--as &lt;email&gt;] [nom=valeur ...]</code></th><td>Exécute une action sur le serveur <code>lingot dev</code> de l'application, au nom d'un compte (anonyme sans <code>--as</code>), sous sa règle d'accès, et rend en JSON ce qu'elle rend ou le code de son refus. Voir <a href="#dev">Développer</a>.</td></tr>
+<tr><th><code>lingot test &lt;app&gt; [&lt;nom&gt;] [--json]</code></th><td>Joue les essais déclarés dans la source (<code>test</code>), chacun sur une base neuve, et dit pour chaque échec l'étape, l'attendu et le reçu. Voir <a href="#test">Essais déclarés</a>.</td></tr>
 <tr><th><code>lingot ext new &lt;app&gt; &lt;module&gt;</code></th><td>Écrit <code>ext-src/&lt;module&gt;/</code> : un <a href="/docs/language/#extensions-kit">module d'extension</a> en Rust qui compile tel quel, avec sa copie du kit (aucune dépendance, aucun accès au réseau).</td></tr>
 <tr><th><code>lingot ext build &lt;app&gt; &lt;module&gt;</code></th><td>Construit le module pour <code>wasm32-unknown-unknown</code> et le copie dans <code>ext/&lt;module&gt;.wasm</code>. Demande Rust et la cible (<code>rustup target add wasm32-unknown-unknown</code>). Le dossier de sortie est imposé : <code>CARGO_TARGET_DIR</code> ne le déplace pas. Un lien symbolique à la place de <code>ext</code> ou de <code>ext-src</code> est refusé. <code>cargo</code> exécute le <code>build.rs</code> des dépendances du module sur la machine, hors du bac à sable. Ensuite : <code>lingot check</code>. Une fonction ou un paramètre nommé par un mot réservé de Rust (<code>gen</code>, <code>type</code>) est refusé avant la construction, avec le renommage à faire.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt; [--takeover] [--port &lt;n&gt;]</code></th><td>Sert l'application en production ; avec <code>--takeover</code>, <a href="#mise-a-jour">prend la main</a> sur le serveur en marche, sans coupure. <code>--port 8081</code> écoute sur ce port sans toucher à <code>lingot.toml</code>.</td></tr>
@@ -110,6 +111,37 @@ path = "data/notes.redb"
 <p><code>lingot try app like post_id=1 --as ana@example.org</code> essaie une action sans navigateur. Elle passe par le chemin d'un formulaire : paramètres, règle d'accès jugée pour ce compte, <code>check</code>, contraintes. La réponse est <code>{"ok": true, "status": 200, "returns": {...}}</code> ou <code>{"ok": false, "status": 403, "code": "...", "why": "..."}</code>. Elle écarte la session, jamais la règle. Une action à règle <code>operator</code> répond <code>403 operator_rule</code> : l'essai joue un compte, jamais l'opérateur.</p>
 <p>La route d'essai n'existe qu'en mode <code>dev</code>. Elle juge l'adresse de la connexion, jamais un en-tête : la connexion vient de la machine, l'en-tête <code>Host</code> nomme la boucle locale (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), et la requête ne porte ni <code>Origin</code> ni trace de relais (<code>X-Forwarded-For</code>, <code>Forwarded</code>, <code>Via</code>). Toute autre requête reçoit le <code>404</code> d'une route qui n'existe pas, sans rien apprendre des actions ni des comptes. <strong>Ne placez jamais un serveur <code>lingot dev</code> derrière un tunnel ou un relais</strong> : un relais se connecte depuis la machine, et s'il réécrit <code>Host</code>, la route s'ouvre à qui l'atteint, sans mot de passe. Pour montrer une application, <code>lingot serve</code>.</p>
 <p><code>lingot dev</code> applique seul les migrations du schéma et affiche ce qu'il a fait.</p>
+
+<h3 id="test">Essais déclarés : <code>lingot test</code></h3>
+<p>Les essais s'écrivent en Lingot, dans un <code>.lingot</code> de l'application. <code>lingot check</code> les vérifie avec la source (action, vue, arguments et types, champs attendus) ; le serveur les ignore.</p>
+```lingot
+test "a reader cannot edit" as
+begin
+  as 'ana@example.com';
+  let nb = do create_notebook(name => 'Perso');
+  let n = do create_note(notebook_id => :nb.id, title => 'Hi');
+  do share(notebook_id => :nb.id, email => 'bob@example.com', role => 'reader');
+  as 'bob@example.com';
+  see note(id => :n.id) expect (title = 'Hi');
+  do edit_note(note_id => :n.id, title => 'X') expect 403;
+  get "/notes/{n.id}" expect 200 contains 'Hi' lacks 'Edit';
+end;
+```
+<ul>
+<li><code>as '&lt;email&gt;'</code> joue les étapes suivantes à ce compte, créé avant l'essai ; <code>as anonymous</code>, <code>as operator</code>.</li>
+<li><code>do</code> passe par le chemin de <code>lingot try</code> ; <code>see</code> lit une vue sous sa règle ; <code>get</code> demande une page ou une route au serveur, avec la session du compte, sans suivre les redirections. <code>let x = ...</code> lie le <code>return</code> de l'action ou la première ligne de la vue ; <code>:x.champ</code> et <code>{x.champ}</code> le reprennent.</li>
+<li><code>expect</code> : <code>ok</code>, un statut, un code (<code>'invalid_title'</code>), <code>rows n</code>, <code>(champ = valeur)</code>, <code>contains 'texte'</code>, <code>lacks 'texte'</code>. Sans attente, l'étape doit réussir.</li>
+<li><code>seed "tests/seed"</code> importe des CSV avant la première étape.</li>
+</ul>
+<p><code>lingot test app</code> joue chaque essai sur une base neuve, effacée ensuite, et sort avec 1 au moindre échec. <code>lingot test app reader</code> ne joue que les essais dont le nom contient <code>reader</code>, et <code>--json</code> rend le compte rendu en JSON. Un échec donne la position de l'étape, l'attendu et le reçu :</p>
+```
+FAIL  a reader cannot edit
+      tests.lingot:9:3 do edit_note
+      expected: status 403
+      got:      200 ok
+0 passed, 1 failed (0.1 s)
+```
+<p>Hors essai pour l'instant : l'envoi d'un fichier, les lots suivants d'un <code>in batches</code>, l'horloge.</p>
 
 <h2 id="serve">Servir</h2>
 ```sh

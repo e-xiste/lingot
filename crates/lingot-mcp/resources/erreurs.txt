@@ -742,3 +742,9 @@ policy tag: authenticated;
 table tags (id id primary key, title text not null, unique (title));
 action tag() as begin insert into tags (title) select n.title from notes n where n.owner = session.user_id on conflict do nothing in batches; end;
 policy tag: authenticated;
+# E1001 Déclaration `test` invalide
+Un essai (`lingot test`) se vérifie avec la source : action déclarée (pas `auth_*`), vue connue, arguments nommés par des paramètres et du bon type, paramètres obligatoires donnés, `:x.champ` lié par un `let` plus haut et champ rendu (`return` d'une action, colonne d'une vue), attente qui convient à l'étape (`rows` : `see` ; `contains`, `lacks` : `get`), email avec `@`, nom d'essai unique, au moins une étape `do`, `see` ou `get`.
+--- bad lingot
+test "a note is listed" as begin as 'ana@example.com'; do add_note(titel => 'Hi'); see my_notes() expect rows 1; end;
+--- good lingot
+test "a note is listed" as begin as 'ana@example.com'; do add_note(title => 'Hi'); see my_notes() expect rows 1 (title = 'Hi'); end;

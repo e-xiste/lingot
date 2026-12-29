@@ -554,6 +554,21 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 }
 {{/code}}
 
+<h2 id="essais">Essais déclarés</h2>
+<p>Une déclaration <code>test</code> décrit un parcours et ce qu'il doit rendre, dans la langue de la source. <code>lingot check</code> la vérifie avec le reste (E1001), le serveur l'ignore, et <code>lingot test</code> la joue sur une base neuve (<a href="/docs/commands/#test">la commande</a>).</p>
+{{#code lingot}}
+test "a stranger sees nothing" seed "tests/seed" as
+begin
+  as 'ana@example.com';
+  let b = do create_board(name => 'Courses', price => 12.50) expect ok;
+  see board(id => :b.id) expect (name = 'Courses', owner.email = 'ana@example.com');
+  as 'eve@example.com';
+  see board(id => :b.id) expect 404;
+  get "/boards/{b.id}" expect 404;
+end;
+{{/code}}
+<p>Étapes : <code>as</code> (un compte, <code>anonymous</code> ou <code>operator</code>), <code>do</code> (une action), <code>see</code> (une vue), <code>get</code> (une page ou une route). Une étape peut lier son résultat par <code>let x =</code>, et porter des attentes après <code>expect</code> : <code>ok</code>, un statut, un code, <code>rows n</code>, <code>(champ = valeur)</code>, <code>contains</code> et <code>lacks</code>. Un argument est un littéral ou <code>:x.champ</code>.</p>
+
 <h2 id="erreurs">Erreurs du compilateur</h2>
 <p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent, et le serveur MCP sert une fiche par code (<code>lingot://erreurs/E0305</code>) : cause, exemple fautif, exemple corrigé.</p>
 <div class="table-scroll">
@@ -567,7 +582,8 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants, classes et cache (E0517 à E0523), modules client (E0540 à E0547), fonctions d'extension (E0550 à E0554)</td></tr>
 <tr><th>E06xx</th><td>Routes : <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx à E09xx</th><td>Migrations, effets externes, écritures par lots</td></tr>
+<tr><th>E10xx</th><td>Essais déclarés (<code>test</code>)</td></tr>
 </tbody>
 </table>
 </div>
-<p class="next"><a href="/docs/interface/">Page suivante : Composants d'interface</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#types">Lexique et types</a></li><li><a href="#tables">Tables</a></li><li><a href="#vues">Vues</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#extensions">Fonctions d'extension : du code métier en Rust</a></li><li><a href="#acces">Règles d'accès</a></li><li><a href="#pages">Pages et API</a></li><li><a href="#gabarits">Gabarits</a></li><li><a href="#traductions">Traductions</a></li><li><a href="#statiques">Fichiers statiques</a></li><li><a href="#site">Site public : langue dans le chemin, cache, fichiers à la racine</a></li><li><a href="#interface">Composants d'interface</a></li><li><a href="#fichiers">Fichiers téléversés</a></li><li><a href="#erreurs">Erreurs du compilateur</a></li></ul></nav></div>
+<p class="next"><a href="/docs/interface/">Page suivante : Composants d'interface</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#types">Lexique et types</a></li><li><a href="#tables">Tables</a></li><li><a href="#vues">Vues</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#extensions">Fonctions d'extension : du code métier en Rust</a></li><li><a href="#acces">Règles d'accès</a></li><li><a href="#pages">Pages et API</a></li><li><a href="#gabarits">Gabarits</a></li><li><a href="#traductions">Traductions</a></li><li><a href="#statiques">Fichiers statiques</a></li><li><a href="#site">Site public : langue dans le chemin, cache, fichiers à la racine</a></li><li><a href="#interface">Composants d'interface</a></li><li><a href="#fichiers">Fichiers téléversés</a></li><li><a href="#essais">Essais déclarés</a></li><li><a href="#erreurs">Erreurs du compilateur</a></li></ul></nav></div>

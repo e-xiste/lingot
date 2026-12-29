@@ -37,6 +37,9 @@ use std::time::{Duration, Instant};
 
 pub type Resp = Response<Full<Bytes>>;
 
+/// `lingot test` (issue #15).
+pub mod testing;
+
 const SESSION_COOKIE: &str = "lingot_session";
 const ANON_COOKIE: &str = "lingot_anon";
 const FLASH_COOKIE: &str = "lingot_flash";
@@ -6421,6 +6424,35 @@ impl App {
                 }
             }
         };
+        self.try_pairs(live, idx, &pairs, user, false, conn).await
+    }
+
+    /// Le cœur de `dev_try`, partagé avec `lingot test` : l'action `idx`
+    /// reçoit `pairs` comme le corps d'un formulaire, au nom de `user`, et
+    /// la réponse est le JSON de l'essai (`{"ok":...}`).
+    pub(crate) async fn try_pairs(
+        &self,
+        live: &Live,
+        idx: usize,
+        pairs: &[(String, String)],
+        user: Option<u64>,
+        operator: bool,
+        conn: IpAddr,
+    ) -> Resp {
+        let program = &live.program;
+        let action = &program.actions[idx];
+        let name = action.name.as_str();
+        let refuse = |status: StatusCode, code: &str, why: &str| {
+            json(
+                status,
+                format!(
+                    "{{\"ok\":false,\"status\":{},\"code\":{},\"why\":{}}}",
+                    status.as_u16(),
+                    json_str(code),
+                    json_str(why)
+                ),
+            )
+        };
         let signature = || {
             let ps: Vec<String> = action
                 .params
@@ -6480,7 +6512,7 @@ impl App {
             Err(_) => Err(ExecError::Failed("rate_limited".into())),
             Ok(pass) => {
                 let done = self
-                    .run_declared(live, idx, params, user, false, conn, false, Placed::new(), None)
+                    .run_declared(live, idx, params, user, operator, conn, false, Placed::new(), None)
                     .await;
                 if let Some(p) = pass {
                     p.settle(done.is_ok());

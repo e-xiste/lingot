@@ -71,10 +71,12 @@ fn every_resource_answers_and_fits_its_budget() {
     // `visiteur`, 72 → 73 (changement délibéré).
     // Déploiement en conteneur (29 décembre 2026, issue #17) : recette
     // `deploiement`, 73 → 74 (changement délibéré).
+    // Essais déclarés (29 décembre 2026, issue #15) : recette `essais`,
+    // 74 → 75 (changement délibéré).
     assert_eq!(
         items.len(),
-        74,
-        "core, example, catalog, classes, eight references, sixty-two recipes"
+        75,
+        "core, example, catalog, classes, eight references, sixty-three recipes"
     );
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));

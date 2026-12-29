@@ -28,6 +28,7 @@ pub mod pickers;
 mod prefilter;
 pub mod report;
 mod roles;
+mod testdecl;
 mod tokens;
 pub mod ui;
 mod variants;
@@ -435,6 +436,7 @@ struct Decls<'a> {
     migrations: Vec<&'a ast::MigrateDecl>,
     effects: Vec<&'a ast::EffectDecl>,
     externs: Vec<&'a ast::ExternDecl>,
+    tests: Vec<&'a ast::TestDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -1008,6 +1010,7 @@ pub fn check(src: &SourceSet) -> Checked {
         migrations: Vec::new(),
         effects: Vec::new(),
         externs: Vec::new(),
+        tests: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -1026,6 +1029,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Effect(x) => d.effects.push(x),
             Decl::Extern(x) => d.externs.push(x),
             Decl::Columns(_) => {}
+            Decl::Test(x) => d.tests.push(x),
         }
     }
 
@@ -1296,6 +1300,7 @@ pub fn check(src: &SourceSet) -> Checked {
         }
     }
     let schedules = compile_schedules(&mut c, &d.schedules, &views, &actions);
+    let tests = testdecl::compile_tests(&mut c, &d.tests, &views, &actions);
     let migrations = compile_migrations(&mut c, &d.migrations);
     let sigs = std::mem::take(&mut c.effects);
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
@@ -1559,6 +1564,7 @@ pub fn check(src: &SourceSet) -> Checked {
             i18n,
             multi_params: pickers.multi,
             references: pickers.references,
+            tests,
             predicates: d
                 .predicates
                 .iter()

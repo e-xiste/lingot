@@ -118,6 +118,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0902", "statement that cannot run `in batches`"),
     ("E0903", "`update ... in batches` moves the rows it walks"),
     ("E0904", "`insert ... in batches` without `on conflict do nothing`"),
+    ("E1001", "invalid `test`"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

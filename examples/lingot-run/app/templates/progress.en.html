@@ -2,7 +2,7 @@
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Progress</h1>
-<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 21 December 2026.</p>
+<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 29 December 2026.</p>
 </div>
 </section>
 
@@ -100,6 +100,7 @@
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 29, 2026</dt>
+<dd><p><strong>Tests written in Lingot.</strong> A <code>test</code> declaration plays a path per role (<code>as</code>, <code>do</code>, <code>see</code>, <code>get</code>, <code>expect</code>). <code>lingot check</code> checks it with the source, and <code>lingot test</code> replays it on a fresh data file. The agent has no more scripts to write in Python or <code>curl</code>: <a href="/docs/commands/#test">the command</a>.</p></dd>
 <dd><p><strong>Production.</strong> An MCP recipe for deploying in a container, checked command by command; <code>/_lingot/health</code> answers 503 when storage can no longer serve; at rest, the server gives back its cache (Atlas: 314 → 35 MB).</p></dd>
 <dd><p><strong>Feedback from Atlas.</strong> A page picks its view from its parameters (<code>load ... when (...) or ...</code>), an API sorts its <code>array(...)</code> by <code>?sort=</code>, and a decimal comes out as an exact JSON number.</p></dd>
 <dt>December 28, 2026</dt>

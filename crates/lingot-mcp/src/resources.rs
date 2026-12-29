@@ -78,8 +78,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://spec",
-        12_150,
-        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence. 23 décembre 2026 (issue #5) : l'index cite chaque recette, `recettes/visiteur` comprise ; 29 décembre 2026 (#17) : `recettes/deploiement`",
+        12_200,
+        "le cœur : modèle, syntaxe minimale, index ; le détail va dans une référence. 23 décembre 2026 (issue #5) : l'index cite chaque recette, `recettes/visiteur` comprise ; 29 décembre 2026 (#17) : `recettes/deploiement` ; (#15) : `recettes/essais`",
     ),
     (
         "lingot://exemples/notes",
@@ -135,8 +135,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/api",
-        2_150,
-        "24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",
+        2_550,
+        "29 décembre 2026 (Notes v0.2 et v0.3) : trois refus que deux agents neufs ont manqués de la même façon (clé exigée, `PATCH {}`, 404 par `else not_found`). 24 décembre 2026 (issue #11) : la méthode `patch` et le renvoi vers la modification partielle ; sans lui l'agent de Notes ne savait pas qu'un champ omis se distingue de `null`",
     ),
     (
         "lingot://recettes/fonctions",
@@ -426,6 +426,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "exploitation",
         "Servir, importer des CSV, essayer par HTTP",
         include_str!("../resources/recettes/exploitation.md"),
+    ),
+    (
+        "essais",
+        "Essais déclarés en Lingot et lingot test : as, do, see, get, expect, seed",
+        include_str!("../resources/recettes/essais.md"),
     ),
     (
         "deploiement",
