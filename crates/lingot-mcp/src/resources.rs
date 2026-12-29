@@ -290,6 +290,36 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "Uploaded image displayed in a page: download ... as image, <img src>, cache",
         include_str!("../resources/en/recettes/images.md"),
     ),
+    (
+        "stockage",
+        "File storage: local or S3 object store, quotas, garbage collection, backup, migration",
+        include_str!("../resources/en/recettes/stockage.md"),
+    ),
+    (
+        "exports",
+        "CSV export of a list view (download ... as csv), printable document (@media print stylesheet)",
+        include_str!("../resources/en/recettes/exports.md"),
+    ),
+    (
+        "listes",
+        "Catalogue and administration list with scan (...), contains search, total per day",
+        include_str!("../resources/en/recettes/listes.md"),
+    ),
+    (
+        "creneaux",
+        "Free slots of a day: generate_series (view or array) and bounded not exists",
+        include_str!("../resources/en/recettes/creneaux.md"),
+    ),
+    (
+        "api-contrat",
+        "JSON contract: nested objects (as object.key), an action's response through a view (returns), renamed error codes ([api.errors])",
+        include_str!("../resources/en/recettes/api-contrat.md"),
+    ),
+    (
+        "gabarit-commun",
+        "Current user and menu in the shared layout: layout ... load",
+        include_str!("../resources/en/recettes/gabarit-commun.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
