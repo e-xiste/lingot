@@ -1,0 +1,90 @@
+<article data-testid="note-detail" data-note-id="{{note.id}}" class="flex flex-col gap-3">
+  <a data-testid="notebook-link" href="/notebooks/{{note.notebook_id}}" class="text-sm">← {{note.notebook_name}}</a>
+  <h1 class="text-2xl font-semibold" data-testid="note-title">{{note.title}}</h1>
+  <div class="flex flex-wrap items-center gap-3 text-sm text-surface-500 dark:text-surface-400">
+    <span data-testid="note-version" data-version="{{note.version}}">version {{note.version}}</span>
+    <span data-testid="note-updated-at" data-updated-at="{{note.updated_at}}">modifiée {{note.updated_at}}</span>
+    <span data-testid="note-author" data-email="{{note.author.email}}">par {{note.author.name}} ({{note.author.email}})</span>
+    <span data-testid="note-pinned" data-pinned="{{note.pinned}}">{{#if note.pinned}}épinglée{{else}}non épinglée{{/if}}</span>
+    <span data-testid="note-remind-on" data-remind-on="{{note.remind_on}}">{{#if note.remind_on}}rappel le {{note.remind_on}}{{else}}sans rappel{{/if}}</span>
+    <a data-testid="history-link" href="/notes/{{note.id}}/history">Historique</a>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    {{#each note.keywords as w}}
+    <span ui="tag secondary" data-testid="keyword" data-word="{{w}}">{{w}}
+      {{#if note.role != 'reader'}}
+      <form lingot-action="remove_keyword" class="inline">
+        <input type="hidden" name="note_id" value="{{note.id}}">
+        <input type="hidden" name="word" value="{{w}}">
+        <button data-testid="keyword-remove" aria-label="Retirer {{w}}">×</button>
+      </form>
+      {{/if}}
+    </span>
+    {{/each}}
+  </div>
+  <div data-testid="note-body" class="whitespace-pre-wrap">{{note.body}}</div>
+</article>
+
+<section class="flex flex-col gap-2" aria-labelledby="files">
+  <h2 id="files" class="text-lg font-semibold">Pièces jointes</h2>
+  <ul class="flex flex-col gap-1">
+    {{#each attachments.rows as a}}
+    <li data-testid="attachment" data-attachment-id="{{a.id}}" class="flex items-center gap-3">
+      <a data-testid="attachment-link" href="/attachments/{{a.id}}">{{a.name}}</a>
+      <span data-testid="attachment-size" data-bytes="{{a.bytes}}" class="text-sm text-surface-500 dark:text-surface-400">{{a.bytes}} octets</span>
+      {{#if note.role != 'reader'}}
+      <form lingot-action="remove_attachment" lingot-then="/notes/{{note.id}}">
+        <input type="hidden" name="attachment_id" value="{{a.id}}">
+        <button ui="button small text danger" data-testid="attachment-remove">Retirer</button>
+      </form>
+      {{/if}}
+    </li>
+    {{/each}}
+  </ul>
+  {{#if note.role != 'reader'}}
+  <form lingot-action="attach" class="flex items-end gap-2">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <label ui="label">Fichier <input ui="file" type="file" name="doc" data-testid="attachment-file"></label>
+    <button ui="button secondary" data-testid="attachment-submit">Joindre</button>
+  </form>
+  {{/if}}
+</section>
+
+{{#if note.role != 'reader'}}
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="edit">
+  <h2 id="edit" class="text-lg font-semibold">Modifier</h2>
+  <form lingot-action="update_note" class="flex flex-col gap-3">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <input type="hidden" name="version" value="{{note.version}}">
+    <label ui="label">Titre <input ui="input fluid" name="title" value="{{note.title}}" data-testid="edit-title"></label>
+    <label ui="label">Texte <textarea ui="textarea fluid" name="body" rows="8" data-testid="edit-body">{{note.body}}</textarea></label>
+    <div><button ui="button" data-testid="edit-submit">Enregistrer</button></div>
+  </form>
+  <div class="flex flex-wrap items-end gap-4">
+    <form lingot-action="set_pinned">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      {{#if note.pinned}}
+      <input type="hidden" name="pinned" value="false">
+      <button ui="button secondary outlined" data-testid="unpin">Désépingler</button>
+      {{else}}
+      <input type="hidden" name="pinned" value="true">
+      <button ui="button secondary outlined" data-testid="pin">Épingler</button>
+      {{/if}}
+    </form>
+    <form lingot-action="add_keyword" class="flex items-end gap-2">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      <label ui="label">Mot-clé <input ui="input" name="word" data-testid="keyword-input"></label>
+      <button ui="button secondary" data-testid="keyword-submit">Ajouter</button>
+    </form>
+    <form lingot-action="set_reminder" class="flex items-end gap-2">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      <label ui="label">Rappel <input ui="input" type="date" name="remind_on" value="{{note.remind_on}}" data-testid="remind-input"></label>
+      <button ui="button secondary" data-testid="remind-submit">Enregistrer le rappel</button>
+    </form>
+  </div>
+  <form lingot-action="delete_note">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <button ui="button danger outlined" data-testid="delete-note">Supprimer la note</button>
+  </form>
+</section>
+{{/if}}

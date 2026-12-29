@@ -1,0 +1,58 @@
+<div class="flex items-center gap-3">
+  <h1 class="text-2xl font-semibold">Membres de {{notebook.name}}</h1>
+  <a href="/notebooks/{{notebook.id}}" class="ml-auto">Retour au carnet</a>
+</div>
+<ul class="flex flex-col gap-2">
+  {{#each members.rows as m}}
+  <li ui="card" data-testid="member-row" data-user-id="{{m.user_id}}" data-email="{{m.email}}" data-role="{{m.role}}">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="font-medium">{{m.name}}</span>
+      <span class="text-sm text-surface-500 dark:text-surface-400">{{m.email}}</span>
+      <span ui="tag secondary">{{m.role}}</span>
+      {{#if notebook.role == 'owner'}}{{#if m.role != 'owner'}}
+      <form lingot-action="set_role" class="flex items-center gap-2 ml-auto">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <select ui="select small" name="role" aria-label="Rôle" data-testid="role-select">
+          <option value="editor" {{#if m.role == 'editor'}}selected{{/if}}>editor</option>
+          <option value="reader" {{#if m.role == 'reader'}}selected{{/if}}>reader</option>
+        </select>
+        <button ui="button small secondary" data-testid="role-submit">Changer</button>
+      </form>
+      <form lingot-action="transfer_owner">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button ui="button small outlined" data-testid="transfer-owner">Transférer la propriété</button>
+      </form>
+      <form lingot-action="remove_member">
+        <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+        <input type="hidden" name="user_id" value="{{m.user_id}}">
+        <button ui="button small danger outlined" data-testid="remove-member">Retirer</button>
+      </form>
+      {{/if}}{{/if}}
+    </div>
+  </li>
+  {{/each}}
+</ul>
+
+{{#if notebook.role == 'owner'}}
+<section ui="card" class="flex flex-col gap-3" aria-labelledby="invite">
+  <h2 id="invite" class="text-lg font-semibold">Inviter</h2>
+  <form lingot-action="invite_member" class="flex flex-wrap items-end gap-2">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <label ui="label">Adresse e-mail <input ui="input" type="email" name="email" data-testid="invite-email"></label>
+    <label ui="label">Rôle
+      <select ui="select" name="role" data-testid="invite-role">
+        <option value="editor">editor</option>
+        <option value="reader">reader</option>
+      </select>
+    </label>
+    <button ui="button" data-testid="invite-submit">Inviter</button>
+  </form>
+</section>
+{{else}}
+<form lingot-action="leave_notebook">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <button ui="button danger outlined" data-testid="leave">Quitter le carnet</button>
+</form>
+{{/if}}

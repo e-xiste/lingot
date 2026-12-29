@@ -1,0 +1,17 @@
+<h1 class="text-2xl font-semibold">Mes rappels</h1>
+<ul class="flex flex-col gap-2">
+  {{#each reminders.rows as n}}
+  <li ui="card" data-testid="reminder-row" data-note-id="{{n.id}}" data-remind-on="{{n.remind_on}}" data-overdue="{{n.overdue}}">
+    <div class="flex items-center gap-3">
+      <span class="text-sm">{{n.remind_on}}</span>
+      {{#if n.overdue}}<span ui="tag danger">en retard</span>{{/if}}
+      <a href="/notes/{{n.id}}">{{n.title}}</a>
+    </div>
+  </li>
+  {{else}}
+  <li ui="empty">Aucun rappel.</li>
+  {{/each}}
+</ul>
+{{#if reminders.next_cursor}}
+<a data-testid="next-page" href="/reminders?cursor={{reminders.next_cursor}}">Page suivante</a>
+{{/if}}

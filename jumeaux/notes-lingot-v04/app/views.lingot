@@ -1,0 +1,181 @@
+-- Une note telle que l'API l'écrit (annexe B), reprise par toutes les listes.
+columns note_cols(n, u, p) as
+  n.id, n.notebook_id, n.title, n.body,
+  u.email as author.email, p.name as author.name,
+  n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
+  array(select xw.word
+        from note_keywords xk
+        join keywords xw on xw.id = xk.keyword_id
+        where xk.note_id = n.id
+        order by xw.word
+        limit 10) as keywords,
+  (select count(*) from attachments a where a.note_id = n.id) as attachment_count;
+
+-- Gabarit commun : le compte connecté (champs nuls pour un anonyme).
+view me() returns one as
+  select u.email, p.name
+  from auth_user u
+  join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+
+view whoami() returns one as
+  select u.email, p.name
+  from auth_user u
+  join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
+
+view my_notebooks() as
+  select b.id, b.name, m.role, count(n.id) as note_count, b.created_at
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  left join notes n on n.notebook_id = b.id
+  where m.user_id = session.user_id
+  group by b.id, b.name, m.role, b.created_at
+  order by b.name, b.id
+  limit 1000;
+
+view notebook_detail(notebook_id id) returns one as
+  select b.id, b.name, m.role,
+         (select count(*) from notes x where x.notebook_id = b.id) as note_count,
+         b.created_at
+  from notebooks b
+  join members m on m.notebook_id = b.id
+  where b.id = :notebook_id and m.user_id = session.user_id;
+
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+
+view keyword_notes(notebook_id id, keyword text, pinned bool = null) as
+  select note_cols(n, u, p)
+  from keywords k
+  join note_keywords nk on nk.keyword_id = k.id
+  join notes n on n.id = nk.note_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where k.notebook_id = :notebook_id and k.word = :keyword
+    and n.notebook_id = :notebook_id
+    and (:pinned is null or nk.pinned = :pinned)
+  order by nk.pinned desc, nk.updated_at desc, nk.id desc
+  page 20 max 100;
+
+view notebook_keywords(notebook_id id) as
+  select k.id, k.word, count(nk.id) as notes
+  from keywords k
+  left join note_keywords nk on nk.keyword_id = k.id
+  where k.notebook_id = :notebook_id
+  group by k.id, k.word
+  order by k.word, k.id
+  limit 1000;
+
+view notebook_members(notebook_id id) as
+  select m.user_id, u.email, p.name, m.role,
+         case when m.role = 'owner' then 0 else 1 end as rank
+  from members m
+  join auth_user u on u.id = m.user_id
+  join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id
+  order by rank, u.email, m.id
+  limit 10000;
+
+view member_detail(notebook_id id, user_id id) returns one as
+  select m.user_id, u.email, p.name, m.role
+  from members m
+  join auth_user u on u.id = m.user_id
+  join profiles p on p.user_id = m.user_id
+  where m.notebook_id = :notebook_id and m.user_id = :user_id;
+
+view note(note_id id) returns one as
+  select note_cols(n, u, p)
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where n.id = :note_id;
+
+view note_page(note_id id) returns one as
+  select note_cols(n, u, p), b.name as notebook_name, m.role
+  from notes n
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  join notebooks b on b.id = n.notebook_id
+  join members m on m.notebook_id = n.notebook_id
+  where n.id = :note_id and m.user_id = session.user_id;
+
+view note_attachments(note_id id) as
+  select a.id, a.name, file_size(a.doc) as bytes
+  from attachments a
+  where a.note_id = :note_id
+  order by a.id
+  limit 10;
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+
+view note_history(note_id id) as
+  select v.version, u.email as author, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+
+view note_versions_list(note_id id) as
+  select v.version, v.title, v.body,
+         u.email as author.email, p.name as author.name, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id
+  order by v.version desc, v.id desc
+  page 20 max 100;
+
+view version_detail(note_id id, version int) returns one as
+  select v.note_id, v.version, v.title, v.body, v.created_at
+  from note_versions v
+  where v.note_id = :note_id and v.version = :version;
+
+view my_reminders() as
+  select note_cols(n, u, p), n.remind_on < today() as overdue
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id and n.remind_on is not null
+  order by n.remind_on, n.id
+  page 50 max 100;
+
+-- Page de recherche : le terme est-il recevable ? (form-error sinon)
+view search_check(q text = null) returns one as
+  select u.id, search_ok(:q) as ok
+  from auth_user u
+  where u.id = session.user_id;
+
+view search_notes(q text = null) as
+  select note_cols(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and :q is not null
+    and contains_all(lower(n.title || ' ' || n.body), lower(:q))
+  order by n.updated_at desc, n.id desc
+  page 20;
+
+view api_search(q text = null) as
+  check :q is not null and search_ok(:q) else 'invalid'
+  select note_cols(n, u, p)
+  from members m
+  join notes n on n.notebook_id = m.notebook_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where m.user_id = session.user_id
+    and contains_all(lower(n.title || ' ' || n.body), lower(:q))
+  order by n.updated_at desc, n.id desc
+  page 20 max 100;
