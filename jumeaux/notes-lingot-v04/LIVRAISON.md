@@ -36,9 +36,16 @@ PORT=8080 ./run.sh start    # sert au premier plan (mode production)
 - Temps serveur (journal `total_us`, compte membre du gros carnet) : page du carnet 0,7 ms (p99 1,1 ms), page d'une note 0,2 ms, liste de mes carnets 0,2 ms, `PUT` d'une note 1 ms ; recherche trouvant 20 notes 3 à 5 ms. Poids : page du carnet 19 Ko, page d'une note 8 Ko.
 - Limite connue : une recherche **sans résultat** pour un membre du carnet de 200 000 notes lit tout le carnet : environ 520 ms (puis reprise de mémoire tant que rien n'est écrit). Pour un compte ordinaire : 3 ms.
 
+## Tour de correction (4 échecs sur 155)
+
+- F6-07 (mots-clés et filtres d'un carnet importé) : `tools/convert.py` numérote désormais `note_keywords` par note croissante (les égalités de dernière modification se départagent par id de note) ; le filtre `keyword=` accepte aussi une casse différente (`lower`).
+- S4-05 (champs ajoutés au formulaire) : les formulaires de création et de modification passent par deux actions propres (`create_note_form(in_notebook, title, body)`, `edit_note_form(note_ref, base_version, title, body)`) sans autre paramètre ; un `notebook_id`, `author_id`, `version`, `pinned` ou `created_at` ajouté ne correspond plus à rien (auparavant un `notebook_id` ou un `version` en double l'emportait, et `pinned` était accepté). L'API garde `create_note` et `update_note`.
+- F5-02 (ancienne version) : ajout de `GET /api/notes/{id}/versions/{version}` (objet version, 404 sinon) ; la page `/notes/{id}/versions/{v}` répondait déjà 404.
+- F4-02 (longueurs) : non reproduit (essais par formulaire et API : 120/121 et 20 000/20 001 points de code avec émojis, combinants, ZWJ, CRLF, espaces insécables ; rien n'est créé sur refus). Les nouvelles actions de formulaire peuvent l'avoir corrigé si l'essai ajoutait des champs ; sinon la cause reste inconnue.
+
 ## Écarts connus au cahier
 
-- Filtre par mot-clé dans la **page** d'un carnet : à égalité exacte d'épingle et de dernière modification (même seconde), l'ordre suit l'ordre d'ajout du mot-clé et non l'identifiant de note décroissant (Lingot exige que le tri d'une vue paginée finisse par l'`id` de la table qui la pilote). Sans filtre, et par l'API, l'ordre est exact.
+- Filtre par mot-clé dans la **page** d'un carnet : à égalité exacte d'épingle et de dernière modification (même seconde), l'ordre suit l'id de la ligne `note_keywords` (Lingot exige que le tri d'une vue paginée finisse par l'`id` de la table qui la pilote). L'import numérote ces lignes dans l'ordre des notes, donc l'ordre est exact pour les données importées ; pour des mots-clés ajoutés ensuite, il suit l'ordre d'ajout. Sans filtre, et par l'API, l'ordre est toujours exact.
 - La page des membres d'un carnet à 5 000 membres pèse 7,9 Mo pour l'owner (un formulaire de rôle par ligne, exigé par le cahier) et se rend en 1,1 s.
 - Minuscules : celles du module (première lettre de `to_lowercase`) pour les mots-clés ; celles de Lingot (`lower`) pour les adresses et la recherche. Elles ne diffèrent que pour de rares caractères (ex. `İ`).
 - Le contrôle de l'adresse e-mail à l'inscription est le mien (`@` entouré, sans blanc) ; `auth_signup` accepte ce qui le passe (essayé : `z@y`).

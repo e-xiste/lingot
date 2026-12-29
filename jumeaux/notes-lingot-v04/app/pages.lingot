@@ -78,3 +78,4 @@ expose action restore_version as post "/api/notes/{note_id}/versions/{version}/r
   returns note(note_id => note_id);
 expose view api_search as get "/api/search";
 expose view my_reminders as get "/api/reminders";
+expose view version_api as get "/api/notes/{note_id}/versions/{version}";

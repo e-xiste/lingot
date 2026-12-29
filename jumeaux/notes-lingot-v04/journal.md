@@ -44,3 +44,11 @@ Client JSON-RPC maison (python, stdio). Tailles en octets du texte rendu :
 - `lingot check` sur l'application : 22 passages, 14 en échec (dont 1 attendu : actions pas encore écrites), 8 réussis ; plus 4 passages dans deux dossiers d'expérience (réussis). Corrections proposées compilées telles quelles : E0207, E0402/E0130, E0403, E0506, E0520, E0551, E0305 (option `unscoped` proposée) ; non applicables telles quelles : E0205 (préféré `check :x is not null`), E0404 (repris `b.id` + `unguarded (notes)`), E0409 dans patch_note (fini par l'option `unscoped` proposée), E0101 et E0212 (contournés par une autre forme).
 - Écrit par moi : 5 fichiers `.lingot` (685 lignes), `lingot.toml` (41), 13 gabarits HTML (348), 1 SVG (1), Rust du module (172), `run.sh` (24), Python (`convert.py` 98, `gen.py` 99). Total ≈ 1 470 lignes. Le kit Rust (`ext-src/txt/kit`, `Cargo.toml`) est écrit par `lingot ext new`.
 - `unscoped` : 4. `unscoped (members)` sur invite_member, set_role, transfer_owner : le rôle donné par l'owner doit survivre au retrait de celui qui l'a donné (l'autre voie, `granted_by references members(id) on delete cascade`, ferait disparaître les membres invités par un owner qui transfère puis part). `unscoped (keywords)` sur patch_note : la liste de mots-clés vient d'un `json_each` joint à `keywords` du carnet de la note, que Lingot ne sait pas rattacher sans paramètre `notebook_id`. Plus 1 `unguarded (notes)` sur notebook_detail (compteur de notes du carnet, déjà borné par `b.id = :notebook_id`).
+
+## Tour de correction (2026-12-29 23:50 → 23:58, heure locale)
+- Échecs signalés : F4-02, F5-02, F6-07, S4-05.
+- S4-05 reproduit : un `notebook_id` en double dans le formulaire de création déplaçait la note (la dernière valeur l'emporte), un `version` en double changeait la version portée, `pinned` ajouté était accepté. Correction : actions de formulaire dédiées aux noms de champs propres.
+- F6-07 : ordre du filtre par mot-clé sur données importées à `updated_at` égal (ids `note_keywords` dans l'ordre du fichier) → import trié par note ; vérifié sur un jeu de 30 notes à même instant et mots-clés listés à rebours.
+- F5-02 : route d'API d'une version ajoutée (hypothèse : l'essai lit une version par l'API).
+- F4-02 : non reproduit après une vingtaine de cas.
+- `lingot check` : 1 lancé (réussi).

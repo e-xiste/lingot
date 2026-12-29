@@ -53,7 +53,7 @@ view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
     and (:pinned is null or n.pinned = :pinned)
     and (:keyword is null or exists (select 1 from note_keywords fk
                                      join keywords fw on fw.id = fk.keyword_id
-                                     where fk.note_id = n.id and fw.word = :keyword))
+                                     where fk.note_id = n.id and fw.word = lower(:keyword)))
   order by n.pinned desc, n.updated_at desc, n.id desc
   page 20 max 100;
 
@@ -64,7 +64,7 @@ view keyword_notes(notebook_id id, keyword text, pinned bool = null) as
   join notes n on n.id = nk.note_id
   join auth_user u on u.id = n.author_id
   join profiles p on p.user_id = n.author_id
-  where k.notebook_id = :notebook_id and k.word = :keyword
+  where k.notebook_id = :notebook_id and k.word = lower(:keyword)
     and n.notebook_id = :notebook_id
     and (:pinned is null or nk.pinned = :pinned)
   order by nk.pinned desc, nk.updated_at desc, nk.id desc
@@ -194,3 +194,12 @@ view api_search(q text = null) as
     and contains_all(lower(n.title || ' ' || n.body), lower(:q))
   order by n.updated_at desc, n.id desc
   page 20 max 100;
+
+-- API : une version d'une note (404 si elle n'existe pas).
+view version_api(note_id id, version int) returns one as
+  select v.version, v.title, v.body,
+         u.email as author.email, p.name as author.name, v.created_at
+  from note_versions v
+  join auth_user u on u.id = v.author_id
+  join profiles p on p.user_id = v.author_id
+  where v.note_id = :note_id and v.version = :version;

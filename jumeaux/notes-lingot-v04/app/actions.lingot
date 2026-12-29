@@ -251,3 +251,44 @@ action remove_attachment(attachment_id id) as
 begin
   delete from attachments where id = :attachment_id;
 end;
+
+-- Formulaires de création et de modification : leurs champs portent des noms
+-- propres (`in_notebook`, `note_ref`, `base_version`), et l'action n'a aucun
+-- autre paramètre. Un champ ajouté au formulaire (`notebook_id`, `author_id`,
+-- `version`, `pinned`…) ne correspond à rien et ne change rien.
+action create_note_form(in_notebook id, title text, body text = '') as
+begin
+  check :body is not null else 'invalid';
+  let tf = fix(:title);
+  let bf = fix(:body);
+  check length(coalesce(:tf, :title)) between 1 and 120 else 'invalid';
+  check length(coalesce(:bf, :body)) <= 20000 else 'invalid';
+  let note_id = insert into notes (notebook_id, author_id, title, body)
+    values (:in_notebook, session.user_id, coalesce(:tf, :title), coalesce(:bf, :body))
+    returning id;
+  insert into note_versions (note_id, version, title, body, author_id)
+    values (:note_id, 1, coalesce(:tf, :title), coalesce(:bf, :body), session.user_id);
+  return '/notes/' || :note_id as redirect;
+end;
+
+action edit_note_form(note_ref id, base_version int, title text, body text = '') as
+begin
+  let cur = select n.version from notes n where n.id = :note_ref;
+  check :cur = :base_version else 'conflict' status 409;
+  check :body is not null else 'invalid';
+  let tf = fix(:title);
+  let bf = fix(:body);
+  check length(coalesce(:tf, :title)) between 1 and 120 else 'invalid';
+  check length(coalesce(:bf, :body)) <= 20000 else 'invalid';
+  let changed = select n.title <> coalesce(:tf, :title) or n.body <> coalesce(:bf, :body)
+                from notes n where n.id = :note_ref;
+  insert into note_versions (note_id, version, title, body, author_id)
+    select n.id, n.version + 1, coalesce(:tf, :title), coalesce(:bf, :body), session.user_id
+    from notes n where n.id = :note_ref and :changed = true;
+  update notes set title = coalesce(:tf, :title), body = coalesce(:bf, :body),
+                   version = version + 1, updated_at = now()
+    where id = :note_ref and :changed = true;
+  update note_keywords set updated_at = now()
+    where note_id = :note_ref and :changed = true;
+  return '/notes/' || :note_ref as redirect;
+end;

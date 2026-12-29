@@ -71,3 +71,6 @@ policy remove_attachment: exists (select 1 from attachments a
                                   where a.id = :attachment_id and can_read_note(a.note_id)) else not_found
                           and exists (select 1 from attachments a
                                       where a.id = :attachment_id and can_edit_note(a.note_id));
+policy create_note_form: is_member(:in_notebook) else not_found and can_edit(:in_notebook);
+policy edit_note_form: can_read_note(:note_ref) else not_found and can_edit_note(:note_ref);
+policy version_api: can_read_note(:note_id) else not_found;

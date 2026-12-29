@@ -82,17 +82,18 @@ ix = {k: i for i, k in enumerate(h)}
 fk, wk = wr("keywords.csv", ["id", "notebook_id", "word"])
 fl, wl = wr("note_keywords.csv", ["id", "note_id", "keyword_id", "pinned", "updated_at"])
 kid = {}
-n = 0
 i_n, i_w = ix["note_id"], ix["word"]
-for row in r:
-    note_id = int(row[i_n])
+# Triées par note : l'id de chaque ligne suit l'id de la note, et la page filtrée
+# par mot-clé (triée par épingle, dernière modification, puis id de la ligne)
+# départage les égalités dans l'ordre des notes, comme le cahier le veut.
+pairs = sorted(((int(row[i_n]), row[i_w]) for row in r))
+for n, (note_id, word) in enumerate(pairs, 1):
     nb, pinned, upd = meta[note_id]
-    key = (nb, row[i_w])
+    key = (nb, word)
     k = kid.get(key)
     if k is None:
         k = len(kid) + 1
         kid[key] = k
-        wk.writerow([k, nb, row[i_w]])
-    n += 1
+        wk.writerow([k, nb, word])
     wl.writerow([n, note_id, k, pinned, upd])
 fk.close(); fl.close()
