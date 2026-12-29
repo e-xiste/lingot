@@ -6477,7 +6477,7 @@ impl App {
             // Lu comme un champ de formulaire : absent ou vide vaut `null`
             // (ou la valeur par défaut), `on` vaut vrai pour un `bool`.
             if def.ty == ColType::File {
-                if last(&pairs, &def.name).is_some_and(|v| !v.is_empty()) {
+                if last(pairs, &def.name).is_some_and(|v| !v.is_empty()) {
                     return refuse(
                         StatusCode::BAD_REQUEST,
                         "file_param",
@@ -6490,7 +6490,7 @@ impl App {
                 params.push(Value::Null);
                 continue;
             }
-            match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
+            match param_from_text(def, last(pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
                 Err(b) => {
                     return refuse(
