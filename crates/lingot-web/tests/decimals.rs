@@ -294,22 +294,22 @@ const RATE: &str = "decimal(4): digits, then optionally a point and 1 to 4 digit
 /// Ce que `/api/articles` rend une fois le jeu de données monté, dans
 /// l'ordre du prix.
 const EXPECTED: [&str; 9] = [
-    "\"id\":9,\"name\":\"Loan-b\",\"price\":\"-0.25\",\"rate\":\"0.1000\",\"tax\":\"-0.03\",\"gross\":\"-0.28\",\"value\":\"-0.25\"",
-    "\"id\":3,\"name\":\"Tea\",\"price\":\"-0.05\",\"rate\":\"0.2000\",\"tax\":\"-0.01\",\"gross\":\"-0.06\",\"value\":\"-0.50\"",
-    "\"id\":8,\"name\":\"Loan-a\",\"price\":\"-0.02\",\"rate\":\"0.2000\",\"tax\":\"0.00\",\"gross\":\"-0.02\",\"value\":\"-0.02\"",
-    "\"id\":6,\"name\":\"Nail\",\"price\":\"0.25\",\"rate\":\"0.1000\",\"tax\":\"0.03\",\"gross\":\"0.28\",\"value\":\"25.00\"",
-    "\"id\":4,\"name\":\"Jam\",\"price\":\"3.50\",\"rate\":\"0.2000\",\"tax\":\"0.70\",\"gross\":\"4.20\",\"value\":\"14.00\"",
-    "\"id\":7,\"name\":\"Drill\",\"price\":\"7.00\",\"rate\":\"0.0001\",\"tax\":\"0.00\",\"gross\":\"7.00\",\"value\":\"21.00\"",
-    "\"id\":2,\"name\":\"Novel\",\"price\":\"9.99\",\"rate\":\"0.0550\",\"tax\":\"0.55\",\"gross\":\"10.54\",\"value\":\"9.99\"",
-    "\"id\":1,\"name\":\"Atlas\",\"price\":\"12.50\",\"rate\":\"0.0550\",\"tax\":\"0.69\",\"gross\":\"13.19\",\"value\":\"25.00\"",
-    "\"id\":5,\"name\":\"Saw\",\"price\":\"25.00\",\"rate\":\"0.2000\",\"tax\":\"5.00\",\"gross\":\"30.00\",\"value\":\"25.00\"",
+    "\"id\":9,\"name\":\"Loan-b\",\"price\":-0.25,\"rate\":0.1000,\"tax\":-0.03,\"gross\":-0.28,\"value\":-0.25",
+    "\"id\":3,\"name\":\"Tea\",\"price\":-0.05,\"rate\":0.2000,\"tax\":-0.01,\"gross\":-0.06,\"value\":-0.50",
+    "\"id\":8,\"name\":\"Loan-a\",\"price\":-0.02,\"rate\":0.2000,\"tax\":0.00,\"gross\":-0.02,\"value\":-0.02",
+    "\"id\":6,\"name\":\"Nail\",\"price\":0.25,\"rate\":0.1000,\"tax\":0.03,\"gross\":0.28,\"value\":25.00",
+    "\"id\":4,\"name\":\"Jam\",\"price\":3.50,\"rate\":0.2000,\"tax\":0.70,\"gross\":4.20,\"value\":14.00",
+    "\"id\":7,\"name\":\"Drill\",\"price\":7.00,\"rate\":0.0001,\"tax\":0.00,\"gross\":7.00,\"value\":21.00",
+    "\"id\":2,\"name\":\"Novel\",\"price\":9.99,\"rate\":0.0550,\"tax\":0.55,\"gross\":10.54,\"value\":9.99",
+    "\"id\":1,\"name\":\"Atlas\",\"price\":12.50,\"rate\":0.0550,\"tax\":0.69,\"gross\":13.19,\"value\":25.00",
+    "\"id\":5,\"name\":\"Saw\",\"price\":25.00,\"rate\":0.2000,\"tax\":5.00,\"gross\":30.00,\"value\":25.00",
 ];
 
 const TOTALS: &str = "{\"rows\":[\
-{\"category\":\"books\",\"total\":\"22.49\",\"n\":2,\"cheapest\":\"9.99\",\"dearest\":\"12.50\",\"mean\":\"11.25\",\"whole\":22},\
-{\"category\":\"debt\",\"total\":\"-0.27\",\"n\":2,\"cheapest\":\"-0.25\",\"dearest\":\"-0.02\",\"mean\":\"-0.14\",\"whole\":0},\
-{\"category\":\"food\",\"total\":\"3.45\",\"n\":2,\"cheapest\":\"-0.05\",\"dearest\":\"3.50\",\"mean\":\"1.73\",\"whole\":3},\
-{\"category\":\"tools\",\"total\":\"32.25\",\"n\":3,\"cheapest\":\"0.25\",\"dearest\":\"25.00\",\"mean\":\"10.75\",\"whole\":32}\
+{\"category\":\"books\",\"total\":22.49,\"n\":2,\"cheapest\":9.99,\"dearest\":12.50,\"mean\":11.25,\"whole\":22},\
+{\"category\":\"debt\",\"total\":-0.27,\"n\":2,\"cheapest\":-0.25,\"dearest\":-0.02,\"mean\":-0.14,\"whole\":0},\
+{\"category\":\"food\",\"total\":3.45,\"n\":2,\"cheapest\":-0.05,\"dearest\":3.50,\"mean\":1.73,\"whole\":3},\
+{\"category\":\"tools\",\"total\":32.25,\"n\":3,\"cheapest\":0.25,\"dearest\":25.00,\"mean\":10.75,\"whole\":32}\
 ],\"next_cursor\":null}";
 
 /// Monte le jeu de données : trois articles par CSV, un par formulaire, cinq
@@ -338,11 +338,12 @@ async fn seed(s: &Served, dir: &Path) {
     assert_eq!(done.header("location"), Some("/"), "{}", done.head);
 
     // JSON : une chaîne, un nombre à virgule, un nombre entier. La réponse
-    // rend le décimal en chaîne, avec toutes ses décimales.
+    // rend le décimal en nombre écrit à la lettre, avec toutes ses
+    // décimales (en chaîne avant le 29 décembre 2026, #37).
     let r = add(port, "{\"category\":\"tools\",\"name\":\"Saw\",\"price\":\"25.00\"}").await;
     assert_eq!(
         (r.status, r.body.as_str()),
-        (200, "{\"id\":5,\"price\":\"25.00\",\"rate\":\"0.2000\"}")
+        (200, "{\"id\":5,\"price\":25.00,\"rate\":0.2000}")
     );
     let r = add(
         port,
@@ -351,7 +352,7 @@ async fn seed(s: &Served, dir: &Path) {
     .await;
     assert_eq!(
         (r.status, r.body.as_str()),
-        (200, "{\"id\":6,\"price\":\"0.25\",\"rate\":\"0.1000\"}")
+        (200, "{\"id\":6,\"price\":0.25,\"rate\":0.1000}")
     );
     let r = add(
         port,
@@ -360,7 +361,7 @@ async fn seed(s: &Served, dir: &Path) {
     .await;
     assert_eq!(
         (r.status, r.body.as_str()),
-        (200, "{\"id\":7,\"price\":\"7.00\",\"rate\":\"0.0001\"}")
+        (200, "{\"id\":7,\"price\":7.00,\"rate\":0.0001}")
     );
     let r = add(port, "{\"category\":\"debt\",\"name\":\"Loan-a\",\"price\":0}").await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -501,7 +502,7 @@ async fn articles_are_written_read_filtered_and_summed_exactly() {
     let r = add(port, "{\"category\":\"tools\",\"name\":\"Glue\",\"price\":\"1.10\"}").await;
     assert_eq!(
         (r.status, r.body.as_str()),
-        (200, "{\"id\":10,\"price\":\"1.10\",\"rate\":\"0.2000\"}")
+        (200, "{\"id\":10,\"price\":1.10,\"rate\":0.2000}")
     );
     s.stop().await;
 }
@@ -619,7 +620,7 @@ async fn malformed_decimals_are_refused_never_rounded() {
     let r = add(port, "{\"category\":\"c\",\"name\":\"edge\",\"price\":0,\"rate\":1}").await;
     assert_eq!(
         (r.status, r.body.as_str()),
-        (200, "{\"id\":1,\"price\":\"0.00\",\"rate\":\"1.0000\"}")
+        (200, "{\"id\":1,\"price\":0.00,\"rate\":1.0000}")
     );
 
     // Débordement au calcul : le code que rend déjà un `int`.

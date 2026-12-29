@@ -140,7 +140,7 @@ policy by_price: public;
 {{/code}}
 <ul>
 <li><code>decimal(s)</code>, <code>s</code> de 1 à 9 : un nombre exact, jamais un flottant. Il se trie, s'indexe et se pagine comme un entier.</li>
-<li>Entrée : <code>12.5</code>, <code>-0.05</code> ; ni exposant, ni virgule, ni espace. Plus de <code>s</code> décimales : <code>invalid_param</code>, jamais d'arrondi. Sortie : toujours <code>s</code> décimales (<code>12.50</code>), une chaîne en JSON.</li>
+<li>Entrée : <code>12.5</code>, <code>-0.05</code> ; ni exposant, ni virgule, ni espace. Plus de <code>s</code> décimales : <code>invalid_param</code>, jamais d'arrondi. Sortie : toujours <code>s</code> décimales (<code>12.50</code>), un nombre JSON écrit à la lettre ; une chaîne s'écrit <code>a.price || ''</code>.</li>
 <li><code>+</code>, <code>-</code> et les comparaisons entre décimaux de même échelle, ou avec un <code>int</code>. <code>decimal * int</code> garde l'échelle ; <code>decimal * decimal</code> les additionne. <code>round(x, n)</code> change d'échelle (au plus proche, moitié loin de zéro).</li>
 <li>Division : seulement <code>round(a / b, n)</code>. <code>sum</code>, <code>min</code>, <code>max</code> gardent l'échelle et ne débordent qu'au total final.</li>
 </ul>

@@ -322,9 +322,10 @@ async fn the_partner_feed_becomes_one_row_per_offer() {
     pull(port, "b1").await;
     eventually!(get(port, "/_test/runs").await.contains("b1"), "then did not run");
     let got = get(port, "/_test/offers").await;
+    // Décimaux : nombres JSON depuis le 29 décembre 2026 (#37), des chaînes avant.
     assert_eq!(
         got,
-        r#"{"rows":[{"ref":"A1","title":"Vélo","price":"12.50","pos":0},{"ref":"A2","title":"Lampe","price":"40.00","pos":2},{"ref":"A3","title":null,"price":null,"pos":4}],"next_cursor":null}"#,
+        r#"{"rows":[{"ref":"A1","title":"Vélo","price":12.50,"pos":0},{"ref":"A2","title":"Lampe","price":40.00,"pos":2},{"ref":"A3","title":null,"price":null,"pos":4}],"next_cursor":null}"#,
         "{got}"
     );
 
@@ -338,11 +339,11 @@ async fn the_partner_feed_becomes_one_row_per_offer() {
     eventually!(get(port, "/_test/runs").await.contains("b2"), "then did not run");
     let got = get(port, "/_test/offers").await;
     assert!(
-        got.contains(r#"{"ref":"A1","title":"Vélo","price":"12.50","pos":0}"#),
+        got.contains(r#"{"ref":"A1","title":"Vélo","price":12.50,"pos":0}"#),
         "{got}"
     );
     assert!(
-        got.contains(r#"{"ref":"A4","title":"Table","price":"99.99","pos":1}"#),
+        got.contains(r#"{"ref":"A4","title":"Table","price":99.99,"pos":1}"#),
         "{got}"
     );
     assert!(!got.contains("Autre titre"), "{got}");

@@ -99,10 +99,7 @@ pub fn target(effect: &Effect, params: &[Value], enums: &[Vec<String>]) -> Resul
 fn json_scalar(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) {
     match v {
         Value::Null | Value::List(_) | Value::File(_) => out.push_str("null"),
-        // Un décimal part en chaîne, exact : `"12.50"`.
-        Value::Int(_) if matches!(ty, ColType::Decimal(_)) => {
-            out.push_str(&json_str(&text_of(v, ty, enums)));
-        }
+        // Un décimal part en nombre JSON écrit à la lettre : `12.50` (#37).
         Value::Bool(_) | Value::Int(_) | Value::Id(_) => write_text(v, ty, enums, out),
         // Un `json` part comme JSON, dans sa forme compacte.
         Value::Text(doc) if ty == ColType::Json => out.push_str(doc),
@@ -566,7 +563,9 @@ mod tests {
         assert_eq!(out.headers, [("X-Amount".to_string(), "-12.50".to_string())]);
         assert_eq!(
             String::from_utf8(out.body.unwrap()).unwrap(),
-            "{\"amount\":\"-12.50\",\"rate\":\"0.0550\"}"
+            // Nombre JSON écrit à la lettre depuis le 29 décembre 2026 (#37),
+            // une chaîne avant.
+            "{\"amount\":-12.50,\"rate\":0.0550}"
         );
     }
 }

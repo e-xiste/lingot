@@ -909,9 +909,10 @@ async fn decimal_columns_are_added_but_never_converted() {
     ];
     assert_eq!(c.migrate(&b, SchemaMode::DryRun).unwrap().plan, plan);
     assert_eq!(c.applied(&b), plan);
+    // Décimaux : nombres JSON depuis le 29 décembre 2026 (#37), des chaînes avant.
     assert_eq!(
         c.read(&b, "/_test/notes").await,
-        "{\"rows\":[{\"id\":1,\"title\":\"a\",\"price\":\"9.50\",\"rate\":null,\"qty\":2},{\"id\":2,\"title\":\"b\",\"price\":\"9.50\",\"rate\":null,\"qty\":2},{\"id\":3,\"title\":\"c\",\"price\":\"9.50\",\"rate\":null,\"qty\":2}]}"
+        "{\"rows\":[{\"id\":1,\"title\":\"a\",\"price\":9.50,\"rate\":null,\"qty\":2},{\"id\":2,\"title\":\"b\",\"price\":9.50,\"rate\":null,\"qty\":2},{\"id\":3,\"title\":\"c\",\"price\":9.50,\"rate\":null,\"qty\":2}]}"
     );
     // Le modèle gardé dans la base nomme l'échelle.
     let again = c.migrate(&b, SchemaMode::Apply).unwrap();
@@ -969,5 +970,5 @@ async fn decimal_columns_are_added_but_never_converted() {
         "{e}"
     );
     // Rien n'a bougé : la source d'avant sert toujours la base.
-    assert!(c.read(&b, "/_test/notes").await.contains("\"price\":\"9.50\""));
+    assert!(c.read(&b, "/_test/notes").await.contains("\"price\":9.50"));
 }

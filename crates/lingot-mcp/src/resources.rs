@@ -339,6 +339,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "28 décembre 2026 (retours de Notes v0.2) : les deux gardes que la note des vues sans prédicat reconnaît désormais, sans quoi un agent récrit une jointure d'appartenance juste en appel de prédicat ou la tait par `unguarded` ; issue #40 (26 décembre 2026) : 404 au non-membre et 403 au membre sans le rôle dans une même règle, la forme qu'un agent essaie d'abord ; rapport n° 70 : la lecture par une valeur (`by value`), que `lingot access` écrit ; rapport n° 69 : la valeur recopiée d'une ligne que la règle prouve, quatrième forme admise ; rapport n° 68 : la clé étrangère libre et la forme admise ; sans elle un agent corrige E0305 en ajoutant `unscoped`, ce qui est la faille",
     ),
     (
+        "lingot://recettes/decimaux",
+        2_200,
+        "29 décembre 2026 (#37) : le décimal sort en nombre JSON, et la voie d'une chaîne (`|| ''`) quand un client JavaScript lirait plus de 15 chiffres",
+    ),
+    (
         "lingot://recettes/collections",
         2_100,
         "29 décembre 2026 (retours d'Atlas v0.3) : l'ordre de l'`array` choisi par `?sort=`, sans quoi un agent tient une table des positions de chaque ligne dans chaque tri",

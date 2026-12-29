@@ -520,18 +520,20 @@ fn json_inputs_are_read_from_the_text_of_the_number() {
 }
 
 #[test]
-fn json_outputs_are_strings_with_every_digit() {
+// Nombres JSON écrits à la lettre depuis le 29 décembre 2026 (#37) ; des
+// chaînes avant.
+fn json_outputs_are_numbers_with_every_digit() {
     let shown = |n: i64, ty: ColType| {
         let mut out = String::new();
         json_value(&int(n), &Ty::Scalar(ty), &[], &mut out);
         out
     };
-    assert_eq!(shown(1250, ColType::Decimal(2)), "\"12.50\"");
-    assert_eq!(shown(5, ColType::Decimal(2)), "\"0.05\"");
-    assert_eq!(shown(-300, ColType::Decimal(2)), "\"-3.00\"");
-    assert_eq!(shown(0, ColType::Decimal(4)), "\"0.0000\"");
-    assert_eq!(shown(i64::MAX, ColType::Decimal(2)), "\"92233720368547758.07\"");
-    assert_eq!(shown(i64::MIN, ColType::Decimal(9)), "\"-9223372036.854775808\"");
+    assert_eq!(shown(1250, ColType::Decimal(2)), "12.50");
+    assert_eq!(shown(5, ColType::Decimal(2)), "0.05");
+    assert_eq!(shown(-300, ColType::Decimal(2)), "-3.00");
+    assert_eq!(shown(0, ColType::Decimal(4)), "0.0000");
+    assert_eq!(shown(i64::MAX, ColType::Decimal(2)), "92233720368547758.07");
+    assert_eq!(shown(i64::MIN, ColType::Decimal(9)), "-9223372036.854775808");
     // Un `int` reste un nombre.
     assert_eq!(shown(1250, ColType::Int), "1250");
     let mut out = String::new();
@@ -545,7 +547,7 @@ fn json_outputs_are_strings_with_every_digit() {
         &[],
         &mut out,
     );
-    assert_eq!(out, "[\"1.50\",null,\"-0.01\"]");
+    assert_eq!(out, "[1.50,null,-0.01]");
 }
 
 /// Le paramètre décimal d'un appel sortant garde son échelle dans la file :

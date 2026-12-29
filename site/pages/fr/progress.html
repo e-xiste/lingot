@@ -104,6 +104,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>29 décembre 2026</dt>
+<dd><p><strong>Décimaux en nombres JSON.</strong> Une API rend <code>"price":12.50</code>, écrit à la lettre, au lieu d'une chaîne ; <code>a.price || ''</code> garde la chaîne.</p></dd>
 <dd><p><strong>Choisir une vue par un paramètre.</strong> <code>load c = par_pays(...) when (:country is not null) or toutes()</code> : une page aiguille sur ses paramètres sans charger toutes les vues.</p></dd>
 <dd><p><strong>API triée par <code>?sort=</code>.</strong> Une vue <code>returns one</code> trie son <code>array(...)</code> par <code>sort (...)</code> : le contrat <code>{count, page, rows}</code> d'Atlas n'a plus besoin d'une table de 4 millions de positions.</p></dd>
 <dt>28 décembre 2026</dt>

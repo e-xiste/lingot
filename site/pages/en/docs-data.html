@@ -145,7 +145,7 @@ policy by_price: public;
 ```
 <ul>
 <li><code>decimal(s)</code>, <code>s</code> from 1 to 9: an exact number, never a float. It sorts, indexes and paginates like an integer.</li>
-<li>Input: <code>12.5</code>, <code>-0.05</code>; no exponent, comma or space. More than <code>s</code> decimals: <code>invalid_param</code>, never rounded. Output: always <code>s</code> decimals (<code>12.50</code>), a string in JSON.</li>
+<li>Input: <code>12.5</code>, <code>-0.05</code>; no exponent, comma or space. More than <code>s</code> decimals: <code>invalid_param</code>, never rounded. Output: always <code>s</code> decimals (<code>12.50</code>), a JSON number written digit for digit; for a string write <code>a.price || ''</code>.</li>
 <li><code>+</code>, <code>-</code> and comparisons between decimals of the same scale, or with an <code>int</code>. <code>decimal * int</code> keeps the scale; <code>decimal * decimal</code> adds the scales. <code>round(x, n)</code> changes the scale (to nearest, half away from zero).</li>
 <li>Division: only <code>round(a / b, n)</code>. <code>sum</code>, <code>min</code>, <code>max</code> keep the scale and only overflow on the final total.</li>
 </ul>

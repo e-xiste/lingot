@@ -6964,3 +6964,15 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - `expose` et `download` restent sans `when` : une route par vue suffit.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'aiguillage s'écrit là où il se lit, sans gardes recopiées dans chaque vue ni gabarit dédoublé. Performance : seule la vue choisie est lue, et la condition coûte une comparaison. Capacité : rien de retiré, et les règles d'accès gardent leur sens (une condition sur un paramètre n'est pas une règle). Défavorable : un mot de plus dans le langage, limité aux pages.
+
+## Le décimal sort en nombre JSON écrit à la lettre (29 décembre 2026, #37)
+
+**Manque.** Un `decimal(s)` sortait en chaîne dans le JSON (`"48.85"`), pour qu'aucun client ne le lise par un flottant. Le cahier d'Atlas demandait des nombres pour `lat` et `lon`. L'agent neuf a donc rangé ces colonnes en `json` pour les rendre telles quelles, et il a perdu le type, l'index et la validation. La plupart des cahiers d'API décrivent un prix ou une mesure comme un nombre. Avec une chaîne pour seule sortie, la forme numérique était impossible autrement que par ce détour.
+
+**Changement.**
+- Réponses d'API, corps d'effets et données passées aux modules client : le décimal s'écrit en nombre JSON, texte exact avec toutes ses décimales (`12.50`, `-0.05`). Il ne passe jamais par un flottant, et il n'a ni exposant ni `-0`.
+- Une chaîne voulue s'écrit `a.price || '' as price`, qui donne `"12.50"`. C'est aussi la voie au-delà de 15 chiffres significatifs pour un client JavaScript.
+- Les entrées ne changent pas : chaîne ou nombre, toujours à l'échelle.
+- Les tests qui figeaient la chaîne sont mis à jour, avec un commentaire daté. C'est un changement de règle délibéré, pas une correction pour faire passer un test.
+
+**Face à l'objectif.** Rapidité et coût : un cahier qui dit « nombre » s'écrit sans détour par `json` ni conversion. Une chaîne reste à un `|| ''` près, et les deux formes sont donc possibles, alors qu'une seule l'était. Performance : aucun coût. Capacité : gagnée. Défavorable : le contrat change pour une API déjà en service qui rendait des décimaux. C'est acceptable avant la v1 (#14), et dit dans l'avancement. Un client JavaScript lit un décimal de plus de 15 chiffres avec une perte : la recette le dit, avec la voie de la chaîne.

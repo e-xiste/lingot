@@ -34,7 +34,7 @@ policy reprice: authenticated unscoped (articles);
 ```
 
 - Entrée (formulaire, requête, JSON, CSV) : `12.5`, `-0.05` ; ni exposant, ni espace, ni virgule. Plus de `s` décimales : `invalid_param`, jamais d'arrondi. JSON : `"12.50"` ou `12.5`.
-- Sortie : toujours `s` décimales (`12.50`) ; en JSON une chaîne. Gabarit : `{{a.price}}`, `{{#if a.price == 0}}`.
+- Sortie : toujours `s` décimales (`12.50`) ; en JSON un nombre écrit à la lettre, jamais par un flottant (`"price":12.50`). Chaîne voulue, ou plus de 15 chiffres significatifs pour un client JavaScript : `a.price || '' as price`. Gabarit : `{{a.price}}`, `{{#if a.price == 0}}`.
 - Littéral : `9.99` ; il prend l'échelle attendue (`default 0`, `price + 1`).
 - `+ -`, comparaisons, `between` : même échelle, ou un `int`. `decimal * int` garde l'échelle ; `decimal * decimal` additionne les échelles (9 au plus).
 - `round(x, n)` change d'échelle, au plus proche, moitié loin de zéro ; `round(x, 0)` est un `int`. Échelles différentes : E0205, passe par `round`.

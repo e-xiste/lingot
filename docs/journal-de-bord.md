@@ -1709,3 +1709,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - E0409 : une ingestion `json_each` peut joindre la ligne que la règle de l'action prouve (`n.id = :note_id` sous `can_edit_note(:note_id)`) ; Notes v0.1 (gelée) garde un `unscoped (notes)` devenu superflu, refusé par E0305.
 - Ordre d'un `array` choisi par `?sort=` : une vue `returns one` à un seul `array(...)` prend `sort (...)` (retours d'Atlas v0.3 : plus de table de 4 M de positions).
 - `load ... when (...) or ...` : une page choisit sa vue par ses paramètres (retours d'Atlas v0.3).
+- Décimal en nombre JSON écrit à la lettre (#37) ; `|| ''` pour une chaîne.

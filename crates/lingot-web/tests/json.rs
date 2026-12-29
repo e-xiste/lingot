@@ -377,10 +377,11 @@ async fn a_nested_object_written_by_the_api_is_read_back_identical() {
     );
     let r = send(port, "GET", "/api/ads/1", &[], "").await;
     assert_eq!(r.status, 200, "{}", r.body);
+    // Décimaux : nombres JSON depuis le 29 décembre 2026 (#37), des chaînes avant.
     assert_eq!(
         r.body,
         format!(
-            "{{\"title\":\"Vélo\",\"data\":{compact},\"meta\":{{\"v\":1}},\"status\":\"ok\",\"price\":\"12.50\",\"tags\":[\"vélo\",\"<b>\"]}}"
+            "{{\"title\":\"Vélo\",\"data\":{compact},\"meta\":{{\"v\":1}},\"status\":\"ok\",\"price\":12.50,\"tags\":[\"vélo\",\"<b>\"]}}"
         )
     );
     // Toute valeur racine : une chaîne reste une chaîne JSON.
@@ -589,7 +590,7 @@ async fn the_partner_json_answer_reaches_the_then_action() {
     );
     let got = offers(port).await;
     assert!(
-        got.contains("{\"ref\":\"r1\",\"partner\":\"P-9\",\"price\":\"12.50\",\"has_doc\":true,\"size\":73}"),
+        got.contains("{\"ref\":\"r1\",\"partner\":\"P-9\",\"price\":12.50,\"has_doc\":true,\"size\":73}"),
         "{got}"
     );
 

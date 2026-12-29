@@ -327,7 +327,14 @@ async fn near(port: u16, bearer: &str, map: u64, query: &str) -> (u16, Vec<Strin
         }
         for row in r.body.split("\"name\":\"").skip(1) {
             let name = row.split('"').next().unwrap();
-            let dist = row.split("\"distance\":\"").nth(1).unwrap().split('"').next().unwrap();
+            // Un décimal : nombre JSON depuis le 29 décembre 2026 (#37).
+            let dist = row
+                .split("\"distance\":")
+                .nth(1)
+                .unwrap()
+                .split([',', '}'])
+                .next()
+                .unwrap();
             found.push(format!("{name}@{dist}"));
         }
         match r.body.split("\"next_cursor\":\"").nth(1) {

@@ -265,16 +265,11 @@ pub fn json_value(v: &Value, ty: &Ty, enums: &[Vec<String>], out: &mut String) {
             }
             out.push(']');
         }
-        // Un décimal sort en chaîne, avec toutes ses décimales : un nombre
-        // JSON passerait par un flottant chez qui le lit.
-        (Value::Int(_), Ty::Scalar(t @ ColType::Decimal(_))) => {
-            out.push('"');
-            write_text(v, *t, enums, out);
-            out.push('"');
-        }
         // Un `json` sort comme JSON, pas comme chaîne : sa forme compacte,
         // vérifiée à l'entrée.
         (Value::Text(doc), Ty::Scalar(ColType::Json)) => out.push_str(doc),
+        // Un décimal sort en nombre JSON écrit à la lettre, toutes ses
+        // décimales comprises (`12.50`), jamais par un flottant (#37).
         (Value::Id(_) | Value::Int(_) | Value::Bool(_), Ty::Scalar(t)) => write_text(v, *t, enums, out),
         (_, Ty::Scalar(t)) => {
             let mut s = String::new();

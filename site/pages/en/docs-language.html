@@ -24,7 +24,7 @@ description: Types, tables, views, expressions, actions, access rules, pages and
 <tr><th><code>text</code></th><td>UTF-8, 1 MiB per column; <a href="/docs/data/#budgets">can be raised</a> with <code>max_bytes</code></td><td>as is</td></tr>
 <tr><th><code>date</code></th><td>calendar day</td><td><code>2027-03-02</code></td></tr>
 <tr><th><code>timestamp</code></th><td>UTC instant</td><td><code>2027-03-02T09:00:00Z</code></td></tr>
-<tr><th><code>decimal(s)</code></th><td>exact number with <code>s</code> decimals (1 to 9)</td><td><code>12.50</code>, a string in JSON</td></tr>
+<tr><th><code>decimal(s)</code></th><td>exact number with <code>s</code> decimals (1 to 9)</td><td><code>12.50</code>, an exact number in JSON</td></tr>
 <tr><th><code>json</code></th><td>JSON document, 64 KiB at most</td><td>as is</td></tr>
 <tr><th><code>file</code></th><td>file uploaded through a form</td><td>none</td></tr>
 <tr><th>enumeration</th><td>one of the declared values</td><td>the value</td></tr>
