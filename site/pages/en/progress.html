@@ -104,11 +104,8 @@ description: What is done, what is in progress and what remains before a complet
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
 <dt>December 29, 2026</dt>
-<dd><p><strong>Deploying in a container.</strong> An MCP recipe checked command by command (image, migration, health, backup), and <code>/_lingot/health</code> answers 503 when storage can no longer serve.</p></dd>
-<dd><p><strong>Memory comes down at rest.</strong> After 5 minutes without a request, the server gives back its storage cache: Atlas with a million cities goes from 314 to 35 MB, with no measurable cost when traffic resumes.</p></dd>
-<dd><p><strong>Decimals as JSON numbers.</strong> An API returns <code>"price":12.50</code>, written digit for digit, instead of a string; <code>a.price || ''</code> keeps the string.</p></dd>
-<dd><p><strong>Choosing a view by a parameter.</strong> <code>load c = by_country(...) when (:country is not null) or all()</code>: a page switches on its parameters without loading every view.</p></dd>
-<dd><p><strong>API sorted by <code>?sort=</code>.</strong> A <code>returns one</code> view sorts its <code>array(...)</code> with <code>sort (...)</code>: Atlas's <code>{count, page, rows}</code> contract no longer needs a table of 4 million positions.</p></dd>
+<dd><p><strong>Production.</strong> An MCP recipe for deploying in a container, checked command by command; <code>/_lingot/health</code> answers 503 when storage can no longer serve; at rest, the server gives back its cache (Atlas: 314 → 35 MB).</p></dd>
+<dd><p><strong>Feedback from Atlas.</strong> A page picks its view from its parameters (<code>load ... when (...) or ...</code>), an API sorts its <code>array(...)</code> by <code>?sort=</code>, and a decimal comes out as an exact JSON number.</p></dd>
 <dt>December 28, 2026</dt>
 <dd><p><strong>Ingesting for the proven row.</strong> A <code>json_each</code> ingestion may join the note the action's rule proved (<code>n.id = :note_id</code>): no more re-reading through <code>let</code> or copied column.</p></dd>
 <dd><p><strong>Fewer false access alerts.</strong> <code>lingot check</code> recognizes membership written as a join and a rule that guards the row read: on Notes, 7 notes out of 8 go away, the last one gives the equality to write.</p></dd>

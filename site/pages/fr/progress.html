@@ -104,11 +104,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <p>Le détail de chaque livraison (cause, mesures, essais) est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
 <dl class="log">
 <dt>29 décembre 2026</dt>
-<dd><p><strong>Déployer en conteneur.</strong> Une recette MCP vérifiée commande par commande (image, migration, santé, sauvegarde), et <code>/_lingot/health</code> répond 503 quand le stockage ne sert plus.</p></dd>
-<dd><p><strong>La mémoire redescend au repos.</strong> Après 5 minutes sans requête, le serveur rend le cache de stockage : Atlas au million de villes passe de 314 à 35 Mo, sans perte mesurable à la reprise.</p></dd>
-<dd><p><strong>Décimaux en nombres JSON.</strong> Une API rend <code>"price":12.50</code>, écrit à la lettre, au lieu d'une chaîne ; <code>a.price || ''</code> garde la chaîne.</p></dd>
-<dd><p><strong>Choisir une vue par un paramètre.</strong> <code>load c = par_pays(...) when (:country is not null) or toutes()</code> : une page aiguille sur ses paramètres sans charger toutes les vues.</p></dd>
-<dd><p><strong>API triée par <code>?sort=</code>.</strong> Une vue <code>returns one</code> trie son <code>array(...)</code> par <code>sort (...)</code> : le contrat <code>{count, page, rows}</code> d'Atlas n'a plus besoin d'une table de 4 millions de positions.</p></dd>
+<dd><p><strong>Production.</strong> Une recette MCP de déploiement en conteneur, vérifiée commande par commande ; <code>/_lingot/health</code> répond 503 quand le stockage ne sert plus ; au repos, le serveur rend son cache (Atlas : 314 → 35 Mo).</p></dd>
+<dd><p><strong>Retours d'Atlas.</strong> Une page choisit sa vue par ses paramètres (<code>load ... when (...) or ...</code>), une API trie son <code>array(...)</code> par <code>?sort=</code>, et un décimal sort en nombre JSON exact.</p></dd>
 <dt>28 décembre 2026</dt>
 <dd><p><strong>Ingérer pour la ligne prouvée.</strong> Une ingestion <code>json_each</code> peut joindre la note que la règle de l'action a prouvée (<code>n.id = :note_id</code>) : plus de relecture par <code>let</code> ni de colonne recopiée.</p></dd>
 <dd><p><strong>Moins de fausses alertes d'accès.</strong> <code>lingot check</code> reconnaît l'appartenance écrite par une jointure et la règle qui garde la ligne lue : sur Notes, 7 notes sur 8 tombent, la dernière donne l'égalité à écrire.</p></dd>
