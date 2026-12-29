@@ -67,10 +67,18 @@ fn faithful(uri: &str, fr: &str, en: &str) {
     for (i, (a, b)) in f.iter().zip(&e).enumerate() {
         assert_eq!(a, b, "{uri}: code block {} differs from the French one", i + 1);
     }
-    assert!(
-        !en.contains(" : "),
-        "{uri}: a French colon (` : `) is left in the English text"
-    );
+    // Hors des blocs de code (leurs exemples gardent leur langue).
+    let mut inside = false;
+    for line in en.lines() {
+        if line.trim_start().starts_with("```") {
+            inside = !inside;
+        } else if !inside {
+            assert!(
+                !line.contains(" : "),
+                "{uri}: a French colon (` : `) is left in the English text: {line}"
+            );
+        }
+    }
 }
 
 #[test]

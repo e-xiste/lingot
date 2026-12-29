@@ -205,6 +205,46 @@ const RECIPES_EN: &[(&str, &str, &str)] = &[
         "Write or delete thousands of rows without holding back the other writes: in batches",
         include_str!("../resources/en/recettes/lots.md"),
     ),
+    (
+        "pagination",
+        "Paged view, \"next page\" link, filters kept",
+        include_str!("../resources/en/recettes/pagination.md"),
+    ),
+    (
+        "partage",
+        "Members table, read and write predicates, policies",
+        include_str!("../resources/en/recettes/partage.md"),
+    ),
+    (
+        "roles",
+        "Application with roles (administrator, staff, client): proven global role without unscoped, inviting a third party by token",
+        include_str!("../resources/en/recettes/roles.md"),
+    ),
+    (
+        "code",
+        "One-time code: random_code(n), attempts counted without check, expiry",
+        include_str!("../resources/en/recettes/code.md"),
+    ),
+    (
+        "debit",
+        "Rate limit declared in the policy: limit n [failures] per interval, per address or per account, 429 and Retry-After",
+        include_str!("../resources/en/recettes/debit.md"),
+    ),
+    (
+        "agregats",
+        "Counters per group with count(...) filter and left join",
+        include_str!("../resources/en/recettes/agregats.md"),
+    ),
+    (
+        "collections",
+        "array(select ...) for nested rows",
+        include_str!("../resources/en/recettes/collections.md"),
+    ),
+    (
+        "formulaires",
+        "Action, form, error displayed, result read once",
+        include_str!("../resources/en/recettes/formulaires.md"),
+    ),
 ];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
