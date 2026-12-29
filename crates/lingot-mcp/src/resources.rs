@@ -84,7 +84,83 @@ const REFS_EN: &[(&str, &str, &str)] = &[
         include_str!("../resources/en/ref/api.md"),
     ),
 ];
-const RECIPES_EN: &[(&str, &str, &str)] = &[];
+const RECIPES_EN: &[(&str, &str, &str)] = &[
+    (
+        "exploitation",
+        "Serve, import CSV files, try over HTTP",
+        include_str!("../resources/en/recettes/exploitation.md"),
+    ),
+    (
+        "essais",
+        "Tests declared in Lingot and lingot test: as, at, do, see, get, expect, seed",
+        include_str!("../resources/en/recettes/essais.md"),
+    ),
+    (
+        "deploiement",
+        "Deploy in a container: Dockerfile, lingot check at build time, migration, /_lingot/health, hot backup",
+        include_str!("../resources/en/recettes/deploiement.md"),
+    ),
+    (
+        "production",
+        "Go to production: behind Caddy, native TLS, update without downtime (SIGUSR2), systemd unit",
+        include_str!("../resources/en/recettes/production.md"),
+    ),
+    (
+        "supervision",
+        "Monitor production: lingot monitor, lingot logs, /_lingot/monitor, alerts",
+        include_str!("../resources/en/recettes/supervision.md"),
+    ),
+    (
+        "interface",
+        "Interface: [ui], components ui=\"button\", Tailwind 4 classes, labels and field errors, budgets",
+        include_str!("../resources/en/recettes/interface.md"),
+    ),
+    (
+        "interface-riche",
+        "Interface without JavaScript: dialog, drawer, menu, popover, tabs, accordion, tooltip, notification; filtered list",
+        include_str!("../resources/en/recettes/interface-riche.md"),
+    ),
+    (
+        "formulaire-direct",
+        "Form without reload ui=\"form\", validation when leaving a field, autosave with version and 409 conflict",
+        include_str!("../resources/en/recettes/formulaire-direct.md"),
+    ),
+    (
+        "tableau-editable",
+        "Table editable like a spreadsheet, ui=\"datatable editable\": one cell, one ui=\"form\" form, keyboard, version per row",
+        include_str!("../resources/en/recettes/tableau-editable.md"),
+    ),
+    (
+        "markdown",
+        "Formatted text: restricted Markdown stored as text, escaped rendering {{markdown x}}, field ui=\"textarea markdown\" with toolbar and preview",
+        include_str!("../resources/en/recettes/markdown.md"),
+    ),
+    (
+        "selecteurs",
+        "Multiple choice ui=\"multiselect\" to a json parameter, reference by search ui=\"reference <view>\" to an id, without loading the whole table",
+        include_str!("../resources/en/recettes/selecteurs.md"),
+    ),
+    (
+        "ecran-crud",
+        "A polished CRUD screen, end to end: form and its error, notification, sorted and paged table, empty state, confirmation dialog",
+        include_str!("../resources/en/recettes/ecran-crud.md"),
+    ),
+    (
+        "tableau",
+        "Data table: declared sort (...), pagination, breadcrumb, steps, progress, date picker",
+        include_str!("../resources/en/recettes/tableau.md"),
+    ),
+    (
+        "icones",
+        "Icons: <svg ui=\"icon name\">, options, accessibility, names from a to d",
+        include_str!("../resources/en/recettes/icones.md"),
+    ),
+    (
+        "icones-suite",
+        "Icons: names from e to w",
+        include_str!("../resources/en/recettes/icones-suite.md"),
+    ),
+];
 
 /// La version anglaise d'une référence ou d'une recette, si elle existe.
 fn english(
