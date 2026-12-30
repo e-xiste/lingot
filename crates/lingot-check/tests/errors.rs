@@ -1004,7 +1004,9 @@ fn proxy_and_login_limit_are_checked() {
 }
 
 /// `[auth] signups_per_minute` (contre-essai du rapport n° 28) : 300 par
-/// défaut (d'abord dix, relevé pour les suites d'acceptation), de 1 à 1000.
+/// défaut (d'abord dix, relevé pour les suites d'acceptation), de 1 à 100 000
+/// depuis le 30 décembre 2026 (1 000 auparavant, un mur pour une entreprise
+/// derrière un NAT ou un banc de charge ; changement de règle délibéré).
 #[test]
 fn signup_limit_is_checked() {
     let with = |auth: &str| TOML.replace("password_min_length = 8", &format!("password_min_length = 8\n{auth}"));
@@ -1013,9 +1015,18 @@ fn signup_limit_is_checked() {
     let res = check(&app("", HOME, &with("signups_per_minute = 1000")));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     assert_eq!(res.program.unwrap().config.signups_per_minute, 1000);
+    let res = check(&app(
+        "",
+        HOME,
+        &with("signups_per_minute = 100000\nlogin_attempts_per_minute = 100000"),
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let c = res.program.unwrap().config;
+    assert_eq!((c.signups_per_minute, c.login_attempts_per_minute), (100_000, 100_000));
     for auth in [
         "signups_per_minute = 0",
-        "signups_per_minute = 1001",
+        "signups_per_minute = 100001",
+        "login_attempts_per_minute = 100001",
         "signups_per_minute = \"10\"",
     ] {
         assert_eq!(codes("", HOME, &with(auth)), ["E0130"], "{auth}");

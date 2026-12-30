@@ -578,12 +578,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 }
             },
             "auth.login_attempts_per_minute" => match val.parse::<u32>() {
-                Ok(n) if (1..=1000).contains(&n) => cfg.login_attempts_per_minute = n,
+                Ok(n) if (1..=100_000).contains(&n) => cfg.login_attempts_per_minute = n,
                 _ => {
                     fail(
                         ln,
-                        "`login_attempts_per_minute` must be a number between 1 and 1000".into(),
-                        "write `login_attempts_per_minute = 10`",
+                        "`login_attempts_per_minute` must be a number between 1 and 100000".into(),
+                        "write `login_attempts_per_minute = 10` (the default): failed sign-ins allowed per minute for one address from one client; raise it, up to 100000, when many accounts sign in from one address (a company behind one NAT, a load test)",
                     );
                     ok = false;
                 }
@@ -600,12 +600,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 }
             },
             "auth.signups_per_minute" => match val.parse::<u32>() {
-                Ok(n) if (1..=1000).contains(&n) => cfg.signups_per_minute = n,
+                Ok(n) if (1..=100_000).contains(&n) => cfg.signups_per_minute = n,
                 _ => {
                     fail(
                         ln,
-                        "`signups_per_minute` must be a number between 1 and 1000".into(),
-                        "write `signups_per_minute = 10`",
+                        "`signups_per_minute` must be a number between 1 and 100000".into(),
+                        "write `signups_per_minute = 300` (the default): sign-up attempts allowed per minute from one client; raise it, up to 100000, when many people sign up from one address (a company behind one NAT, a load test)",
                     );
                     ok = false;
                 }

@@ -377,7 +377,7 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 43] = [
+const BUILTIN_FUNCS: [&str; 44] = [
     "round",
     "matches",
     "within",
@@ -404,6 +404,7 @@ const BUILTIN_FUNCS: [&str; 43] = [
     "upper",
     "trim",
     "trim_ascii",
+    "chr",
     "unaccent",
     "lpad",
     "length",

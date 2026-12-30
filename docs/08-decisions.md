@@ -6996,6 +6996,21 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## `chr(n)` pour un saut de ligne ; limites de connexion et d'inscription relevables à 100 000 (30 décembre 2026, Réservations v0.1)
+
+**Manques.** L'agent neuf de Réservations v0.1 (binaire candidat a256fea) en a signalé deux.
+- Une chaîne littérale tient sur une ligne (E0105) et n'a pas d'échappement : aucun texte calculé ne pouvait contenir de saut de ligne. Ses e-mails en texte brut tenaient sur une ligne, les parties séparées par « · ». C'est une capacité retirée : un e-mail, un CSV ou un message multiligne calculés étaient impossibles.
+- `[auth] signups_per_minute` et `login_attempts_per_minute` s'arrêtaient à 1 000 par client et par minute, sans voie au-delà. Une entreprise derrière un seul NAT, ou un banc de charge, butait sur un mur, contre la règle du 10 décembre (« des valeurs par défaut, relevables par déclaration, pas des murs »).
+
+**Changement.**
+- `chr(n)` : le caractère de point de code `n`, un littéral entier non nul, évalué à la compilation (aucun coût à l'exécution). `chr(10)` est la forme de PostgreSQL, que l'agent connaît déjà. Un argument calculé, nul ou hors d'Unicode est une E0205 dont la correction donne `chr(10)` ; `chr` rejoint les noms pris (E0207). La correction d'E0105 nomme maintenant `'line 1' || chr(10) || 'line 2'`, là où l'agent bute.
+- Les deux limites vont de 1 à 100 000. Chaque tentative retenue coûte 8 octets par client, soit 800 Kio au plus, et le hachage des mots de passe borne de toute façon le rythme réel. Les défauts ne changent pas (10 et 300). La correction d'E0130 dit quand relever.
+- `errors.rs::signup_limit_is_checked` attendait le refus de 1 001 : l'attente passe à 100 001, avec un commentaire daté. C'est un changement de règle délibéré, pas une correction pour faire passer un test.
+- Essais : `crates/lingot-web/tests/chr.rs` (corps d'e-mail à deux sauts de ligne, une tabulation et `€` lus par l'API ; cinq refus ; E0207 ; correction d'E0105).
+- Recette `fonctions` (fr et en) : `chr(10)` et le nom pris ; plafond 2 400 → 2 500.
+
+**Face à l'objectif.** Capacité : gagnée sur les deux points ; un agent n'est plus bloqué pour un texte multiligne ni pour une charge d'inscriptions venue d'une seule adresse. Rapidité et coût : `chr(10)` est déjà connu de l'agent, et la correction d'E0105 le lui donne sans lecture de plus. Performance : nulle à l'exécution pour `chr`. Défavorable : une limite relevée à 100 000 affaiblit la protection contre l'essai de mots de passe ; c'est un choix déclaré, que le rapport d'accès liste parmi les réglages de sécurité.
+
 ## La supervision ne retient plus le cache ; re-mesure de la Todo (30 décembre 2026, #31)
 
 **Défaut.** L'activité qui repousse le vidage du cache comptait toutes les routes, y compris `/_lingot/monitor`, `/_lingot/health`, `/_lingot/jobs` et les requêtes sans route. Je l'ai trouvé en mesurant : une seule requête de contrôle à `/_lingot/monitor` pendant le repos a relancé le compte de 5 minutes, et le relevé est resté à 810 Mo. En production, une sonde de santé ou un tableau de bord qui interroge le serveur toutes les 10 s empêchait donc tout vidage, comme un robot qui cherche des pages absentes.

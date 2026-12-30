@@ -228,7 +228,7 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                         sp,
                         "unterminated string",
                         if quote == b'\'' {
-                            "close the string with `'` on the same line (write `''` for a quote inside a string)"
+                            "close the string with `'` on the same line (write `''` for a quote inside a string; for a line break inside a text, join two strings with `chr(10)`: `'line 1' || chr(10) || 'line 2'`)"
                         } else {
                             "close the string with `\"` on the same line"
                         },

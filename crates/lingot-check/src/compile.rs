@@ -2338,6 +2338,35 @@ impl<'a> Compiler<'a> {
                     nullable: t.nullable,
                 })
             }
+            "chr" => {
+                // 30 décembre 2026 : seule voie pour un saut de ligne ou une
+                // tabulation dans un texte calculé (corps d'e-mail en texte
+                // brut, CSV) ; une chaîne littérale tient sur une ligne et
+                // n'a pas d'échappement. Code littéral : constante à la
+                // compilation, rien à l'exécution.
+                let sig = "chr(n)";
+                if !arity(self, 1, sig) {
+                    return None;
+                }
+                let ch = match args[0].kind {
+                    ExprKind::Int(n) if n != 0 => u32::try_from(n).ok().and_then(char::from_u32),
+                    _ => None,
+                };
+                let Some(ch) = ch else {
+                    self.err(
+                        "E0205",
+                        args[0].span,
+                        "argument of `chr` must be a literal Unicode code point, not 0",
+                        "write the code as a number, for example `chr(10)` for a line feed or `chr(9)` for a tab: `'line 1' || chr(10) || 'line 2'`",
+                    );
+                    return None;
+                };
+                Some(Typed {
+                    e: CExpr::Const(Value::Text(ch.to_string().into())),
+                    ty: Some(ColType::Text),
+                    nullable: false,
+                })
+            }
             "lpad" => {
                 let sig = "lpad(value, n, 'c')";
                 if !arity(self, 3, sig) {
