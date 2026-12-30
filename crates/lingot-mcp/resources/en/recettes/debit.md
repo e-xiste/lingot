@@ -28,3 +28,4 @@ policy open_tracking: public limit 10 failures per interval '10 minutes';
 - The operator, `schedule` and `effect` are not counted. The counters are in memory: a restart empties them, `lingot dev` too on each source reload; several servers each count on their own.
 - `lingot access` lists each limit (`--json`: `"limit"`). `lingot check` notes a `public` action that writes or judges input without a limit, with the line to write. `auth_login` and `auth_signup` already have theirs.
 - A per-account cap tied to data (one live code, five attempts): recipe `code`.
+- Public form (contact, comment): the limit, plus a trap field that a robot fills. `action contact(body text, website text = '')`, at the top of `begin`: `check :website = '' else 'invalid';`. In the form: `<input name="website" value="" hidden tabindex="-1" autocomplete="off">`.

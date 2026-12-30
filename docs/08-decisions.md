@@ -6996,6 +6996,28 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## `x.next_page` et `x.prev_page` d'une liste numérotée ; le champ piège en recette (30 décembre 2026, #44)
+
+**Manque.**
+- Un site éditorial veut des liens « suivant » et « précédent » à adresse stable (`?page=3`), qu'un moteur indexe et que le `canonical` reconnaît. Le `paginator` suit par curseur, et un gabarit ne calcule pas `page + 1` : l'agent ne pouvait pas écrire ce lien.
+- Rien ne disait comment protéger un formulaire public du spam au-delà de la limite de débit.
+
+**Choix.**
+- Pas d'arithmétique dans les gabarits : la logique reste dans la source vérifiée, et un gabarit qui calcule est une porte ouverte à tout le reste. Une liste `numbered` expose plutôt deux valeurs, `next_page` (nulle sans `next_cursor` ou à k) et `prev_page` (nulle en page 1). C'est la réponse exacte au besoin, sans nouveau langage.
+- Le champ piège est un motif qui existe déjà (`check :website = ''`). Il entre dans la recette `debit` plutôt que de devenir une construction.
+
+**Changement.**
+- `Src::LoadNextPage` et `Src::LoadPrevPage`, plus `LoadList::number_max`.
+- E0505 sur une liste qui n'est pas `numbered`, avec la vue à écrire.
+- Essais dans `canonical_numbered.rs` : liens des pages 1 à 3 et refus.
+- docs/02, page Langage du site (fr et en), recettes `pagination` et `debit` (fr et en). Le motif du champ piège a été vérifié par `lingot check` sur une application d'essai. Plafond de `pagination` : de 2 550 à 2 800.
+
+**Face à l'objectif.**
+- Capacité : une pagination indexable s'écrit.
+- Coût : deux noms à lire dans la recette.
+- Performance : aucune lecture de plus ; le numéro vient du paramètre et l'existence de la suite du curseur déjà calculé.
+- Le champ piège ne coûte qu'une ligne et ne retire rien.
+
 ## `lingot serve --host` (30 décembre 2026, retour du site zockerfux, #44)
 
 **Manque.** `lingot serve` écoutait toujours sur toutes les adresses IPv4. Derrière un mandataire de la même machine (Caddy, nginx), le port restait donc joignable de l'extérieur, en contournant TLS et les en-têtes du mandataire. Seul un pare-feu, hors de Lingot, le fermait.

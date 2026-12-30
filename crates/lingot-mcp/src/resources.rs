@@ -521,8 +521,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/debit",
-        3_200,
-        "banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture. Rapport n° 70 : ce qui est garanti exactement (compte par périodes, préfixes quand la table est pleine, simultanéité de `failures`, 401 non compté) ; la recette promettait plus que le compteur ne tenait",
+        3_500,
+        "30 décembre 2026 (#44) : le champ piège d'un formulaire public, à côté de la limite. banc n° 4 : la syntaxe, ce qui est compté, les deux réponses (429, retour au formulaire) et ce que la limite ne couvre pas tiennent en une lecture. Rapport n° 70 : ce qui est garanti exactement (compte par périodes, préfixes quand la table est pleine, simultanéité de `failures`, 401 non compté) ; la recette promettait plus que le compteur ne tenait",
     ),
     (
         "lingot://recettes/agregats",
@@ -551,8 +551,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/pagination",
-        2_550,
-        "26 décembre 2026 : numéro ou tri refusé suivant `else` (douze vues générées par l'agent neuf d'Atlas faute de le savoir) ; 23 décembre 2026 (issue #4, rapport n° 83) : la page N d'une liste filtrée et sa forme exacte ; sans elle l'agent du POC, qui n'a que le MCP, précalcule des positions (Atlas)",
+        2_800,
+        "30 décembre 2026 (#44, site zockerfux) : `next_page` et `prev_page`, pour un lien à adresse stable qu'un moteur indexe. 26 décembre 2026 : numéro ou tri refusé suivant `else` (douze vues générées par l'agent neuf d'Atlas faute de le savoir) ; 23 décembre 2026 (issue #4, rapport n° 83) : la page N d'une liste filtrée et sa forme exacte ; sans elle l'agent du POC, qui n'a que le MCP, précalcule des positions (Atlas)",
     ),
     (
         "lingot://recettes/api-contrat",

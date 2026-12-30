@@ -97,6 +97,8 @@ struct LoadList {
     /// numbered k` (issue #4) : chaque lien du composant le retire, car un
     /// curseur et une page > 1 ensemble sont refusés.
     number: Option<usize>,
+    /// Le plus grand numéro d'une liste `numbered`.
+    number_max: Option<u64>,
 }
 
 fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
@@ -124,6 +126,7 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
                     Some(ArgSrc::Param(pi)) => Some(*pi),
                     _ => None,
                 }),
+                number_max: v.query.numbered.map(|nb| nb.max),
             })
         })
         .collect()
@@ -3888,6 +3891,27 @@ fn resolve_from(c: &mut Compiler, env: &TEnv, path: &[String], span: Span, loads
                 },
                 ColType::Text,
             )),
+            // #44 (30 décembre 2026) : les numéros voisins d'une liste
+            // `numbered`, pour un lien écrit à la main (`?page=N`).
+            (LoadTy::Rows(_, true), [_, f]) if f == "next_page" || f == "prev_page" => {
+                let load = env.loads.iter().position(|l| l.0 == head)?;
+                let list = env.lists.get(load).and_then(Option::as_ref);
+                match list.and_then(|l| Some((l.number?, l.number_max?))) {
+                    Some((param, max)) if f == "next_page" => {
+                        Some(Resolved::Scalar(Src::LoadNextPage { load, param, max }, ColType::Int))
+                    }
+                    Some((param, _)) => Some(Resolved::Scalar(Src::LoadPrevPage { param }, ColType::Int)),
+                    None => {
+                        c.err(
+                            "E0505",
+                            span,
+                            format!("`{}` is the neighbour page number of a `numbered` list, and `{lname}` is not one", path.join(".")),
+                            format!("end the view with `page 20 numbered 50` and pass `page => :page` from a page parameter `page int = 1`; for a cursor list, link with `{lname}.next_cursor`"),
+                        );
+                        None
+                    }
+                }
+            }
             (LoadTy::Rows(_, true), [_, f]) if f == "prev_cursor" => Some(Resolved::Scalar(
                 Src::LoadPrev {
                     load: env.loads.iter().position(|l| l.0 == head)?,

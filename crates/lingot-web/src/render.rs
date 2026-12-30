@@ -131,6 +131,16 @@ impl<'a> Render<'a> {
                 LoadData::Rows(_, _, Some(c)) => Cow::Owned(Value::text(c)),
                 _ => Cow::Borrowed(&NULL),
             },
+            Src::LoadNextPage { load, param, max } => match (&self.loads[*load], self.params.get(*param)) {
+                (LoadData::Rows(_, Some(_), _), Some(Value::Int(n))) if *n >= 1 && (*n as u64) < *max => {
+                    Cow::Owned(Value::Int(n + 1))
+                }
+                _ => Cow::Borrowed(&NULL),
+            },
+            Src::LoadPrevPage { param } => match self.params.get(*param) {
+                Some(Value::Int(n)) if *n > 1 => Cow::Owned(Value::Int(n - 1)),
+                _ => Cow::Borrowed(&NULL),
+            },
             Src::VarField { var, field } => Cow::Borrowed(vars[*var].get(*field).unwrap_or(&NULL)),
             Src::Param(i) => Cow::Borrowed(&self.params[*i]),
             Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),

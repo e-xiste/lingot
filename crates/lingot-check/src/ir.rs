@@ -2595,6 +2595,18 @@ pub enum Src {
     LoadPrev {
         load: usize,
     },
+    /// `x.next_page` d'une liste `numbered` (30 décembre 2026, #44) : le
+    /// numéro suivant, lu dans le paramètre `param` de la page, ou `null`
+    /// sans page suivante (pas de curseur suivant, ou `max` atteint).
+    LoadNextPage {
+        load: usize,
+        param: usize,
+        max: u64,
+    },
+    /// `x.prev_page` : le numéro précédent, `null` sur la page 1.
+    LoadPrevPage {
+        param: usize,
+    },
     /// Champ de la ligne courante d'une boucle.
     VarField {
         var: usize,
