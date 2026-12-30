@@ -1,0 +1,11 @@
+<h1>Nouveau mot de passe</h1>
+{{#if reset.n}}
+{{> error}}
+<form class="stack" lingot-action="reset_password">
+  <input type="hidden" name="token" value="{{params.token}}">
+  <label>Nouveau mot de passe <input type="password" name="password" data-testid="reset-password" required minlength="8"></label>
+  <button data-testid="reset-submit">Enregistrer</button>
+</form>
+{{else}}
+<p class="error" data-testid="form-error" role="alert">Ce lien est inconnu, expiré ou déjà utilisé. <a href="/forgot">Demander un nouveau lien</a></p>
+{{/if}}

@@ -1,0 +1,47 @@
+<h1>Planning</h1>
+<form class="filters" method="get" action="/staff/planning">
+  {{#each plan.rows as r}}
+  <label>Jour <input type="date" name="date" value="{{r.day}}"></label>
+  <label>Membre du personnel
+    <select name="staff_id">
+      {{#each staff.rows as p}}
+      <option value="{{p.id}}" {{#if p.id == r.staff_id}}selected{{/if}}>{{p.name}}</option>
+      {{/each}}
+    </select>
+  </label>
+  {{else}}
+  <label>Jour <input type="date" name="date" value="{{params.date}}"></label>
+  <label>Membre du personnel
+    <select name="staff_id">
+      {{#each staff.rows as p}}
+      <option value="{{p.id}}" {{#if p.id == params.staff_id}}selected{{/if}}>{{p.name}}</option>
+      {{/each}}
+    </select>
+  </label>
+  {{/each}}
+  <button>Afficher</button>
+</form>
+{{> error}}
+{{#each plan.rows as p}}
+<h2>{{p.name}}, {{date p.day 'fr'}}</h2>
+<p class="meta">Occupation : <strong data-testid="occupancy" data-minutes="{{p.minutes}}" data-percent="{{p.percent}}">{{p.percent}} % ({{p.minutes}} min sur 540)</strong></p>
+<table class="list">
+  <thead><tr><th>Début</th><th>Fin</th><th>Prestation</th><th>Client</th><th>État</th><th></th></tr></thead>
+  <tbody>
+    {{#each p.items as b}}
+    <tr data-testid="planning-row" data-booking-id="{{b.id}}" data-start="{{b.start}}" data-end="{{b.end_at}}" data-status="{{b.status}}">
+      <td data-start="{{b.start}}">{{date b.start 'fr'}}</td>
+      <td data-end="{{b.end_at}}">{{date b.end_at 'fr'}}</td>
+      <td>{{b.service_name}}</td>
+      <td>{{b.client_name}}</td>
+      <td>{{> status}}</td>
+      <td><a href="/bookings/{{b.id}}">Ouvrir</a></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="empty">Aucune réservation ce jour-là.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+{{else}}
+<p class="empty">Aucun membre du personnel à afficher.</p>
+{{/each}}

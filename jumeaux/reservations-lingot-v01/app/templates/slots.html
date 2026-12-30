@@ -1,0 +1,39 @@
+<h1>Réserver : <span data-testid="service-name">{{service.name}}</span></h1>
+<p class="meta">{{service.duration_min}} min · <span data-cents="{{service.price_cents}}">{{service.price_text}}</span></p>
+<form class="filters" method="get" action="/services/{{service.id}}/slots">
+  {{#each slots.rows as r}}
+  <label>Jour <input type="date" name="date" data-testid="slots-date" value="{{r.day}}"></label>
+  <label>Avec
+    <select name="staff_id" data-testid="slots-staff">
+      {{#each staff.rows as p}}
+      <option value="{{p.id}}" {{#if p.id == r.staff_id}}selected{{/if}}>{{p.name}}</option>
+      {{/each}}
+    </select>
+  </label>
+  {{else}}
+  <label>Jour <input type="date" name="date" data-testid="slots-date" value="{{params.date}}"></label>
+  <label>Avec
+    <select name="staff_id" data-testid="slots-staff">
+      {{#each staff.rows as p}}
+      <option value="{{p.id}}" {{#if p.id == params.staff_id}}selected{{/if}}>{{p.name}}</option>
+      {{/each}}
+    </select>
+  </label>
+  {{/each}}
+  <button data-testid="slots-submit">Voir les créneaux</button>
+</form>
+{{#if request.error}}
+{{> error}}
+{{else}}
+{{#each slots.rows as r}}
+<ul class="slots">
+  {{#each r.slots as t}}
+  <li><a data-testid="slot-link" data-start="{{t}}" href="/services/{{service.id}}/book?staff_id={{r.staff_id}}&amp;start={{t}}">{{date t 'fr'}}</a></li>
+  {{else}}
+  <li class="empty">Aucun créneau libre ce jour-là.</li>
+  {{/each}}
+</ul>
+{{else}}
+<p class="error" data-testid="form-error" role="alert">Choisissez un jour entre aujourd'hui et dans 60 jours, et un membre du personnel.</p>
+{{/each}}
+{{/if}}

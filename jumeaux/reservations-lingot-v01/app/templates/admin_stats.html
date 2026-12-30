@@ -1,0 +1,19 @@
+<h1>Chiffre d'affaires</h1>
+<form class="filters" method="get" action="/admin/stats">
+  <label>Du <input type="date" name="from" value="{{params.from}}"></label>
+  <label>au <input type="date" name="to" value="{{params.to}}"></label>
+  <button>Calculer</button>
+</form>
+{{#if request.error}}
+{{> error}}
+{{else if stats.ok}}
+<p class="meta">Réservations confirmées commençant du {{stats.day_from}} au {{stats.day_to}}.</p>
+<dl class="facts">
+  <dt>Réservations</dt><dd data-testid="stats-bookings">{{stats.n}}</dd>
+  <dt>Chiffre d'affaires</dt><dd data-testid="stats-revenue" data-cents="{{stats.revenue}}">{{stats.revenue_text}}</dd>
+  <dt>Remises</dt><dd data-testid="stats-discounts" data-cents="{{stats.discounts}}">{{stats.discounts_text}}</dd>
+  <dt>Panier moyen</dt><dd data-testid="stats-average" data-cents="{{stats.average}}">{{stats.average_text}}</dd>
+</dl>
+{{else}}
+<p class="error" data-testid="form-error" role="alert">Période invalide : la date de début doit précéder la date de fin, et la période ne pas dépasser 365 jours.</p>
+{{/if}}

@@ -1,0 +1,30 @@
+{{#if request.error}}
+<p class="error" data-testid="form-error" role="alert">
+  {{#if request.error == 'invalid_credentials'}}Adresse ou mot de passe incorrect.
+  {{else if request.error == 'email_taken'}}Cette adresse est déjà inscrite.
+  {{else if request.error == 'email_invalid'}}Adresse e-mail invalide.
+  {{else if request.error == 'password_too_short'}}Le mot de passe doit faire au moins 8 caractères.
+  {{else if request.error == 'name_length'}}Le nom doit faire de 1 à 100 caractères.
+  {{else if request.error == 'invalid_code'}}Ce code de remise n'est pas valable.
+  {{else if request.error == 'slot_taken'}}Ce créneau n'est plus libre.
+  {{else if request.error == 'invalid_state'}}Cette action n'est plus possible pour cette réservation.
+  {{else if request.error == 'too_late'}}Il est trop tard pour annuler cette réservation.
+  {{else if request.error == 'file_type'}}Fichier refusé : seuls les PDF, PNG et JPEG sont acceptés.
+  {{else if request.error == 'file_name'}}Le nom du fichier doit faire de 1 à 100 caractères.
+  {{else if request.error == 'too_many_files'}}Trois pièces jointes au plus par réservation.
+  {{else if request.error == 'file_too_large'}}Fichier trop gros : 2 Mio au plus.
+  {{else if request.error == 'file_empty'}}Le fichier est vide.
+  {{else if request.error == 'duration'}}La durée doit être un multiple de 15 minutes, de 15 à 240.
+  {{else if request.error == 'price'}}Le prix doit être un entier de 0 à 1 000 000 centimes.
+  {{else if request.error == 'code_format'}}Le code doit faire de 3 à 20 caractères parmi A-Z et 0-9.
+  {{else if request.error == 'percent'}}Le pourcentage doit être un entier de 1 à 100.
+  {{else if request.error == 'max_uses'}}Le nombre maximal d'utilisations doit être un entier positif.
+  {{else if request.error == 'unique_violation'}}Ce code existe déjà.
+  {{else if request.error == 'invalid_token'}}Ce lien n'est plus valable.
+  {{else if request.error == 'bad_date'}}Date invalide.
+  {{else if request.error == 'bad_staff'}}Membre du personnel invalide.
+  {{else if request.error == 'rate_limited'}}Trop de tentatives, réessayez dans une minute.
+  {{else}}Saisie refusée ({{request.error}}).
+  {{/if}}
+</p>
+{{/if}}

@@ -1,0 +1,58 @@
+-- Rôles : une ligne de profil par compte, rôle venu de l'import.
+predicate is_client() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'client');
+predicate is_staff() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role in ('staff', 'admin'));
+predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+
+-- Le client de la réservation.
+predicate owns(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id);
+-- Le client de la réservation, ou le personnel.
+predicate can_see(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id)
+  or is_staff();
+
+policy who: public;
+policy catalogue: public;
+policy reset_check: public;
+policy api_services: authenticated;
+policy api_slots: authenticated;
+policy staff_list: authenticated;
+policy service_public: is_client();
+policy page_slots: is_client();
+policy book_preview: is_client();
+policy booking_api: can_see(:id) else not_found;
+policy booking_page: can_see(:id) else not_found;
+policy booking_files: can_see(:booking_id) else not_found;
+policy attachment_file: exists (select 1 from attachments a where a.id = :id and can_see(a.booking_id)) else not_found;
+policy page_my: is_client();
+policy page_all: is_staff();
+policy search_check: is_staff();
+policy api_mine: authenticated;
+policy api_all: is_staff();
+policy planning: is_staff();
+policy admin_services: is_admin();
+policy admin_service: is_admin();
+policy admin_codes: is_admin();
+policy stats: is_admin();
+
+policy register: public;
+policy sign_in: public;
+policy forgot_password: public unscoped (password_resets);
+policy reset_password: public unscoped (password_resets, auth_user);
+policy create_booking: is_client();
+policy confirm_booking: can_see(:id) else not_found;
+policy cancel_booking: can_see(:id) else not_found;
+policy attach: owns(:booking_id) else not_found;
+policy delete_attachment: exists (select 1 from attachments a where a.id = :id and owns(a.booking_id)) else not_found;
+policy create_service: is_admin();
+policy update_service: is_admin();
+policy toggle_service: is_admin();
+policy create_code: is_admin();
+policy toggle_code: is_admin();
+
+policy test_outbox: operator;
+policy test_outbox_clear: operator;
+policy run_jobs: operator;

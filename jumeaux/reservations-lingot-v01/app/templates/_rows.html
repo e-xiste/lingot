@@ -1,0 +1,18 @@
+<table class="list">
+  <thead><tr><th>Début</th><th>Client</th><th>Prestation</th><th>Avec</th><th>État</th><th>Total</th><th></th></tr></thead>
+  <tbody>
+    {{#each bookings.rows as b}}
+    <tr data-testid="booking-row" data-booking-id="{{b.id}}" data-status="{{b.status}}" data-start="{{b.start}}">
+      <td data-start="{{b.start}}">{{date b.start 'fr'}}</td>
+      <td data-testid="booking-client">{{b.client_name}}</td>
+      <td data-testid="booking-service">{{b.service_name}}</td>
+      <td data-testid="booking-staff">{{b.staff_name}}</td>
+      <td>{{> status}}</td>
+      <td class="num" data-testid="booking-total" data-cents="{{b.total_cents}}">{{b.total_text}}</td>
+      <td><a data-testid="booking-link" href="/bookings/{{b.id}}">Ouvrir</a></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7" class="empty">Aucune réservation.</td></tr>
+    {{/each}}
+  </tbody>
+</table>

@@ -1,0 +1,30 @@
+name = "reservations"
+
+[server]
+port = 8080
+max_view_rows = 100000
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+login_attempts_per_minute = 1000
+signups_per_minute = 1000
+
+[data]
+path = "data/reservations.redb"
+
+[operator]
+token_env = "TEST_TOKEN"
+header = "X-Test-Token"
+
+[uploads]
+max_file_bytes = 2097152
+max_request_bytes = 9437184
+
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+unauthenticated = "unauthorized"
+invalid_json = "invalid"
+bad_query = "invalid"

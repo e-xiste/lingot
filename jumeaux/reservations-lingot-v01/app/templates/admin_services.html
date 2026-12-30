@@ -1,0 +1,34 @@
+<h1>Prestations</h1>
+{{> error}}
+<table class="list">
+  <thead><tr><th>Nom</th><th>Durée</th><th>Prix</th><th>État</th><th></th></tr></thead>
+  <tbody>
+    {{#each services.rows as s}}
+    <tr data-testid="service-row" data-service-id="{{s.id}}" data-active="{{s.active}}">
+      <td data-testid="service-name">{{s.name}}</td>
+      <td data-testid="service-duration" data-minutes="{{s.duration_min}}">{{s.duration_min}} min</td>
+      <td class="num" data-testid="service-price" data-cents="{{s.price_cents}}">{{s.price_text}}</td>
+      <td>
+        <form lingot-action="toggle_service">
+          <input type="hidden" name="id" value="{{s.id}}">
+          {{#if s.active}}
+          <input type="hidden" name="active" value="false"><button class="link" data-testid="service-toggle">Désactiver</button>
+          {{else}}
+          <input type="hidden" name="active" value="true"><button class="link" data-testid="service-toggle">Réactiver</button>
+          {{/if}}
+        </form>
+      </td>
+      <td><a data-testid="service-edit-link" href="/admin/services/{{s.id}}">Modifier</a></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5" class="empty">Aucune prestation.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+<h2>Nouvelle prestation</h2>
+<form class="stack" lingot-action="create_service">
+  <label>Nom <input name="name" data-testid="new-service-name" required maxlength="100" value="{{request.input.name}}"></label>
+  <label>Durée (minutes) <input type="number" name="duration_min" data-testid="new-service-duration" required min="15" max="240" step="15" value="{{request.input.duration_min}}"></label>
+  <label>Prix (centimes) <input type="number" name="price_cents" data-testid="new-service-price-cents" required min="0" max="1000000" value="{{request.input.price_cents}}"></label>
+  <button data-testid="new-service-submit">Créer</button>
+</form>

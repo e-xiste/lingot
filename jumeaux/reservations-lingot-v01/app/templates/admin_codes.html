@@ -1,0 +1,36 @@
+<h1>Codes de remise</h1>
+{{> error}}
+<table class="list">
+  <thead><tr><th>Code</th><th>Remise</th><th>Jusqu'au</th><th>Maximum</th><th>Utilisations</th><th></th></tr></thead>
+  <tbody>
+    {{#each codes.rows as c}}
+    <tr data-testid="code-row" data-code="{{c.code}}" data-active="{{c.active}}">
+      <td><code>{{c.code}}</code></td>
+      <td data-testid="code-percent">{{c.percent}}</td>
+      <td data-testid="code-valid-until">{{c.valid_until}}</td>
+      <td data-testid="code-max-uses">{{c.max_uses}}</td>
+      <td data-testid="code-uses">{{c.uses}}</td>
+      <td>
+        <form lingot-action="toggle_code">
+          <input type="hidden" name="id" value="{{c.id}}">
+          {{#if c.active}}
+          <input type="hidden" name="active" value="false"><button class="link" data-testid="code-toggle">Désactiver</button>
+          {{else}}
+          <input type="hidden" name="active" value="true"><button class="link" data-testid="code-toggle">Réactiver</button>
+          {{/if}}
+        </form>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="empty">Aucun code.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+<h2>Nouveau code</h2>
+<form class="stack" lingot-action="create_code">
+  <label>Code <input name="code" data-testid="new-code-code" required maxlength="20" value="{{request.input.code}}"></label>
+  <label>Pourcentage <input type="number" name="percent" data-testid="new-code-percent" required min="1" max="100" value="{{request.input.percent}}"></label>
+  <label>Date limite (facultative) <input type="date" name="valid_until" data-testid="new-code-valid-until" value="{{request.input.valid_until}}"></label>
+  <label>Utilisations maximales (facultatif) <input type="number" name="max_uses" data-testid="new-code-max-uses" min="1" value="{{request.input.max_uses}}"></label>
+  <button data-testid="new-code-submit">Créer</button>
+</form>

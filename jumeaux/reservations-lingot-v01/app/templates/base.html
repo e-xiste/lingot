@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Atelier · Réservations</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="brand">Atelier</a>
+    <nav class="menu">
+      {{#if session.user_id}}
+        {{#if me.role == 'client'}}<a href="/bookings">Mes réservations</a>{{/if}}
+        {{#if me.role != 'client'}}<a href="/staff/bookings">Réservations</a><a href="/staff/planning">Planning</a>{{/if}}
+        {{#if me.role == 'admin'}}<a href="/admin/services">Prestations</a><a href="/admin/codes">Codes</a><a href="/admin/stats">Chiffres</a>{{/if}}
+        <a href="/settings">Réglages</a>
+        <span class="who" data-testid="current-user" data-role="{{me.role}}">{{me.name}}</span>
+        <form lingot-action="auth_logout" lingot-then="/login"><button class="link" data-testid="logout">Déconnexion</button></form>
+      {{else}}
+        <a href="/login" data-testid="login-link">Connexion</a>
+        <a href="/signup" data-testid="signup-link">Inscription</a>
+      {{/if}}
+    </nav>
+  </header>
+  <main>{{> content}}</main>
+</body>
+</html>

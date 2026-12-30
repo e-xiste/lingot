@@ -1,0 +1,10 @@
+<h1>Modifier la prestation</h1>
+{{> error}}
+<form class="stack" lingot-action="update_service" lingot-then="/admin/services">
+  <input type="hidden" name="id" value="{{service.id}}">
+  <label>Nom <input name="name" data-testid="edit-service-name" required maxlength="100" value="{{service.name}}"></label>
+  <label>Durée (minutes) <input type="number" name="duration_min" data-testid="edit-service-duration" required min="15" max="240" step="15" value="{{service.duration_min}}"></label>
+  <label>Prix (centimes) <input type="number" name="price_cents" data-testid="edit-service-price-cents" required min="0" max="1000000" value="{{service.price_cents}}"></label>
+  <button data-testid="edit-service-submit">Enregistrer</button>
+</form>
+<p><a href="/admin/services">Retour aux prestations</a></p>

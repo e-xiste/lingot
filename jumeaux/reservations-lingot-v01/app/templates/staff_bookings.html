@@ -1,0 +1,21 @@
+<h1>Réservations</h1>
+<form class="filters" method="get" action="/staff/bookings">
+  <label>Recherche <input type="search" name="q" data-testid="search-q" value="{{params.q}}"></label>
+  <label>État
+    <select name="status">
+      <option value="">Tous</option>
+      <option value="pending" {{#if params.status == 'pending'}}selected{{/if}}>En attente</option>
+      <option value="confirmed" {{#if params.status == 'confirmed'}}selected{{/if}}>Confirmées</option>
+      <option value="cancelled" {{#if params.status == 'cancelled'}}selected{{/if}}>Annulées</option>
+    </select>
+  </label>
+  <button data-testid="search-submit">Rechercher</button>
+</form>
+{{#if search.ok}}
+{{> rows}}
+{{#if bookings.next_cursor}}
+<p><a data-testid="next-page" href="/staff/bookings?status={{params.status}}&amp;q={{params.q}}&amp;cursor={{bookings.next_cursor}}">Page suivante</a></p>
+{{/if}}
+{{else}}
+<p class="error" data-testid="form-error" role="alert">Le terme de recherche doit faire 100 caractères au plus.</p>
+{{/if}}

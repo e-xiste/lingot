@@ -1,0 +1,16 @@
+<h1>Votre réservation</h1>
+{{> error}}
+<dl class="facts">
+  <dt>Prestation</dt><dd data-testid="book-service">{{preview.name}}</dd>
+  <dt>Avec</dt><dd data-testid="book-staff">{{preview.staff_name}}</dd>
+  <dt>Début</dt><dd data-testid="book-start" data-start="{{params.start}}">{{date params.start 'fr'}}</dd>
+  <dt>Prix</dt><dd data-testid="book-price" data-cents="{{preview.price_cents}}">{{preview.price_text}}</dd>
+</dl>
+<form class="stack" lingot-action="create_booking">
+  <input type="hidden" name="service_id" value="{{preview.id}}">
+  <input type="hidden" name="staff_id" value="{{params.staff_id}}">
+  <input type="hidden" name="start" value="{{params.start}}">
+  <label>Code de remise (facultatif) <input name="code" data-testid="book-code" maxlength="40" value="{{request.input.code}}"></label>
+  <button data-testid="book-submit">Réserver ce créneau</button>
+</form>
+<p><a href="/services/{{preview.id}}/slots">Choisir un autre créneau</a></p>

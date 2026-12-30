@@ -1,0 +1,9 @@
+<h1>Inscription</h1>
+{{> error}}
+<form class="stack" lingot-action="register">
+  <label>Nom <input name="name" data-testid="signup-name" required maxlength="100" value="{{request.input.name}}"></label>
+  <label>Adresse e-mail <input type="email" name="email" data-testid="signup-email" required value="{{request.input.email}}"></label>
+  <label>Mot de passe <input type="password" name="password" data-testid="signup-password" required minlength="8"></label>
+  <button data-testid="signup-submit">Créer mon compte</button>
+</form>
+<p>Déjà inscrit ? <a href="/login">Connexion</a></p>

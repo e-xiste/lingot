@@ -1,0 +1,9 @@
+<h1>Mot de passe oublié</h1>
+{{#if request.result.done}}
+<p class="notice" data-testid="forgot-done">Si cette adresse est inscrite, un lien de réinitialisation vient de lui être envoyé. Il est valable 60 minutes.</p>
+{{/if}}
+{{> error}}
+<form class="stack" lingot-action="forgot_password">
+  <label>Adresse e-mail <input type="email" name="email" data-testid="forgot-email" required></label>
+  <button data-testid="forgot-submit">Recevoir un lien</button>
+</form>
