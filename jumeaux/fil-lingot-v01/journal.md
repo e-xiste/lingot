@@ -79,6 +79,6 @@ Total : 5 `lingot check`, 2 en échec (5 erreurs, 4 causes). Aussi : 1 `lingot a
 
 ## Bilan
 
-- Fin : 2026-12-30 18:01.
+- Fin : 2026-12-30 18:09 (26 min). Serveurs arrêtés par PID, fichiers temporaires supprimés.
 - Écrit par moi : 5 fichiers `.lingot` (384 lignes), 15 gabarits HTML (170), 1 `lingot.toml` (28), 1 CSS (22), 1 shell `run.sh` (35), 1 Python `tools/convert.py` (54). Plus `LIVRAISON.md` et ce journal.
 - `unscoped` : 0 (les notifications écrites pour d'autres comptes passent sans dérogation : `lingot check` et `lingot access` n'en demandent pas).
