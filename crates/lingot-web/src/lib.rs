@@ -153,6 +153,10 @@ pub fn listen_on(port: u16) {
     let _ = PORT.set(port);
 }
 
+/// L'adresse donnée par `--host` (30 décembre 2026) : transmise au
+/// processus qui prend la suite, comme le port.
+static HOST: std::sync::OnceLock<std::net::IpAddr> = std::sync::OnceLock::new();
+
 pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     let src = SourceSet::load(app_dir).map_err(|e| format!("cannot read `{}`: {e}", app_dir.display()))?;
     let res = check(&src);
@@ -1696,6 +1700,9 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
 /// sur la boucle locale seulement (`lingot dev <app> --host=0.0.0.0`
 /// l'ouvre).
 pub fn run_on(app_dir: &Path, mode: Mode, takeover: bool, host: Option<std::net::IpAddr>) -> Result<(), String> {
+    if let Some(h) = host {
+        let _ = HOST.set(h);
+    }
     let host = host.unwrap_or(match mode {
         Mode::Dev => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         Mode::Serve => std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
@@ -2074,6 +2081,9 @@ fn upgrade_on_signal(
             command.arg("serve").arg(&app_dir).arg("--takeover");
             if let Some(port) = PORT.get() {
                 command.arg(format!("--port={port}"));
+            }
+            if let Some(host) = HOST.get() {
+                command.arg(format!("--host={host}"));
             }
             let started = command.env(upgrade::TOKEN_ENV, &token).spawn();
             let pid = started.as_ref().ok().and_then(tokio::process::Child::id);

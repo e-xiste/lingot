@@ -14,7 +14,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp [--lang en]"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--host=<address>] [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp [--lang en]"
     );
     ExitCode::from(2)
 }
@@ -570,8 +570,16 @@ fn main() -> ExitCode {
         ["ext", "new", app, name] => ext::new(app, name),
         ["ext", "build", app, name] => ext::build(app, name),
         ["mcp"] | ["mcp", _] => mcp(&args),
-        ["serve", app] => serve(app, lingot_web::Mode::Serve, args.iter().any(|a| a == "--takeover")),
-        ["dev", app] => match dev_host(&args) {
+        ["serve", app] => match listen_host(&args, "serve") {
+            Ok(host) => serve_on(
+                app,
+                lingot_web::Mode::Serve,
+                args.iter().any(|a| a == "--takeover"),
+                host,
+            ),
+            Err(code) => code,
+        },
+        ["dev", app] => match listen_host(&args, "dev") {
             Ok(host) => serve_on(app, lingot_web::Mode::Dev, false, host),
             Err(code) => code,
         },
@@ -653,23 +661,27 @@ fn mcp(args: &[String]) -> ExitCode {
     }
 }
 
-fn serve(app: &str, mode: lingot_web::Mode, takeover: bool) -> ExitCode {
-    serve_on(app, mode, takeover, None)
-}
-
-/// `lingot dev <app> [--host=<address>]` (rapport n° 62, G1) : `lingot dev`
-/// n'écoute que la boucle locale ; `--host=0.0.0.0` (ou l'adresse d'une
-/// carte) l'ouvre au réseau, par choix écrit.
-fn dev_host(args: &[String]) -> Result<Option<std::net::IpAddr>, ExitCode> {
+/// `--host=<adresse>` de `lingot dev` (rapport n° 62, G1) et de `lingot
+/// serve` (30 décembre 2026, retour du site zockerfux). `lingot dev`
+/// n'écoute que la boucle locale et `--host=0.0.0.0` l'ouvre au réseau ;
+/// `lingot serve` écoute toutes les adresses IPv4 et `--host=127.0.0.1`
+/// le garde derrière un mandataire de la même machine. Une adresse IPv4 ou
+/// IPv6 (`--host=::1`).
+fn listen_host(args: &[String], cmd: &str) -> Result<Option<std::net::IpAddr>, ExitCode> {
     let mut host = None;
     for a in args.iter().filter(|a| a.starts_with("--")) {
-        let parsed = a.strip_prefix("--host=").map(|v| v.parse::<std::net::Ipv4Addr>());
-        match parsed {
-            Some(Ok(ip)) => host = Some(std::net::IpAddr::V4(ip)),
+        if cmd == "serve" && a == "--takeover" {
+            continue;
+        }
+        match a.strip_prefix("--host=").map(|v| v.parse::<std::net::IpAddr>()) {
+            Some(Ok(ip)) => host = Some(ip),
             _ => {
-                eprintln!(
-                    "lingot: error[bad_argument]: `{a}` is not an option of `lingot dev`\n  fix: `lingot dev <app>` listens on 127.0.0.1 only; `lingot dev <app> --host=0.0.0.0` listens on every IPv4 address of the machine (or `--host=<IPv4 address of one interface>`)"
-                );
+                let fix = if cmd == "dev" {
+                    "`lingot dev <app>` listens on 127.0.0.1 only; `lingot dev <app> --host=0.0.0.0` listens on every IPv4 address of the machine (or `--host=<address of one interface>`)"
+                } else {
+                    "`lingot serve <app>` listens on every IPv4 address; `lingot serve <app> --host=127.0.0.1` listens on the loopback only, behind a proxy of the same machine (or `--host=<address of one interface>`, `--host=::` for IPv6); other options: `--port <port>`, `--takeover`"
+                };
+                eprintln!("lingot: error[bad_argument]: `{a}` is not an option of `lingot {cmd}`\n  fix: {fix}");
                 return Err(ExitCode::from(2));
             }
         }

@@ -6996,6 +6996,23 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## `lingot serve --host` (30 décembre 2026, retour du site zockerfux, #44)
+
+**Manque.** `lingot serve` écoutait toujours sur toutes les adresses IPv4. Derrière un mandataire de la même machine (Caddy, nginx), le port restait donc joignable de l'extérieur, en contournant TLS et les en-têtes du mandataire. Seul un pare-feu, hors de Lingot, le fermait.
+
+**Choix.** `--host=<adresse>` (IPv4 ou IPv6), comme `lingot dev` l'a depuis le rapport n° 62. La prise de main (SIGUSR2) reçoit `--host` comme elle reçoit `--port`. Option la plus stricte : une option inconnue de `serve` est maintenant refusée (`bad_argument`) au lieu d'être ignorée. `--hots=…` aurait sinon servi sur toutes les adresses sans le dire. Aucun script ni conteneur du dépôt ne passait d'autre option que `--port` et `--takeover`.
+
+**Changement.**
+- `listen_host`, commun à `dev` et `serve`, remplace `dev_host`.
+- `HOST` dans `lingot-web`, transmis à l'enfant de la prise de main.
+- Essai réel : `--host=127.0.0.1 --port 8096` écoute `127.0.0.1:8096` seulement ; `--hots=1` donne exit 2 et la correction.
+- docs/02, page Commandes du site (fr et en), recette `exploitation` (fr et en).
+
+**Face à l'objectif.**
+- Capacité : un déploiement derrière un mandataire n'expose plus de port en clair.
+- Coût : un argument, pas une règle de pare-feu à écrire et à vérifier.
+- Défavorable : un lancement qui passait une option fantaisiste à `serve` s'arrête maintenant. C'est voulu : l'erreur nomme les trois options.
+
 ## L'image de partage d'une page tirée d'un fichier du site (30 décembre 2026, demande du site zockerfux)
 
 **Manque.** Avant ce changement, `og:image` et `twitter:image` n'admettaient qu'une adresse `https://` écrite en dur (rapport n° 53 : le visiteur ne choisit pas l'adresse qu'un réseau montre). Deux conséquences :

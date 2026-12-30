@@ -1738,3 +1738,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Le `canonical` dès `[seo] origin`, même pour une seule langue (site zockerfux, point 5 de 5) ; un `canonical` écrit à la main est refusé (E0501).
 - `og:image` et `twitter:image` tirés d'un fichier du site, écrit en dur ou par valeur, rendus absolus sur `[seo] origin` (site zockerfux, point 4 de 5). Avec les points 2 et 3 (Markdown éditorial) et 5 (`canonical`), la demande SEO principale est livrée.
 - Retour de zockerfux : le `canonical` d'une liste `numbered` garde `?page=N` au-delà de 1.
+- `lingot serve --host=<adresse>` (#44) ; une option inconnue de `serve` est refusée.
