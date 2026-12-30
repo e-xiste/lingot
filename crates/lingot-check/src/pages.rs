@@ -790,9 +790,18 @@ pub fn compile_pages(
             },
             None => None,
         };
+        // Le numéro d'une liste numérotée, que garde le `canonical`.
+        let canonical_page = loads.iter().find_map(|l| {
+            let nb = views.get(l.view)?.as_ref()?.query.numbered?;
+            match l.args.get(nb.param) {
+                Some(ArgSrc::Param(pi)) => Some(*pi),
+                _ => None,
+            }
+        });
         out.push(Page {
             cache,
             sitemap,
+            canonical_page,
             path: p.path.clone(),
             segs,
             params,

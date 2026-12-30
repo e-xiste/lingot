@@ -7030,6 +7030,7 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 - `render::head_links` s'arrête après le `canonical` sans langue dans le chemin.
 - Essais dans `crates/lingot-web/tests/sitemap_view.rs` : le lien sur une page à paramètres, sans `?utm` ni `hreflang` ; le refus d'un lien écrit à la main, et son absence sans `[seo]`.
 - docs/02 et la recette `site` (fr et en) sont à jour.
+- Retour du site zockerfux, le même jour : la page 2 d'une liste se déclarait copie de la page 1. Le `canonical` d'une page qui charge une vue `numbered` garde donc `?page=N` au-delà de 1, et lui seul ; un tri ou un filtre désigne toujours l'adresse nue (`Page::canonical_page`, essai `canonical_numbered.rs`).
 
 **Face à l'objectif.**
 - Rapidité et coût : une ligne de moins à écrire, et un oubli de moins.

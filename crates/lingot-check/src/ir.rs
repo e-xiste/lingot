@@ -2405,6 +2405,10 @@ pub struct Page {
     pub cache: Option<u32>,
     /// `sitemap <vue>` (30 décembre 2026) : la vue qui donne les adresses
     /// de la page pour `/sitemap.xml`.
+    /// Paramètre de la page passé au `page` d'une vue `numbered`
+    /// (30 décembre 2026, site zockerfux) : le `canonical` le garde
+    /// au-delà de 1, car la page N d'une liste n'est pas la page 1.
+    pub canonical_page: Option<usize>,
     pub sitemap: Option<SitemapSource>,
 }
 

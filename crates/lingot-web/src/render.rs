@@ -37,6 +37,9 @@ pub struct Render<'a> {
     /// valeurs de `params`, se rebâtit l'adresse de la page dans une autre
     /// langue. Vide sur une page d'erreur.
     pub segs: &'a [Seg],
+    /// Paramètre de la page qui porte le numéro d'une liste numérotée
+    /// (`Page::canonical_page`) : gardé dans le `canonical` au-delà de 1.
+    pub canonical_page: Option<usize>,
     pub error: Option<&'a str>,
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
@@ -414,7 +417,26 @@ impl<'a> Render<'a> {
             esc_attr(bare, out);
             out.push_str("\">");
         };
-        link("canonical", None, out);
+        // La page N d'une liste numérotée (30 décembre 2026) : son
+        // `canonical`, et lui seul, garde `?page=N` au-delà de 1 ; un tri ou
+        // un filtre désigne l'adresse nue.
+        let numbered = self.canonical_page.and_then(|i| match self.params.get(i) {
+            Some(Value::Int(n)) if *n > 1 => Some(*n),
+            _ => None,
+        });
+        match numbered {
+            // Le paramètre s'appelle toujours `page` (E0212).
+            Some(n) => {
+                out.push_str("<link rel=\"canonical\" href=\"");
+                out.push_str(&seo.origin);
+                self.lang_prefix(self.lang, out);
+                esc_attr(bare, out);
+                out.push_str("?page=");
+                out.push_str(&n.to_string());
+                out.push_str("\">");
+            }
+            None => link("canonical", None, out),
+        }
         // Une seule langue, ou la langue hors du chemin : le `canonical`
         // seul (30 décembre 2026).
         if !cfg.lang_path {
