@@ -1,0 +1,418 @@
+{
+  "demo": "todo",
+  "livraison": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus) ; livraison du POC (poc/a), servie par une copie sur le port de la mesure",
+  "date": "2026-12-30",
+  "base_url": "http://localhost:8108",
+  "tool": {
+    "name": "k6",
+    "version": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)"
+  },
+  "machine": {
+    "hostname": "cockpit-prod",
+    "cpu": "AMD EPYC 7543 32-Core Processor",
+    "logical_cores": 4,
+    "memory_mb": 15988,
+    "kernel": "6.8.0-155-generic",
+    "os": "Ubuntu 24.04.5 LTS",
+    "node": "v22.24.0"
+  },
+  "conditions": {
+    "dataset": "jeux/todo-grand",
+    "dataset_description": "1 000 comptes, 10 000 listes, 30 000 membres, 1 000 000 de tâches, 50 000 étiquettes, 1 500 000 liens tâche-étiquette (graine 42, date 2026-12-19)",
+    "warmup_s": 15,
+    "duration_s": 30,
+    "repetitions": 1,
+    "levels": [
+      64
+    ],
+    "sessions": {
+      "user": 64
+    },
+    "aggregation": "médiane des répétitions ; écart = (max − min) / médiane",
+    "error_threshold_pct": 0.1,
+    "load_generator": "k6 sur la même machine que l'application",
+    "cold_start_repetitions": 1,
+    "params": {
+      "date_jeu": "2026-12-19",
+      "taille_liste_pesee": 200
+    }
+  },
+  "machine_load": {
+    "before_campaign": {
+      "at": "2026-12-30T00:59:14.964Z",
+      "loadavg": [
+        0.14,
+        3.15,
+        4.92
+      ],
+      "cpu_busy_pct": 1.3,
+      "window_ms": 5000,
+      "busiest": []
+    },
+    "before_runs": {
+      "at": "2026-12-30T00:59:41.178Z",
+      "loadavg": [
+        0.99,
+        3.09,
+        4.84
+      ],
+      "cpu_busy_pct": 1.3,
+      "window_ms": 5000,
+      "busiest": [
+        {
+          "pid": 3741185,
+          "cpu_pct": 3.8,
+          "cmd": "/home/cockpit/.local/bin/claude --dangerously-skip-permissions --resume 5dc344c8"
+        }
+      ]
+    }
+  },
+  "valid": true,
+  "invalid": [],
+  "import": null,
+  "disk": null,
+  "cold_start": {
+    "seul": {
+      "titre": "Démarrage à froid (un seul processus, pas de base à part)",
+      "median_ms": 85,
+      "runs_ms": [
+        85
+      ],
+      "spread_pct": null
+    }
+  },
+  "memory": {
+    "idle": {
+      "processes": 1,
+      "rss_mb": 131.8,
+      "unique_mb": 131.8,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 131.8,
+          "pss_mb": null,
+          "unique_mb": 131.8,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "under_load_max": {
+      "processes": 1,
+      "rss_mb": 636.5,
+      "unique_mb": 636.5,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 636.5,
+          "pss_mb": null,
+          "unique_mb": 636.5,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      },
+      "scenario": "M1",
+      "level": 64
+    },
+    "after_load": {
+      "processes": 1,
+      "rss_mb": 635.8,
+      "unique_mb": 635.8,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 635.8,
+          "pss_mb": null,
+          "unique_mb": 635.8,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "after_rest": {
+      "processes": 1,
+      "rss_mb": 125.7,
+      "unique_mb": 125.7,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 125.7,
+          "pss_mb": null,
+          "unique_mb": 125.7,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "rest_s": 360
+  },
+  "processes": {
+    "count": 1,
+    "list": {
+      "lingot": 1
+    }
+  },
+  "scenarios": {
+    "M1": {
+      "titre": "Mélange : 80 % de lectures P1 à P5, 20 % de créations A3",
+      "levels": {
+        "64": {
+          "valid": true,
+          "throughput_rps": 1057.1,
+          "latency_p50_ms": 67.758,
+          "latency_p95_ms": 157.194,
+          "latency_p99_ms": 190.041,
+          "error_rate_pct_max": 0,
+          "spread_pct": {
+            "throughput": null,
+            "latency_p50": null,
+            "latency_p99": null
+          },
+          "memory_max": {
+            "rss_mb": 636.5,
+            "unique_mb": 636.5,
+            "processes": 1
+          },
+          "repetitions": [
+            {
+              "throughput_rps": 1057.1,
+              "latency_p50_ms": 67.758,
+              "latency_p95_ms": 157.194,
+              "latency_p99_ms": 190.041,
+              "latency_max_ms": 247.066,
+              "error_rate_pct": 0,
+              "requests": 31713
+            }
+          ]
+        }
+      }
+    }
+  },
+  "top_level": 64,
+  "page_weight": {
+    "connexion": {
+      "titre": "Connexion `/login`",
+      "url": "/login",
+      "role": null,
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 789,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 789,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 448,
+      "encodings": [],
+      "total_bytes": 789,
+      "total_wire_bytes": 789
+    },
+    "tableau": {
+      "titre": "Tableau de bord `/`",
+      "url": "/",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 8905,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 1336,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 354,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 8905,
+      "total_wire_bytes": 1336
+    },
+    "liste": {
+      "titre": "Page d'une liste `/lists/{id}` (200 tâches)",
+      "url": "/lists/8477",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 63642,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 3288,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 354,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 63642,
+      "total_wire_bytes": 3288
+    },
+    "liste_filtree": {
+      "titre": "Liste filtrée `?done=false&tag_id=`",
+      "url": "/lists/8477?done=false&tag_id=42381",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 45085,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 2448,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 354,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 45085,
+      "total_wire_bytes": 2448
+    },
+    "aujourdhui": {
+      "titre": "Aujourd'hui `/today`",
+      "url": "/today",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 55618,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 4781,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 354,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 55618,
+      "total_wire_bytes": 4781
+    },
+    "tache": {
+      "titre": "Tâche `/tasks/{id}`",
+      "url": "/tasks/5",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 2902,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 824,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 353,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 2902,
+      "total_wire_bytes": 824
+    },
+    "partage": {
+      "titre": "Partage `/lists/{id}/share`",
+      "url": "/lists/8477/share",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 2564,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 748,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 353,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 2564,
+      "total_wire_bytes": 748
+    },
+    "reglages": {
+      "titre": "Réglages `/settings`",
+      "url": "/settings",
+      "role": "user",
+      "status": 200,
+      "requests": 1,
+      "html_bytes": 1049,
+      "css_bytes": 0,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 490,
+      "css_wire_bytes": 0,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 353,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 1049,
+      "total_wire_bytes": 490
+    }
+  },
+  "livrable": {
+    "ecrit": {
+      "total": {
+        "files": 16,
+        "lines": 607,
+        "bytes": 22657
+      },
+      "par_type": {
+        "Lingot (.lingot)": {
+          "files": 5,
+          "lines": 377
+        },
+        "Configuration (YAML, TOML, Caddyfile)": {
+          "files": 1,
+          "lines": 11
+        },
+        "Gabarits (HTML)": {
+          "files": 9,
+          "lines": 191
+        },
+        "Shell (run.sh)": {
+          "files": 1,
+          "lines": 28
+        }
+      }
+    },
+    "genere": {
+      "files": 0,
+      "lines": 0,
+      "list": []
+    },
+    "exclus": [
+      "LIVRAISON.md"
+    ],
+    "dependances": [
+      {
+        "nom": "binaire lingot",
+        "bytes": 17928848,
+        "mb": 17.1
+      }
+    ],
+    "dependances_nombre": 1,
+    "dependances_mb": 17.1,
+    "prerequis": "bash (run.sh)"
+  },
+  "durations": {
+    "campaign_s": 442,
+    "load_s": 45
+  },
+  "limites": [
+    "Le jeu est généré à la date du 2026-12-19, jour de la campagne : « aujourd'hui » et « en retard » (tableau de bord, `/today`) s'y rapportent. Une campagne lancée un autre jour sur le même jeu verrait d'autres volumes dans ces deux pages ; il faut alors régénérer le jeu avec `--date` du jour.",
+    "Échantillon : 64 comptes et, pour chacun, 5 listes en propre (non vides, étiquetées) et leurs 20 premières tâches, tirés comme dans le POC d'origine (`acceptance/tools/load/prepare`, graine 1). Les listes partagées et le fond d'une longue liste (curseur) ne sont pas mesurés en charge.",
+    "Les créations (A3, M1) restent en base : ces scénarios passent en dernier, A3 avant M1. Chaque tâche créée a un titre distinct ; aucune n'a d'échéance, elles n'entrent donc ni dans « en retard » ni dans `/today`.",
+    "Mémoire sous charge : maximum de relevés pris chaque seconde pendant les tirs ; un pic plus court qu'une seconde peut manquer.",
+    "Les deux livraisons sont celles du POC, gelées : leur réglage n'a pas été repris pour cette machine (Symfony : 32 workers FrankenPHP, `shared_buffers` de 2 Go pour PostgreSQL, choisis pour la machine de 8 cœurs et 64 Go du POC).",
+    "L'inscription, la connexion, le partage et les formulaires d'écriture des pages ne sont pas mesurés en charge."
+  ],
+  "notes": [
+    "import non mesuré (--skip-import)"
+  ]
+}

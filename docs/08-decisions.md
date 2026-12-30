@@ -6996,6 +6996,18 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## La supervision ne retient plus le cache ; re-mesure de la Todo (30 décembre 2026, #31)
+
+**Défaut.** L'activité qui repousse le vidage du cache comptait toutes les routes, y compris `/_lingot/monitor`, `/_lingot/health`, `/_lingot/jobs` et les requêtes sans route. Je l'ai trouvé en mesurant : une seule requête de contrôle à `/_lingot/monitor` pendant le repos a relancé le compte de 5 minutes, et le relevé est resté à 810 Mo. En production, une sonde de santé ou un tableau de bord qui interroge le serveur toutes les 10 s empêchait donc tout vidage, comme un robot qui cherche des pages absentes.
+
+**Changement.** L'activité ne compte plus que les routes que l'alerte `p95` juge déjà (`alerts::judged`) : pages, actions, API, téléchargements, fichiers statiques et connexion par un fournisseur d'identité. Essai : `monitor::run::tests::supervision_and_unknown_paths_do_not_hold_the_cache`. L'outil de campagne relève maintenant la mémoire après un long repos (`--repos`, 360 s par défaut).
+
+**Mesures (binaire 3e8b61e, Todo au million de tâches, `mesures/2026-12-29-todo-lingot.json`).**
+- Débit face au 21 décembre : aucun recul au-delà du bruit (−3,6 % au pire, sur « aujourd'hui » à 16 connexions). La page d'une liste, la liste filtrée et la lecture d'une liste par l'API passent de 6 000 à 11 000–13 000 requêtes par seconde à 64 connexions (+86 à +141 %).
+- Mémoire, dans un second tir (M1 à 64 connexions, puis 360 s sans requête) : 636 Mo au plus haut, 636 Mo 5 s après, **126 Mo après le repos** (le 21 décembre : 798 Mo gardés).
+
+**Face à l'objectif.** Performance : la mémoire rendue au repos tient en production, même sous supervision, ce qui est le cas courant. Rapidité et coût de développement : rien à écrire pour l'agent. Capacité : rien de retiré. Défavorable : un serveur que seules des sondes visitent pendant longtemps relira ses pages du disque à la première vraie requête ; c'est le comportement voulu, et la reprise mesurée le 29 décembre ne coûtait rien de visible.
+
 ## Déployer en conteneur : une recette vérifiée, et une santé qui dit 503 (29 décembre 2026, #17)
 
 **Manque.** Le MCP disait comment servir derrière Caddy, en TLS natif et sous systemd, mais rien d'une chaîne conteneur. Un agent qui livre devait donc trouver seul où vit la base (`[data] path` se lit depuis le dossier de lancement ; je m'y suis moi-même trompé le même jour), quel utilisateur l'écrit, dans quel ordre arrêter et migrer, et comment sauvegarder à chaud. `/_lingot/health` répondait `ok` en toutes circonstances, même base fermée : un orchestrateur ne pouvait rien en tirer.

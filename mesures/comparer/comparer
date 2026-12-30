@@ -29,6 +29,7 @@ Options de campagne :
   --warmup 20           échauffement, en secondes
   --duration 40         mesure, en secondes
   --reps 3              répétitions (médiane, et écart entre elles)
+  --repos 360           repos après la charge avant le dernier relevé de mémoire, en secondes (0 : aucun)
   --scenarios P1,...    scénarios (défaut : tous ceux de la démo)
   --froid 3             répétitions du démarrage à froid
   --skip-import         ne pas réimporter le jeu (import et taille sur disque non mesurés)
@@ -58,7 +59,7 @@ const spread = (xs) => {
 
 function parse(argv) {
   const o = {
-    cmd: argv[0], demo: null, livraison: null, data: null, levels: [1, 16, 64], warmup: 20, duration: 40, reps: 3,
+    cmd: argv[0], demo: null, livraison: null, data: null, levels: [1, 16, 64], warmup: 20, duration: 40, reps: 3, repos: 360,
     scenarios: null, froid: 3, skipImport: false, liberer: false, k6: null, out: null, date: new Date().toISOString().slice(0, 10), livraisons: null,
   };
   const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
@@ -75,6 +76,7 @@ function parse(argv) {
     else if (k === '--levels') o.levels = list(v()).map(Number);
     else if (k === '--warmup') o.warmup = Number(v());
     else if (k === '--duration') o.duration = Number(v());
+    else if (k === '--repos') o.repos = Number(v());
     else if (k === '--reps') o.reps = Number(v());
     else if (k === '--froid') o.froid = Number(v());
     else if (k === '--scenarios') o.scenarios = list(v());
@@ -429,6 +431,16 @@ async function campagne(o) {
     // 7. Mémoire après la charge, application de nouveau au repos.
     await releves.sleep(5000);
     const memoryAfter = releves.memory(groups);
+    // #31 (30 décembre 2026) : un serveur Lingot rend son cache de stockage
+    // après 5 minutes sans requête ; ce relevé dit ce qu'il garde au repos
+    // long, pour toute pile.
+    let memoryRest = null;
+    if (o.repos > 0) {
+      log(`repos de ${o.repos} s avant le dernier relevé de mémoire`);
+      await releves.sleep(o.repos * 1000);
+      memoryRest = releves.memory(groups);
+      log(`après ${o.repos} s de repos : ${memoryRest.rss_mb} Mo résidents`);
+    }
 
     // 8. Taille du livrable.
     const size = livrable(d.cwd, d.livrable, d.resolve);
@@ -462,7 +474,7 @@ async function campagne(o) {
       import: importResult,
       disk: diskResult,
       cold_start: coldStart,
-      memory: { idle: memoryIdle, under_load_max: memoryLoad, after_load: memoryAfter },
+      memory: { idle: memoryIdle, under_load_max: memoryLoad, after_load: memoryAfter, after_rest: memoryRest, rest_s: o.repos },
       processes: { count: memoryIdle.processes, list: processList },
       scenarios: results,
       top_level: top,

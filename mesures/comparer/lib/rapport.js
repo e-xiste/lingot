@@ -88,6 +88,7 @@ function rapport(demo, results, files, notesMd = null) {
       ['Mémoire résidente au repos', (x) => x.memory.idle],
       ['Mémoire résidente sous charge, tous scénarios (maximum relevé)', (x) => x.memory.under_load_max],
       ['Mémoire résidente après la charge, au repos', (x) => x.memory.after_load],
+      ['Mémoire résidente après un long repos (`--repos`)', (x) => x.memory.after_rest],
     ];
     for (const [label, get] of lines) {
       const a = get(A);

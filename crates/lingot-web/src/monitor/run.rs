@@ -89,9 +89,18 @@ impl Quiet {
 /// Requêtes servies depuis le démarrage. Les validations n'y entrent pas :
 /// l'entretien du serveur en fait d'elles-mêmes, à peu près chaque minute,
 /// et un travail de fond qui a besoin du cache le remplit de nouveau.
+/// Les routes du serveur (santé, supervision, travaux) et les requêtes sans
+/// route n'y entrent pas non plus : un tableau de bord qui interroge
+/// `/_lingot/monitor`, ou un robot qui cherche des pages absentes, ne lit
+/// rien dans le stockage et ne doit pas retenir le cache pour toujours.
 fn activity(app: &App) -> u64 {
     let live = app.live();
-    live.routes.list.iter().map(|r| r.snap().requests()).sum()
+    live.routes
+        .list
+        .iter()
+        .filter(|r| super::alerts::judged(r.kind, &r.name))
+        .map(|r| r.snap().requests())
+        .sum()
 }
 
 /// Rend le cache de lecture du stockage s'il dépasse `RELEASE_FLOOR`.
@@ -286,5 +295,16 @@ mod tests {
         assert!(!q.due(6, t1 + RELEASE_AFTER_SECS / 2));
         assert!(!q.due(7, t1 + RELEASE_AFTER_SECS), "activity restarts the count");
         assert!(q.due(7, t1 + 2 * RELEASE_AFTER_SECS));
+    }
+
+    #[test]
+    fn supervision_and_unknown_paths_do_not_hold_the_cache() {
+        use crate::monitor::Kind;
+        use crate::monitor::alerts::judged;
+        assert!(!judged(Kind::Lingot, "/_lingot/monitor"));
+        assert!(!judged(Kind::Lingot, "GET /_lingot/health"));
+        assert!(!judged(Kind::Unmatched, "(no route)"));
+        assert!(judged(Kind::Lingot, "GET /_lingot/oidc/idp/callback"));
+        assert!(judged(Kind::Page, "GET /lists/{list_id}"));
     }
 }
