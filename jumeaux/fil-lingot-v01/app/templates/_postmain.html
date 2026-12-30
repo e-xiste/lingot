@@ -1,0 +1,20 @@
+<div class="meta">
+  <a href="/u/{{p.author.handle}}" data-testid="post-author" data-handle="{{p.author.handle}}"><strong data-testid="post-author-name">{{p.author.name}}</strong> <span class="muted">@{{p.author.handle}}</span></a>
+  <a href="/p/{{p.id}}" class="muted" data-testid="post-date" data-created-at="{{p.created_at}}"><time datetime="{{p.created_at}}">{{date p.created_at 'fr'}}</time></a>
+</div>
+{{#if p.reply_to}}
+<p class="muted small"><a href="/p/{{p.reply_to}}" data-testid="reply-to" data-post-id="{{p.reply_to}}">En réponse à un message</a></p>
+{{else if p.reply_to_deleted}}
+<p class="muted small" data-testid="reply-to" data-deleted="true">En réponse à un message supprimé</p>
+{{/if}}
+<p class="text" data-testid="post-text">{{p.body}}</p>
+<div class="actions">
+  <a href="/p/{{p.id}}" class="muted">Réponses <span data-testid="reply-count" data-count="{{p.reply_count}}">{{p.reply_count}}</span></a>
+  <span class="muted">J'aime <span data-testid="like-count" data-count="{{p.like_count}}">{{p.like_count}}</span></span>
+  {{#if session.user_id}}
+  {{#if p.is_liked}}
+  <form lingot-action="unlike"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button text small" data-testid="unlike">Je n'aime plus</button></form>
+  {{else}}
+  <form lingot-action="like"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button text small" data-testid="like">J'aime</button></form>
+  {{/if}}
+  {{/if}}

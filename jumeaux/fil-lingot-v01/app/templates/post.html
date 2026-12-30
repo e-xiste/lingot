@@ -1,0 +1,16 @@
+<h1>Message</h1>
+<section data-testid="post-detail">
+  {{> postdetail p=msg}}
+</section>
+{{#if session.user_id}}
+<form lingot-action="publish" class="stack">
+  <input type="hidden" name="reply_to" value="{{msg.id}}">
+  <label ui="label">Répondre <textarea ui="textarea fluid" name="body" rows="2" data-testid="reply-body">{{request.input.body}}</textarea></label>
+  <button ui="button" data-testid="reply-submit">Répondre</button>
+</form>
+{{/if}}
+<h2>Réponses</h2>
+<section data-testid="replies">
+  {{#each replies.rows as p}}{{> post}}{{else}}<p class="muted">Aucune réponse.</p>{{/each}}
+</section>
+{{#if replies.next_cursor}}<p><a href="/p/{{msg.id}}?cursor={{replies.next_cursor}}" data-testid="next-page">Réponses suivantes</a></p>{{/if}}

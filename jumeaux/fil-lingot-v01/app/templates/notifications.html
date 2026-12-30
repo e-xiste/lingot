@@ -1,0 +1,14 @@
+<h1>Notifications</h1>
+<form lingot-action="mark_all_read"><button ui="button outlined small" data-testid="mark-all-read">Tout marquer comme lu</button></form>
+<ul class="rows">
+  {{#each notifs.rows as n}}
+  <li data-testid="notification" data-kind="{{n.kind}}" data-actor="{{n.actor.handle}}" data-unread="{{n.unread}}" data-post-id="{{n.post_id}}">
+    {{#if n.unread}}<span ui="badge info">nouveau</span>{{/if}}
+    <a href="/u/{{n.actor.handle}}"><strong>{{n.actor.name}}</strong></a>
+    {{#if n.kind == 'follow'}}vous suit.{{else if n.kind == 'like'}}aime <a href="/p/{{n.post_id}}">votre message</a>.{{else}}a <a href="/p/{{n.post_id}}">répondu</a> à votre message.{{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune notification.</li>
+  {{/each}}
+</ul>
+{{#if notifs.next_cursor}}<p><a href="/notifications?cursor={{notifs.next_cursor}}" data-testid="next-page">Plus anciennes</a></p>{{/if}}

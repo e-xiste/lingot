@@ -1,0 +1,6 @@
+<h1>Abonnés de {{profile.name}}</h1>
+<p><a href="/u/{{profile.handle}}">@{{profile.handle}}</a></p>
+<ul class="rows">
+  {{#each rows.rows as u}}<li data-testid="account-row" data-handle="{{u.handle}}"><a href="/u/{{u.handle}}"><strong>{{u.name}}</strong> <span class="muted">@{{u.handle}}</span></a></li>{{else}}<li class="muted">Aucun abonné.</li>{{/each}}
+</ul>
+{{#if rows.next_cursor}}<p><a href="/u/{{profile.handle}}/followers?limit={{params.limit}}&amp;cursor={{rows.next_cursor}}" data-testid="next-page">Suite</a></p>{{/if}}

@@ -1,0 +1,28 @@
+name = "fil"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+login_attempts_per_minute = 1000
+signups_per_minute = 1000
+import_password_cost = "reduced"
+
+[data]
+path = "data/fil.redb"
+
+[ui]
+primary = "sky"
+
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+unauthenticated = "unauthorized"
+
+[operator]
+token_env = "FIL_OPERATOR_TOKEN"
+header = "X-Operator-Token"

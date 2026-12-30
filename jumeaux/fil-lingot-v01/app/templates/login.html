@@ -1,0 +1,7 @@
+<h1>Connexion</h1>
+<form lingot-action="auth_login" lingot-then="/" class="stack">
+  <label ui="label">Adresse e-mail <input ui="input fluid" type="text" name="email" value="{{request.input.email}}" data-testid="login-email"></label>
+  <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" data-testid="login-password"></label>
+  <button ui="button" data-testid="login-submit">Se connecter</button>
+</form>
+<p>Pas encore de compte ? <a href="/signup">Inscription</a></p>

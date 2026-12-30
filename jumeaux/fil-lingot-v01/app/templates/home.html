@@ -1,0 +1,9 @@
+<h1>Accueil</h1>
+<form lingot-action="publish" lingot-then="/" class="stack">
+  <label ui="label">Nouveau message <textarea ui="textarea fluid" name="body" rows="3" maxlength="2000" data-testid="post-body">{{request.input.body}}</textarea></label>
+  <button ui="button" data-testid="post-submit">Publier</button>
+</form>
+<section lingot-live>
+  {{#each feed.rows as p}}{{> post}}{{else}}<p class="muted">Votre fil est vide : suivez des comptes ou publiez.</p>{{/each}}
+  {{#if feed.next_cursor}}<p><a href="/?cursor={{feed.next_cursor}}" data-testid="next-page">Messages plus anciens</a></p>{{/if}}
+</section>
