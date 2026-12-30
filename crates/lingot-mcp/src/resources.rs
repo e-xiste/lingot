@@ -546,8 +546,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/site",
-        2_650,
-        "30 décembre 2026 (site zockerfux) : `sitemap <vue>` pour les pages à paramètre, le `canonical` dès `[seo] origin` et l'image de partage tirée d'un fichier du site. 26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
+        2_900,
+        "30 décembre 2026 (site zockerfux) : `sitemap <vue>` pour les pages à paramètre, le `canonical` dès `[seo] origin`, l'image de partage tirée d'un fichier du site et `{{#jsonld}}`. 26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
     ),
     (
         "lingot://recettes/pagination",

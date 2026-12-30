@@ -26,7 +26,7 @@ page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 
 - `/docs/` in French, `/en/docs/` in English; `/docs` leads to `/docs/` (308). `request.lang` comes from the path.
 - Links to a page keep the language. Before `</head>`, Lingot writes `canonical` and `hreflang` (by hand: E0501). With one language, `[seo] origin` is enough for the `canonical` (a `numbered` list keeps `?page=N` in it).
-- A page's `{{#head}}` replaces that of `base.html`: `<title>`, `<meta>`, `<link>`, without text. `{{t}}` allowed in the `content` of `description`, `og:title`, `og:description`, `twitter:*`. `og:image` and `twitter:image`: a file of the site, `content="/img/og.webp"` or `content="{{article.cover}}"` (a `text` holding `/…`), made absolute on `[seo] origin`.
+- A page's `{{#head}}` replaces that of `base.html`: `<title>`, `<meta>`, `<link>`, without text. `{{t}}` allowed in the `content` of `description`, `og:title`, `og:description`, `twitter:*`. `og:image` and `twitter:image`: a file of the site, `content="/img/og.webp"` or `content="{{article.cover}}"` (a `text` holding `/…`), made absolute on `[seo] origin`. Structured data: `{{#jsonld}}{"@context": "https://schema.org", "@type": "Article", "headline": "{{a.title}}"}{{/jsonld}}` in the `{{#head}}`, values inside strings only, no condition or loop (E0120).
 - Long text: `docs.<code>.html` per language (E0506 if one is missing or if the links differ); short text: `{{t}}`.
 - `request.section`: `docs` on `/en/docs/x/`. `request.url`: absolute address (`og:url`).
 - `templates/404.html`: unknown route, empty `returns one`; layout of `login_page`, otherwise of the first page that has one; without a form.

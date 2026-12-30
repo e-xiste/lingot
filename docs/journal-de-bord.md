@@ -1740,3 +1740,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - Retour de zockerfux : le `canonical` d'une liste `numbered` garde `?page=N` au-delà de 1.
 - `lingot serve --host=<adresse>` (#44) ; une option inconnue de `serve` est refusée.
 - `x.next_page` et `x.prev_page` d'une liste `numbered` (#44) ; le champ piège d'un formulaire public dans la recette `debit`.
+- `{{#jsonld}}` : les données structurées dans le gabarit, valeurs échappées pour une chaîne JSON dans un script (#44, dernier point).

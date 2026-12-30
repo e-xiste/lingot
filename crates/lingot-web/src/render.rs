@@ -486,6 +486,13 @@ impl<'a> Render<'a> {
                             }
                         }
                         (_, EscCtx::OriginPath) => {}
+                        // `{{#jsonld}}` : du texte JSON dans un `<script>`.
+                        (Value::Text(t), EscCtx::Json) => esc_json(t, out),
+                        (v, EscCtx::Json) => {
+                            let mut s = String::new();
+                            write_text(v, *ty, self.enums, &mut s);
+                            esc_json(&s, out);
+                        }
                         (v, EscCtx::Url) => {
                             let mut s = String::new();
                             write_text(v, *ty, self.enums, &mut s);
@@ -586,6 +593,7 @@ impl<'a> Render<'a> {
                         EscCtx::Text | EscCtx::Markdown | EscCtx::MarkdownEditorial => w(esc_text, true, out),
                         EscCtx::Field => w(esc_text, false, out),
                         EscCtx::Attr | EscCtx::OriginPath => w(esc_attr, false, out),
+                        EscCtx::Json => w(esc_json, false, out),
                         // Refusé à la compilation (E0227) ; encodé quand même.
                         EscCtx::Url => {
                             let mut text = String::new();
@@ -732,5 +740,37 @@ pub(crate) fn input_value(kind: lingot_check::ir::InputKind, local: i64, micros:
     }
     if ms != 0 {
         let _ = write!(out, ".{ms:03}");
+    }
+}
+
+/// Le texte d'une chaîne JSON dans un `<script>` (`{{#jsonld}}`, 30 décembre
+/// 2026) : `"` et `\\` échappés, les caractères de contrôle en `\\uXXXX`, et
+/// `<`, `>`, `&`, U+2028, U+2029 aussi, pour que ni `</script>` ni `<!--`
+/// ne puissent fermer l'élément.
+pub fn esc_json(s: &str, out: &mut String) {
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    #[test]
+    fn json_text_cannot_leave_its_string_or_the_script() {
+        let mut out = String::new();
+        super::esc_json("a\"b\\c</script><!--&\u{2028}\n\u{1}", &mut out);
+        assert_eq!(
+            out,
+            "a\\\"b\\\\c\\u003c/script\\u003e\\u003c!--\\u0026\\u2028\\n\\u0001"
+        );
     }
 }

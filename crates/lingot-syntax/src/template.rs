@@ -30,6 +30,10 @@ pub enum EscCtx {
     /// 2026) : un chemin de même origine (`/…`, jamais `//`), écrit derrière
     /// `[seo] origin` ; toute autre valeur n'écrit rien.
     OriginPath,
+    /// Valeur dans une chaîne JSON d'un bloc `{{#jsonld}}` (30 décembre
+    /// 2026, #44) : échappée pour une chaîne JSON dans un `<script>`, `<`,
+    /// `>`, `&`, U+2028 et U+2029 compris (`\uXXXX`).
+    Json,
     /// `{{markdown x editorial}}` (30 décembre 2026) : le même rendu, plus
     /// des liens suivis, des images de même origine et des tableaux. Le
     /// gabarit déclare que le texte vient de la rédaction, pas d'un visiteur.
@@ -582,6 +586,8 @@ pub struct Template {
     /// Blocs de code coloré (`{{#code lingot}}`, 9 décembre 2026) : leurs
     /// positions. Une application `[ui]` en reçoit alors le style.
     pub code: Vec<Span>,
+    /// Blocs `{{#jsonld}}` (30 décembre 2026) : leurs positions.
+    pub jsonld: Vec<Span>,
     /// `{{markdown x}}` (10 décembre 2026) : leurs positions. Une
     /// application `[ui]` reçoit alors le style du texte rendu.
     pub markdown: Vec<Span>,
@@ -1140,6 +1146,7 @@ struct P<'a> {
     inline_open: usize,
     /// Blocs `{{#code}}` lus.
     code: Vec<Span>,
+    jsonld: Vec<Span>,
     /// `{{markdown x}}` lus.
     markdown: Vec<Span>,
     markdown_fields: Vec<Span>,
@@ -1591,6 +1598,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         in_head_block: false,
         inline_open: 0,
         code: Vec::new(),
+        jsonld: Vec::new(),
         markdown: Vec::new(),
         markdown_fields: Vec::new(),
         text_includes: Vec::new(),
@@ -1709,6 +1717,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             styles: p.styles,
             lists: p.lists,
             code: p.code,
+            jsonld: p.jsonld,
             markdown: p.markdown,
             markdown_fields: p.markdown_fields,
             text_includes: p.text_includes,
@@ -2171,6 +2180,21 @@ impl<'a> P<'a> {
                         self.mark_text();
                         self.code.push(span);
                         out.push(TNode::Text(html));
+                    }
+                    Tag::JsonLd(nodes) => {
+                        flush!();
+                        // Un `<script>` de données : dans `<head>`, un
+                        // `{{#head}}` ou le corps, jamais dans un champ.
+                        if self.field.is_some() {
+                            return self.fail(
+                                "E0120",
+                                span,
+                                "`{{#jsonld}}` inside `<title>`, `<textarea>` or `<option>`",
+                                "write the block in `<head>`, in the `{{#head}}` of a page, or in the body: `{{#head}}<title>...</title>{{#jsonld}}{\"@context\": \"https://schema.org\", ...}{{/jsonld}}{{/head}}`",
+                            );
+                        }
+                        self.jsonld.push(span);
+                        out.extend(nodes);
                     }
                     Tag::Markdown(path, editorial) => {
                         flush!();
@@ -8990,6 +9014,126 @@ impl<'a> P<'a> {
         Ok(Tag::Code(html))
     }
 
+    /// `{{#jsonld}}` vient d'être lu (30 décembre 2026, #44) : lit jusqu'à
+    /// `{{/jsonld}}` un document JSON dont les chaînes peuvent tenir des
+    /// valeurs `{{chemin}}`. Rendu dans `<script type="application/ld+json">`,
+    /// chaque valeur échappée pour une chaîne JSON dans un script : le
+    /// document ne sort jamais de l'élément ni de sa chaîne.
+    fn jsonld_block(&mut self, args: &str, span: Span) -> TResult<Tag> {
+        const EXAMPLE: &str = "{{#jsonld}}{\"@context\": \"https://schema.org\", \"@type\": \"Article\", \"headline\": \"{{article.title}}\", \"datePublished\": \"{{article.published}}\"}{{/jsonld}}";
+        if !args.is_empty() {
+            return self.fail(
+                "E0120",
+                span,
+                "malformed `{{#jsonld}}`",
+                format!("the block takes no argument: `{EXAMPLE}`"),
+            );
+        }
+        let rest = &self.src[self.i..];
+        let Some(end) = rest.find("{{/jsonld}}") else {
+            return self.fail(
+                "E0120",
+                span,
+                "`{{#jsonld}}` is never closed",
+                format!("close the block with `{{{{/jsonld}}}}`: `{EXAMPLE}`"),
+            );
+        };
+        let raw = &rest[..end];
+        if raw.len() > MAX_CODE_BYTES {
+            return self.fail(
+                "E0106",
+                span,
+                format!("`{{{{#jsonld}}}}` block of {} bytes, more than {MAX_CODE_BYTES}", raw.len()),
+                "keep the structured data of the page short: the properties a search engine reads (`@type`, `headline`, `image`, `datePublished`, `author`)",
+            );
+        }
+        // Découpe en texte et en valeurs, en suivant les chaînes JSON : une
+        // valeur n'est admise que dans une chaîne.
+        let mut nodes = vec![TNode::Text("<script type=\"application/ld+json\">".into())];
+        let mut probe = String::with_capacity(raw.len());
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut lit = String::new();
+        let mut k = 0;
+        while k < raw.len() {
+            if raw[k..].starts_with("{{") {
+                let Some(close) = raw[k + 2..].find("}}") else {
+                    return self.fail(
+                        "E0120",
+                        span,
+                        "`{{` without `}}` in `{{#jsonld}}`",
+                        format!("write a value as `{{{{path}}}}` inside a JSON string: `{EXAMPLE}`"),
+                    );
+                };
+                let inner = raw[k + 2..k + 2 + close].trim();
+                if !is_path(inner) {
+                    return self.fail(
+                        "E0120",
+                        span,
+                        format!("`{{{{{}}}}}` in `{{{{#jsonld}}}}`", crate::diag::clip(inner)),
+                        format!("a `{{{{#jsonld}}}}` block holds values only, `{{{{article.title}}}}`, never a condition, a loop or a message; write one block per case inside `{{{{#if}}}}`: `{EXAMPLE}`"),
+                    );
+                }
+                if !in_string {
+                    return self.fail(
+                        "E0120",
+                        span,
+                        format!("`{{{{{inner}}}}}` outside a JSON string in `{{{{#jsonld}}}}`"),
+                        format!("put the value inside quotes, `\"headline\": \"{{{{{inner}}}}}\"`: every value is written as JSON text, escaped"),
+                    );
+                }
+                if !lit.is_empty() {
+                    nodes.push(TNode::Text(std::mem::take(&mut lit)));
+                }
+                nodes.push(TNode::Out {
+                    path: inner.split('.').map(String::from).collect(),
+                    ctx: EscCtx::Json,
+                    span,
+                });
+                probe.push('x');
+                k += 2 + close + 2;
+                continue;
+            }
+            let c = raw[k..].chars().next().unwrap_or(' ');
+            if c == '<' {
+                return self.fail(
+                    "E0120",
+                    span,
+                    "`<` in a `{{#jsonld}}` block",
+                    "write `\\u003c` for `<` inside a JSON string: the block is a `<script>`, which `</` would close",
+                );
+            }
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_string = false;
+                }
+            } else if c == '"' {
+                in_string = true;
+            }
+            lit.push(c);
+            probe.push(c);
+            k += c.len_utf8();
+        }
+        if !lit.is_empty() {
+            nodes.push(TNode::Text(lit));
+        }
+        if crate::json::canonical(&probe).is_none_or(|doc| !doc.starts_with('{') && !doc.starts_with('[')) {
+            return self.fail(
+                "E0120",
+                span,
+                "the `{{#jsonld}}` block is not a JSON object",
+                format!("write one JSON object (or an array of objects), values inside strings: `{EXAMPLE}`"),
+            );
+        }
+        nodes.push(TNode::Text("</script>".into()));
+        self.skip(end + "{{/jsonld}}".len());
+        Ok(Tag::JsonLd(nodes))
+    }
+
     /// Lit `{{ ... }}`.
     /// La condition d'un `{{#if ...}}` ou d'un `{{else if ...}}`.
     fn condition(&mut self, args: &str, span: Span, inner_span: Span) -> TResult<TExpr> {
@@ -9084,6 +9228,7 @@ impl<'a> P<'a> {
                 }
                 "head" if args.is_empty() => Ok(Tag::Head),
                 "code" => self.code_block(args, span),
+                "jsonld" => self.jsonld_block(args, span),
                 "head" => fail(
                     self,
                     "malformed `{{#head}}`".into(),
@@ -9896,6 +10041,9 @@ enum Tag {
     Head,
     /// `{{#code <langue>}} ... {{/code}}` : le bloc déjà coloré et échappé.
     Code(String),
+    /// `{{#jsonld}} ... {{/jsonld}}` (30 décembre 2026) : le script de
+    /// données structurées, déjà découpé en texte et en valeurs.
+    JsonLd(Vec<TNode>),
     /// `{{markdown chemin}}` (10 décembre 2026).
     /// Chemin, et `editorial` (30 décembre 2026).
     Markdown(Vec<String>, bool),

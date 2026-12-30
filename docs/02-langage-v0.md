@@ -3243,6 +3243,18 @@ page "/docs" ()
   - ou tenu par une valeur `text` de la page : `content="{{article.cover}}"`. Au rendu, seul un chemin de même origine est écrit derrière l'origine (`/…`, sans `//`, blanc, contrôle, guillemet, `<`, `>`, `\` ni accent grave). Toute autre valeur (`https://autre`, `//autre`, `@autre/x`) laisse `content=""` : jamais une adresse choisie ailleurs.
 
   Sans `[seo]`, **E0505** ; une valeur qui n'est pas un `text`, **E0505**.
+- **Données structurées : `{{#jsonld}} … {{/jsonld}}`** (30 décembre 2026, #44, demande du site zockerfux). Le script en ligne reste refusé ; ce bloc est la seule voie vers `<script type="application/ld+json">`, que Lingot écrit lui-même autour du document :
+
+  ```html
+  {{#head}}<title>{{a.title}}</title>{{#jsonld}}
+  {"@context": "https://schema.org", "@type": "Article", "headline": "{{a.title}}",
+   "datePublished": "{{a.published}}", "url": "{{request.url}}"}
+  {{/jsonld}}{{/head}}
+  ```
+
+  - Le contenu est un objet JSON (ou une liste d'objets). Une valeur `{{chemin}}` ne va que dans une chaîne JSON ; elle y est échappée pour une chaîne dans un script : `"`, `\`, les contrôles, et `<`, `>`, `&`, U+2028, U+2029 en `\uXXXX`. Un texte de la base ne peut donc sortir ni de sa chaîne ni de l'élément. Un nombre ou une date s'écrit en texte (`"2026-12-30"`, `"5"`), ce que les moteurs lisent.
+  - Refusés, **E0120** : une valeur hors d'une chaîne, une condition, une boucle ou un message dans le bloc (un bloc par cas, dans un `{{#if}}`), un document qui n'est pas un objet JSON une fois les valeurs posées, un `<` écrit (`\u003c`), un bloc non fermé ou un argument. Au-delà de 64 Kio, **E0106**. Dans `<title>`, `<textarea>` ou `<option>`, **E0120**.
+  - Le bloc va dans `<head>`, dans le `{{#head}}` d'une page ou dans le corps. Un `{{#head}}` de page remplace celui de la mise en page : il porte donc ses propres données.
 - Pourquoi un bloc plutôt que des clés imposées : un agent connaît la forme (`{% block %}` de Jinja et Twig, `@section` de Blade, `<svelte:head>`), une page dit son titre là où elle dit son contenu, et le titre peut lire les chargements de la page (`{{post.title}}`). Le contexte d'échappement est celui de l'élément écrit (texte d'un `<title>`, attribut d'un `<meta>`), jamais deviné.
 
 ### Sitemap : `[seo] sitemap = true`

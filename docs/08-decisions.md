@@ -6996,6 +6996,28 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## `{{#jsonld}}` : les données structurées déclarées dans le gabarit (30 décembre 2026, #44)
+
+**Manque.** Le script en ligne est refusé dans un gabarit (E0501), donc aussi `<script type="application/ld+json">`. Un site de contenu ne pouvait pas déclarer ses données structurées (Article, BreadcrumbList, VideoGame). Ce sont pourtant elles qui donnent les extraits enrichis des moteurs. Seul contournement : un module client qui écrit le JSON après chargement, et que les moteurs lisent mal.
+
+**Choix.** Un bloc `{{#jsonld}} … {{/jsonld}}`, lu brut comme `{{#code}}`. Lingot écrit l'élément autour du document. Seules des valeurs `{{chemin}}` y vont, et seulement dans une chaîne JSON, échappées pour ce contexte (`<`, `>`, `&`, U+2028 et U+2029 en `\uXXXX`). À la compilation, le document doit être un objet JSON une fois les valeurs posées.
+
+Écartés :
+- Lever le refus de `<script>` pour ce type : il faudrait juger tout contenu de script.
+- Un document fait par une vue (`json`) : ce serait plus général, mais la structure n'apparaîtrait plus dans le gabarit, et la vérification ne saurait plus où sont les valeurs.
+- Conditions et boucles dans le bloc : la virgule entre éléments rendrait la validité du JSON dépendante des données. Un bloc par cas dans un `{{#if}}` reste possible.
+
+**Changement.**
+- `Tag::JsonLd`, `EscCtx::Json`, `Template::jsonld` ; `esc_json` dans le rendu, avec son essai unitaire.
+- Essai `crates/lingot-web/tests/jsonld.rs` : titre hostile (`</script><script>`, guillemets) qui reste dans sa chaîne, une seule balise `<script` dans la page, date, nombre et `request.url` ; cinq refus.
+- docs/02, recette `site` et page Langage du site (fr et en).
+
+**Face à l'objectif.**
+- Capacité : les données structurées s'écrivent, sans script.
+- Coût : le JSON de schema.org tel que l'agent le connaît, avec des valeurs.
+- Sécurité : la porte reste fermée, puisqu'aucun texte de la base ne peut sortir d'une chaîne ni de l'élément.
+- Défavorable : une liste dont la longueur dépend des données (un fil d'Ariane de profondeur variable) ne s'écrit pas encore. La voie serait un bloc par profondeur, ou plus tard une boucle avec séparateur.
+
 ## `x.next_page` et `x.prev_page` d'une liste numérotée ; le champ piège en recette (30 décembre 2026, #44)
 
 **Manque.**
