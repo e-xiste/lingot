@@ -1,8 +1,8 @@
 <h1>Inscription</h1>
 <form lingot-action="register" class="stack">
-  <label ui="label">Adresse e-mail <input ui="input fluid" type="text" name="email" value="{{request.input.email}}" data-testid="signup-email"></label>
-  <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" data-testid="signup-password"></label>
-  <label ui="label">Identifiant <input ui="input fluid" name="handle" value="{{request.input.handle}}" data-testid="signup-handle"></label>
+  <label ui="label">Adresse e-mail <input ui="input fluid" type="text" autocomplete="email" name="email" value="{{request.input.email}}" data-testid="signup-email"></label>
+  <label ui="label">Mot de passe <input ui="input fluid" type="password" autocomplete="new-password" name="password" data-testid="signup-password"></label>
+  <label ui="label">Identifiant <input ui="input fluid" autocomplete="username" name="handle" value="{{request.input.handle}}" data-testid="signup-handle"></label>
   <label ui="label">Nom affiché <input ui="input fluid" name="name" value="{{request.input.name}}" data-testid="signup-name"></label>
   <button ui="button" data-testid="signup-submit">Créer le compte</button>
 </form>
