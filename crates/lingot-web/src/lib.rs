@@ -391,18 +391,27 @@ fn resolve_origins(p: &mut Program) {
         let Some(name) = &e.origin else { continue };
         let var = format!("{}{name}", lingot_check::ir::ORIGIN_ENV_PREFIX);
         let Ok(value) = std::env::var(&var) else { continue };
-        match lingot_check::resolve_origin(&value) {
-            Ok((https, host, port, prefix)) => {
-                e.https = https;
-                e.host = host;
-                e.port = port;
-                if !prefix.is_empty() {
-                    e.path.insert(0, lingot_check::ir::EffectSeg::Lit(prefix));
-                }
-            }
-            Err(why) => eprintln!("lingot: `{var}` is refused: {why}"),
+        if let Err(why) = apply_origin(e, &value) {
+            eprintln!("lingot: `{var}` is refused: {why}");
         }
     }
+}
+
+/// Pose l'origine `value` sur l'effet. `"{origin:MAIL}"` sans chemin (chemin
+/// vide à l'analyse) vise l'origine elle-même : `http://h:8099/mail` appelle
+/// `/mail`, pas `/mail/` (Fil v0.1, 30 décembre 2026).
+fn apply_origin(e: &mut lingot_check::ir::Effect, value: &str) -> Result<(), String> {
+    use lingot_check::ir::EffectSeg;
+    let (https, host, port, prefix) = lingot_check::resolve_origin(value)?;
+    e.https = https;
+    e.host = host;
+    e.port = port;
+    if e.path.is_empty() {
+        e.path = vec![EffectSeg::Lit(if prefix.is_empty() { "/".into() } else { prefix })];
+    } else if !prefix.is_empty() {
+        e.path.insert(0, EffectSeg::Lit(prefix));
+    }
+    Ok(())
 }
 
 fn missing_origins(missing: &[&str]) -> String {
@@ -2647,5 +2656,50 @@ mod r59_tests {
         // jamais une attente plus longue que lui.
         w.write_all(&[3u8; 8192]).await.unwrap();
         reader.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod origin_path_tests {
+    use super::*;
+
+    fn effect_path(url: &str, origin: &str) -> String {
+        let src = lingot_check::SourceSet {
+            toml: Some("name = \"o\"\n[server]\nport = 8080\n[data]\npath = \"data/o.redb\"\n".into()),
+            files: vec![(
+                "app.lingot".into(),
+                format!(
+                    "table t (id id primary key, n int not null);\neffect ping(to text) as post \"{url}\" json (to => :to);\naction go(to text) as begin perform ping(to => :to); end;\npolicy go: public;\n"
+                ),
+            )],
+            ..Default::default()
+        };
+        let res = lingot_check::check(&src);
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        let mut p = res.program.unwrap();
+        let e = &mut p.effects[0];
+        apply_origin(e, origin).unwrap();
+        e.path
+            .iter()
+            .map(|s| match s {
+                lingot_check::ir::EffectSeg::Lit(l) => l.clone(),
+                _ => "{p}".into(),
+            })
+            .collect()
+    }
+
+    /// Fil v0.1 (30 décembre 2026) : `MAIL_URL=http://127.0.0.1:8099/mail`
+    /// devait se découper en origine et chemin ; `"{origin:MAIL}"` seul
+    /// visait `/mail/`.
+    #[test]
+    fn an_origin_without_a_path_is_called_as_is() {
+        assert_eq!(effect_path("{origin:MAIL}", "http://127.0.0.1:8099/mail"), "/mail");
+        assert_eq!(effect_path("{origin:MAIL}", "http://127.0.0.1:8099/mail/"), "/mail");
+        assert_eq!(effect_path("{origin:MAIL}", "http://127.0.0.1:8099"), "/");
+        assert_eq!(
+            effect_path("{origin:MAIL}/v1/send", "https://api.example.com/x"),
+            "/x/v1/send"
+        );
+        assert_eq!(effect_path("{origin:MAIL}/", "http://127.0.0.1:8099/mail"), "/mail/");
     }
 }

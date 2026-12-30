@@ -128,6 +128,11 @@ pub(crate) fn parse_effect_url(url: &str, params: &[ParamDef]) -> Result<Url, (S
         ));
     }
     let mut u = parse_url(&format!("https://origin.invalid{path}"), params)?;
+    if path.is_empty() {
+        // `"{origin:MAIL}"` seul : l'origine elle-même, posée au démarrage
+        // (`lingot_web::apply_origin`), sans `/` ajouté.
+        u.path.clear();
+    }
     u.host = String::new();
     u.port = 0;
     u.origin = Some(name.to_string());

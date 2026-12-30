@@ -531,8 +531,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/effets",
-        2_400,
-        "24 décembre 2026 (issue #12) : l'origine lue dans l'environnement et les reprises constantes ; sans elles l'agent de Fil a recopié l'application pour changer d'URL et contourné les reprises par une table et une planification",
+        2_550,
+        "30 décembre 2026 (Fil v0.1) : `[effects] timeout_seconds`, réglage existant que l'agent n'a pas trouvé, et `{origin:MAIL}` seul pour une URL entière dans l'environnement. 24 décembre 2026 (issue #12) : l'origine lue dans l'environnement et les reprises constantes ; sans elles l'agent de Fil a recopié l'application pour changer d'URL et contourné les reprises par une table et une planification",
     ),
     (
         "lingot://recettes/api",

@@ -79,6 +79,10 @@ pub fn target(effect: &Effect, params: &[Value], enums: &[Vec<String>]) -> Resul
             }
         }
     }
+    if out.is_empty() {
+        // `"{origin:NOM}"` sans origine posée : jamais une cible vide.
+        out.push('/');
+    }
     let mut first = true;
     for (key, value) in &effect.query {
         let text = match value {

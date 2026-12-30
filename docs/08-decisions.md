@@ -6996,6 +6996,17 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## Un effet appelle une URL entière de l'environnement ; le délai des appels documenté (30 décembre 2026, Fil v0.1)
+
+**Manques.** L'agent neuf de Fil v0.1 (binaire candidat a256fea) a reçu `MAIL_URL=http://127.0.0.1:8099/mail`. `"{origin:MAIL}"` seul ajoutait une barre (`/mail/`) : son `run.sh` découpait donc l'URL en origine et chemin, et refusait une URL qui ne finissait pas par `/mail`. Il a aussi écrit que le délai d'un appel sortant n'était pas réglable. Or `[effects] timeout_seconds` existe, mais aucune ressource MCP ne le nommait.
+
+**Changement.**
+- `"{origin:NOM}"` sans chemin garde un chemin vide à l'analyse. Au démarrage, l'appel vise l'origine telle quelle : `/mail`, ou `/` sans préfixe. `"{origin:NOM}/"` garde sa barre. La construction de la cible n'en rend jamais une vide.
+- `apply_origin` est extraite de `resolve_origins`, qui lit l'environnement : l'essai `origin_path_tests` la vérifie sans toucher aux variables (`set_var` exige `unsafe`).
+- Recette `effets` (fr et en) : l'URL entière par `{origin:MAIL}` seul, et `[effects] timeout_seconds` et `concurrency`. Plafond 2 400 → 2 550.
+
+**Face à l'objectif.** Rapidité et coût : une URL de l'environnement se branche telle quelle, sans découpe en shell ni règle « doit finir par » ; le délai se trouve là où l'agent cherche. Capacité : gagnée pour une URL dont le chemin change d'un déploiement à l'autre. Sécurité inchangée : l'hôte vient toujours de l'exploitant, jamais d'une donnée. Performance : aucun effet. Défavorable : rien de notable.
+
 ## `chr(n)` pour un saut de ligne ; limites de connexion et d'inscription relevables à 100 000 (30 décembre 2026, Réservations v0.1)
 
 **Manques.** L'agent neuf de Réservations v0.1 (binaire candidat a256fea) en a signalé deux.
