@@ -31,5 +31,6 @@ page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 - `request.section`: `docs` on `/en/docs/x/`. `request.url`: absolute address (`og:url`).
 - `templates/404.html`: unknown route, empty `returns one`; layout of `login_page`, otherwise of the first page that has one; without a form.
 - `cache`: `s-maxage`, the browser revalidates (304); body kept until the next write. E0523 with `authenticated`, a view that is not `public` or that reads `session.user_id`, a form, `lingot-live`.
+- Pages with parameters in the sitemap: `page "/games/{game}/{slug}/" (...) ... sitemap guides_listed render ...`; a `public` view without parameter, one column per path parameter (`s.slug as game, g.slug`), optional `lastmod`, read at each request: only what it gives is listed (E0525).
 - `public/` served at the root, 3 levels: `robots.txt`, `fonts/a.woff2`, `favicon.ico` (otherwise 204); not the address of a page (E0108).
 - `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `text`): highlighted code, escaped (E0120).

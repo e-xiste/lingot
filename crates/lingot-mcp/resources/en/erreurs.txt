@@ -554,6 +554,10 @@ The stylesheet of a `[ui]` application weighs at most `max_css_bytes` (140000 by
 `<select ui="reference find_notes" name="id">` searches with `find_notes`: a single `text` parameter read by `matches`, `id` then a never-`null` `text` (or the call of an extension function) named `label`, `limit n` (50 at most), not `operator`. The action's parameter is an `id`, forgeable: the action rereads the view for it, same tables and conditions except the search (the view's policy included), for example `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`. The fix gives that `check`. `lingot://recettes/selecteurs`.
 --- bad none
 --- good none
+# E0525 A page's `sitemap <view>` refused
+`page "/games/{game}/{slug}/" (game text, slug text) ... sitemap guides_listed render ...` lists the page's addresses in `/sitemap.xml`, one per row of the view, at each read. Requires `[seo]` with `sitemap = true`, a public page with a path parameter, and a `public` view, without parameter or `session.user_id`, that gives a column with the name and type of each path parameter, plus `lastmod` (`date` or `timestamp`) if it wants: `select s.slug as game, g.slug, g.updated as lastmod from guides g join games s on s.id = g.game_id where g.published order by g.id limit 5000 scan (guides);`. Only what the view gives is listed. `lingot://recettes/site`.
+--- bad none
+--- good none
 # E0540 Client module without a file
 `lingot-module="chart"` names the application's file `client/chart.js`, an ES module: `export default function (host, data, lingot) { ... }`. Create the file, or name a module that exists (the fix lists them). `lingot://recettes/modules-client`.
 --- bad home

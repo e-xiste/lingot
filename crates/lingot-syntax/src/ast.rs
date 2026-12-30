@@ -344,6 +344,10 @@ pub struct PageDecl {
     /// `cache interval '<n> <unité>'` (9 décembre 2026) : durée en
     /// secondes et position. La page sort en `Cache-Control: public`.
     pub cache: Option<(i64, Span)>,
+    /// `sitemap <vue>` (30 décembre 2026) : la vue publique, sans paramètre,
+    /// dont chaque ligne donne une adresse de la page (une colonne par
+    /// paramètre du chemin, `lastmod` facultative) pour `/sitemap.xml`.
+    pub sitemap: Option<Ident>,
     pub render: (String, Span),
     pub layout: Option<(String, Span)>,
 }

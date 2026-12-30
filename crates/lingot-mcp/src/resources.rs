@@ -546,8 +546,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/site",
-        2_050,
-        "26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
+        2_350,
+        "30 décembre 2026 (site zockerfux) : `sitemap <vue>` pour les pages à paramètre. 26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
     ),
     (
         "lingot://recettes/pagination",

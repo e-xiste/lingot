@@ -1487,6 +1487,7 @@ Liste complète des codes :
 | E0522 | Tableau triable ou pagination sans lien avec un chargement de la page : chargement inconnu, colonne que la vue ne trie pas, `sort` ou `cursor` non passés, vue sans `page n` |
 | E0523 | `cache` d'une page refusé : page qui dépend du visiteur (session, message d'action, formulaire, zone en direct, langue ou thème tirés d'un cookie), ou durée hors d'une seconde à un jour |
 | E0524 | Champ `ui="reference <vue>"` mal relié : vue inconnue, qui ne prend pas un seul `text` lu par `matches`, ne sélectionne pas `id` puis `label` (jamais `null`, rapport n° 58), n'a pas `limit` (50 au plus) ou est `operator` ; paramètre de l'action qui n'est pas un `id` ; action qui ne relit pas la vue pour l'`id` reçu (rapport n° 58) |
+| E0525 | `sitemap <vue>` d'une page refusé : sans `[seo] sitemap = true`, page sans paramètre de chemin ou `authenticated`, vue inconnue, à paramètres, non `public` ou qui lit `session.user_id`, colonne d'un paramètre absente ou d'un autre type, `lastmod` ni `date` ni `timestamp` |
 | E0540 | `lingot-module="<nom>"` sans fichier `client/<nom>.js` |
 | E0541 | Fichier de `client/` refusé : nom qui n'est pas celui d'un module, autre chose qu'un fichier `.js`, pas d'`export default`, plus de 1 Mio, module qu'aucun gabarit ne nomme |
 | E0542 | `lingot-data` ne nomme pas un chargement de la page |
@@ -3234,7 +3235,15 @@ page "/docs" ()
 ### Sitemap : `[seo] sitemap = true`
 
 - Lingot sert `/sitemap.xml` (`application/xml`), écrit à la vérification : chaque page `cache` sans paramètre de chemin, dans chaque langue quand la langue est dans le chemin, avec ses `<xhtml:link rel="alternate" hreflang>` et `x-default`. Les pages sans `cache` n'y sont pas : elles peuvent dépendre du visiteur.
-- Refusé : `public/sitemap.xml`, une page ou un `download` `/sitemap.xml` en plus (**E0108**) ; aucune page à lister (**E0130**).
+- **Pages à paramètre (30 décembre 2026).** `sitemap <vue>`, juste avant `render`, y liste les adresses d'une page à paramètre de chemin : une par ligne de la vue, lue à chaque demande de `/sitemap.xml` comme un visiteur sans compte. La vue est `public`, sans paramètre ni `session.user_id`, et rend une colonne du nom et du type de chaque paramètre du chemin ; une colonne `lastmod` (`date` ou `timestamp`) donne `<lastmod>`. Lingot fait l'adresse depuis le chemin de la page, chaque valeur encodée en pourcent : elle existe toujours, et seul ce que la vue rend y figure (un brouillon que la vue écarte n'y est pas). Une ligne dont une valeur est `null` ou vide est sautée. Le nombre d'adresses suit la `limit` de la vue, sous `[server] max_view_rows`. Refus : **E0525**.
+  ```
+  view guides_listes() as select s.slug as jeu, g.slug, g.modifie as lastmod
+    from guides g join jeux s on s.id = g.jeu_id where g.publie order by g.id limit 5000 scan (guides);
+  policy guides_listes: public;
+  page "/jeux/{jeu}/{slug}/" (jeu text, slug text) load g = guide(jeu => :jeu, slug => :slug)
+    cache interval '10 minutes' sitemap guides_listes render "guide.html";
+  ```
+- Refusé : `public/sitemap.xml`, une page ou un `download` `/sitemap.xml` en plus (**E0108**) ; aucune page à lister, ni fixe ni par `sitemap <vue>` (**E0130**).
 
 ### Barre finale (9 décembre 2026)
 

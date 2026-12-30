@@ -56,7 +56,8 @@ pub fn pct_encode(s: &str, out: &mut String) {
     }
 }
 
-fn text_of(v: &Value, ty: ColType, enums: &[Vec<String>]) -> String {
+/// Une valeur en texte, comme dans une URL d'effet ou du sitemap.
+pub fn text_of(v: &Value, ty: ColType, enums: &[Vec<String>]) -> String {
     let mut s = String::new();
     write_text(v, ty, enums, &mut s);
     s

@@ -618,6 +618,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             "<form lingot-action=\"pin\"><select ui=\"reference my_notes\" name=\"id\" data-reference-labels=\"No match|1 match|# matches|Search failed\"></select></form>",
             "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n",
         ),
+        // 30 décembre 2026 : `sitemap <vue>` sans `[seo] sitemap = true`.
+        (
+            "E0525",
+            "page \"/n/{id}\" (id id) sitemap nope render \"login.html\";",
+            HOME,
+            TOML,
+        ),
         ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
         // 10 décembre 2026 : modules client et carte.
         ("E0540", "", "<div lingot-module=\"chart\">x</div>", TOML),

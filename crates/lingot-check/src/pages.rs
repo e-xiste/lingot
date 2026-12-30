@@ -783,8 +783,16 @@ pub fn compile_pages(
             },
             None => None,
         };
+        let sitemap = match &p.sitemap {
+            Some(v) => match sitemap_source(c, p, v, &segs, &params, views, config) {
+                Some(s) => Some(s),
+                None => continue,
+            },
+            None => None,
+        };
         out.push(Page {
             cache,
+            sitemap,
             path: p.path.clone(),
             segs,
             params,
@@ -6151,4 +6159,133 @@ fn closed_or_note(subject: &str, rules: &[&Policy], site: OrSite) -> String {
     format!(
         "{subject}: each of these views has {refused}. To serve visitors without an account, end the `or` with one `public` view that shows what they may see (it answers whenever no view before it admits the caller); or, to choose a view by a parameter for every visitor, {choose}"
     )
+}
+
+/// `sitemap <vue>` d'une page (30 décembre 2026) : la vue est publique, sans
+/// paramètre, et rend une colonne du même nom et du même type pour chaque
+/// paramètre du chemin, plus `lastmod` (`date` ou `timestamp`) si elle veut.
+/// Lingot fait l'adresse depuis la route : elle existe toujours, et seul ce
+/// que la vue rend est listé. `None` : refusé (E0525).
+fn sitemap_source(
+    c: &mut Compiler,
+    p: &ast::PageDecl,
+    v: &ast::Ident,
+    segs: &[Seg],
+    params: &[ParamDef],
+    views: &[Option<View>],
+    config: Option<&Config>,
+) -> Option<SitemapSource> {
+    let example = "for `page \"/games/{game}/{slug}/\"`, write `view guides_listed() as select s.slug as game, g.slug, g.updated as lastmod from guides g join games s on s.id = g.game_id order by g.id limit 5000 scan (guides);`, `policy guides_listed: public;`, then `sitemap guides_listed` just before `render`";
+    let mut refuse = |msg: String, fix: String| {
+        c.err("E0525", v.span, msg, fix);
+        None::<SitemapSource>
+    };
+    if !config.and_then(|c| c.seo.as_ref()).is_some_and(|s| s.sitemap) {
+        return refuse(
+            format!(
+                "page \"{}\" declares `sitemap {}`, but `/sitemap.xml` is not served",
+                p.path, v.name
+            ),
+            "add `[seo]` with `origin = \"https://example.com\"` and `sitemap = true` to lingot.toml".into(),
+        );
+    }
+    let path_params: Vec<usize> = segs
+        .iter()
+        .filter_map(|s| match s {
+            Seg::Param(i) => Some(*i),
+            Seg::Lit(_) => None,
+        })
+        .collect();
+    if path_params.is_empty() {
+        return refuse(
+            format!("page \"{}\" has no path parameter: `sitemap {}` has no address to make", p.path, v.name),
+            "remove `sitemap ...`: a page without path parameter is listed by itself when it declares `cache interval '<n> <unit>'`".into(),
+        );
+    }
+    if p.authenticated {
+        return refuse(
+            format!("page \"{}\" is `authenticated`: a sitemap lists public pages", p.path),
+            "remove `sitemap ...`, or make the page public".into(),
+        );
+    }
+    let Some(vi) = views.iter().position(|x| x.as_ref().is_some_and(|x| x.name == v.name)) else {
+        let names: Vec<&str> = views.iter().flatten().map(|x| x.name.as_str()).collect();
+        return refuse(
+            format!("`sitemap {}`: no view of that name", v.name),
+            if names.is_empty() {
+                example.into()
+            } else {
+                format!("name one of the views ({}), or declare it: {example}", names.join(", "))
+            },
+        );
+    };
+    let view = views[vi].as_ref()?;
+    if !view.params.is_empty() {
+        return refuse(
+            format!(
+                "`sitemap {}`: the view takes parameters, and the sitemap calls it without any",
+                v.name
+            ),
+            format!("declare a view without parameter that lists every address: {example}"),
+        );
+    }
+    if view.policy != Policy::Public || view.reads_session_user() {
+        return refuse(
+            format!(
+                "`sitemap {}`: the view is not `public`, and `/sitemap.xml` is read by anyone",
+                v.name
+            ),
+            format!(
+                "write `policy {}: public;` on a view that only reads public rows (no `session.user_id`)",
+                v.name
+            ),
+        );
+    }
+    let mut cols = Vec::new();
+    for &pi in &path_params {
+        let want = &params[pi];
+        let Some(fi) = view.out.iter().position(|f| f.object.is_none() && f.name == want.name) else {
+            return refuse(
+                format!(
+                    "`sitemap {}`: the view has no column `{}` for the path parameter `{{{}}}`",
+                    v.name, want.name, want.name
+                ),
+                format!(
+                    "name a column of the view after each path parameter: `... as {}`; {example}",
+                    want.name
+                ),
+            );
+        };
+        if view.out[fi].ty != Ty::Scalar(want.ty) {
+            return refuse(
+                format!(
+                    "`sitemap {}`: column `{}` does not have the type of the path parameter `{{{}}}`",
+                    v.name, want.name, want.name
+                ),
+                format!(
+                    "give the column `{}` the type of the page parameter, as the page declares it",
+                    want.name
+                ),
+            );
+        }
+        cols.push((pi, fi));
+    }
+    let lastmod = match view.out.iter().position(|f| f.object.is_none() && f.name == "lastmod") {
+        Some(fi) if matches!(view.out[fi].ty, Ty::Scalar(ColType::Date | ColType::Timestamp)) => Some(fi),
+        Some(_) => {
+            return refuse(
+                format!(
+                    "`sitemap {}`: column `lastmod` must be a `date` or a `timestamp`",
+                    v.name
+                ),
+                "rename the column, or give it the date of the last change: `g.updated as lastmod`".into(),
+            );
+        }
+        None => None,
+    };
+    Some(SitemapSource {
+        view: vi,
+        cols,
+        lastmod,
+    })
 }

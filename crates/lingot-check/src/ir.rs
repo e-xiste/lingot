@@ -205,6 +205,29 @@ pub struct TlsConfig {
 /// `[server] hsts_max_age` par défaut : un an.
 pub const DEFAULT_HSTS_MAX_AGE: u64 = 31_536_000;
 
+/// `sitemap <vue>` d'une page (30 décembre 2026) : chaque ligne de la vue
+/// (publique, sans paramètre) donne une adresse.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SitemapSource {
+    pub view: usize,
+    /// (paramètre du chemin de la page, colonne de la vue qui le porte).
+    pub cols: Vec<(usize, usize)>,
+    /// Colonne `lastmod` (`date` ou `timestamp`), si la vue la rend.
+    pub lastmod: Option<usize>,
+}
+
+/// Le sitemap fait à la demande : l'en-tête et les pages sans paramètre,
+/// écrits à la vérification ; les pages à `sitemap <vue>` sont ajoutées à
+/// chaque lecture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SitemapPlan {
+    /// `<?xml ...><urlset ...>` puis une `<url>` par page fixe.
+    pub head: String,
+    pub origin: String,
+    /// Langues dans le chemin (vide sinon) ; la première est sans préfixe.
+    pub langs: Vec<String>,
+}
+
 /// `[seo]` de `lingot.toml` (9 décembre 2026).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeoConfig {
@@ -2380,6 +2403,9 @@ pub struct Page {
     /// `cache interval '...'` (9 décembre 2026) : secondes de
     /// `Cache-Control: public, max-age=...`. `None` : `no-store`.
     pub cache: Option<u32>,
+    /// `sitemap <vue>` (30 décembre 2026) : la vue qui donne les adresses
+    /// de la page pour `/sitemap.xml`.
+    pub sitemap: Option<SitemapSource>,
 }
 
 /// La mise en page d'un `layout` préparée pour les pages d'erreur : ses
@@ -2896,6 +2922,9 @@ pub struct Program {
     /// `/.well-known/<nom>`), et le `sitemap.xml` produit par Lingot
     /// (9 décembre 2026).
     pub publics: Vec<StaticFile>,
+    /// `/sitemap.xml` fait à la demande (30 décembre 2026) : une page au
+    /// moins déclare `sitemap <vue>`. Sinon il est dans `publics`.
+    pub sitemap: Option<SitemapPlan>,
     /// Feuille de style d'une application `[ui]`.
     pub stylesheet: Option<Stylesheet>,
     /// Modules client de l'application (10 décembre 2026) : le chargeur de

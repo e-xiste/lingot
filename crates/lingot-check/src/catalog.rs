@@ -87,6 +87,7 @@ pub const CATALOG: &[(&str, &str)] = &[
         "E0524",
         "reference field not tied to a search view, or its `id` not checked",
     ),
+    ("E0525", "invalid `sitemap <view>` of a page"),
     ("E0540", "`lingot-module` names no file of `client/`"),
     ("E0541", "invalid file in `client/`"),
     ("E0542", "`lingot-data` names no load of the page"),

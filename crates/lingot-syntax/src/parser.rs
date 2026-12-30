@@ -428,7 +428,7 @@ impl<'a> Parser<'a> {
         let mut to = from + 1;
         while to < self.toks.len()
             && !matches!(self.toks[to].tok, Tok::Semi | Tok::Eof)
-            && !matches!(&self.toks[to].tok, Tok::Word { text, .. } if matches!(text.as_str(), "render" | "layout" | "load" | "cache"))
+            && !matches!(&self.toks[to].tok, Tok::Word { text, .. } if matches!(text.as_str(), "render" | "layout" | "load" | "cache" | "sitemap"))
         {
             to += 1;
         }
@@ -2055,13 +2055,21 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        // `sitemap <vue>` (30 décembre 2026) : juste avant `render`.
+        let sitemap = if self.eat_kw("sitemap") {
+            Some(self.ident(
+                "a view name: `sitemap guides_listed`, a public view without parameter that gives one row per address",
+            )?)
+        } else {
+            None
+        };
         if self.is_kw("limit") {
             let v = loads.first().map(|l| l.view.name.clone());
             return self.limit_out_of_place("page", v.as_deref());
         }
         self.expect_kw(
             "render",
-            "write `page \"/path\" (params) [authenticated] [load ...] [cache interval '<n> <unit>'] render \"file.html\" [layout \"base.html\"];`",
+            "write `page \"/path\" (params) [authenticated] [load ...] [cache interval '<n> <unit>'] [sitemap view] render \"file.html\" [layout \"base.html\"];`",
         )?;
         let render = self.dstring("a template file name")?;
         let layout = if self.eat_kw("layout") {
@@ -2081,6 +2089,7 @@ impl<'a> Parser<'a> {
             authenticated,
             loads,
             cache,
+            sitemap,
             render,
             layout,
         })

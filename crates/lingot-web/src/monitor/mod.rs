@@ -369,6 +369,7 @@ impl Routes {
             Some(
                 Target::Static(_)
                 | Target::Public(_)
+                | Target::Sitemap
                 | Target::Stylesheet
                 | Target::UiScript(_)
                 | Target::ThemeSheet(_)

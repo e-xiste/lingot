@@ -6996,6 +6996,22 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## `sitemap <vue>` : les pages à paramètre au sitemap (30 décembre 2026, demande du site zockerfux)
+
+**Manque.** `[seo] sitemap = true` ne listait que les pages `cache` sans paramètre de chemin. Un site éditorial (accueil, jeu, dossier, guide, plus de 1 400 adresses) ne pouvait donc pas déclarer ses pages de contenu, qui sont l'essentiel de ce qu'un moteur doit trouver. La demande vient de l'agent du site zockerfux, un vrai site public prévu en Lingot.
+
+**Choix.** Une clause de page, `sitemap <vue>`, juste avant `render`. La vue est `public`, sans paramètre ni `session.user_id`, et rend une colonne du nom et du type de chaque paramètre du chemin, plus `lastmod` (`date` ou `timestamp`) si elle veut. Lingot fait l'adresse depuis le chemin déclaré de la page : l'agent n'écrit aucune concaténation, l'adresse existe toujours, et la vérification relie les colonnes aux paramètres. Écarté : une vue qui rendrait des adresses en texte (une adresse fausse passerait la vérification), et un réglage de `lingot.toml` (le lien entre page et vue est dans la source).
+
+**Changement.**
+- Syntaxe : `sitemap <vue>` dans `page_decl`. IR : `Page::sitemap` (`SitemapSource` : vue, paires paramètre et colonne, `lastmod`) et `Program::sitemap` (`SitemapPlan` : en-tête et pages fixes écrits à la vérification, origine, langues).
+- Dès qu'une page déclare `sitemap`, `/sitemap.xml` est fait à chaque demande (`Target::Sitemap`) : la vue lue comme un visiteur sans compte, une adresse par ligne (une par langue avec `hreflang` quand la langue est dans le chemin), valeurs encodées en pourcent, ligne sautée si une valeur est `null` ou vide, `ETag` et gzip. Sans page à `sitemap`, rien ne change : le fichier reste écrit à la vérification.
+- Nouveau code **E0525** (fiche fr et en, catalogue, déclencheur minimal) : sans `[seo] sitemap = true`, page sans paramètre de chemin ou `authenticated`, vue inconnue, à paramètres, non `public` ou qui lit `session.user_id`, colonne absente ou d'un autre type, `lastmod` d'un autre type. Chaque correction donne la vue à écrire.
+- `lingot_exec::effects::text_of` et `lingot_check::fnv1a` deviennent publiques pour ce service.
+- Essai `crates/lingot-web/tests/sitemap_view.rs` : sitemap sans contenu, puis trois écritures sans redémarrage (deux guides listés avec `lastmod`, le brouillon écarté, `größe & mehr` encodé) ; sept refus.
+- Recette `site` (fr et en) : la clause ; plafond 2 050 → 2 350.
+
+**Face à l'objectif.** Capacité : gagnée, un site de contenu peut déclarer toutes ses pages aux moteurs. Rapidité et coût : une vue et un mot, vérifiés, au lieu d'un `download` XML écrit à la main. Performance : le sitemap coûte une lecture de vue par demande ; un moteur le lit rarement, et la `limit` de la vue le borne. Défavorable : au-delà de `[server] max_view_rows` (100 000 au plus) ou de 50 000 adresses par fichier (règle des moteurs), il faudrait un index de sitemaps, que Lingot n'écrit pas encore.
+
 ## Un effet appelle une URL entière de l'environnement ; le délai des appels documenté (30 décembre 2026, Fil v0.1)
 
 **Manques.** L'agent neuf de Fil v0.1 (binaire candidat a256fea) a reçu `MAIL_URL=http://127.0.0.1:8099/mail`. `"{origin:MAIL}"` seul ajoutait une barre (`/mail/`) : son `run.sh` découpait donc l'URL en origine et chemin, et refusait une URL qui ne finissait pas par `/mail`. Il a aussi écrit que le délai d'un appel sortant n'était pas réglable. Or `[effects] timeout_seconds` existe, mais aucune ressource MCP ne le nommait.

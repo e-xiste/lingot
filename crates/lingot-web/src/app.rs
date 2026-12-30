@@ -3503,6 +3503,107 @@ impl App {
         })
     }
 
+    /// `GET /sitemap.xml` à la demande (30 décembre 2026) : les pages fixes,
+    /// écrites à la vérification, puis une adresse par ligne de chaque vue
+    /// `sitemap`, lue comme un visiteur sans compte. L'adresse vient de la
+    /// route de la page : elle existe, et seul ce que la vue rend y figure.
+    fn sitemap(&self, live: &Live, headers: &HeaderMap) -> Resp {
+        let program = &live.program;
+        let Some(plan) = &program.sitemap else {
+            return base(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", Bytes::new());
+        };
+        let r = match self.read(program) {
+            Ok(r) => r,
+            Err(e) => {
+                return internal(
+                    error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                    &e.to_string(),
+                );
+            }
+        };
+        let now = now_micros();
+        let mut xml = plan.head.clone();
+        let at = |lang: usize, path: &str| {
+            if lang == 0 {
+                format!("{}{path}", plan.origin)
+            } else {
+                format!("{}/{}{path}", plan.origin, plan.langs[lang])
+            }
+        };
+        for page in &program.pages {
+            let Some(src) = &page.sitemap else { continue };
+            let view = &program.views[src.view];
+            let res = match lingot_exec::run_view(&program.schema, &r, view, &[], None, None, now) {
+                Ok(res) => res,
+                Err(e) => {
+                    return internal(
+                        error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                        &exec_message(&e),
+                    );
+                }
+            };
+            'rows: for row in &res.rows {
+                // Le chemin déclaré de la page, chaque `{nom}` remplacé par
+                // la colonne du même nom, encodée.
+                let mut path = String::new();
+                let mut rest = page.path.as_str();
+                while let Some(open) = rest.find('{') {
+                    path.push_str(&rest[..open]);
+                    let Some(close) = rest[open..].find('}') else { break };
+                    let name = &rest[open + 1..open + close];
+                    rest = &rest[open + close + 1..];
+                    let Some(&(pi, fi)) = src.cols.iter().find(|(p, _)| page.params[*p].name == name) else {
+                        continue 'rows;
+                    };
+                    let text = lingot_exec::effects::text_of(&row[fi], page.params[pi].ty, &live.enums);
+                    // Une ligne sans valeur ne fait pas d'adresse.
+                    if text.is_empty() || matches!(row[fi], Value::Null) {
+                        continue 'rows;
+                    }
+                    lingot_exec::effects::pct_encode(&text, &mut path);
+                }
+                path.push_str(rest);
+                let lastmod = src.lastmod.and_then(|fi| {
+                    let mut s = String::new();
+                    match row[fi] {
+                        Value::Date(d) => lingot_store::value::format_date(d, &mut s),
+                        Value::Ts(t) => lingot_store::value::format_timestamp(t, &mut s),
+                        _ => return None,
+                    }
+                    Some(s)
+                });
+                for lang in 0..plan.langs.len().max(1) {
+                    xml.push_str("<url><loc>");
+                    xml.push_str(&at(lang, &path));
+                    xml.push_str("</loc>");
+                    if let Some(m) = &lastmod {
+                        xml.push_str("<lastmod>");
+                        xml.push_str(m);
+                        xml.push_str("</lastmod>");
+                    }
+                    if !plan.langs.is_empty() {
+                        for (i, code) in plan.langs.iter().enumerate() {
+                            xml.push_str(&format!(
+                                "<xhtml:link rel=\"alternate\" hreflang=\"{code}\" href=\"{}\"/>",
+                                at(i, &path)
+                            ));
+                        }
+                        xml.push_str(&format!(
+                            "<xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"{}\"/>",
+                            at(0, &path)
+                        ));
+                    }
+                    xml.push_str("</url>\n");
+                }
+            }
+        }
+        xml.push_str("</urlset>\n");
+        let ctype = "application/xml; charset=utf-8";
+        let etag = format!("\"{:016x}\"", lingot_check::fnv1a(xml.as_bytes()));
+        let (raw, gz) = file_bodies(ctype, xml.as_bytes());
+        revalidated(headers, ctype, &etag, &raw, gz.as_ref(), "public, no-cache")
+    }
+
     /// Le compte de la session `token` (valeur du cookie), jugée à l'heure
     /// réelle comme pour toute requête. `None` : inconnue, fermée ou expirée.
     pub(crate) fn session_user(&self, program: &Program, token: &str) -> Result<Option<u64>, ExecError> {
@@ -3901,7 +4002,7 @@ impl App {
         // prioritaire.
         let favicon = path == "/favicon.ico"
             && !match live.router.find(&path, Some(Verb::Get)) {
-                Found::Hit(Target::Public(_) | Target::Download(_), _) => true,
+                Found::Hit(Target::Public(_) | Target::Sitemap | Target::Download(_), _) => true,
                 Found::Hit(Target::Page(i), _) => live.program.pages[i].segs.iter().all(|s| matches!(s, Seg::Lit(_))),
                 _ => false,
             };
@@ -4068,6 +4169,7 @@ impl App {
             }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::Public(i), _) => public_file(&live, i, req.headers()),
+            Found::Hit(Target::Sitemap, _) => self.sitemap(&live, req.headers()),
             Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
             Found::Hit(Target::UiScript(i), _) => ui_script(&live, i, req.headers()),
             Found::Hit(Target::MarkdownPreview, _) => {

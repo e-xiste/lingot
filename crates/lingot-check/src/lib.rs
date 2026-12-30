@@ -443,7 +443,7 @@ struct Decls<'a> {
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -570,7 +570,7 @@ fn public_files(
     downloads: &[&str],
     compiled: &[ir::Page],
     errs: &mut Vec<Diagnostic>,
-) -> Vec<ir::StaticFile> {
+) -> (Vec<ir::StaticFile>, Option<ir::SitemapPlan>) {
     let mut out = Vec::new();
     bad_dir(src, "public", errs);
     let mut refuse = |name: &str, msg: String, fix: String| {
@@ -726,7 +726,7 @@ fn public_files(
         });
     }
     let Some(seo) = config.and_then(|c| c.seo.as_ref()).filter(|s| s.sitemap) else {
-        return out;
+        return (out, None);
     };
     if src.publics.iter().any(|p| p.0 == "sitemap.xml") {
         refuse(
@@ -735,7 +735,7 @@ fn public_files(
             "remove `public/sitemap.xml` and let Lingot write it from the cached pages, or remove `sitemap = true`"
                 .into(),
         );
-        return out;
+        return (out, None);
     }
     if downloads.contains(&"/sitemap.xml") {
         refuse(
@@ -743,7 +743,7 @@ fn public_files(
             "download \"/sitemap.xml\" and `[seo] sitemap = true` both make `/sitemap.xml`".into(),
             "change the path of the download, or remove `sitemap = true`".into(),
         );
-        return out;
+        return (out, None);
     }
     if let Some((path, _)) = pages.iter().find(|(p, _)| *p == "/sitemap.xml") {
         refuse(
@@ -751,7 +751,7 @@ fn public_files(
             format!("page \"{path}\" and `[seo] sitemap = true` both make `/sitemap.xml`"),
             "rename the page, or remove `sitemap = true`".into(),
         );
-        return out;
+        return (out, None);
     }
     let langs: &[String] = match config {
         Some(c) if c.lang_path => &c.languages,
@@ -761,7 +761,8 @@ fn public_files(
         .iter()
         .filter(|p| p.cache.is_some() && p.segs.iter().all(|s| matches!(s, ir::Seg::Lit(_))))
         .collect();
-    if listed.is_empty() {
+    let dynamic = compiled.iter().any(|p| p.sitemap.is_some());
+    if listed.is_empty() && !dynamic {
         errs.push(Diagnostic::new(
             "E0130",
             "lingot.toml",
@@ -769,7 +770,7 @@ fn public_files(
             "`[seo] sitemap = true`, but no page would be listed",
             "the sitemap lists the pages that declare `cache` and have no path parameter: add `cache interval '1 hour'` to the public pages, or remove `sitemap`",
         ));
-        return out;
+        return (out, None);
     }
     let at = |lang: usize, path: &str| {
         if lang == 0 {
@@ -801,6 +802,14 @@ fn public_files(
             xml.push_str("</url>\n");
         }
     }
+    if dynamic {
+        let plan = ir::SitemapPlan {
+            head: xml,
+            origin: seo.origin.clone(),
+            langs: langs.to_vec(),
+        };
+        return (out, Some(plan));
+    }
     xml.push_str("</urlset>\n");
     let body = xml.into_bytes();
     out.push(ir::StaticFile {
@@ -809,7 +818,7 @@ fn public_files(
         etag: format!("\"{:016x}\"", fnv1a(&body)),
         body,
     });
-    out
+    (out, None)
 }
 
 /// Vérifie toute la source d'une application.
@@ -1242,7 +1251,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let pickers = pickers::check(&mut c, &templates, &views, &actions, &guard);
     let page_paths: Vec<(&str, Span)> = d.pages.iter().map(|p| (p.path.as_str(), p.span)).collect();
     let download_paths: Vec<&str> = d.downloads.iter().map(|x| x.path.as_str()).collect();
-    let publics = public_files(src, config.as_ref(), &page_paths, &download_paths, &pages, &mut c.errs);
+    let (publics, sitemap) = public_files(src, config.as_ref(), &page_paths, &download_paths, &pages, &mut c.errs);
     // Rapport n° 47 : cibles des boutons (toute application) ; styles en
     // ligne et listes filtrées sous une zone `lingot-live` (`[ui]`).
     ui::targets(&d.pages, &templates, &files, &mut c.errs);
@@ -1548,6 +1557,7 @@ pub fn check(src: &SourceSet) -> Checked {
             apis,
             statics,
             publics,
+            sitemap,
             stylesheet,
             client: client_assets,
             page_js,

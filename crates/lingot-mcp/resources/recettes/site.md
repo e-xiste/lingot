@@ -31,5 +31,6 @@ page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 - `request.section` : `docs` sur `/en/docs/x/`. `request.url` : adresse absolue (`og:url`).
 - `templates/404.html` : route inconnue, `returns one` vide ; mise en page de `login_page`, sinon de la 1re page qui en a une ; sans formulaire.
 - `cache` : `s-maxage`, le navigateur revalide (304) ; corps gardé jusqu'à la prochaine écriture. E0523 avec `authenticated`, une vue non `public` ou qui lit `session.user_id`, un formulaire, `lingot-live`.
+- Pages à paramètre au sitemap : `page "/jeux/{jeu}/{slug}/" (...) ... sitemap guides_listes render ...` ; vue `public` sans paramètre, une colonne par paramètre du chemin (`s.slug as jeu, g.slug`), `lastmod` facultative, lue à chaque demande : seul ce qu'elle rend est listé (E0525).
 - `public/` servi à la racine, 3 niveaux : `robots.txt`, `fonts/a.woff2`, `favicon.ico` (sinon 204) ; pas l'adresse d'une page (E0108).
 - `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `text`) : code coloré, échappé (E0120).

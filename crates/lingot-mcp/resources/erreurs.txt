@@ -554,6 +554,10 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 `<select ui="reference find_notes" name="id">` cherche avec `find_notes` : un seul paramètre `text` lu par `matches`, `id` puis un `text` jamais `null` (ou l'appel d'une fonction d'extension) nommé `label`, `limit n` (50 au plus), pas `operator`. Le paramètre de l'action est un `id`, forgeable : l'action relit la vue pour lui, mêmes tables et conditions hors recherche (règle de la vue comprise), par exemple `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`. La correction donne ce `check`. `lingot://recettes/selecteurs`.
 --- bad none
 --- good none
+# E0525 `sitemap <vue>` d'une page refusé
+`page "/jeux/{jeu}/{slug}/" (jeu text, slug text) ... sitemap guides_listes render ...` liste les adresses de la page dans `/sitemap.xml`, une par ligne de la vue, à chaque lecture. Exige `[seo]` avec `sitemap = true`, une page publique à paramètre de chemin, et une vue `public`, sans paramètre ni `session.user_id`, qui rend une colonne du nom et du type de chaque paramètre du chemin, plus `lastmod` (`date` ou `timestamp`) si elle veut : `select s.slug as jeu, g.slug, g.modifie as lastmod from guides g join jeux s on s.id = g.jeu_id where g.publie order by g.id limit 5000 scan (guides);`. Seul ce que la vue rend est listé. `lingot://recettes/site`.
+--- bad none
+--- good none
 # E0540 Module client sans fichier
 `lingot-module="chart"` nomme le fichier `client/chart.js` de l'application, un module ES : `export default function (host, data, lingot) { ... }`. Crée le fichier, ou nomme un module qui existe (la correction les liste). `lingot://recettes/modules-client`.
 --- bad home
