@@ -7005,6 +7005,7 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 **Mesures (binaire 3e8b61e, Todo au million de tâches, `mesures/2026-12-29-todo-lingot.json`).**
 - Débit face au 21 décembre : aucun recul au-delà du bruit (−3,6 % au pire, sur « aujourd'hui » à 16 connexions). La page d'une liste, la liste filtrée et la lecture d'une liste par l'API passent de 6 000 à 11 000–13 000 requêtes par seconde à 64 connexions (+86 à +141 %).
 - Mémoire, dans un second tir (M1 à 64 connexions, puis 360 s sans requête) : 636 Mo au plus haut, 636 Mo 5 s après, **126 Mo après le repos** (le 21 décembre : 798 Mo gardés).
+- Notes au million de notes (binaire a256fea, `mesures/2026-12-30-notes-lingot.json`, page du grand carnet, recherche et modification à 64 connexions) : 776 Mo au plus haut, **217 Mo après le repos** (le 21 décembre : 1 088 Mo gardés), débits égaux ou meilleurs.
 
 **Face à l'objectif.** Performance : la mémoire rendue au repos tient en production, même sous supervision, ce qui est le cas courant. Rapidité et coût de développement : rien à écrire pour l'agent. Capacité : rien de retiré. Défavorable : un serveur que seules des sondes visitent pendant longtemps relira ses pages du disque à la première vraie requête ; c'est le comportement voulu, et la reprise mesurée le 29 décembre ne coûtait rien de visible.
 

@@ -1,0 +1,614 @@
+{
+  "demo": "notes",
+  "livraison": "lingot",
+  "titre": "Lingot",
+  "pile": "binaire lingot seul (serveur HTTP, moteur, stockage redb dans le même processus), module wasm `txt` de la livraison",
+  "date": "2026-12-30",
+  "base_url": "http://localhost:8108",
+  "tool": {
+    "name": "k6",
+    "version": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)"
+  },
+  "machine": {
+    "hostname": "cockpit-prod",
+    "cpu": "AMD EPYC 7543 32-Core Processor",
+    "logical_cores": 4,
+    "memory_mb": 15988,
+    "kernel": "6.8.0-155-generic",
+    "os": "Ubuntu 24.04.5 LTS",
+    "node": "v22.24.0"
+  },
+  "conditions": {
+    "dataset": "acceptance-notes/data/grand",
+    "dataset_description": "50 000 comptes, 100 000 carnets, 300 000 adhésions, 1 000 000 de notes (texte de 400 caractères en moyenne) dont 200 000 dans le carnet 1 aux 5 000 membres, 1 500 000 mots-clés (graine 42)",
+    "warmup_s": 15,
+    "duration_s": 30,
+    "repetitions": 1,
+    "levels": [
+      64
+    ],
+    "sessions": {
+      "membre": 64,
+      "ordinaire": 64
+    },
+    "aggregation": "médiane des répétitions ; écart = (max − min) / médiane",
+    "error_threshold_pct": 0.1,
+    "load_generator": "k6 sur la même machine que l'application",
+    "cold_start_repetitions": 1,
+    "params": {
+      "grand": 1,
+      "notes_du_grand_carnet": 200000,
+      "notes_grand": [
+        5,
+        6,
+        8,
+        12,
+        40,
+        48,
+        50,
+        53,
+        58,
+        59,
+        69,
+        77,
+        86,
+        87,
+        88,
+        90,
+        102,
+        108,
+        117,
+        118,
+        123,
+        126,
+        135,
+        140,
+        162,
+        172,
+        173,
+        181,
+        185,
+        187,
+        188,
+        193,
+        196,
+        200,
+        202,
+        203,
+        204,
+        208,
+        211,
+        212,
+        222,
+        223,
+        226,
+        231,
+        234,
+        238,
+        241,
+        245,
+        249,
+        252,
+        257,
+        260,
+        263,
+        268,
+        276,
+        277,
+        286,
+        287,
+        295,
+        297,
+        302,
+        309,
+        314,
+        315
+      ],
+      "notes_des_carnets_ordinaires": {
+        "min": 8,
+        "max": 16
+      },
+      "carnets_des_membres": {
+        "min": 3,
+        "max": 14
+      },
+      "carnets_des_ordinaires": {
+        "min": 2,
+        "max": 9
+      },
+      "recherche": {
+        "rare": "quetzal",
+        "frequent": "dossier",
+        "deux": "quetzal matin"
+      },
+      "versions_preparees": 25
+    }
+  },
+  "machine_load": {
+    "before_campaign": {
+      "at": "2026-12-30T01:16:46.833Z",
+      "loadavg": [
+        0.93,
+        2.61,
+        3.78
+      ],
+      "cpu_busy_pct": 1.5,
+      "window_ms": 5000,
+      "busiest": [
+        {
+          "pid": 3741185,
+          "cpu_pct": 3.6,
+          "cmd": "/home/cockpit/.local/bin/claude --dangerously-skip-permissions --resume 5dc344c8"
+        }
+      ]
+    },
+    "before_runs": {
+      "at": "2026-12-30T01:19:51.578Z",
+      "loadavg": [
+        2.32,
+        2.31,
+        3.44
+      ],
+      "cpu_busy_pct": 0.3,
+      "window_ms": 5000,
+      "busiest": []
+    }
+  },
+  "valid": true,
+  "invalid": [],
+  "import": {
+    "seconds": 139.813,
+    "output": [
+      "auth_user: 50000 rows",
+      "profiles: 50000 rows",
+      "notebooks: 100000 rows",
+      "members: 300000 rows",
+      "notes: 1000000 rows",
+      "note_versions: 1000000 rows",
+      "note_keywords: 1500000 rows",
+      "kw_counts: 965283 rows",
+      "app_stats: 1 rows",
+      "50000 passwords hashed at the reduced import cost in 8.0 s (`[auth] import_password_cost = \"reduced\"`): each is hashed again at full cost at the first successful login of its account",
+      "imported in 126.4 s"
+    ]
+  },
+  "disk": {
+    "mb": 1636.5,
+    "parts": [
+      {
+        "nom": "data/ (base redb : comptes, carnets, notes, versions, sessions, jetons ; fichiers joints)",
+        "bytes": 1715998720,
+        "mb": 1636.5,
+        "compte": true
+      }
+    ]
+  },
+  "cold_start": {
+    "seul": {
+      "titre": "Démarrage à froid (un seul processus, pas de base à part)",
+      "median_ms": 44,
+      "runs_ms": [
+        44
+      ],
+      "spread_pct": null
+    }
+  },
+  "memory": {
+    "idle": {
+      "processes": 1,
+      "rss_mb": 720.9,
+      "unique_mb": 720.9,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 720.9,
+          "pss_mb": null,
+          "unique_mb": 720.9,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "under_load_max": {
+      "processes": 1,
+      "rss_mb": 776.2,
+      "unique_mb": 776.2,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 776.2,
+          "pss_mb": null,
+          "unique_mb": 776.2,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      },
+      "scenario": "W2",
+      "level": 64
+    },
+    "after_load": {
+      "processes": 1,
+      "rss_mb": 775.8,
+      "unique_mb": 775.8,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 775.8,
+          "pss_mb": null,
+          "unique_mb": 775.8,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "after_rest": {
+      "processes": 1,
+      "rss_mb": 216.7,
+      "unique_mb": 216.7,
+      "groups": {
+        "application": {
+          "processes": 1,
+          "rss_mb": 216.7,
+          "pss_mb": null,
+          "unique_mb": 216.7,
+          "unique_source": "rss (processus seul, Pss illisible)"
+        }
+      }
+    },
+    "rest_s": 360
+  },
+  "processes": {
+    "count": 1,
+    "list": {
+      "lingot-a256fea": 1
+    }
+  },
+  "scenarios": {
+    "P2": {
+      "titre": "Carnet aux 200 000 notes `/notebooks/1`, première page (membre)",
+      "levels": {
+        "64": {
+          "valid": true,
+          "throughput_rps": 7723.4,
+          "latency_p50_ms": 7.694,
+          "latency_p95_ms": 14.56,
+          "latency_p99_ms": 20.298,
+          "error_rate_pct_max": 0,
+          "spread_pct": {
+            "throughput": null,
+            "latency_p50": null,
+            "latency_p99": null
+          },
+          "memory_max": {
+            "rss_mb": 715.4,
+            "unique_mb": 715.4,
+            "processes": 1
+          },
+          "repetitions": [
+            {
+              "throughput_rps": 7723.4,
+              "latency_p50_ms": 7.694,
+              "latency_p95_ms": 14.56,
+              "latency_p99_ms": 20.298,
+              "latency_max_ms": 41.158,
+              "error_rate_pct": 0,
+              "requests": 231702
+            }
+          ]
+        }
+      }
+    },
+    "R2": {
+      "titre": "API recherche, mot fréquent `dossier` (membre du grand carnet)",
+      "levels": {
+        "64": {
+          "valid": true,
+          "throughput_rps": 9215.9,
+          "latency_p50_ms": 6.294,
+          "latency_p95_ms": 11.302,
+          "latency_p99_ms": 16.114,
+          "error_rate_pct_max": 0,
+          "spread_pct": {
+            "throughput": null,
+            "latency_p50": null,
+            "latency_p99": null
+          },
+          "memory_max": {
+            "rss_mb": 731.9,
+            "unique_mb": 731.9,
+            "processes": 1
+          },
+          "repetitions": [
+            {
+              "throughput_rps": 9215.9,
+              "latency_p50_ms": 6.294,
+              "latency_p95_ms": 11.302,
+              "latency_p99_ms": 16.114,
+              "latency_max_ms": 46.358,
+              "error_rate_pct": 0,
+              "requests": 276478
+            }
+          ]
+        }
+      }
+    },
+    "W2": {
+      "titre": "API `PUT /api/notes/{id}`, version courante (une note par client)",
+      "levels": {
+        "64": {
+          "valid": true,
+          "throughput_rps": 3628.6,
+          "latency_p50_ms": 15.413,
+          "latency_p95_ms": 23.706,
+          "latency_p99_ms": 68.156,
+          "error_rate_pct_max": 0,
+          "spread_pct": {
+            "throughput": null,
+            "latency_p50": null,
+            "latency_p99": null
+          },
+          "memory_max": {
+            "rss_mb": 776.2,
+            "unique_mb": 776.2,
+            "processes": 1
+          },
+          "repetitions": [
+            {
+              "throughput_rps": 3628.6,
+              "latency_p50_ms": 15.413,
+              "latency_p95_ms": 23.706,
+              "latency_p99_ms": 68.156,
+              "latency_max_ms": 274.185,
+              "error_rate_pct": 0,
+              "requests": 108858
+            }
+          ]
+        }
+      }
+    }
+  },
+  "top_level": 64,
+  "page_weight": {
+    "connexion": {
+      "titre": "Connexion `/login`",
+      "url": "/login",
+      "role": null,
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 846,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 846,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 811,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 1760,
+      "total_wire_bytes": 1298
+    },
+    "carnets": {
+      "titre": "Mes carnets `/`",
+      "url": "/",
+      "role": "membre",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 2432,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 862,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 716,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 3346,
+      "total_wire_bytes": 1314
+    },
+    "grand": {
+      "titre": "Carnet aux 200 000 notes `/notebooks/1`",
+      "url": "/notebooks/1",
+      "role": "membre",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 15156,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 2964,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 16070,
+      "total_wire_bytes": 3416
+    },
+    "carnet": {
+      "titre": "Carnet ordinaire `/notebooks/{id}`",
+      "url": "/notebooks/95000",
+      "role": "ordinaire",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 6579,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 1647,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 7493,
+      "total_wire_bytes": 2099
+    },
+    "note": {
+      "titre": "Note `/notes/{id}`",
+      "url": "/notes/5",
+      "role": "membre",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 5725,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 1514,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 6639,
+      "total_wire_bytes": 1966
+    },
+    "historique": {
+      "titre": "Historique `/notes/{id}/history`",
+      "url": "/notes/596291/history",
+      "role": "ordinaire",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 16140,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 1164,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 17054,
+      "total_wire_bytes": 1616
+    },
+    "rappels": {
+      "titre": "Rappels `/reminders`",
+      "url": "/reminders",
+      "role": "membre",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 12663,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 2201,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 13577,
+      "total_wire_bytes": 2653
+    },
+    "recherche": {
+      "titre": "Recherche `/search?q=quetzal`",
+      "url": "/search?q=quetzal",
+      "role": "membre",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 8205,
+      "css_bytes": 914,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "html_wire_bytes": 1824,
+      "css_wire_bytes": 452,
+      "js_wire_bytes": 0,
+      "other_wire_bytes": 0,
+      "headers_bytes": 717,
+      "encodings": [
+        "gzip"
+      ],
+      "total_bytes": 9119,
+      "total_wire_bytes": 2276
+    }
+  },
+  "livrable": {
+    "ecrit": {
+      "total": {
+        "files": 32,
+        "lines": 2483,
+        "bytes": 94847
+      },
+      "par_type": {
+        "Lingot (.lingot)": {
+          "files": 5,
+          "lines": 776
+        },
+        "Configuration (YAML, TOML, Caddyfile)": {
+          "files": 4,
+          "lines": 67
+        },
+        "Autre": {
+          "files": 8,
+          "lines": 1293
+        },
+        "CSS": {
+          "files": 1,
+          "lines": 16
+        },
+        "Gabarits (HTML)": {
+          "files": 13,
+          "lines": 303
+        },
+        "Shell (run.sh)": {
+          "files": 1,
+          "lines": 28
+        }
+      }
+    },
+    "genere": {
+      "files": 2,
+      "lines": 375,
+      "list": [
+        ".gitignore",
+        "app/ext/txt.wasm"
+      ]
+    },
+    "exclus": [
+      "LIVRAISON.md",
+      "journal.md"
+    ],
+    "dependances": [
+      {
+        "nom": "binaire lingot",
+        "bytes": 17932728,
+        "mb": 17.1
+      }
+    ],
+    "dependances_nombre": 1,
+    "dependances_mb": 17.1,
+    "prerequis": "bash, python3 (bibliothèque standard, pour préparer les CSV à l'import) ; Rust et la cible wasm32 seulement pour reconstruire le module txt"
+  },
+  "durations": {
+    "campaign_s": 691,
+    "load_s": 136
+  },
+  "limites": [
+    "Import : les deux livraisons ne hachent pas les mots de passe importés au même coût. Lingot les hache à un coût réduit (`import_password_cost = \"reduced\"`, environ 40 fois moins que son coût normal), Symfony en bcrypt de coût 4 ; chacune refait le hachage au coût de production à la première connexion (`LIVRAISON.md` des deux livraisons). L'import de Symfony comprend le démarrage du conteneur PostgreSQL (supprimé avant chaque import), pas la construction de l'image, faite hors mesure.",
+    "Recherche à plusieurs mots (R3, R6) : l'API de Lingot ne découpe pas le terme en mots ; `GET /api/search?q=quetzal matin` y cherche la sous-chaîne entière (écart 2 de son `LIVRAISON.md`), alors que Symfony cherche les notes qui contiennent les deux mots. Les deux scénarios sont mesurés quand même : ils ne rendent pas le même résultat (voir les notes de la campagne). Seul le formulaire de la page `/search` découpe le terme côté Lingot ; il n'est pas mesuré.",
+    "Membres du grand carnet : 64 editors du carnet 1 (5 000 membres, 200 000 notes), répartis par numéro ; ils sont aussi membres de quelques autres carnets. Comptes ordinaires : 64 comptes qui ne sont pas membres du carnet 1 et sont owner d'un carnet d'au moins 8 notes ; leur carnet mesuré (P3, W1) est le plus grand dont ils sont owner (8 à une vingtaine de notes : le carnet moyen du jeu en a 8).",
+    "Page d'une note (P4) : 64 notes du carnet 1, les premières du fichier ; une seule version chacune, ni pièce jointe ni rappel en général.",
+    "Historique (P5) : avant les tirs, chaque compte ordinaire modifie 25 fois une de ses notes par l'API (1 600 requêtes, hors mesure), d'où 26 versions : la page en montre 20, avec un lien vers la suivante. Ces notes ne servent pas à W2.",
+    "Modification (W2) : chaque client virtuel a sa propre note (une par compte ordinaire et par phase : l'échauffement modifie la première, la mesure la seconde, pour qu'une écriture de l'échauffement interrompue ne crée pas de conflit au début de la mesure) ; il lit sa version courante une fois par tir (`GET /api/notes/{id}`, non compté), puis enchaîne les `PUT` avec la version rendue par le précédent. Aucun conflit n'est donc mesuré ; le coût d'un 409 ne l'est pas.",
+    "Les écritures passent après toutes les lectures. W3 crée des notes dans le carnet 1 : elles ne changent pas les lectures, déjà faites. Les créations restent en base jusqu'au prochain import.",
+    "Pièces jointes, mots-clés, épingles, invitations et `PATCH` (absent de Lingot, écart 1 de son `LIVRAISON.md`) ne sont pas mesurés en charge.",
+    "Mémoire sous charge : maximum de relevés pris chaque seconde pendant les tirs ; un pic plus court qu'une seconde peut manquer."
+  ],
+  "notes": [
+    "préparation : 1600 modifications par l'API pour donner 26 versions à la note d'historique de chaque compte ordinaire, en 1.2 s (hors mesure)",
+    "recherche, contrôle avant les tirs (un appel chacune) : membre du grand carnet, rare « quetzal » : 200, 20 ligne(s) en première page, page suivante, 12 ms à vide ; membre du grand carnet, frequent « dossier » : 200, 20 ligne(s) en première page, page suivante, 7 ms à vide ; membre du grand carnet, deux « quetzal matin » : 200, 0 ligne(s) en première page, 8 ms à vide ; compte ordinaire, rare « quetzal » : 200, 0 ligne(s) en première page, 5 ms à vide ; compte ordinaire, frequent « dossier » : 200, 16 ligne(s) en première page, 3814 ms à vide ; compte ordinaire, deux « quetzal matin » : 200, 0 ligne(s) en première page, 12 ms à vide"
+  ]
+}
