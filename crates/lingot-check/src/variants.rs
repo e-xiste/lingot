@@ -202,7 +202,10 @@ fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>) {
     for n in nodes {
         match n {
             TNode::Out { path, ctx, .. } => {
-                let how = if *ctx == lingot_syntax::template::EscCtx::Markdown {
+                let how = if matches!(
+                    ctx,
+                    lingot_syntax::template::EscCtx::Markdown | lingot_syntax::template::EscCtx::MarkdownEditorial
+                ) {
                     "markdown "
                 } else {
                     ""

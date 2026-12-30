@@ -922,9 +922,26 @@ pub fn check(src: &SourceSet) -> Checked {
     if let Some(cfg) = &config {
         variants::merge(&mut templates, &cfg.languages, &files, &mut errs);
     }
-    // Langue dans le chemin : les liens `canonical` et `hreflang` de chaque
-    // page, avant `</head>`.
-    if lang_path {
+    // Avec `[seo] origin` (30 décembre 2026 ; avant, seulement avec la
+    // langue dans le chemin) : le lien `canonical` de chaque page, et ses
+    // `hreflang` quand la langue est dans le chemin, avant `</head>`. Un
+    // `canonical` écrit à la main en ferait deux (sous `[i18n] path`, le
+    // gabarit l'a déjà refusé).
+    if config.as_ref().is_some_and(|c| c.seo.is_some()) {
+        let mut names: Vec<&String> = templates.keys().filter(|_| !lang_path).collect();
+        names.sort();
+        for name in names {
+            let (t, file) = &templates[name];
+            for span in &t.seo.canonical {
+                errs.push(Diagnostic::new(
+                    "E0501",
+                    &files[*file as usize],
+                    *span,
+                    "`<link rel=\"canonical\">` written by hand: Lingot writes it",
+                    "remove the `<link>`: with `[seo] origin`, Lingot writes before `</head>` the `canonical` link of each page, absolute on the origin, from the route (its path parameters re-encoded, never the query string or the `Host` header)",
+                ));
+            }
+        }
         for (t, _) in templates.values_mut() {
             if t.seo.head_end {
                 ui::node_before_head_end(&mut t.nodes, lingot_syntax::template::TNode::HeadLinks);

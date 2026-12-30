@@ -546,8 +546,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/site",
-        2_350,
-        "30 décembre 2026 (site zockerfux) : `sitemap <vue>` pour les pages à paramètre. 26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
+        2_650,
+        "30 décembre 2026 (site zockerfux) : `sitemap <vue>` pour les pages à paramètre, le `canonical` dès `[seo] origin` et l'image de partage tirée d'un fichier du site. 26 décembre 2026 : où se rend `404.html` sans page de connexion ; l'agent neuf d'Atlas v03 nommait une fausse `login_page` pour l'obtenir",
     ),
     (
         "lingot://recettes/pagination",
@@ -748,6 +748,11 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "lingot://recettes/decimaux",
         2_200,
         "29 décembre 2026 (#37) : le décimal sort en nombre JSON, et la voie d'une chaîne (`|| ''`) quand un client JavaScript lirait plus de 15 chiffres",
+    ),
+    (
+        "lingot://recettes/markdown",
+        2_300,
+        "30 décembre 2026 (site zockerfux) : `{{markdown x editorial}}`, liens suivis, images de même origine et tableaux du texte d'une rédaction",
     ),
     (
         "lingot://recettes/collections",

@@ -26,6 +26,14 @@ pub enum EscCtx {
     /// texte, lu comme du Markdown restreint, rendu en HTML garanti échappé
     /// par `lingot_ui::markdown`.
     Markdown,
+    /// Valeur d'une meta d'image (`og:image`, `twitter:image`, 30 décembre
+    /// 2026) : un chemin de même origine (`/…`, jamais `//`), écrit derrière
+    /// `[seo] origin` ; toute autre valeur n'écrit rien.
+    OriginPath,
+    /// `{{markdown x editorial}}` (30 décembre 2026) : le même rendu, plus
+    /// des liens suivis, des images de même origine et des tableaux. Le
+    /// gabarit déclare que le texte vient de la rédaction, pas d'un visiteur.
+    MarkdownEditorial,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +210,12 @@ pub enum TNode {
     /// Langue dans le chemin : liens `canonical` et `alternate hreflang`,
     /// placés par le vérificateur avant `</head>`.
     HeadLinks,
+    /// `[seo] origin` (30 décembre 2026) : écrit devant le chemin local
+    /// d'une meta d'image (`og:image`, `twitter:image`), qui devient une
+    /// adresse absolue. Le vérificateur exige `[seo]`.
+    SeoOrigin {
+        span: Span,
+    },
     /// Onglet de navigation (`<nav ui="tabs">`, banc n° 1) : écrit
     /// ` aria-current="page"` quand `href`, sans sa chaîne de requête, est
     /// le chemin de la page servie.
@@ -656,6 +670,9 @@ pub struct Seo {
     /// Chaque `<img>` à qui manque `alt`, `width` ou `height` : (attributs
     /// absents, position).
     pub images: Vec<(Vec<&'static str>, Span)>,
+    /// Chaque `<link rel="canonical">` écrit à la main (30 décembre 2026) :
+    /// refusé quand `[seo] origin` existe, Lingot écrivant alors le sien.
+    pub canonical: Vec<Span>,
 }
 
 /// Un champ de formulaire `ui` : il lui faut un libellé (E0518).
@@ -904,6 +921,21 @@ const ADDRESS_META: &[&str] = &[
 
 /// Le `content` d'une meta d'adresse : `{{request.url}}` seul, ou une
 /// adresse absolue `https://<hôte>` écrite en dur, sans blanc.
+/// Metas d'image (30 décembre 2026) : leur `content` peut être un fichier
+/// du site, rendu absolu sur `[seo] origin`.
+pub const IMAGE_META: &[&str] = &["og:image", "og:image:url", "og:image:secure_url", "twitter:image"];
+
+/// Un chemin de même origine : `/…`, jamais `//` ni `/\\`, sans blanc,
+/// caractère de contrôle, guillemet, `<`, `>` ni `\\`.
+pub fn local_path_ok(v: &str) -> bool {
+    v.starts_with('/')
+        && !v.starts_with("//")
+        && v.len() <= 2048
+        && !v
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '"' | '\'' | '<' | '>' | '`'))
+}
+
 fn address_content_ok(value: &[TNode]) -> bool {
     match value {
         [TNode::Out { path, .. }] => path.len() == 2 && path[0] == "request" && path[1] == "url",
@@ -1884,7 +1916,7 @@ impl<'a> P<'a> {
                 let tag = self.mustache()?;
                 if self.in_head_block
                     && self.field.is_none()
-                    && matches!(tag, Tag::Out(_) | Tag::Msg(..) | Tag::Markdown(_) | Tag::Fmt(..))
+                    && matches!(tag, Tag::Out(_) | Tag::Msg(..) | Tag::Markdown(..) | Tag::Fmt(..))
                 {
                     return self.fail(
                         "E0506",
@@ -2140,7 +2172,7 @@ impl<'a> P<'a> {
                         self.code.push(span);
                         out.push(TNode::Text(html));
                     }
-                    Tag::Markdown(path) => {
+                    Tag::Markdown(path, editorial) => {
                         flush!();
                         // Des blocs (`<p>`, `<ul>`, `<h2>`...) : là où un
                         // `<div>` peut aller, comme un bloc de code.
@@ -2159,7 +2191,11 @@ impl<'a> P<'a> {
                         out.push(TNode::Text("<div class=\"markdown\">".into()));
                         out.push(TNode::Out {
                             path,
-                            ctx: EscCtx::Markdown,
+                            ctx: if editorial {
+                                EscCtx::MarkdownEditorial
+                            } else {
+                                EscCtx::Markdown
+                            },
                             span,
                         });
                         out.push(TNode::Text("</div>".into()));
@@ -2769,6 +2805,8 @@ impl<'a> P<'a> {
         // Rapport n° 53, m6 : la valeur du `content`, jugée pour une meta
         // d'adresse (`og:url`, `og:image`...).
         let mut meta_value: Option<Vec<TNode>> = None;
+        // Rang du `content` d'une `<meta>` dans `parts` (30 décembre 2026).
+        let mut content_at: Option<usize> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -2966,7 +3004,7 @@ impl<'a> P<'a> {
                                         format!("a formatted value is written in the content of an element; in an attribute, write the raw value: `{{{{{}}}}}` (`<time datetime=\"{{{{x}}}}\">{{{{date x}}}}</time>`)", path.join(".")),
                                     );
                                 }
-                                Tag::Markdown(_) => {
+                                Tag::Markdown(..) => {
                                     return self.fail(
                                         "E0501",
                                         sp,
@@ -3616,6 +3654,9 @@ impl<'a> P<'a> {
                 {
                     value_at = Some(parts.len());
                 }
+                if name == "meta" && attr == "content" {
+                    content_at = Some(parts.len());
+                }
                 parts.extend(value);
                 parts.push(TNode::Text(quote.to_string()));
             } else {
@@ -3634,6 +3675,15 @@ impl<'a> P<'a> {
         }
         // Rapport n° 52, m2 : avec la langue dans le chemin, Lingot écrit
         // `canonical` et `hreflang` ; les écrire aussi en ferait deux.
+        if name == "link"
+            && rel_value
+                .as_deref()
+                .unwrap_or("")
+                .split_ascii_whitespace()
+                .any(|t| t == "canonical")
+        {
+            self.seo.canonical.push(tag_span);
+        }
         if self.lang_path && name == "link" {
             let toks: Vec<&str> = rel_value.as_deref().unwrap_or("").split_ascii_whitespace().collect();
             let canonical = toks.contains(&"canonical");
@@ -3691,14 +3741,25 @@ impl<'a> P<'a> {
                     (None, Some(p)) => SHOWN_META_PROPERTIES.contains(&p),
                     _ => false,
                 };
+            // 30 décembre 2026 : l'image d'une page peut venir d'une valeur
+            // (jugée plus bas : un seul chemin, écrit derrière l'origine).
+            // Une valeur de la page, jamais de la requête (`request.url`
+            // est l'adresse de la page, pas une image).
+            let image = !other
+                && match (meta_name.as_deref(), meta_property.as_deref()) {
+                    (Some(k), None) | (None, Some(k)) => IMAGE_META.contains(&k),
+                    _ => false,
+                }
+                && matches!(meta_value.as_deref(), Some([TNode::Out { path, .. }]) if path[0] != "request");
             if let Some(sp) = self.meta_content.take()
                 && !shown
+                && !image
             {
                 return self.fail(
                     "E0501",
                     sp,
                     "interpolation in a `<meta>` tag",
-                    "`<meta>` can redirect or re-root the page: keep its attributes literal; only the text of a page may hold an interpolation, in `content`: `<meta name=\"description\" content=\"{{t 'page.summary'}}\">`, `property=\"og:title\"`, `og:description`, `og:url` (`{{request.url}}`), `og:site_name`, `og:image:alt`, `name=\"twitter:title\"`, `twitter:description`, `twitter:image:alt`",
+                    "`<meta>` can redirect or re-root the page: keep its attributes literal; only the text of a page may hold an interpolation, in `content`: `<meta name=\"description\" content=\"{{t 'page.summary'}}\">`, `property=\"og:title\"`, `og:description`, `og:url` (`{{request.url}}`), `og:site_name`, `og:image:alt`, `name=\"twitter:title\"`, `twitter:description`, `twitter:image:alt`, and `og:image` or `twitter:image` with a path of the site (`{{article.cover}}`)",
                 );
             }
             // Rapport n° 53, m6 : une meta d'adresse (`og:url`, `og:image`,
@@ -3709,7 +3770,25 @@ impl<'a> P<'a> {
                 .into_iter()
                 .flatten()
                 .find(|k| ADDRESS_META.contains(k));
+            // 30 décembre 2026 (site zockerfux) : l'image d'une page est un
+            // fichier du site. Un chemin local écrit en dur, ou une valeur
+            // de la page, devient une adresse absolue sur `[seo] origin`.
+            let local_image = !other
+                && address.is_some_and(|k| IMAGE_META.contains(&k))
+                && match meta_value.as_deref() {
+                    Some([TNode::Text(t)]) => decode_attr(t).is_some_and(|v| local_path_ok(&v)),
+                    Some([TNode::Out { path, .. }]) => !(path.len() == 2 && path[0] == "request"),
+                    _ => false,
+                };
+            if local_image && let Some(at) = content_at {
+                match parts.get_mut(at) {
+                    Some(TNode::Out { ctx, .. }) => *ctx = EscCtx::OriginPath,
+                    Some(TNode::Text(_)) => parts.insert(at, TNode::SeoOrigin { span: tag_span }),
+                    _ => {}
+                }
+            }
             if !other
+                && !local_image
                 && let Some(key) = address
                 && let Some(value) = &meta_value
                 && !address_content_ok(value)
@@ -3723,7 +3802,11 @@ impl<'a> P<'a> {
                     "E0501",
                     tag_span,
                     format!("`<meta {attr}=\"{key}\">` holds an address that is neither `{{{{request.url}}}}` nor an absolute `https://` address"),
-                    format!("write `<meta {attr}=\"{key}\" content=\"{{{{request.url}}}}\">` (the address of the page on `[seo] origin`), or a literal absolute address: `content=\"https://example.com/static/cover.png\"`; a social network shows this address as the source of the shared page, so it never comes from the visitor"),
+                    if IMAGE_META.contains(&key) {
+                        format!("write a file of the site, `<meta {attr}=\"{key}\" content=\"/img/cover.webp\">`, or a value of the page holding such a path, `content=\"{{{{article.cover}}}}\"`: Lingot makes it absolute on `[seo] origin`; or a literal absolute address, `content=\"https://cdn.example.com/cover.png\"`")
+                    } else {
+                        format!("write `<meta {attr}=\"{key}\" content=\"{{{{request.url}}}}\">` (the address of the page on `[seo] origin`), or a literal absolute address: `content=\"https://example.com/static/cover.png\"`; a social network shows this address as the source of the shared page, so it never comes from the visitor")
+                    },
                 );
             }
             // Le texte qu'elles montrent se traduit comme celui de la page
@@ -9101,9 +9184,24 @@ impl<'a> P<'a> {
             .strip_prefix("markdown ")
             .or_else(|| trimmed.strip_prefix("markdown\t"))
         {
-            let p = rest.trim();
+            let rest = rest.trim();
+            // `{{markdown x editorial}}` (30 décembre 2026).
+            let (p, editorial) = match rest.split_once(char::is_whitespace) {
+                Some((p, "editorial")) => (p, true),
+                Some((p, other)) if is_path(p) => {
+                    return fail(
+                        self,
+                        format!(
+                            "`{{{{markdown {p} {}}}}}`: unknown mode",
+                            crate::diag::clip(other.trim())
+                        ),
+                        "write `{{markdown note.body}}` for a text written by visitors (links get `rel=\"nofollow ugc\"`, no image), or `{{markdown article.body editorial}}` for a text written by the application's editors (followed links, same-origin images, tables)",
+                    );
+                }
+                _ => (rest, false),
+            };
             if is_path(p) {
-                Ok(Tag::Markdown(p.split('.').map(String::from).collect()))
+                Ok(Tag::Markdown(p.split('.').map(String::from).collect(), editorial))
             } else {
                 fail(
                     self,
@@ -9438,6 +9536,7 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
             | TNode::HeadLinks
+            | TNode::SeoOrigin { .. }
             | TNode::Current { .. }
             | TNode::StepsEnd
             | TNode::StepsAt { .. }
@@ -9798,7 +9897,8 @@ enum Tag {
     /// `{{#code <langue>}} ... {{/code}}` : le bloc déjà coloré et échappé.
     Code(String),
     /// `{{markdown chemin}}` (10 décembre 2026).
-    Markdown(Vec<String>),
+    /// Chemin, et `editorial` (30 décembre 2026).
+    Markdown(Vec<String>, bool),
     Else,
     Close(String),
 }

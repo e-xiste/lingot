@@ -6996,6 +6996,69 @@ L'agent neuf d'Atlas v0.3 a donc tenu une table `orderings` : la position de cha
 
 **Face à l'objectif.** Performance : la mémoire suit la charge, dans les deux sens, sans perte mesurable à la reprise, ce qui compte pour qui loge plusieurs applications sur une petite machine. Rapidité et coût de développement : rien à écrire ni à régler pour l'agent. Capacité : rien de retiré, et `LINGOT_CACHE_MB` reste. Défavorable : une copie locale de redb à suivre. Chaque montée de version de redb doit reporter les deux méthodes, une vingtaine de lignes, tant qu'elles ne sont pas proposées en amont. Le porteur du projet décidera s'il veut proposer cet ajout au projet redb : c'est une publication, que je ne fais pas sans son accord.
 
+## L'image de partage d'une page tirée d'un fichier du site (30 décembre 2026, demande du site zockerfux)
+
+**Manque.** Avant ce changement, `og:image` et `twitter:image` n'admettaient qu'une adresse `https://` écrite en dur (rapport n° 53 : le visiteur ne choisit pas l'adresse qu'un réseau montre). Deux conséquences :
+- l'image de partage d'un site devait recopier son origine dans chaque gabarit ;
+- une page ne pouvait pas montrer sa propre image (la couverture d'un guide) : un réseau social montrait la même vignette pour tout le site.
+
+**Choix.** Les quatre metas d'image admettent un fichier du site, écrit en dur (`/img/og.webp`) ou tenu par une valeur `text` de la page (`{{article.cover}}`). Lingot écrit `[seo] origin` devant. Au rendu, seule une valeur qui est un chemin de même origine passe. Toute autre valeur donne `content=""` : jamais `https://autre`, `//autre`, ni `@autre/x`, qui ferait `https://site@autre/x`. `og:url` et les metas vidéo et son ne changent pas.
+
+**Changement.**
+- `TNode::SeoOrigin` et `Op::SeoOrigin` écrivent l'origine devant un chemin écrit en dur.
+- `EscCtx::OriginPath` sert pour une valeur. `IMAGE_META` et `local_path_ok` sont dans `lingot_syntax::template`.
+- E0505 sans `[seo]` ou pour une valeur non `text`. La correction d'E0501 propose le chemin local pour une meta d'image.
+- Essai `crates/lingot-web/tests/seo_image.rs` : les deux formes, quatre valeurs hostiles, les refus.
+- docs/02, recette `site` fr et en. Le plafond passe de 2 350 à 2 650.
+
+**Face à l'objectif.**
+- Capacité : une page partagée montre sa propre image.
+- Rapidité et coût : l'agent écrit un chemin, pas l'origine recopiée dans chaque gabarit.
+- Performance : rien de plus au rendu qu'une concaténation.
+- Sécurité : la valeur vient de la base, donc elle est jugée au rendu ; une valeur refusée laisse la meta vide plutôt que d'échouer la page.
+- Défavorable : une image hébergée ailleurs (un CDN) et choisie par page n'est pas possible depuis une valeur ; seule une adresse `https://` écrite en dur l'est.
+
+## Le `canonical` dès `[seo] origin`, même pour une seule langue (30 décembre 2026, demande du site zockerfux)
+
+**Manque.** Lingot écrivait `canonical` et `hreflang` seulement avec la langue dans le chemin. Un site d'une seule langue (zockerfux est en allemand) devait écrire `<link rel="canonical" href="{{request.url}}">` dans sa mise en page. Un agent l'oublie facilement, et rien ne le lui signale, alors que les moteurs comptent sur ce lien pour réunir les variantes d'une adresse (`?utm=`, majuscules, barre finale).
+
+**Choix.** Dès que `[seo] origin` existe, Lingot écrit le `canonical` de chaque page avant `</head>`, depuis la route reconnue (paramètres réencodés, sans chaîne de requête, jamais l'en-tête `Host`). Il ajoute les `hreflang` seulement quand la langue est dans le chemin. Un `canonical` écrit à la main est refusé (**E0501**), comme il l'était déjà sous `[i18n] path`. Option la plus stricte : deux liens `canonical` sur une page, c'est un conflit que les moteurs résolvent mal. Aucune application gelée n'en écrivait.
+
+**Changement.**
+- `Seo::canonical` relève chaque `<link rel="canonical">` du gabarit.
+- `lingot-check` insère `HeadLinks` quand `[seo]` existe, au lieu de le faire seulement sous `[i18n] path`.
+- `render::head_links` s'arrête après le `canonical` sans langue dans le chemin.
+- Essais dans `crates/lingot-web/tests/sitemap_view.rs` : le lien sur une page à paramètres, sans `?utm` ni `hreflang` ; le refus d'un lien écrit à la main, et son absence sans `[seo]`.
+- docs/02 et la recette `site` (fr et en) sont à jour.
+
+**Face à l'objectif.**
+- Rapidité et coût : une ligne de moins à écrire, et un oubli de moins.
+- Performance : rien à l'exécution, le lien est fait de la route.
+- Capacité : une page dont le `canonical` doit viser une autre adresse (contenu dupliqué volontaire) ne peut plus l'écrire avec `[seo]`. C'est un cas rare ; la voie de sortie serait une clause de page, à ouvrir sur demande.
+
+## `{{markdown x editorial}}` : le texte d'une rédaction, liens suivis, images et tableaux (30 décembre 2026, demande du site zockerfux)
+
+**Manque.** `{{markdown x}}` est fait pour le texte d'un visiteur : chaque lien porte `rel="nofollow ugc"`, et ni image ni tableau. Un site éditorial écrit pourtant ses articles et ses guides en Markdown. Ses liens internes doivent être suivis (le maillage est l'essentiel du référencement), et ses guides ont besoin d'images et de tableaux (boss, objets, cartes). Sans ce mode, l'agent avait deux voies, toutes deux mauvaises : découper l'article en morceaux de gabarit, ou renoncer au maillage.
+
+**Choix.** Un mot après le chemin : `{{markdown article.body editorial}}`. Le gabarit déclare d'où vient le texte, et la donnée reste un `text`.
+- Liens sans `rel`.
+- `![alt](/chemin "légende"){width=N height=M}` : chemin de même origine seulement, la même validation que les liens, `loading="lazy"` et `decoding="async"` toujours. Une image seule dans son paragraphe devient `<figure>` + `<figcaption>`.
+- Tableaux d'une ligne d'en-tête, sans alignement rendu.
+- Écartés : un type de colonne (le texte resterait le même ailleurs) ; des images d'autres origines (contenu tiers, CSP, suivi) ; l'alignement des colonnes et les tableaux imbriqués (plus de syntaxe pour peu d'usage) ; le HTML brut (jamais).
+
+**Changement.**
+- `lingot_syntax::template` : `Tag::Markdown(chemin, editorial)` et `EscCtx::MarkdownEditorial`. Un autre mot est refusé, E0120 `unknown mode`, et la correction nomme les deux modes.
+- `lingot_ui::markdown::render_editorial` et `EDITORIAL_TAGS`. Les tables du texte deviennent une structure `Tables`, qui ajoute le `"` et le `}` suivants en mode éditorial seulement. Une image se juge ainsi en temps constant.
+- `editor.css` : image à la largeur du texte, légende atténuée, tableau qui défile seul sur un petit écran.
+- Essais : `markdown::tests::editorial_*`, avec le rendu attendu, les refus et le temps linéaire sur les charges pathologiques et des images sans fermeture, budget jamais atteint. Aussi `crates/lingot-web/tests/markdown_editorial.rs` : la page de bout en bout, dont le Markdown visiteur inchangé à côté, et le mode inconnu.
+- docs/02, recette `markdown` fr et en. Le plafond passe de 2 000 à 2 300.
+
+**Face à l'objectif.**
+- Capacité : gagnée, un site de contenu se rédige en Markdown avec son maillage, ses images et ses tableaux.
+- Rapidité et coût : un mot dans le gabarit ; l'agent n'assemble pas d'HTML.
+- Performance : `loading="lazy"`, la taille déclarée (pas de décalage de mise en page), et aucun script.
+- Sécurité : un agent pourrait mettre `editorial` sur un texte de visiteur, qui gagnerait alors des liens suivis et des images de même origine. L'échappement et la liste fermée de balises restent garantis, mais le risque de spam de liens est réel. La recette le dit (« jamais d'un visiteur ») ; Lingot ne peut pas savoir qui écrit une colonne.
+
 ## `sitemap <vue>` : les pages à paramètre au sitemap (30 décembre 2026, demande du site zockerfux)
 
 **Manque.** `[seo] sitemap = true` ne listait que les pages `cache` sans paramètre de chemin. Un site éditorial (accueil, jeu, dossier, guide, plus de 1 400 adresses) ne pouvait donc pas déclarer ses pages de contenu, qui sont l'essentiel de ce qu'un moteur doit trouver. La demande vient de l'agent du site zockerfux, un vrai site public prévu en Lingot.

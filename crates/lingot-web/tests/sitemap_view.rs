@@ -122,6 +122,17 @@ async fn the_sitemap_lists_what_the_view_gives_at_each_read() {
         "{body}"
     );
     assert!(!body.contains("entwurf"), "{body}");
+    // Une seule langue (30 décembre 2026) : le `canonical` de la page, fait
+    // de la route, sans `hreflang` ni chaîne de requête.
+    let (st, page) = send(port, "GET", "/spiele/zelda/gr%C3%B6%C3%9Fe%20%26%20mehr/?utm=x", "").await;
+    assert_eq!(st, 200, "{page}");
+    assert!(
+        page.contains(
+            "<link rel=\"canonical\" href=\"https://www.example.de/spiele/zelda/gr%C3%B6%C3%9Fe%20%26%20mehr/\">"
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("hreflang"), "{page}");
     assert!(body.trim_end().ends_with("</urlset>"), "{body}");
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
@@ -192,4 +203,42 @@ fn a_sitemap_view_is_checked() {
         ),
     );
     assert!(e.contains("E0525") && e.contains("no path parameter"), "{e}");
+}
+
+/// Avec `[seo] origin`, Lingot écrit le `canonical` : un lien écrit à la
+/// main en ferait deux.
+#[test]
+fn a_hand_written_canonical_is_refused_with_an_origin() {
+    let home = "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>H</title><link rel=\"canonical\" href=\"https://www.example.de/\"></head><body><h1>H</h1></body></html>";
+    let src = |toml: &str| {
+        lingot_check::SourceSet {
+        toml: Some(toml.into()),
+        files: vec![("app.lingot".into(), SOURCE.into())],
+        templates: vec![
+            ("home.html".into(), home.into()),
+            ("guide.html".into(), "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>G</title></head><body><h1>{{g.slug}}</h1></body></html>".into()),
+        ],
+        ..Default::default()
+    }
+    };
+    let errs: Vec<String> = lingot_check::check(&src(TOML))
+        .errors
+        .iter()
+        .map(|e| format!("{} {} | {}", e.code, e.message, e.fix))
+        .collect();
+    assert!(
+        errs.iter()
+            .any(|e| e.starts_with("E0501") && e.contains("canonical") && e.contains("[seo] origin")),
+        "{errs:?}"
+    );
+    // Sans `[seo]`, le lien de l'application reste le sien.
+    let plain = "name = \"sm\"\n[server]\nport = 8080\n[data]\npath = \"data/t.redb\"\n";
+    let mut s = src(plain);
+    s.files[0].1 = s.files[0].1.replace(" sitemap listed", "");
+    let errs: Vec<String> = lingot_check::check(&s)
+        .errors
+        .iter()
+        .map(|e| format!("{} {}", e.code, e.message))
+        .collect();
+    assert!(errs.is_empty(), "{errs:?}");
 }

@@ -89,6 +89,42 @@
     padding: 0;
 }
 
+/* Mode éditorial (30 décembre 2026) : images à la largeur du texte au
+   plus, sans déformer ; un tableau large défile seul sur un petit écran. */
+.markdown img {
+    max-width: 100%;
+    height: auto;
+}
+
+.markdown figure {
+    margin: 1em 0;
+}
+
+.markdown figcaption {
+    margin-top: 0.4em;
+    font-size: 0.875em;
+    color: dt('text.muted.color');
+}
+
+.markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+    padding: 0.4em 0.75em;
+    border-bottom: 1px solid dt('content.border.color');
+    text-align: start;
+    vertical-align: top;
+}
+
+.markdown th {
+    font-weight: 600;
+}
+
 /* Champ Markdown : la barre d'outils au-dessus du champ, collée à lui. */
 .ui-markdown-toolbar {
     display: flex;

@@ -415,6 +415,11 @@ impl<'a> Render<'a> {
             out.push_str("\">");
         };
         link("canonical", None, out);
+        // Une seule langue, ou la langue hors du chemin : le `canonical`
+        // seul (30 décembre 2026).
+        if !cfg.lang_path {
+            return;
+        }
         for (i, code) in cfg.languages.iter().enumerate() {
             link("alternate", Some((i, code)), out);
         }
@@ -435,6 +440,20 @@ impl<'a> Render<'a> {
                         // `{{markdown x}}` : HTML d'une liste fermée de
                         // balises, chaque caractère du texte échappé.
                         (Value::Text(t), EscCtx::Markdown) => lingot_ui::markdown::render(t, out),
+                        (Value::Text(t), EscCtx::MarkdownEditorial) => lingot_ui::markdown::render_editorial(t, out),
+                        // L'image d'une page (30 décembre 2026) : un chemin
+                        // de même origine, derrière `[seo] origin` ; toute
+                        // autre valeur n'écrit rien (jamais une adresse
+                        // choisie ailleurs, ni `https://site@autre`).
+                        (Value::Text(t), EscCtx::OriginPath) => {
+                            if let Some(seo) = &self.program.config.seo
+                                && lingot_syntax::template::local_path_ok(t)
+                            {
+                                esc_attr(&seo.origin, out);
+                                esc_attr(t, out);
+                            }
+                        }
+                        (_, EscCtx::OriginPath) => {}
                         (v, EscCtx::Url) => {
                             let mut s = String::new();
                             write_text(v, *ty, self.enums, &mut s);
@@ -532,9 +551,9 @@ impl<'a> Render<'a> {
                         )
                     };
                     match ctx {
-                        EscCtx::Text | EscCtx::Markdown => w(esc_text, true, out),
+                        EscCtx::Text | EscCtx::Markdown | EscCtx::MarkdownEditorial => w(esc_text, true, out),
                         EscCtx::Field => w(esc_text, false, out),
-                        EscCtx::Attr => w(esc_attr, false, out),
+                        EscCtx::Attr | EscCtx::OriginPath => w(esc_attr, false, out),
                         // Refusé à la compilation (E0227) ; encodé quand même.
                         EscCtx::Url => {
                             let mut text = String::new();
@@ -544,6 +563,11 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::Query { drop, set } => self.query(drop, set, out),
+                Op::SeoOrigin => {
+                    if let Some(seo) = &self.program.config.seo {
+                        esc_attr(&seo.origin, out);
+                    }
+                }
                 Op::LangPrefix => self.lang_prefix(self.lang, out),
                 // Rapport n° 51, M2 : l'adresse de la page dans cette langue,
                 // faite de la route reconnue et de ses paramètres déclarés ;

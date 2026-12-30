@@ -2820,6 +2820,9 @@ pub enum Op {
     /// `<link rel="alternate" hreflang>` par langue, `x-default` compris,
     /// écrits avant `</head>`.
     HeadLinks,
+    /// `[seo] origin`, échappé comme un attribut (30 décembre 2026) : devant
+    /// le chemin local d'une meta d'image.
+    SeoOrigin,
     /// Onglet de navigation : ` aria-current="page"` si l'adresse rendue
     /// par `href` est le chemin de la page servie (banc n° 1).
     Current {

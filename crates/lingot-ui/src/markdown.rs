@@ -19,7 +19,10 @@
 //!   adresse laisse le texte tel qu'écrit, échappé. `rel="nofollow ugc"`.
 //!
 //! Ni HTML brut (`<b>` reste `&lt;b&gt;`), ni image, ni tableau, ni lien
-//! automatique : le plus strict.
+//! automatique : le plus strict. Le mode éditorial ([`render_editorial`],
+//! 30 décembre 2026), qu'un gabarit déclare pour le texte d'une rédaction,
+//! ajoute des liens sans `rel`, des images de même origine et des tableaux
+//! simples (`EDITORIAL_TAGS`), avec les mêmes garanties.
 //!
 //! Temps linéaire en la taille du texte, pour tout texte (rapport n° 57,
 //! G1) :
@@ -80,9 +83,36 @@ pub const TAGS: &[&str] = &[
     "a",
 ];
 
+/// Balises qu'ajoute le mode éditorial (`{{markdown x editorial}}`,
+/// 30 décembre 2026) : images de même origine, figure et légende, tableaux.
+pub const EDITORIAL_TAGS: &[&str] = &[
+    "img",
+    "figure",
+    "figcaption",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+];
+
+/// Longueur au plus d'un titre d'image (sa légende), en caractères.
+const MAX_TITLE: usize = 300;
+
 /// Rend `src` en HTML sûr, ajouté à `out`.
 pub fn render(src: &str, out: &mut String) {
-    render_counted(src, out, FUEL_PER_CHAR);
+    render_counted(src, out, FUEL_PER_CHAR, false);
+}
+
+/// Rend un texte éditorial (`{{markdown x editorial}}`, 30 décembre 2026) :
+/// le même HTML garanti, plus des liens sans `rel="nofollow ugc"`, des
+/// images de même origine (`![alt](/img/x.webp "légende"){width=800
+/// height=450}`, une figure quand l'image est seule dans son paragraphe) et
+/// des tableaux simples. Le texte vient de l'application (rédaction), pas
+/// d'un visiteur : c'est le gabarit qui le déclare.
+pub fn render_editorial(src: &str, out: &mut String) {
+    render_counted(src, out, FUEL_PER_CHAR, true);
 }
 
 /// Ce qu'a coûté un rendu : opérations comptées, et budget épuisé ou non.
@@ -92,7 +122,7 @@ struct Stats {
     exhausted: bool,
 }
 
-fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
+fn render_counted(src: &str, out: &mut String, per_char: usize, editorial: bool) -> Stats {
     let mut stats = Stats::default();
     let st = &mut stats;
     let lines: Vec<&str> = src.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
@@ -100,9 +130,22 @@ fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
     let mut para: Vec<&str> = Vec::new();
     let flush = |para: &mut Vec<&str>, out: &mut String, st: &mut Stats| {
         if !para.is_empty() {
-            out.push_str("<p>");
-            inline(&para.join("\n"), out, st, per_char);
-            out.push_str("</p>\n");
+            let text = para.join("\n");
+            // Une image seule dans son paragraphe : une figure.
+            if editorial && let Some(img) = lone_image(&text) {
+                out.push_str("<figure>");
+                img.write(out);
+                if let Some(t) = &img.title {
+                    out.push_str("<figcaption>");
+                    escape(t, out);
+                    out.push_str("</figcaption>");
+                }
+                out.push_str("</figure>\n");
+            } else {
+                out.push_str("<p>");
+                inline(&text, out, st, per_char, editorial);
+                out.push_str("</p>\n");
+            }
             para.clear();
         }
     };
@@ -139,7 +182,7 @@ fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
         {
             flush(&mut para, out, st);
             out.push_str(if level == 2 { "<h2>" } else { "<h3>" });
-            inline(text, out, st, per_char);
+            inline(text, out, st, per_char, editorial);
             out.push_str(if level == 2 { "</h2>\n" } else { "</h3>\n" });
             i += 1;
             continue;
@@ -161,6 +204,34 @@ fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
             }
             flush(&mut inner, out, st);
             out.push_str("</blockquote>\n");
+            continue;
+        }
+        if editorial && indent < 4 && t.starts_with('|') && i + 1 < lines.len() && table_rule(lines[i + 1].trim()) {
+            flush(&mut para, out, st);
+            out.push_str("<table><thead><tr>");
+            for cell in cells(t) {
+                out.push_str("<th>");
+                inline(cell, out, st, per_char, editorial);
+                out.push_str("</th>");
+            }
+            out.push_str("</tr></thead><tbody>");
+            i += 2;
+            while i < lines.len() {
+                let row = lines[i].trim();
+                if !row.starts_with('|') {
+                    break;
+                }
+                st.ops += 1;
+                out.push_str("<tr>");
+                for cell in cells(row) {
+                    out.push_str("<td>");
+                    inline(cell, out, st, per_char, editorial);
+                    out.push_str("</td>");
+                }
+                out.push_str("</tr>");
+                i += 1;
+            }
+            out.push_str("</tbody></table>\n");
             continue;
         }
         if indent < 4
@@ -196,7 +267,7 @@ fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
                     }
                 }
                 out.push_str("<li>");
-                inline(&body.join("\n"), out, st, per_char);
+                inline(&body.join("\n"), out, st, per_char, editorial);
                 out.push_str("</li>");
             }
             out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
@@ -341,55 +412,81 @@ fn next_where(c: &[char], pick: impl Fn(usize) -> bool) -> Vec<usize> {
     next
 }
 
-fn inline(s: &str, out: &mut String, stats: &mut Stats, per_char: usize) {
+fn inline(s: &str, out: &mut String, stats: &mut Stats, per_char: usize, editorial: bool) {
     let chars: Vec<char> = s.chars().collect();
-    let c = &chars;
-    // Tables d'un texte, calculées une fois : un lien se juge ensuite en
-    // temps constant, même après mille `[` qui partagent le même `]`.
-    // Le `]` suivant (non échappé).
-    let next_close = next_where(c, |i| c[i] == ']' && (i == 0 || c[i - 1] != '\\'));
-    // La fin d'une adresse : le premier `)` ou blanc suivant.
-    let next_stop = next_where(c, |i| c[i] == ')' || c[i].is_whitespace());
-    // Le premier caractère refusé dans une adresse.
-    let next_bad = next_where(c, |i| url_bad_char(c[i]));
-    // Le premier `:`, `/`, `?` ou `#` : la tête d'une adresse relative.
-    let next_head = next_where(c, |i| matches!(c[i], ':' | '/' | '?' | '#'));
-    // Position en octets de chaque caractère.
-    let mut bytes = Vec::with_capacity(c.len() + 1);
-    let mut b = 0;
-    bytes.push(0);
-    for ch in c {
-        b += ch.len_utf8();
-        bytes.push(b);
-    }
+    let t = Tables::new(&chars, editorial);
     let mut ctx = Ctx {
-        c,
-        next_close: &next_close,
-        next_stop: &next_stop,
-        next_bad: &next_bad,
-        next_head: &next_head,
-        bytes: &bytes,
+        c: &chars,
+        t: &t,
         ops: 0,
-        fuel: FUEL_BASE + per_char * c.len(),
+        fuel: FUEL_BASE + per_char * chars.len(),
         exhausted: false,
+        editorial,
     };
-    spans(&mut ctx, 0, c.len(), 0, false, out);
+    spans(&mut ctx, 0, chars.len(), 0, false, out);
     stats.ops += ctx.ops;
     stats.exhausted |= ctx.exhausted;
+}
+
+/// Tables d'un texte, calculées une fois : un lien ou une image se juge
+/// ensuite en temps constant, même après mille `[` qui partagent le même
+/// `]`.
+struct Tables {
+    /// Le `]` suivant (non échappé).
+    next_close: Vec<usize>,
+    /// La fin d'une adresse : le premier `)` ou blanc suivant.
+    next_stop: Vec<usize>,
+    /// Le premier caractère refusé dans une adresse.
+    next_bad: Vec<usize>,
+    /// Le premier `:`, `/`, `?` ou `#` : la tête d'une adresse relative.
+    next_head: Vec<usize>,
+    /// Mode éditorial seulement : le `"` suivant (fin d'un titre d'image)
+    /// et le `}` suivant (fin d'une taille) ; vides sinon.
+    next_quote: Vec<usize>,
+    next_brace: Vec<usize>,
+    /// Position en octets de chaque caractère.
+    bytes: Vec<usize>,
+}
+
+impl Tables {
+    fn new(c: &[char], editorial: bool) -> Tables {
+        let mut bytes = Vec::with_capacity(c.len() + 1);
+        let mut b = 0;
+        bytes.push(0);
+        for ch in c {
+            b += ch.len_utf8();
+            bytes.push(b);
+        }
+        Tables {
+            next_close: next_where(c, |i| c[i] == ']' && (i == 0 || c[i - 1] != '\\')),
+            next_stop: next_where(c, |i| c[i] == ')' || c[i].is_whitespace()),
+            next_bad: next_where(c, |i| url_bad_char(c[i])),
+            next_head: next_where(c, |i| matches!(c[i], ':' | '/' | '?' | '#')),
+            next_quote: if editorial {
+                next_where(c, |i| c[i] == '"')
+            } else {
+                Vec::new()
+            },
+            next_brace: if editorial {
+                next_where(c, |i| c[i] == '}')
+            } else {
+                Vec::new()
+            },
+            bytes,
+        }
+    }
 }
 
 /// Ce que partagent les appels de `spans` d'un même texte.
 struct Ctx<'a> {
     c: &'a [char],
-    next_close: &'a [usize],
-    next_stop: &'a [usize],
-    next_bad: &'a [usize],
-    next_head: &'a [usize],
-    bytes: &'a [usize],
+    t: &'a Tables,
     /// Opérations faites, et au plus.
     ops: usize,
     fuel: usize,
     exhausted: bool,
+    /// Mode éditorial : liens sans `rel`, images.
+    editorial: bool,
 }
 
 impl Ctx<'_> {
@@ -407,7 +504,7 @@ impl Ctx<'_> {
     /// [`safe_url`], en temps constant, sans copie.
     fn url_ok(&self, s: usize, e: usize) -> bool {
         let c = self.c;
-        if s >= e || self.bytes[e] - self.bytes[s] > MAX_URL || self.next_bad[s] < e {
+        if s >= e || self.t.bytes[e] - self.t.bytes[s] > MAX_URL || self.t.next_bad[s] < e {
             return false;
         }
         let has = |p: &str| e - s >= p.len() && p.chars().enumerate().all(|(i, x)| c[s + i] == x);
@@ -417,7 +514,7 @@ impl Ctx<'_> {
         if has("//") {
             return false;
         }
-        let h = self.next_head[s];
+        let h = self.t.next_head[s];
         !(h < e && c[h] == ':')
     }
 }
@@ -597,11 +694,20 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
             k += n;
             continue;
         }
+        if ch == '!' && ctx.editorial && !in_link && c.get(k + 1) == Some(&'[') && k + 1 < end && !ctx.exhausted {
+            ctx.ops += 1;
+            if let Some(img) = image_at(ctx, k, end) {
+                flush(&mut text, out);
+                img.write(out);
+                k = img.end;
+                continue;
+            }
+        }
         if ch == '[' && !in_link && depth < MAX_DEPTH && !ctx.exhausted {
-            let j = ctx.next_close[k + 1];
+            let j = ctx.t.next_close[k + 1];
             if j != bad_close && j < end && j > k + 1 {
                 let url_end = if c.get(j + 1) == Some(&'(') {
-                    let e = ctx.next_stop[j + 2];
+                    let e = ctx.t.next_stop[j + 2];
                     (e < end && c[e] == ')').then_some(e)
                 } else {
                     None
@@ -612,7 +718,11 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
                         out.push_str("<a href=\"");
                         let url: String = c[j + 2..e].iter().collect();
                         escape(&url, out);
-                        out.push_str("\" rel=\"nofollow ugc\">");
+                        out.push_str(if ctx.editorial {
+                            "\">"
+                        } else {
+                            "\" rel=\"nofollow ugc\">"
+                        });
                         spans(ctx, k + 1, j, depth + 1, true, out);
                         out.push_str("</a>");
                         k = e + 1;
@@ -627,6 +737,138 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
         k += 1;
     }
     flush(&mut text, out);
+}
+
+/// Une image éditoriale : `![alt](/chemin "titre"){width=N height=M}`.
+struct Image {
+    alt: String,
+    url: String,
+    title: Option<String>,
+    size: Option<(u32, u32)>,
+    /// Position qui suit l'image.
+    end: usize,
+}
+
+impl Image {
+    fn write(&self, out: &mut String) {
+        out.push_str("<img src=\"");
+        escape(&self.url, out);
+        out.push_str("\" alt=\"");
+        escape(&self.alt, out);
+        out.push('"');
+        if let Some((w, h)) = self.size {
+            out.push_str(&format!(" width=\"{w}\" height=\"{h}\""));
+        }
+        out.push_str(" loading=\"lazy\" decoding=\"async\">");
+    }
+}
+
+/// L'image qui commence en `c[k]` (`!`), avant `end`, jugée en temps
+/// constant par les tables du texte (le `]`, la fin de l'adresse, le `"`
+/// et le `}` suivants) : l'adresse est un chemin de même origine (`/...`,
+/// jamais `//`), admis comme celle d'un lien ; le titre tient en
+/// `MAX_TITLE` caractères, la taille en 40.
+fn image_at(ctx: &Ctx, k: usize, end: usize) -> Option<Image> {
+    let c = ctx.c;
+    let t = ctx.t;
+    let j = t.next_close[k + 2];
+    if j >= end || j + 1 >= end || c[j + 1] != '(' {
+        return None;
+    }
+    let s = j + 2;
+    let e = t.next_stop[s];
+    if e >= end || !ctx.url_ok(s, e) || c[s] != '/' || c.get(s + 1) == Some(&'/') {
+        return None;
+    }
+    let mut title = None;
+    let mut p = e;
+    if c[p] == ' ' && p + 1 < end && c[p + 1] == '"' {
+        let q = t.next_quote[p + 2];
+        if q >= end || q - (p + 2) > MAX_TITLE {
+            return None;
+        }
+        title = Some(c[p + 2..q].iter().collect::<String>());
+        p = q + 1;
+    }
+    if p >= end || c[p] != ')' {
+        return None;
+    }
+    p += 1;
+    let mut size = None;
+    if p < end && c[p] == '{' {
+        let q = t.next_brace[p];
+        if q < end && q - p <= 40 {
+            let inner: String = c[p + 1..q].iter().collect();
+            size = image_size(&inner);
+            if size.is_some() {
+                p = q + 1;
+            }
+        }
+    }
+    Some(Image {
+        alt: c[k + 2..j].iter().filter(|&&x| x != '\\').collect(),
+        url: c[s..e].iter().collect(),
+        title,
+        size,
+        end: p,
+    })
+}
+
+/// `width=800 height=450` : deux entiers de 1 à 10 000.
+fn image_size(s: &str) -> Option<(u32, u32)> {
+    let mut w = None;
+    let mut h = None;
+    for part in s.split_whitespace() {
+        let (k, v) = part.split_once('=')?;
+        let n: u32 = v.parse().ok().filter(|n| (1..=10_000).contains(n))?;
+        match k {
+            "width" => w = Some(n),
+            "height" => h = Some(n),
+            _ => return None,
+        }
+    }
+    Some((w?, h?))
+}
+
+/// Le paragraphe n'est qu'une image.
+fn lone_image(text: &str) -> Option<Image> {
+    let t = text.trim();
+    if !t.starts_with("![") {
+        return None;
+    }
+    let c: Vec<char> = t.chars().collect();
+    let tables = Tables::new(&c, true);
+    let ctx = Ctx {
+        c: &c,
+        t: &tables,
+        ops: 0,
+        fuel: 0,
+        exhausted: false,
+        editorial: true,
+    };
+    image_at(&ctx, 0, c.len()).filter(|img| img.end == c.len())
+}
+
+/// `|---|:---:|` : la ligne qui sépare l'en-tête d'un tableau.
+fn table_rule(t: &str) -> bool {
+    t.starts_with('|') && t.contains('-') && t.chars().all(|x| matches!(x, '|' | '-' | ':' | ' '))
+}
+
+/// Les cellules d'une ligne de tableau (`\|` reste dans la cellule).
+fn cells(row: &str) -> Vec<&str> {
+    let inner = row.trim().strip_prefix('|').unwrap_or(row);
+    let inner = inner.strip_suffix('|').filter(|r| !r.ends_with('\\')).unwrap_or(inner);
+    let mut out = Vec::new();
+    let mut start = 0;
+    let b = inner.as_bytes();
+    for (i, &x) in b.iter().enumerate() {
+        if x == b'|' && (i == 0 || b[i - 1] != b'\\') {
+            out.push(inner[start..i].trim());
+            start = i + 1;
+        }
+    }
+    out.push(inner[start..].trim());
+    out
 }
 
 /// Rend `src` dans une chaîne neuve.
@@ -833,6 +1075,77 @@ mod tests {
         }
     }
 
+    fn ed(s: &str) -> String {
+        let mut out = String::new();
+        render_editorial(s, &mut out);
+        out
+    }
+
+    /// Mode éditorial (30 décembre 2026, site zockerfux) : liens sans `rel`,
+    /// images de même origine, figure et légende, tableaux simples.
+    #[test]
+    fn editorial_text_has_followed_links_images_and_tables() {
+        assert_eq!(
+            ed("[Guide](/spiele/zelda/)"),
+            "<p><a href=\"/spiele/zelda/\">Guide</a></p>\n"
+        );
+        assert_eq!(
+            md("[Guide](/spiele/zelda/)"),
+            "<p><a href=\"/spiele/zelda/\" rel=\"nofollow ugc\">Guide</a></p>\n"
+        );
+        assert_eq!(
+            ed("![Karte \"Hyrule\"](/img/karte.webp \"Die Karte\"){width=800 height=450}"),
+            "<figure><img src=\"/img/karte.webp\" alt=\"Karte &quot;Hyrule&quot;\" width=\"800\" height=\"450\" loading=\"lazy\" decoding=\"async\"><figcaption>Die Karte</figcaption></figure>\n"
+        );
+        assert_eq!(
+            ed("Vorher ![a](/i.png) nachher"),
+            "<p>Vorher <img src=\"/i.png\" alt=\"a\" loading=\"lazy\" decoding=\"async\"> nachher</p>\n"
+        );
+        // Une image d'une autre origine, ou une adresse refusée : pas d'image.
+        for bad in [
+            "![a](https://evil.example/x.png)",
+            "![a](//evil.example/x.png)",
+            "![a](javascript:alert(1))",
+            "![a](x.png)",
+            "![a](/x\u{202e}.png)",
+        ] {
+            let h = ed(bad);
+            assert!(!h.contains("<img"), "{bad}: {h}");
+        }
+        // Le visiteur n'a jamais d'image.
+        assert!(!md("![a](/i.png)").contains("<img"));
+        // Taille fausse : ignorée, le texte reste.
+        assert!(ed("![a](/i.png){width=0 height=9}").contains("{width=0 height=9}"));
+        assert_eq!(
+            ed("| Boss | Ort |\n|---|:---:|\n| Margit | Burg <b> |\n| **Godrick** | Sturm\\|vale |\n\nDanach."),
+            "<table><thead><tr><th>Boss</th><th>Ort</th></tr></thead><tbody><tr><td>Margit</td><td>Burg &lt;b&gt;</td></tr><tr><td><strong>Godrick</strong></td><td>Sturm|vale</td></tr></tbody></table>\n<p>Danach.</p>\n"
+        );
+        assert!(!md("| a |\n|---|\n| b |").contains("<table"));
+    }
+
+    /// Le mode éditorial reste linéaire sur les charges pathologiques, et
+    /// sur des images qui ne se ferment pas.
+    #[test]
+    fn editorial_rendering_stays_linear() {
+        let n = 64 * 1024;
+        let mut loads = pathological(n);
+        let rep = |u: &str| u.repeat(n / u.chars().count() + 1).chars().take(n).collect::<String>();
+        loads.push(("images open", rep("![a](/b")));
+        loads.push(("images title", rep("![a](/b \"")));
+        loads.push(("images size", rep("![a](/b){width=1")));
+        loads.push(("tables", rep("| a |\n|---|\n")));
+        for (name, s) in loads {
+            let mut out = String::new();
+            let st = render_counted(&s, &mut out, FUEL_PER_CHAR, true);
+            assert!(!st.exhausted, "{name}");
+            assert!(
+                st.ops <= OPS_PER_CHAR * s.chars().count() + FUEL_BASE,
+                "{name}: {} ops",
+                st.ops
+            );
+        }
+    }
+
     /// Temps linéaire : 200 000 marques sans fermeture.
     #[test]
     fn pathological_inputs_stay_fast() {
@@ -847,7 +1160,7 @@ mod tests {
 
     fn counted(s: &str) -> (String, Stats) {
         let mut out = String::new();
-        let st = render_counted(s, &mut out, FUEL_PER_CHAR);
+        let st = render_counted(s, &mut out, FUEL_PER_CHAR, false);
         (out, st)
     }
 
@@ -1044,7 +1357,7 @@ mod tests {
     fn an_exhausted_budget_leaves_escaped_text() {
         let s = "**a** [x](/y) `c` <b> ".repeat(2000);
         let mut out = String::new();
-        let st = render_counted(&s, &mut out, 0);
+        let st = render_counted(&s, &mut out, 0, false);
         assert!(st.exhausted);
         assert!(st.ops <= FUEL_BASE + (MAX_DEPTH + 2) * s.len());
         check_closed(&out, &s);

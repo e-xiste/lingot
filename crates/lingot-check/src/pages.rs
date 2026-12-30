@@ -4744,6 +4744,21 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            // 30 décembre 2026 : le chemin local d'une meta d'image, absolu
+            // sur `[seo] origin`.
+            TNode::SeoOrigin { span } => {
+                if c.origin {
+                    out.push(Op::SeoOrigin);
+                } else {
+                    c.err(
+                        "E0505",
+                        *span,
+                        "a local path in `og:image` or `twitter:image` is made absolute on `[seo] origin`, and `lingot.toml` declares no `[seo]`",
+                        "declare the public address in `lingot.toml`: `[seo]` then `origin = \"https://example.com\"`; or write an absolute address: `content=\"https://example.com/img/cover.webp\"`",
+                    );
+                    ok = false;
+                }
+            }
             // Rapport n° 65, n8 : des étapes dont aucun lien ne mène à une
             // page de l'application n'auraient jamais d'étape courante.
             TNode::StepsAt { span } => {
@@ -4865,7 +4880,30 @@ fn compile_nodes(
             TNode::Out { path, ctx, span } => match resolve(c, env, path, *span) {
                 // `{{markdown x}}` (10 décembre 2026) : un texte, jamais un
                 // nombre, une date ou une énumération.
-                Some(Resolved::Scalar(_, ty)) if *ctx == EscCtx::Markdown && ty != ColType::Text => {
+                // 30 décembre 2026 : l'image d'une page, un chemin écrit
+                // derrière `[seo] origin`.
+                Some(Resolved::Scalar(_, ty)) if *ctx == EscCtx::OriginPath && (ty != ColType::Text || !c.origin) => {
+                    let p = path.join(".");
+                    if c.origin {
+                        c.err(
+                            "E0505",
+                            *span,
+                            format!("`{p}` in `og:image` or `twitter:image` is not `text`"),
+                            format!("the image of a page is a path of the site held in a `text` column, `/img/cover.webp`; Lingot writes it after `[seo] origin`: `content=\"{{{{{p}}}}}\"` with a `text` value"),
+                        );
+                    } else {
+                        c.err(
+                            "E0505",
+                            *span,
+                            format!("`{p}` in `og:image` or `twitter:image` is made absolute on `[seo] origin`, and `lingot.toml` declares no `[seo]`"),
+                            "declare the public address in `lingot.toml`: `[seo]` then `origin = \"https://example.com\"`",
+                        );
+                    }
+                    ok = false;
+                }
+                Some(Resolved::Scalar(_, ty))
+                    if matches!(ctx, EscCtx::Markdown | EscCtx::MarkdownEditorial) && ty != ColType::Text =>
+                {
                     c.err(
                         "E0505",
                         *span,
