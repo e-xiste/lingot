@@ -512,6 +512,22 @@ impl PagedCachedFile {
         self.read_cache_bytes.load(Ordering::Acquire) + self.write_buffer_bytes.load(Ordering::Acquire)
     }
 
+    // Lingot (issue #42) : écrit dans le fichier les pages que des
+    // validations sans `fsync` ont laissées dans le tampon, les plus
+    // anciennes d'abord, jusqu'à n'en garder que `keep` octets. C'est
+    // l'écriture que `read` fait déjà quand le cache déborde : le fichier ne
+    // les désigne pas tant qu'aucune validation durable n'a eu lieu.
+    pub(crate) fn write_back(&self, keep: usize) -> Result<usize> {
+        if !self.committed_pages_buffered.load(Ordering::Acquire) {
+            return Ok(0);
+        }
+        let held = self.write_buffer_bytes.load(Ordering::Acquire);
+        if held <= keep {
+            return Ok(0);
+        }
+        self.flush_buffered_pages(held - keep)
+    }
+
     #[allow(clippy::unused_self)]
     pub(crate) fn cache_stats(&self) -> CacheStats {
         #[cfg(not(feature = "cache_metrics"))]

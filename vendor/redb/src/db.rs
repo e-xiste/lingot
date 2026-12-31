@@ -882,6 +882,19 @@ impl Database {
         self.mem.cached_bytes()
     }
 
+    /// Lingot (issue #42) : écrit d'avance les pages des validations sans
+    /// `fsync`, sauf `keep` octets, sans attendre le disque. Rend les octets
+    /// écrits. Une écriture en échec laisse la page dans le tampon.
+    pub fn write_back(&self, keep: usize) -> core::result::Result<usize, StorageError> {
+        self.mem.write_back(keep)
+    }
+
+    /// Lingot (issue #42) : attend que ce qu'a écrit `write_back` soit sur le
+    /// disque. Ne valide rien. Un échec ferme la base, comme tout `fsync`.
+    pub fn sync_written(&self) -> core::result::Result<(), StorageError> {
+        self.mem.sync_written()
+    }
+
     /// Opens the specified file as a redb database.
     /// * if the file does not exist, or is an empty file, a new database will be initialized in it
     /// * if the file is a valid redb database, it will be opened

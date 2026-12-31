@@ -1356,6 +1356,15 @@ impl TransactionalMemory {
         self.storage.cached_bytes()
     }
 
+    // Lingot (issue #42).
+    pub(crate) fn write_back(&self, keep: usize) -> Result<usize> {
+        self.storage.write_back(keep)
+    }
+
+    pub(crate) fn sync_written(&self) -> Result {
+        self.storage.sync_file()
+    }
+
     pub(crate) fn clear_read_cache(&self) {
         self.storage.invalidate_cache_all();
     }

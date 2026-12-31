@@ -530,6 +530,24 @@ impl Store {
         (before, db.cached_bytes())
     }
 
+    /// Écrit d'avance les pages que le prochain point de reprise écrirait
+    /// d'un coup (#42), sauf les `keep` octets les plus récents. Rend les
+    /// octets écrits.
+    pub fn write_back(&self, keep: usize) -> Result<usize, StoreError> {
+        match self.shared().db.as_ref() {
+            Some(db) => Ok(db.write_back(keep)?),
+            None => Ok(0),
+        }
+    }
+
+    /// Attend que les pages écrites par `write_back` soient sur le disque.
+    pub fn sync_written(&self) -> Result<(), StoreError> {
+        match self.shared().db.as_ref() {
+            Some(db) => Ok(db.sync_written()?),
+            None => Ok(()),
+        }
+    }
+
     /// Rang de validation d'une lecture : celui que `read` a relevé avant
     /// d'ouvrir sa transaction (`ReadTx::seq`).
     pub fn seq(&self) -> u64 {

@@ -286,3 +286,71 @@ fn a_cold_backup_of_a_crashed_base_holds_the_replayed_writes_and_no_log_id() {
         "the backup kept the log id"
     );
 }
+
+/// L'écriture d'avance (#42) : un autre fil écrit sans cesse dans le fichier
+/// les pages des validations sans `fsync`, celles de la transaction en cours
+/// comprises. Un arrêt brutal à n'importe quel moment rend chaque écriture
+/// confirmée, et rien d'autre.
+#[test]
+fn pages_written_ahead_never_change_what_a_crash_leaves() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    const KEYS: u32 = 3000;
+    let dir = tmp("ahead");
+    let path = dir.join("db.redb");
+    let store = open(&path);
+    let value = |k: u32, n: u32| format!("{k}:{n}:{}", "x".repeat((k % 700) as usize)).into_bytes();
+    let mut want: Vec<Option<Vec<u8>>> = vec![None; KEYS as usize];
+    let (done, written) = (AtomicBool::new(false), AtomicUsize::new(0));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                written.fetch_add(store.write_back(0).unwrap(), Ordering::Relaxed);
+                store.sync_written().unwrap();
+            }
+        });
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for n in 0..4000u32 {
+            let mut ops = Vec::new();
+            for _ in 0..4 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let k = (seed % u64::from(KEYS)) as u32;
+                ops.push((k, !(seed >> 40).is_multiple_of(8)));
+            }
+            let apply = |w: &lingot_store::WriteTx, n: u32| -> Result<(), lingot_store::StoreError> {
+                for &(k, put) in &ops {
+                    if put {
+                        w.put(t(), &key(k), &value(k, n))?;
+                    } else {
+                        w.del(t(), &key(k))?;
+                    }
+                }
+                Ok(())
+            };
+            // Une transaction sur sept échoue après avoir écrit : rien n'en reste.
+            if n % 7 == 3 {
+                let r: Result<(), lingot_store::StoreError> = store.write(true, |w| {
+                    apply(w, n + 1_000_000)?;
+                    Err(lingot_store::StoreError("undone".into()))
+                });
+                assert!(r.is_err());
+            } else {
+                store.write(true, |w| apply(w, n)).unwrap();
+                for &(k, put) in &ops {
+                    want[k as usize] = put.then(|| value(k, n));
+                }
+            }
+            if n % 400 == 399 {
+                let copy = crash_copy(&path, &format!("copy{n}.redb"));
+                let reopened = open(&copy);
+                for k in 0..KEYS {
+                    assert_eq!(get(&reopened, k), want[k as usize], "key {k} after write {n}");
+                    assert_eq!(get(&store, k), want[k as usize], "key {k}, live, after write {n}");
+                }
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+    });
+    assert!(written.load(Ordering::Relaxed) > 0, "pages were written ahead");
+}

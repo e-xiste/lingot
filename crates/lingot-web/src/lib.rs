@@ -35,6 +35,7 @@ pub mod tls;
 #[cfg(target_os = "linux")]
 pub mod upgrade;
 mod uploads;
+mod writeback;
 pub mod writer;
 
 use app::{App, Live};
@@ -1306,6 +1307,7 @@ pub async fn serve_with<R>(
     let batches = batches::start(app.clone());
     let retention = retention::start(app.clone());
     let sampler = monitor::run::start(app.clone());
+    let writeback = writeback::start(app.clone());
     // Chaque connexion tient un émetteur jusqu'à sa fin : la réception rend
     // `None` quand il n'en reste aucune.
     let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
@@ -1434,7 +1436,7 @@ pub async fn serve_with<R>(
     app.stopping.send_replace(true);
     // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
     // sortant interrompu repart au démarrage suivant.
-    drop((schedules, effects, batches, retention, sampler));
+    drop((schedules, effects, batches, retention, sampler, writeback));
     let left = alive.downgrade();
     drop(alive);
     // Chaque connexion se ferme d'elle-même au plus tard à la fin du délai ;

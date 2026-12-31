@@ -7282,3 +7282,30 @@ Chaque module a coûté un crate Rust, `lingot ext build`, de 20 à 50 Ko de Web
 **Reste.** À 150 par seconde et à saturation, les arrêts viennent du point de reprise, qui écrit d'un coup les pages accumulées. Le débit des recherches n'a pas été re-mesuré ; les essais bornent les lignes lues.
 
 **Face à l'objectif.** *Performance* : les modifications au 99ᵉ centile gagnent un facteur 3 à 10 au débit d'une application réelle, et le disque écrit deux à six fois moins. *Rapidité et coût de développement* : rien à savoir ni à régler, l'agent écrit `contains` comme avant. *Capacité* : inchangée. Coût assumé : le retour à un binaire antérieur est fermé, et une recherche lit quelques clés de plus.
+
+## Pages écrites d'avance entre deux points de reprise (31 décembre 2026, #42)
+
+**Constat.** Une fois l'index de trigrammes à deux niveaux, les arrêts restants viennent du point de reprise. Une écriture confirmée est dans le journal, mais ses pages attendent en mémoire ; toutes les 5 s ou 8 Mio de journal, une validation durable les écrit d'un coup, et les écritures suivantes attendent. À 400 modifications éparses par seconde sur un million de notes : 1,38 s au 99ᵉ centile, et le débit demandé n'est pas tenu.
+
+**Décision.** Un fil du serveur (`lingot-writeback`) écrit ces pages au fil de l'eau : toutes les 100 ms, les plus anciennes, en gardant 8 Mio en mémoire ; il attend le disque (`fdatasync`) tous les 4 Mio. Garder les plus récentes évite d'écrire plusieurs fois les racines et les branches, que chaque écriture remplace.
+
+**redb.** `vendor/redb` reçoit deux méthodes, `Database::write_back` et `Database::sync_written`. La première appelle la fonction que redb emploie déjà quand son cache déborde (`flush_buffered_pages`) : aucun chemin d'écriture neuf.
+
+**Sûreté.** Une page écrite d'avance n'est désignée par aucune validation durable : après un arrêt brutal, la base repart de la dernière validation durable et rejoue le journal, comme avant. Un échec d'écriture laisse la page en mémoire ; un échec de `fdatasync` ferme la base, comme au point de reprise. Vérifié :
+- `tests/wal.rs` : 4 000 transactions pendant qu'un autre fil écrit sans cesse tout le tampon, transactions défaites comprises, et dix copies prises en route puis rouvertes ;
+- vrai serveur, 64 clients, huit `kill -9` à des moments aléatoires : 19 202 notes confirmées, aucune perdue.
+
+Une coupure de courant n'a pas été essayée : `kill -9` laisse au système ce qu'il avait en mémoire.
+
+**Mesures.** Modifications éparses à débit fixe, 25 s par tir ; chaque valeur est un tir.
+
+| Débit | p99 sans | p99 avec |
+|---|---|---|
+| 150/s | 262 et 586 ms | **81 et 129 ms** |
+| 400/s | 1 380 ms, débit non tenu | **174 et 430 ms** |
+
+Banc de Notes à 64 connexions, deux tirs : W1 et W2 stables (p99 de W2 : 60 à 62 ms des deux côtés), W3 (créations dans le grand carnet) de 2 667 et 2 873 à 3 612 et 3 573 créations par seconde. Réglages écartés : attendre le disque tous les 2 Mio, avec un passage toutes les 50 ms, double les octets écrits et ne gagne rien.
+
+**Reste.** À saturation (64 clients sans pause, notes éparses), des arrêts de plusieurs secondes demeurent. #42 reste ouverte.
+
+**Face à l'objectif.** *Performance* : l'attente au 99ᵉ centile baisse de trois à huit fois aux débits élevés, sans recul mesuré ailleurs. *Rapidité et coût de développement* : rien à savoir ni à régler. *Capacité* : inchangée. Défavorable : deux méthodes de plus à reporter à chaque montée de version de redb.
