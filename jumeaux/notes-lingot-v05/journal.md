@@ -1,6 +1,6 @@
 # Journal : Notes en Lingot (v05, agent A)
 
-Début : 2026-12-31 03:23:54 (heure du serveur).
+Début : 2026-12-31 03:23:54 (heure du serveur). Fin : 2026-12-31 11:04:36 (durée ~27 min).
 
 ## Ressources MCP lues (octets)
 
@@ -47,6 +47,14 @@ Début : 2026-12-31 03:23:54 (heure du serveur).
 5. 03:31 — réussi.
 6. 03:33 — prototype de l'index de trigrammes : E0306 (`[operator]` manquant : fix tel quel), E0406 (`scan` inutile sous `operator` : fix tel quel) ; puis réussi.
 7. 03:40 — réussi (colonnes `max_bytes`).
+8. 03:41 — réussi (vue `me` pour `/api/me` : la vue `who` du gabarit est `public`, elle répondait 404 sans jeton au lieu de 401).
+9. 03:43 — réussi (mots-clés de la note dans un `<div>` : un `<form>` dans un `<p>` fermait le `<p>` et sortait `keyword-remove` de l'élément `keyword`, vu dans Chrome).
+10. 03:45 — échec : E0409 (`json_each` joint à `notes` non rattachée au compte : `where can_edit(n.notebook_id)`, ou valeurs reprises des paramètres dans `create_note`), E0207 (alias `k` déjà pris dans `columns`).
+11. 03:45 — échec : E0607 (deux vues sur une route sans les mêmes paramètres : fix tel quel).
+12. 03:46 — réussi, avec une note (vue `notebook_notes_kw` qui lit `notes` sans la borne du carnet : `n.notebook_id = :notebook_id` ajouté).
+13. 03:46 — réussi.
+
+Bilan : 15 `lingot check` (prototype compris), 7 en échec. Les corrections proposées ont compilé telles quelles sauf pour E0305 (j'ai choisi la seconde voie proposée, `unscoped (members)`) et E0223/E0409 (forme adaptée).
 
 ## Blocages et contournements
 
@@ -62,3 +70,24 @@ Début : 2026-12-31 03:23:54 (heure du serveur).
 - Terme refusé dans la page : la vue `search_term` projette un drapeau `ok` (un `check` de vue rendrait une page d'erreur sans `form-error`).
 - Rappels : `n.remind_on >= '0001-01-01'` plutôt que `is not null`, pour borner l'index (notebook_id, remind_on).
 - Import : `import.py` convertit l'annexe C en un CSV par table (auth_user, profiles, members avec id, notes + ft, versions, keywords avec compteurs, note_keywords), puis `lingot import`. Hachage réduit (`import_password_cost = "reduced"`).
+- Filtre `?keyword=` sur le carnet de 200 000 notes : 780 ms à froid (parcours du carnet avec un `exists` par note). Corrigé par une seconde vue lue depuis l'index des liens (`note_keywords` avec carnet, épingle et date recopiés), choisie par `load ... when (:keyword is not null) or ...` : 0,5 ms. ~10 min.
+- `curl` réécrit par RTK (sortie tronquée) : `rtk proxy curl`. Pas de générateur de charge installé : petit client Node (keep-alive, 64 connexions).
+
+## Vérifications faites
+
+- Suites maison (Python, HTTP brut = navigateur sans JavaScript ; jetons CSRF lus dans les formulaires) : pages et testids, toutes les règles de validation (entrées invalides comprises), droits owner/editor/reader/étranger (boutons absents, requêtes forgées refusées, 404 au non-membre), versions, conflit (formulaire et 409), restauration, épingles, mots-clés et compteurs, rappels et retard, recherche (milieu de mot, termes refusés, cloisonnement), pièces jointes (octets exacts, en-têtes, 2 Mio pile admis, 2 Mio + 1 refusé, vide refusé, 10 au plus), pagination (chaque ligne une fois avec insertion entre deux pages : carnet, filtre mot-clé, recherche, rappels, historique), API complète (formes exactes, codes et statuts, curseur forgé, `limit` vide ou hors bornes), CSRF (sans jeton : 403, origine étrangère : 403), cookies `HttpOnly`, CSP.
+- Concurrence : 10 PUT simultanés sur la même version → 1 × 200 + 9 × 409 ; restaurations simultanées → numéros distincts ; 40 créations simultanées → compteur +40 exact, compteurs de mots-clés exacts après 15 suppressions simultanées.
+- Chrome headless, JavaScript désactivé (CDP) : inscription, carnet, note, mot-clé, épingle, modification, recherche refusée puis trouvée, déconnexion ; capture d'écran relue.
+- `run.sh import` puis `run.sh start` depuis un clone propre (petit jeu), connexion d'un compte importé, noms accentués, virgules, guillemets et balisage rendus échappés ; données importées comparées à l'octet au CSV par l'API.
+- Grand jeu généré (1 000 000 de notes, 200 000 dans un carnet à 5 000 membres) : import 2 min 22 s, mesures dans `LIVRAISON.md`.
+
+## Non vérifié
+
+- La suite cachée elle-même ; le comportement au-delà de 1 000 inscriptions ou échecs de connexion par minute depuis une adresse (limite de Lingot).
+- Les mesures sur la machine du banc (les miennes partagent 4 cœurs avec le générateur de charge).
+
+## Bilan
+
+- Fichiers écrits : 6 `.lingot` (717 lignes), 12 gabarits HTML (312), 1 `lingot.toml` (33), 1 CSS (24), 1 shell `run.sh` (25), 1 Python `import.py` (78), plus `LIVRAISON.md` et ce journal. 0 JavaScript.
+- `unscoped` : 3, tous `unscoped (members)` sur `invite_member`, `change_role`, `transfer_owner` : le rôle donné par l'`owner` doit survivre à son changement de rôle (le transfert de propriété fait de l'ancien `owner` un `editor`) ; c'est la seconde voie que propose E0305.
+- Documentation lue : 122 310 octets (30 ressources + la liste initiale).
