@@ -1,6 +1,6 @@
 # Lingot
 
-> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: not for production.
+> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: the language will still change before v1.
 
 The binary serves the application (HTTP, redb storage, no JavaScript written by the application) and also ships an MCP server that teaches the language to an agent. The site is in English at the root and in French under /fr/.
 
@@ -35,6 +35,7 @@ The binary speaks MCP over standard input and output: `lingot mcp`. With Claude 
 - [Notes: Lingot versus Symfony](https://lingot.run/demos/notes/): Shared notebooks written twice blind, in Lingot and in Symfony, from the same specification and the same suite of 155 tests. Development, load, and what Symfony does better.
 - [Bookings: Lingot versus Symfony](https://lingot.run/demos/reservations/): The same appointment booking app written twice, blind, in Lingot and in Symfony, from the same specification and against the same suite of 312 tests. Development, load, and what Symfony does better.
 - [Todo: Lingot versus Symfony](https://lingot.run/demos/todo/): The to-do list of the proof of concept, written blind in Lingot and in Symfony, measured again on 19 December 2026 with the shared tool of the demos. Development, load on a million tasks, and what Symfony does better.
+- [References](https://lingot.run/references/): Production sites written in Lingot and served by its binary.
 - [POC](https://lingot.run/poc/): Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations.
 - [Progress](https://lingot.run/progress/): What is done, what is in progress and what remains before a complete framework, updated with every delivery.
 - [Source code](https://github.com/e-xiste/lingot): MIT license.

@@ -248,3 +248,11 @@ tbody th { font-weight: 600; }
 }
 
 }
+
+/* Neuf entrées ne tiennent pas dans le rail vertical d'un écran bas : il se resserre, puis défile. */
+@media (min-width: 56.01rem) and (max-height: 48rem) {
+  .rail { padding: 0.5rem 0; overflow-y: auto; }
+  .rail-logo { margin-bottom: 0.4rem; }
+  .rail nav { gap: 0.1rem; }
+  .rail nav a { padding: 0.35rem 0.2rem; gap: 0.1rem; }
+}

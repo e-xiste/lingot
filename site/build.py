@@ -69,6 +69,7 @@ def icon(name: str) -> str:
         "progress": '<path d="M5 21V4h12l-2.5 4 2.5 4H5"/>',
         "components": '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 13v7M13 16.5h7"/>',
         "demos": '<path d="M3 5h18v12H3z"/><path d="M8 21h8M12 17v4"/><path d="m10 8 4 3-4 3z"/>',
+        "references": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.7 4.200 5.700 4.200 9s-1.200 6.300-4.200 9c-3-2.700-4.200-5.700-4.200-9S9 5.700 12 3z"/>',
         "github": '<path d="M9 19c-4 1.2-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.4 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.700 5.500 6-.6.6-.6 1.2-.5 2V21"/>',
     }
     return (
@@ -85,7 +86,7 @@ LOGO = (
 LANGS = {
     "en": {
         "prefix": "",
-        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Components", "components"), ("demos", "/demos/", "Demos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
+        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Components", "components"), ("demos", "/demos/", "Demos", "demos"), ("references", "/references/", "References", "references"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
         "docs": [
             ("/docs/", "Get started"),
             ("/docs/language/", "The language"),
@@ -103,12 +104,12 @@ LANGS = {
         "next": "Next page: ",
         "skip": "Skip to content",
         "switch": ("fr", "Français", "FR"),
-        "foot": ["Documentation", "Components", "Live demos", "POC and measurements", "Progress", "Source code", "MIT license"],
+        "foot": ["Documentation", "Components", "Live demos", "References", "POC and measurements", "Progress", "Source code", "MIT license"],
         "foot_note": "Powered by Lingot: this site is a Lingot application, served by the lingot binary as HTML and CSS, with no JavaScript. Lingot is a first draft, version 0.0.1.",
     },
     "fr": {
         "prefix": "/fr",
-        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Composants", "components"), ("demos", "/demos/", "Démos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
+        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Composants", "components"), ("demos", "/demos/", "Démos", "demos"), ("references", "/references/", "Références", "references"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
         "docs": [
             ("/docs/", "Démarrer"),
             ("/docs/language/", "Le langage"),
@@ -126,7 +127,7 @@ LANGS = {
         "next": "Page suivante : ",
         "skip": "Aller au contenu",
         "switch": ("en", "English", "EN"),
-        "foot": ["Documentation", "Composants", "Démos en ligne", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
+        "foot": ["Documentation", "Composants", "Démos en ligne", "Références", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
         "foot_note": "Propulsé par Lingot : ce site est une application Lingot, servie par le binaire lingot en HTML et CSS, sans JavaScript. Lingot est un premier jet, version 0.0.1.",
     },
 }
@@ -181,13 +182,14 @@ def next_doc(lang: str, path: str) -> str:
 
 def footer(lang: str) -> str:
     L = LANGS[lang]
-    a, k, m, b, e, c, d = L["foot"]
+    a, k, m, r, b, e, c, d = L["foot"]
     return f"""<footer class="foot"><div class="wrap">
 <p class="foot-name">Lingot</p>
 <ul>
 <li><a href="{L["prefix"]}/docs/">{a}</a></li>
 <li><a href="{L["prefix"]}/components/">{k}</a></li>
 <li><a href="{L["prefix"]}/demos/">{m}</a></li>
+<li><a href="{L["prefix"]}/references/">{r}</a></li>
 <li><a href="{L["prefix"]}/poc/">{b}</a></li>
 <li><a href="{L["prefix"]}/progress/">{e}</a></li>
 <li><a href="{GITHUB}">{c}</a></li>
@@ -357,7 +359,7 @@ def llms(metas: dict) -> str:
     )
     return f"""# Lingot
 
-> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: not for production.
+> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: the language will still change before v1.
 
 The binary serves the application (HTTP, redb storage, no JavaScript written by the application) and also ships an MCP server that teaches the language to an agent. The site is in English at the root and in French under /fr/.
 
@@ -381,6 +383,7 @@ The binary speaks MCP over standard input and output: `lingot mcp`. With Claude 
 
 - [Live demos]({ORIGIN}/demos/): {en['/demos/']['description']}
 {versus}
+- [References]({ORIGIN}/references/): {en['/references/']['description']}
 - [POC]({ORIGIN}/poc/): {en['/poc/']['description']}
 - [Progress]({ORIGIN}/progress/): {en['/progress/']['description']}
 - [Source code]({GITHUB}): MIT license.

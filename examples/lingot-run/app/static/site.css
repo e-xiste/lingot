@@ -249,5 +249,13 @@ tbody th { font-weight: 600; }
 
 }
 
+/* Neuf entrées ne tiennent pas dans le rail vertical d'un écran bas : il se resserre, puis défile. */
+@media (min-width: 56.01rem) and (max-height: 48rem) {
+  .rail { padding: 0.5rem 0; overflow-y: auto; }
+  .rail-logo { margin-bottom: 0.4rem; }
+  .rail nav { gap: 0.1rem; }
+  .rail nav a { padding: 0.35rem 0.2rem; gap: 0.1rem; }
+}
+
 /* Page d'erreur de Lingot, dans le bandeau des en-têtes (tools/import.py). */
 main > h1[data-lingot-status] { margin: 0; padding: 4rem max(2rem, calc((100% - 68rem) / 2)) 3.5rem; background: var(--ink); color: #fff; font-size: clamp(2.2rem, 4.4vw, 3.5rem); }

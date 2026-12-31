@@ -10,7 +10,7 @@
 - Résultats du premier POC, Lingot contre Symfony : [lingot.run/fr/poc](https://lingot.run/fr/poc/)
 - Avancement et feuille de route : [lingot.run/fr/progress](https://lingot.run/fr/progress/)
 
-Lingot est un premier jet (version 0.0.1). Il sert à éprouver une idée, pas à tenir une production.
+Lingot est un premier jet (version 0.0.1). Un premier site l'utilise en production (https://lingot.run/fr/references/), mais le langage changera encore avant la v1.
 
 ## Essayer
 

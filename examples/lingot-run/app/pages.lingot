@@ -20,3 +20,4 @@ page "/docs/language/" () cache interval '1 hour' render "docs-language.html" la
 page "/docs/runtime/" () cache interval '1 hour' render "docs-runtime.html" layout "base.html";
 page "/poc/" () cache interval '1 hour' render "poc.html" layout "base.html";
 page "/progress/" () cache interval '1 hour' render "progress.html" layout "base.html";
+page "/references/" () cache interval '1 hour' render "references.html" layout "base.html";

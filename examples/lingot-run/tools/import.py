@@ -602,9 +602,9 @@ def layout(sections: dict[str, list[str]]) -> str:
         f'<b aria-hidden="true">{t(lang_short)}</b><span>{t(lang_name)}</span></a>'
     )
     rail.append(f'<a href="{build.GITHUB}">{build.icon("github")}<span>{t(CAT.named("site.github", "GitHub", "GitHub"))}</span></a>')
-    foot_keys = ["docs", "components", "demos", "poc", "progress", "source", "license"]
+    foot_keys = ["docs", "components", "demos", "references", "poc", "progress", "source", "license"]
     foot = [CAT.named(f"site.foot.{k}", e, f) for k, e, f in zip(foot_keys, build.LANGS["en"]["foot"], build.LANGS["fr"]["foot"])]
-    a, k, m, b, e, c, d = (t(x) for x in foot)
+    a, k, m, r, b, e, c, d = (t(x) for x in foot)
     preload = "".join(
         f'<link rel="preload" href="/fonts/{f}" as="font" type="font/woff2" crossorigin>\n'
         for f in ("alfa-slab-one-400-normal.woff2", "fira-sans-400-normal.woff2")
@@ -637,6 +637,7 @@ def layout(sections: dict[str, list[str]]) -> str:
 <li><a href="/docs/">{a}</a></li>
 <li><a href="/components/">{k}</a></li>
 <li><a href="/demos/">{m}</a></li>
+<li><a href="/references/">{r}</a></li>
 <li><a href="/poc/">{b}</a></li>
 <li><a href="/progress/">{e}</a></li>
 <li><a href="{build.GITHUB}">{c}</a></li>
