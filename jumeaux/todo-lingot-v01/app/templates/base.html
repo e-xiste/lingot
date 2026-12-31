@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Todo</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{{#if session.user_id}}
+<nav>
+<a href="/">Listes</a>
+<a href="/today">Aujourd'hui</a>
+<a href="/settings">Réglages</a>
+<form lingot-action="auth_logout" lingot-then="/login"><button data-testid="logout">Déconnexion</button></form>
+</nav>
+{{/if}}
+{{#if request.error}}<p class="error" data-testid="form-error">{{#if request.error == 'title_length'}}Le titre doit faire de 1 à 200 caractères.{{else if request.error == 'name_length'}}Le nom doit faire de 1 à 200 caractères.{{else if request.error == 'tag_length'}}L'étiquette doit faire de 1 à 50 caractères.{{else if request.error == 'too_many_tags'}}Une tâche porte vingt étiquettes au plus.{{else if request.error == 'user_not_found'}}Aucun compte avec cette adresse.{{else if request.error == 'already_member'}}Cette personne a déjà accès à la liste.{{else if request.error == 'invalid_credentials'}}Adresse ou mot de passe incorrect.{{else if request.error == 'password_too_short'}}Le mot de passe doit faire 8 caractères au moins.{{else if request.error == 'email_taken'}}Un compte existe déjà avec cette adresse.{{else if request.error == 'email_invalid'}}Adresse e-mail invalide.{{else if request.error == 'invalid_param'}}Valeur invalide ({{request.error_field}}).{{else if request.error == 'rate_limited'}}Trop d'essais, réessayez dans {{request.retry_after}} s.{{else}}Erreur : {{request.error}}{{/if}}</p>{{/if}}
+<main>{{> content}}</main>
+</body>
+</html>
