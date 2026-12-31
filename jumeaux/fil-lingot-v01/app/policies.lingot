@@ -1,0 +1,27 @@
+policy who: public;
+policy me_api: authenticated;
+policy feed: authenticated;
+policy profile: public;
+policy user_api: authenticated;
+policy user_posts: authenticated;
+policy user_posts_pub: public;
+policy post_detail: public;
+policy post_api: authenticated;
+policy replies: authenticated;
+policy replies_pub: public;
+policy followers: authenticated;
+policy following: authenticated;
+policy notifs: authenticated;
+policy search: authenticated;
+policy search_api: authenticated;
+policy search_state: public;
+
+policy mail_again: operator;
+policy register: public;
+policy publish: authenticated;
+policy delete_post: authenticated;
+policy like: authenticated;
+policy unlike: authenticated;
+policy follow: authenticated;
+policy unfollow: authenticated;
+policy mark_all_read: authenticated;

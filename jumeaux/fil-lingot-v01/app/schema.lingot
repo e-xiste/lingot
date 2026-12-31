@@ -1,0 +1,49 @@
+-- Fil : profils, messages, abonnements, « j'aime », notifications.
+
+enum notif_kind ('follow', 'like', 'reply');
+
+table profiles (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  handle     text not null,
+  name       text not null,
+  unique (user_id),
+  unique (handle)
+);
+
+table posts (
+  id         id primary key,
+  author_id  id not null references auth_user(id) on delete cascade default session.user_id,
+  reply_to   id references posts(id) on delete set null,
+  is_reply   bool not null default false,
+  body       text not null,
+  created_at timestamp not null default now()
+);
+
+-- Chaque compte se suit lui-même (own = true) : le fil se pagine par jointure.
+table follows (
+  id          id primary key,
+  follower_id id not null references auth_user(id) on delete cascade,
+  followee_id id not null references auth_user(id) on delete cascade,
+  own         bool not null default false,
+  created_at  timestamp not null default now(),
+  unique (follower_id, followee_id)
+);
+
+table likes (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade default session.user_id,
+  post_id    id not null references posts(id) on delete cascade,
+  created_at timestamp not null default now(),
+  unique (user_id, post_id)
+);
+
+table notifications (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  actor_id   id not null references auth_user(id) on delete cascade,
+  kind       notif_kind not null,
+  post_id    id references posts(id) on delete cascade,
+  unread     bool not null default true,
+  created_at timestamp not null default now()
+);

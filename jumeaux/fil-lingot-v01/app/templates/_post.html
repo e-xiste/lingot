@@ -1,0 +1,7 @@
+<article class="post" data-testid="post" data-post-id="{{p.id}}">
+  {{> postmain}}
+  {{#if p.author.handle == me.handle}}
+  <form lingot-action="delete_post"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button text small danger" data-testid="delete">Supprimer</button></form>
+  {{/if}}
+  </div>
+</article>
