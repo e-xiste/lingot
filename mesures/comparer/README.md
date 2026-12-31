@@ -8,6 +8,10 @@ Par livraison : import du grand jeu (durée, sortie de la livraison, taille sur 
 
 Résultats : `mesures/<date>-<démo>-<livraison>.json` (bruts, même schéma pour toutes les livraisons) et `mesures/<date>-<démo>.md` (tableaux comparés).
 
+## Sur une machine partagée
+
+Depuis le 31 décembre 2026, l'outil attend le calme avant l'import, les démarrages à froid et chaque tir (au plus 30 minutes) : aucun processus étranger au-dessus d'un quart de cœur au total. Un tir pendant lequel ce seuil est dépassé est refait, au plus cinq fois. Le résultat porte le compte (`machine_load.calme` : tirs refaits, secondes attendues, tirs restés perturbés).
+
 ## Relancer une campagne (Fil)
 
 ```sh

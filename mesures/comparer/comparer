@@ -133,9 +133,10 @@ function runK6(k6, script, env, tmp, onStart) {
   return new Promise((resolve) => {
     const summary = path.join(tmp, `k6-${env.SCENARIO}-${env.VUS}-${Date.now()}.json`);
     const args = ['run', '--quiet', '--no-usage-report', '--no-color'];
-    for (const [k, v] of Object.entries({ ...env, SUMMARY_OUT: summary })) args.push('-e', `${k}=${v}`);
+    for (const [k, v] of Object.entries({ ...env, SUMMARY_OUT: summary })) if (k !== 'PID') args.push('-e', `${k}=${v}`);
     args.push(script);
     const child = spawn(k6.bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    env.PID?.(child.pid);
     let stderr = '';
     child.stderr.on('data', (d) => (stderr += d));
     const stop = onStart ? onStart() : null;
@@ -153,6 +154,22 @@ function runK6(k6, script, env, tmp, onStart) {
       } else resolve({ ...result, extra });
     });
   });
+}
+
+/** Part de processeur (100 = un cœur) qu'un processus étranger peut prendre sans fausser un tir. */
+const SEUIL = 25;
+
+/** Attend que la machine soit libre, au plus 30 minutes. Rend les secondes attendues. */
+async function attendreCalme(groups = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    const fin = releves.etrangers(groups);
+    await releves.sleep(2000);
+    const e = fin();
+    const attendu = Math.round((Date.now() - t0) / 1000) - 2;
+    if (e.cpu_pct <= SEUIL || attendu > 1800) return attendu;
+    if (!attendu) log(`attente du calme : ${e.cpu_pct} % pris par ${e.pire}`);
+  }
 }
 
 function workDir(o) {
@@ -251,6 +268,7 @@ async function campagne(o) {
     }
 
     // 0. Charge de la machine avant la campagne.
+    await attendreCalme();
     const loadBefore = await releves.load(5000);
     log(`charge de la machine : ${loadBefore.cpu_busy_pct} % de processeur occupé, moyenne ${loadBefore.loadavg.join(' ')}`);
     if (loadBefore.cpu_busy_pct > 10) notes.push(`machine occupée avant la campagne : ${loadBefore.cpu_busy_pct} % de processeur`);
@@ -275,6 +293,7 @@ async function campagne(o) {
     state.write_seq = Number(state.write_seq) || 0;
 
     // 2. Démarrage à froid, par variante (base arrêtée, base lancée…), `froid` fois chacune.
+    await attendreCalme();
     const coldStart = {};
     for (const variant of d.froid) {
       const runs = [];
@@ -348,6 +367,9 @@ async function campagne(o) {
     const invalid = [];
     const top = Math.max(...o.levels);
     let memoryLoad = null;
+    // Machine partagée : pas de tir tant qu'un processus étranger prend plus de SEUIL (100 = un cœur) ;
+    // un tir pendant lequel cela arrive est refait, au plus 5 fois (31 décembre 2026, #45).
+    const calme = { seuil_cpu_pct: SEUIL, tirs_refaits: 0, attente_s: 0, tirs_perturbes: [] };
     for (const sc of scenarios) {
       results[sc.id] = { titre: sc.titre, levels: {} };
       if (sc.iterations) results[sc.id].iterations = sc.iterations;
@@ -357,7 +379,8 @@ async function campagne(o) {
       for (const vus of scLevels) {
         const runs = [];
         let mem = null;
-        for (let rep = 1; rep <= o.reps; rep++) {
+        for (let rep = 1, essai = 1; rep <= o.reps; rep++) {
+          calme.attente_s += await attendreCalme(groups);
           // Compteur des exécutions d'écriture, gardé jusqu'au prochain import : jamais deux fois la même plage.
           // Le serveur peut traiter encore les requêtes du tir précédent (requêtes de plusieurs secondes
           // abandonnées par k6) : on attend qu'il réponde de nouveau avant de tirer, au plus 10 minutes.
@@ -372,10 +395,12 @@ async function campagne(o) {
             state.write_seq++;
             fs.writeFileSync(stateFile, JSON.stringify(state));
           }
+          let k6Pid = null;
+          const fin = releves.etrangers(groups, () => [k6Pid]);
           const r = await runK6(
             k6,
             demo.k6,
-            { ...(demo.env || {}), BASE_URL: d.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc.id, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, WRITE_SEQ: state.write_seq, ITERATIONS: sc.iterations || 0 },
+            { ...(demo.env || {}), BASE_URL: d.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc.id, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, WRITE_SEQ: state.write_seq, ITERATIONS: sc.iterations || 0, PID: (p) => (k6Pid = p) },
             tmp,
             () => {
               const samples = [];
@@ -386,6 +411,18 @@ async function campagne(o) {
               };
             },
           );
+          const bruit = fin();
+          if (bruit.cpu_pct > SEUIL) {
+            if (essai < 6) {
+              log(`${sc.id} à ${vus}, ${rep}/${o.reps} : tir refait, ${bruit.cpu_pct} % pris par ${bruit.pire}`);
+              calme.tirs_refaits++;
+              essai++;
+              rep--;
+              continue;
+            }
+            calme.tirs_perturbes.push({ scenario: sc.id, niveau: vus, repetition: rep, ...bruit });
+          }
+          essai = 1;
           if (r.error) log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${r.error}`);
           else log(`${sc.id} à ${vus}, ${rep}/${o.reps} : ${round(r.throughput_rps, 1)} req/s, p50 ${round(r.latency_ms.med, 2)} ms, p99 ${round(r.latency_ms.p99, 2)} ms, erreurs ${round(r.error_rate_pct, 3)} %${r.extras ? Object.entries(r.extras).map(([k, x]) => `, ${k} p50 ${round(x.med, 1)} ms max ${round(x.max, 1)} ms`).join('') : ''}`);
           for (const x of r.extra || []) {
@@ -468,7 +505,7 @@ async function campagne(o) {
         cold_start_repetitions: o.froid,
         params: sample.params,
       },
-      machine_load: { before_campaign: loadBefore, before_runs: loadBeforeRuns },
+      machine_load: { before_campaign: loadBefore, before_runs: loadBeforeRuns, calme },
       valid: invalid.length === 0,
       invalid,
       import: importResult,

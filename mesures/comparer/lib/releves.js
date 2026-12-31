@@ -74,11 +74,41 @@ function processCpu() {
     try {
       const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
       const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      const cmd = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').replace(/\0/g, ' ').trim() || stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
-      m.set(Number(name), { ticks: Number(rest[11]) + Number(rest[12]), cmd });
+      const cmd = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();
+      m.set(Number(name), { ticks: Number(rest[11]) + Number(rest[12]), cmd: cmd || stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')), noyau: !cmd });
     } catch {}
   }
   return m;
+}
+
+/**
+ * Suit les processus étrangers à la mesure (ni la pile mesurée, ni k6, ni cet outil, ni le noyau).
+ * Rend une fonction d'arrêt : { cpu_pct (100 = un cœur, moyenne de la période), pire }.
+ * Un processus né et mort entre deux relevés (2 s) échappe au compte.
+ */
+function etrangers(groups, propres = () => []) {
+  const total = new Map();
+  const debut = Date.now();
+  let avant = processCpu();
+  const relever = () => {
+    const apres = processCpu();
+    const nous = new Set(propres());
+    for (const s of Object.values(groups)) for (const pid of resolvePids(s)) nous.add(pid);
+    for (const [pid, p] of apres) {
+      if (nous.has(pid) || p.noyau) continue;
+      const d = p.ticks - (avant.get(pid)?.ticks ?? 0);
+      if (d > 0) total.set(p.cmd, (total.get(p.cmd) || 0) + d);
+    }
+    avant = apres;
+  };
+  const timer = setInterval(relever, 2000);
+  return () => {
+    clearInterval(timer);
+    relever();
+    const s = (Date.now() - debut) / 1000;
+    const [pire] = [...total].sort((a, b) => b[1] - a[1]);
+    return { cpu_pct: Math.round(([...total.values()].reduce((a, b) => a + b, 0) / s) * 10) / 10, pire: pire ? pire[0].slice(0, 80) : null };
+  };
 }
 
 /** Table pid -> { ppid, cmdline } de tous les processus visibles. */
@@ -303,4 +333,4 @@ async function start(argv, { cwd, env, vars, url, timeoutMs = 180000, logFile })
   return { ms, child, stop };
 }
 
-module.exports = { machine, load, memory, processList, resolvePids, disk, run, start, status, fill, sleep };
+module.exports = { machine, load, etrangers, memory, processList, resolvePids, disk, run, start, status, fill, sleep };
