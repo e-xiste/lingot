@@ -25,7 +25,8 @@ prepare_python() {
   cp "$wanted" "$stamp"
 }
 
-# PostgreSQL : un conteneur à nous, sauf si PGHOST désigne un serveur existant (PostgreSQL 18, voir LIVRAISON.md).
+# PostgreSQL : un conteneur à nous, sur le réseau de l'hôte (le relais de port de Docker double le temps
+# d'une requête courte), qui n'écoute que sur 127.0.0.1, sauf si PGHOST désigne un serveur existant (PostgreSQL 18, voir LIVRAISON.md).
 prepare_database() {
   export PGUSER="${PGUSER:-notes}" PGDATABASE="${PGDATABASE:-notes}"
   if [ -n "${PGHOST:-}" ]; then return; fi
@@ -36,10 +37,10 @@ prepare_database() {
     true) ;;
     false) docker start "$name" >/dev/null ;;
     *)
-      docker run -d --name "$name" -p "127.0.0.1:$PGPORT:5432" -v "$name:/var/lib/postgresql" --shm-size=2g \
+      docker run -d --name "$name" --network host -v "$name:/var/lib/postgresql" --shm-size=2g \
         -e POSTGRES_USER="$PGUSER" -e POSTGRES_DB="$PGDATABASE" -e POSTGRES_PASSWORD="$PGPASSWORD" \
         -e POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8" \
-        postgres:18-alpine -c listen_addresses='*' \
+        postgres:18-alpine -c listen_addresses=127.0.0.1 -c port="$PGPORT" \
         -c shared_buffers=512MB -c effective_cache_size=4GB -c work_mem=16MB -c max_connections=60 \
         -c random_page_cost=1.1 -c effective_io_concurrency=200 -c jit=off \
         -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB -c wal_compression=lz4 \
@@ -48,7 +49,7 @@ prepare_database() {
   esac
   # Le port n'écoute en TCP qu'une fois l'initialisation finie.
   local tries=0
-  until docker exec "$name" pg_isready -q -h 127.0.0.1 -U "$PGUSER" -d "$PGDATABASE"; do
+  until docker exec "$name" pg_isready -q -h 127.0.0.1 -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"; do
     tries=$((tries + 1))
     [ "$tries" -lt 300 ] || { echo "PostgreSQL ne répond pas : docker logs $name" >&2; exit 1; }
     sleep 0.2

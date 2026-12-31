@@ -1,0 +1,3 @@
+{% for word, count in counts %}
+<a data-testid="keyword-filter" data-word="{{ word }}" data-count="{{ count }}" href="?keyword={{ word|urlencode }}">{{ word }} ({{ count }})</a>
+{% endfor %}

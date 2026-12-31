@@ -1,21 +1,28 @@
 """Lectures, en SQL préparé sur la connexion de Django. Aucune ne dépend du nombre de lignes affichées."""
 
+import json
+
 from django.db import OperationalError, connection
+from psycopg import ClientCursor
+from psycopg import Cursor as ServerCursor
 from psycopg.rows import namedtuple_row
 
 from .rules import NotFound, encode_cursor
 
 NOTE = """n.id, n.notebook_id, n.title, n.body, n.version, n.created_at, n.updated_at, n.pinned,
  n.remind_on, n.keywords, n.attachment_count, a.email, a.name"""
-AUTHOR = "JOIN users a ON a.id = n.author_id"
+FULL = (NOTE, "JOIN users a ON a.id = n.author_id")
+ROW = ("n.id, n.title, n.updated_at, n.pinned, n.remind_on, n.keywords", "")  # lignes des pages
 TEXT = r"lower(n.title || E'\n' || n.body)"
 
 
-def fetch(sql, params=(), prepare=True):
+def fetch(sql, params=(), generic=True):
+    """`generic=False` : valeurs échappées dans le texte par psycopg, pour un plan qui en tient compte."""
     connection.ensure_connection()
     with connection.wrap_database_errors:
-        with connection.connection.cursor(row_factory=namedtuple_row) as cursor:
-            return cursor.execute(sql, params, prepare=prepare).fetchall()
+        kind = ServerCursor if generic else ClientCursor
+        with kind(connection.connection, row_factory=namedtuple_row) as cursor:
+            return cursor.execute(sql, params, prepare=generic).fetchall()
 
 
 def first(sql, params=()):
@@ -87,8 +94,8 @@ def members(notebook_id, user_id=None):
 
 def note(user_id, note_id):
     row = first(
-        f"SELECT {NOTE}, m.role, b.name AS notebook_name, b.is_large"
-        f" FROM notes n {AUTHOR} JOIN notebooks b ON b.id = n.notebook_id"
+        f"SELECT {FULL[0]}, m.role, b.name AS notebook_name, b.is_large"
+        f" FROM notes n {FULL[1]} JOIN notebooks b ON b.id = n.notebook_id"
         " JOIN members m ON m.notebook_id = n.notebook_id AND m.user_id = %s::bigint"
         " WHERE n.id = %s::bigint",
         (user_id, note_id),
@@ -104,9 +111,10 @@ def _page(rows, limit, key):
     return rows[:limit], encode_cursor(*key(rows[limit - 1]))
 
 
-def notes_of(book, counts, pinned, keyword, limit, after):
-    """Les notes d'un carnet (3.5) ; `counts` : le nombre de notes de chaque mot-clé du carnet."""
-    where, params, prepare = ["n.notebook_id = %s::bigint"], [book.id], True
+def notes_of(book, pinned, keyword, limit, after, select=FULL):
+    """Les notes d'un carnet (3.5)."""
+    columns, author = select
+    where, params, generic = ["n.notebook_id = %s::bigint"], [book.id], True
     if pinned:
         where.append("n.pinned")
     if after:
@@ -114,10 +122,10 @@ def notes_of(book, counts, pinned, keyword, limit, after):
         params += after
     source = "notes n"
     if keyword is not None:
-        count = counts.get(keyword)
+        count = json.loads(book.keyword_counts).get(keyword)
         if not count:
             return [], None
-        prepare = False
+        generic = False
         where.append("n.keywords @> ARRAY[%s]::text[]")
         params.append(keyword)
         # Grand carnet : parcours ordonné si le mot est fréquent, index GIN s'il est rare.
@@ -128,24 +136,25 @@ def notes_of(book, counts, pinned, keyword, limit, after):
     if source == "found n":
         sql = (
             f"WITH found AS MATERIALIZED (SELECT * FROM notes n WHERE n.is_large AND {conditions})"
-            f" SELECT {NOTE} FROM found n {AUTHOR} {order}"
+            f" SELECT {columns} FROM found n {author} {order}"
         )
     else:
-        sql = f"SELECT {NOTE} FROM notes n {AUTHOR} WHERE {conditions} {order}"
-    rows = fetch(sql, (*params, limit + 1), prepare)
+        sql = f"SELECT {columns} FROM notes n {author} WHERE {conditions} {order}"
+    rows = fetch(sql, (*params, limit + 1), generic)
     return _page(rows, limit, lambda n: ("n", n.pinned, n.updated_at, n.id))
 
 
-def reminders(user_id, limit, after):
+def reminders(user_id, limit, after, select=FULL):
+    columns, author = select
     beyond, params = "", [user_id]
     if after:
         beyond = "AND (n.remind_on, n.id) > (%s, %s::bigint)"
         params = [*after, user_id]
     rows = fetch(
-        f"""SELECT {NOTE} FROM members m CROSS JOIN LATERAL (
+        f"""SELECT {columns} FROM members m CROSS JOIN LATERAL (
               SELECT * FROM notes n WHERE n.notebook_id = m.notebook_id
               AND n.remind_on IS NOT NULL {beyond}
-              ORDER BY n.remind_on, n.id LIMIT %s::int) n {AUTHOR}
+              ORDER BY n.remind_on, n.id LIMIT %s::int) n {author}
             WHERE m.user_id = %s::bigint ORDER BY n.remind_on, n.id LIMIT %s::int""",
         (*params[:-1], limit + 1, user_id, limit + 1),
     )
@@ -156,9 +165,10 @@ def _like(word):
     return "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def search(user_id, words, limit, after):
+def search(user_id, words, limit, after, select=FULL):
     """Petits carnets : lecture directe de leurs notes. Grand carnet : d'abord les notes les plus
     récentes, qui suffisent pour un mot fréquent, sinon l'index de trigrammes."""
+    columns, author = select
     books = fetch(
         "SELECT b.id, b.is_large FROM members m JOIN notebooks b ON b.id = m.notebook_id"
         " WHERE m.user_id = %s::bigint",
@@ -174,7 +184,7 @@ def search(user_id, words, limit, after):
 
     small = [b.id for b in books if not b.is_large]
     rows = small and fetch(
-        f"SELECT {NOTE} FROM notes n {AUTHOR}"
+        f"SELECT {columns} FROM notes n {author}"
         f" WHERE n.notebook_id = ANY(%s::bigint[]){beyond} AND {match} {order}",
         (small, *after, *likes, limit),
     )
@@ -182,18 +192,18 @@ def search(user_id, words, limit, after):
         if not book.is_large:
             continue
         found = fetch(
-            f"SELECT {NOTE} FROM (SELECT * FROM notes n WHERE n.is_large"
-            f" AND n.notebook_id = %s::bigint{beyond} {order}) n {AUTHOR} WHERE {match} {order}",
+            f"SELECT {columns} FROM (SELECT * FROM notes n WHERE n.is_large"
+            f" AND n.notebook_id = %s::bigint{beyond} {order}) n {author} WHERE {match} {order}",
             (book.id, *after, recent, *likes, limit),
         )
         if len(found) < limit:
             within = f"n.is_large AND n.notebook_id = %s::bigint{beyond} AND {match}"
             if any(len(w) > 2 for w in words):
-                source = f"(SELECT * FROM notes n WHERE {within} OFFSET 0) n {AUTHOR}"
+                source = f"(SELECT * FROM notes n WHERE {within} OFFSET 0) n {author}"
             else:  # aucun trigramme à chercher : parcours ordonné
-                source = f"notes n {AUTHOR} WHERE {within}"
+                source = f"notes n {author} WHERE {within}"
             found = fetch(
-                f"SELECT {NOTE} FROM {source} {order}", (book.id, *after, *likes, limit), False
+                f"SELECT {columns} FROM {source} {order}", (book.id, *after, *likes, limit), False
             )
         rows = [*rows, *found]
     rows = sorted(rows, key=lambda n: (n.updated_at, n.id), reverse=True)[:limit]

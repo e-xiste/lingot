@@ -9,10 +9,9 @@
 <p class="filters">
 {% if pinned or keyword %}<a href="/notebooks/{{ book.id }}">Toutes les notes</a>{% endif %}
 <a data-testid="filter-pinned" href="?pinned=true"{% if pinned %} aria-current="true"{% endif %}>★ Épinglées</a>
-{% for word, count in counts %}
-<a data-testid="keyword-filter" data-word="{{ word }}" data-count="{{ count }}" href="?keyword={{ word|urlencode }}"{% if word == keyword %} aria-current="true"{% endif %}>{{ word }} ({{ count }})</a>
-{% endfor %}
+{{ filters }}
 </p>
+{% if keyword %}<p>Mot-clé : <b>{{ keyword }}</b></p>{% endif %}
 {{ note_rows(notes) }}
 {% if not notes %}<p class="soft">Aucune note à afficher.</p>{% endif %}
 {{ more(next) }}

@@ -1,3 +1,5 @@
+import json
+from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
@@ -5,6 +7,7 @@ from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.template import engines
 from jinja2 import Environment
+from markupsafe import Markup
 
 
 def instant(value):
@@ -34,6 +37,13 @@ def page(request, template, status=200, error=None, **context):
         context, user=request.user, csrf=get_token(request), error=error
     )
     return HttpResponse(html, status=status)
+
+
+@lru_cache(maxsize=64)
+def keyword_filters(counts):
+    """Les liens de filtre d'un carnet. Clé du cache : le JSON des compteurs, donc jamais périmé."""
+    html = engines["jinja2"].env.get_template("filters.html").render(counts=sorted(json.loads(counts).items()))
+    return Markup(html)
 
 
 def preload():

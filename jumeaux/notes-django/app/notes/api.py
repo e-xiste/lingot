@@ -226,7 +226,7 @@ def note_list(request, id):
         keyword = lower(clean(keyword, 1, 1000, "keyword"))
     after = decode_cursor("n", request.GET.get("cursor"))
     found, cursor = queries.notes_of(
-        book, services.keyword_counts(book), pinned_of(request), keyword, limit_of(request), after
+        book, pinned_of(request), keyword, limit_of(request), after
     )
     return rows(found, note_json, cursor)
 

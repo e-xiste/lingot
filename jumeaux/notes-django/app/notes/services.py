@@ -1,7 +1,5 @@
 """Écritures, partagées par les pages et l'API. Ordre des verrous : carnet, puis note."""
 
-import json
-
 from django.db import IntegrityError, transaction
 
 from . import queries
@@ -157,13 +155,29 @@ def _new_version(user, note, title, body):
     note.save(update_fields=["title", "body", "version", "version_author_id", "updated_at"])
 
 
+# Une seule instruction, donc atomique : la note change si la version portée est encore la courante
+# et si le texte diffère ; la version dépassée est archivée. De N modifications simultanées, la
+# première verrouille la ligne, les autres relisent `version` et ne trouvent rien.
+EDIT = """
+WITH changed AS (
+  UPDATE notes SET title = %s, body = %s, version = version + 1, version_author_id = %s::bigint,
+    updated_at = greatest(updated_at, %s)
+  WHERE id = %s::bigint AND version = %s::int AND (title, body) IS DISTINCT FROM (%s::text, %s::text)
+  RETURNING old.*
+)
+INSERT INTO note_versions (note_id, version, author_id, title, body, created_at)
+SELECT id, version, version_author_id, title, body, updated_at FROM changed
+RETURNING version"""
+
+
 def edit_note(user, note_id, title, body, version):
     _note(user, note_id)
-    with transaction.atomic():
-        note = _lock(Note, note_id)
-        if note.version != version:
-            raise Conflict("La note a été modifiée entre-temps : votre modification n'est pas enregistrée.")
-        _new_version(user, note, title, body)
+    if version is not None and 0 < version < 2**31 and queries.fetch(EDIT, (
+        title, body, user.id, now(), note_id, version, title, body
+    )):
+        return
+    if queries.note(user.id, note_id).version != version:
+        raise Conflict("La note a été modifiée entre-temps : votre modification n'est pas enregistrée.")
 
 
 def restore(user, note_id, number):
@@ -234,8 +248,3 @@ def detach(user, note_id, attachment_id):
         if not gone:
             raise NotFound
         Note.objects.filter(id=note_id).update(attachment_count=note.attachment_count - 1)
-
-
-def keyword_counts(book):
-    """Les mots-clés d'un carnet lu par `queries.notebook`, avec leur nombre de notes."""
-    return json.loads(book.keyword_counts) if isinstance(book.keyword_counts, str) else book.keyword_counts

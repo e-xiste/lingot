@@ -7,7 +7,7 @@ from django.utils.http import content_disposition_header
 from . import auth, queries, services
 from .api import error as api_error
 from .models import Attachment
-from .render import page
+from .render import keyword_filters, page
 from .rules import (
     Conflict, Forbidden, Invalid, NotFound, clean, clean_date, clean_email, clean_keyword,
     clean_role, clean_term, decode_cursor, lower, today,
@@ -170,13 +170,12 @@ def home(request):
 @shown_at("/notebooks/{}")
 def show_notebook(request, id, problem=None):
     book = queries.notebook(request.user.id, id)
-    counts = services.keyword_counts(book)
     pinned = request.GET.get("pinned") == "true"
     keyword = lower(request.GET.get("keyword", "")).strip() or None
     after = decode_cursor("n", request.GET.get("cursor"))
-    notes, cursor = queries.notes_of(book, counts, pinned, keyword, PAGE, after)
+    notes, cursor = queries.notes_of(book, pinned, keyword, PAGE, after, queries.ROW)
     return page(
-        request, "notebook.html", book=book, notes=notes, counts=sorted(counts.items()), pinned=pinned,
+        request, "notebook.html", book=book, notes=notes, filters=keyword_filters(book.keyword_counts), pinned=pinned,
         keyword=keyword, next=next_link(request, cursor), draft=request.POST, **refused(problem),
     )
 
@@ -379,7 +378,7 @@ def search(request):
         try:
             words = clean_term(term)
             after = decode_cursor("s", request.GET.get("cursor"))
-            rows, cursor = queries.search(request.user.id, words, PAGE, after)
+            rows, cursor = queries.search(request.user.id, words, PAGE, after, queries.ROW)
         except Invalid as refusal:
             problem = refusal
     return page(
@@ -390,5 +389,5 @@ def search(request):
 @handle
 def reminders(request):
     after = decode_cursor("r", request.GET.get("cursor"))
-    rows, cursor = queries.reminders(request.user.id, REMINDER_PAGE, after)
+    rows, cursor = queries.reminders(request.user.id, REMINDER_PAGE, after, queries.ROW)
     return page(request, "reminders.html", notes=rows, today=today(), next=next_link(request, cursor))
