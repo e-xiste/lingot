@@ -19,7 +19,6 @@ case "${1:-}" in
     ;;
   start)
     mkdir -p "$HERE/data"
-    if [ ! -f "$HERE/data/todo.redb" ]; then :; else "$LINGOT" migrate "$APP" >/dev/null 2>&1 || true; fi
     exec "$LINGOT" serve "$APP" --port "$PORT"
     ;;
   *)
