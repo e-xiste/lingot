@@ -31,9 +31,9 @@
 
 {{#if notebook.role != 'reader'}}
 <h2>Nouvelle note</h2>
-<form lingot-action="create_note" class="stack">
-  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-  <label>Titre <input name="title" data-testid="new-note-title" required maxlength="120"></label>
+<form lingot-action="add_note" class="stack">
+  <input type="hidden" name="in_notebook" value="{{notebook.id}}">
+  <label>Titre <input name="title" data-testid="new-note-title"></label>
   <label>Texte <textarea name="body" data-testid="new-note-body" rows="5"></textarea></label>
   <button data-testid="new-note-submit">Ajouter</button>
 </form>
@@ -43,7 +43,7 @@
 <h2>Carnet</h2>
 <form lingot-action="rename_notebook" class="row">
   <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-  <input name="name" data-testid="rename-name" value="{{notebook.name}}" required maxlength="80">
+  <input name="name" data-testid="rename-name" value="{{notebook.name}}">
   <button data-testid="rename-submit">Renommer</button>
 </form>
 <form lingot-action="delete_notebook" lingot-then="/">

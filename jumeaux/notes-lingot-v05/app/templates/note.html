@@ -46,15 +46,15 @@
 {{#if access.role != 'reader'}}
 <form lingot-action="add_attachment" class="row">
   <input type="hidden" name="note_id" value="{{note.id}}">
-  <input type="file" name="doc" data-testid="attachment-file" required>
+  <input type="file" name="doc" data-testid="attachment-file">
   <button data-testid="attachment-submit">Joindre</button>
 </form>
 
 <h2>Modifier</h2>
-<form lingot-action="update_note" class="stack">
-  <input type="hidden" name="note_id" value="{{note.id}}">
-  <input type="hidden" name="version" value="{{note.version}}">
-  <label>Titre <input name="title" data-testid="edit-title" value="{{note.title}}" required maxlength="120"></label>
+<form lingot-action="edit_note" class="stack">
+  <input type="hidden" name="note_ref" value="{{note.id}}">
+  <input type="hidden" name="base_version" value="{{note.version}}">
+  <label>Titre <input name="title" data-testid="edit-title" value="{{note.title}}"></label>
   <label>Texte <textarea name="body" data-testid="edit-body" rows="10">{{note.body}}</textarea></label>
   <button data-testid="edit-submit">Enregistrer</button>
 </form>
@@ -70,7 +70,7 @@
   </form>
   <form lingot-action="add_keyword" class="row">
     <input type="hidden" name="note_id" value="{{note.id}}">
-    <input name="word" data-testid="keyword-input" placeholder="mot-clé" maxlength="30">
+    <input name="word" data-testid="keyword-input" placeholder="mot-clé">
     <button data-testid="keyword-submit">Ajouter le mot-clé</button>
   </form>
   <form lingot-action="set_reminder" class="row">

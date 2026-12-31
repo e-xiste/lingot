@@ -260,3 +260,43 @@ action remove_attachment(attachment_id id) as
 begin
   delete from attachments where id = :attachment_id;
 end;
+
+-- Formulaires de création et de modification : paramètres aux noms propres au formulaire
+-- (`in_notebook`, `note_ref`, `base_version`). Un champ ajouté au formulaire (notebook_id,
+-- author_id, version...) n'est alors le paramètre de rien et reste sans effet : Lingot garde
+-- la dernière valeur d'un champ répété, un `notebook_id` ajouté aurait déplacé la note.
+action add_note(in_notebook id, title text, body text = '') as
+begin
+  check length(app_text(:title)) between 1 and 120 else 'invalid';
+  check length(app_text(:body)) <= 20000 else 'invalid';
+  let note_id = insert into notes (notebook_id, author_id, title, body, ft)
+    values (:in_notebook, session.user_id, app_text(:title), app_text(:body),
+            lower(app_text(:title) || ' ' || app_text(:body)))
+    returning id;
+  insert into versions (note_id, version, title, body, author_id)
+    values (:note_id, 1, app_text(:title), app_text(:body), session.user_id);
+  update notebooks set note_count = note_count + 1 where id = :in_notebook;
+  return '/notes/' || :note_id as redirect;
+end;
+
+action edit_note(note_ref id, base_version int, title text, body text) as
+begin
+  check exists (select 1 from notes x where x.id = :note_ref and x.version = :base_version)
+    else 'conflict' status 409;
+  check length(app_text(:title)) between 1 and 120 else 'invalid';
+  check length(app_text(:body)) <= 20000 else 'invalid';
+  insert into versions (note_id, version, title, body, author_id)
+    select n.id, n.version + 1, app_text(:title), app_text(:body), session.user_id
+    from notes n
+    where n.id = :note_ref
+      and (n.title <> app_text(:title) or n.body <> app_text(:body));
+  update notes set title = app_text(:title), body = app_text(:body),
+                   ft = lower(app_text(:title) || ' ' || app_text(:body)),
+                   version = version + 1, updated_at = now()
+    where id = :note_ref
+      and (title <> app_text(:title) or body <> app_text(:body));
+  update note_keywords set updated_at = now()
+    where note_id = :note_ref and updated_at <> now()
+      and exists (select 1 from notes x where x.id = :note_ref and x.updated_at = now());
+  return '/notes/' || :note_ref as redirect;
+end;

@@ -79,3 +79,5 @@ policy remove_keyword: can_read_note(:note_id) else not_found and can_edit_note(
 policy add_attachment: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
 policy remove_attachment: can_read_attachment(:attachment_id) else not_found and can_edit_attachment(:attachment_id);
 policy ft_index: operator;
+policy add_note: is_member(:in_notebook) else not_found and can_edit(:in_notebook);
+policy edit_note: can_read_note(:note_ref) else not_found and can_edit_note(:note_ref);
