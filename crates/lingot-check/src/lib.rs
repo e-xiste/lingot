@@ -4205,7 +4205,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
             "E0403",
             v.select.order_by[0].expr.span,
             format!("the sort of paged view `{name}` cannot be served by an index"),
-            format!("order only by columns of {whose}, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on another table is done in memory"),
+            format!("order only by columns of {whose}, written as plain columns (`order by x.name, x.id`); to page the rows of another table (the tasks of the lists I am a member of), join it straight to the table that bounds the reader by the key they share (`from members m join tasks t on t.list_id = m.list_id`) and sort by its columns only, ending with its `id`: a merged page, see `lingot://recettes/fil`; or use `limit n`, which compiles but sorts in memory"),
         );
         return false;
     }
