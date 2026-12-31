@@ -2,12 +2,12 @@
 chargés par COPY, puis tout est reconstruit. En cas d'échec, les données précédentes restent."""
 
 import csv
-import io
 import json
 import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from itertools import batched
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
@@ -19,8 +19,12 @@ from notes.services import LARGE_NOTEBOOK
 
 LOADED = ["users", "notebooks", "members", "notes"]
 TABLES = [*LOADED, "note_versions", "attachments", "sessions", "api_tokens"]
-CHUNK = 4 * 1024 * 1024
 csv.field_size_limit(10_000_000)
+
+
+def escape(text):
+    """Un texte au format de COPY."""
+    return text.replace("\\", r"\\").replace("\n", r"\n").replace("\r", r"\r").replace("\t", r"\t")
 
 
 class Command(BaseCommand):
@@ -57,12 +61,15 @@ class Command(BaseCommand):
             encoded = (h for job in hashes for h in job.result())
             self.copy(
                 "users (id, email, password, name)",
-                ((u["id"], lower(u["email"]), h, u["name"]) for u, h in zip(users, encoded, strict=True)),
+                (
+                    (u["id"], escape(lower(u["email"])), h, escape(u["name"]))
+                    for u, h in zip(users, encoded, strict=True)
+                ),
             )
             self.log("carnets, membres et comptes chargés")
             for statement in rebuild:
                 self.sql.execute(statement)
-                self.log(statement[:90])
+            self.log("index et contraintes reconstruits")
             for table in ("users", "notebooks", "notes"):
                 self.sql.execute(
                     f"SELECT setval(pg_get_serial_sequence('{table}', 'id'),"
@@ -103,18 +110,12 @@ class Command(BaseCommand):
         keys = sum(" FOREIGN KEY " not in a for a in added)
         return [*added[:keys], *(definition for _, definition in indexes), *added[keys:]]
 
-    def copy(self, target, rows, options=""):
-        """COPY FREEZE : la table vient d'être vidée dans la même transaction."""
-        with self.sql.copy(f"COPY {target} FROM STDIN (FORMAT csv, FREEZE{options})") as copy:
-            buffer = io.StringIO()
-            write = csv.writer(buffer).writerow
-            for row in rows:
-                write(row)
-                if buffer.tell() > CHUNK:
-                    copy.write(buffer.getvalue().encode())
-                    buffer.seek(0)
-                    buffer.truncate()
-            copy.write(buffer.getvalue().encode())
+    def copy(self, target, rows):
+        """COPY FREEZE : la table vient d'être vidée dans la même transaction. Format texte, écrit
+        à la main : csv.writer coûte dix fois plus sur des textes longs."""
+        with self.sql.copy(f"COPY {target} FROM STDIN (FREEZE)") as copy:
+            for batch in batched(rows, 2000):
+                copy.write("".join(["\t".join(row) + "\n" for row in batch]).encode())
 
     def load_keywords(self):
         found = defaultdict(list)
@@ -139,8 +140,8 @@ class Command(BaseCommand):
                     words[book].update(marks)
                     marks = "{" + ",".join(marks) + "}"
                 yield (
-                    id, book, author, author, title, body, pinned, remind, created, updated,
-                    marks or "{}", "t" if book in large else "f", 1, 0,
+                    id, book, author, author, escape(title), escape(body), pinned, remind or r"\N",
+                    created, updated, marks or "{}", "t" if book in large else "f", "1", "0",
                 )
 
         columns = "id notebook_id author_id title body pinned remind_on created_at updated_at".split()
@@ -151,7 +152,6 @@ class Command(BaseCommand):
                 "notes (id, notebook_id, author_id, version_author_id, title, body, pinned, remind_on,"
                 " created_at, updated_at, keywords, is_large, version, attachment_count)",
                 rows(reader, [header.index(c) for c in columns]),
-                ", FORCE_NOT_NULL (title, body)",  # un texte vide n'est pas une valeur absente
             )
         return words
 
@@ -160,8 +160,9 @@ class Command(BaseCommand):
             "notebooks (id, name, created_at, note_count, keyword_counts, is_large)",
             (
                 (
-                    b["id"], b["name"], b["created_at"], sizes[b["id"]],
-                    json.dumps(words.get(b["id"], {}), ensure_ascii=False), b["id"] in large,
+                    b["id"], escape(b["name"]), b["created_at"], str(sizes[b["id"]]),
+                    json.dumps(words.get(b["id"], {}), ensure_ascii=False),
+                    "t" if b["id"] in large else "f",
                 )
                 for b in self.read("notebooks")
             ),
