@@ -1,6 +1,6 @@
 # Journal : Notes en Lingot (v05, agent A)
 
-Début : 2026-12-31 03:23:54 (heure du serveur). Fin : 2026-12-31 11:04:36 (durée ~27 min).
+Début : 2026-12-31 03:23:54 (heure du serveur). Dernière commande horodatée du travail : 03:50:17 ; l'horloge marquait 11:04:36 au commit final (écart inexpliqué entre 03:51 et 11:04, sans travail de ma part : sans doute une mise en veille). Durée de travail mesurée : ~28 min de 03:23 à 03:51, plus ~2 min de clôture.
 
 ## Ressources MCP lues (octets)
 
