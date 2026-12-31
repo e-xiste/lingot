@@ -1,0 +1,6 @@
+<ul>
+  <li>{{#if request.path == '/'}}<a href="/" aria-current="page">Accueil</a>{{else}}<a href="/">Accueil</a>{{/if}}</li>
+  <li>{{#if request.section == 'cities'}}<a href="/cities" aria-current="true">Villes</a>{{else}}<a href="/cities">Villes</a>{{/if}}</li>
+  <li>{{#if request.section == 'countries'}}<a href="/countries" aria-current="true">Pays</a>{{else}}<a href="/countries">Pays</a>{{/if}}</li>
+  <li>{{#if request.section == 'about'}}<a href="/about" aria-current="page">À propos</a>{{else}}<a href="/about">À propos</a>{{/if}}</li>
+</ul>

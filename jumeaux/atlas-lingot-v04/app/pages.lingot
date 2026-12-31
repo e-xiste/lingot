@@ -1,0 +1,38 @@
+layout "base.html" load prefs = my_theme();
+
+page "/" ()
+  load countries = top_countries()
+  load cities = top_cities()
+  render "home.html" layout "base.html";
+
+page "/countries" ()
+  load countries = country_list()
+  render "countries.html" layout "base.html";
+
+page "/countries/{code}" (code text)
+  load country = country_detail(code => :code)
+  load top = country_top(code => :code)
+  render "country.html" layout "base.html";
+
+page "/cities" (q text = null, country text = null, sort text = null else 'bad_sort',
+                size int = 25 else 'bad_size', page int = 1 else 'bad_page')
+  load filter = city_filter(q => :q, country => :country, size => :size)
+  -- La recherche par nom en dernier : Lingot ne garde en mémoire que la réponse
+  -- de la dernière vue d'un `or`, et c'est la seule coûteuse.
+  load total = count_all(size => :size, page => :page) when (:q is null and :country is null)
+            or count_country(country => :country, size => :size, page => :page) when (:q is null and :country is not null)
+            or count_name(q => :q, country => :country, size => :size, page => :page)
+  load cities = city_list(q => :q, country => :country, sort => :sort, page => :page, limit => :size)
+  load countries = country_list()
+  render "cities.html" layout "base.html";
+
+page "/cities/{id}" (id id, tab text = null)
+  load city = city_detail(id => :id)
+  load corrections = city_corrections(city_id => :id)
+  render "city.html" layout "base.html";
+
+page "/cities/{id}/corrections/{cid}/withdraw" (id id, cid id)
+  load correction = my_correction(city_id => :id, correction_id => :cid)
+  render "withdraw.html" layout "base.html";
+
+page "/about" () render "about.html" layout "base.html";

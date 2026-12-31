@@ -1,0 +1,65 @@
+{{#head}}<title>Villes · Atlas</title>{{/head}}
+<h1>Villes</h1>
+<form class="filter" method="get" action="/cities">
+  <div><label for="filter-q">Nom</label><input id="filter-q" name="q" type="text" data-testid="filter-q" value="{{params.q}}" autocomplete="off"></div>
+  <div><label for="filter-country">Pays</label>
+    <select id="filter-country" name="country" data-testid="filter-country">
+      <option value="">Tous</option>
+      {{#each countries.rows as k}}<option value="{{k.code}}" {{#if k.code == params.country}}selected{{/if}}>{{k.name}}</option>{{/each}}
+    </select></div>
+  <div><label for="filter-size">Lignes par page</label>
+    <select id="filter-size" name="size" data-testid="filter-size">
+      <option value="25">25</option>
+      <option value="50" {{#if params.size == 50}}selected{{/if}}>50</option>
+      <option value="100" {{#if params.size == 100}}selected{{/if}}>100</option>
+    </select></div>
+  {{#if params.sort}}<input type="hidden" name="sort" value="{{params.sort}}">{{/if}}
+  <button class="btn primary" data-testid="filter-submit">Filtrer</button>
+</form>
+{{#if request.error or not filter.q_ok or not filter.country_ok or not filter.size_ok}}
+<p class="error" role="alert" data-testid="form-error">
+  {{#if not filter.q_ok}}Le nom cherché compte de 2 à 50 caractères.
+  {{else if not filter.country_ok}}Ce pays est inconnu : choisissez-le dans la liste.
+  {{else if request.error == 'bad_sort'}}Ce tri n'existe pas : triez par nom ou par population.
+  {{else if request.error == 'bad_page'}}Le numéro de page est un entier à partir de 1.
+  {{else}}Affichez 25, 50 ou 100 lignes par page.{{/if}}
+</p>
+<p data-testid="result-count" data-count="0">0 ville</p>
+{{else}}
+<div class="tools">
+  <p data-testid="result-count" data-count="{{total.count}}"><strong>{{number total.count 'fr'}}</strong> {{#if total.count > 1}}villes{{else}}ville{{/if}}</p>
+  <div class="menu" data-menu>
+    <button type="button" class="btn script" id="export-button" data-testid="export-button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Exporter</button>
+    <ul id="export-menu" class="pop" data-testid="export-menu" role="menu" aria-labelledby="export-button" hidden>
+      <li role="none"><a role="menuitem" data-testid="export-csv" href="/cities/export.csv?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}" download>Exporter en CSV</a></li>
+      <li role="none"><a role="menuitem" data-testid="export-json" href="/cities/export.json?q={{params.q}}&amp;country={{params.country}}&amp;sort={{params.sort}}" download>Exporter en JSON</a></li>
+    </ul>
+  </div>
+</div>
+<div class="scroll">
+<table data-testid="cities-table">
+  <caption class="sr">Villes, avec leur pays et leur population</caption>
+  <thead><tr>
+    {{#if params.sort == 'name'}}<th scope="col" aria-sort="ascending"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-name">Nom</a></th>
+    {{else if params.sort == '-name'}}<th scope="col" aria-sort="descending"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom</a></th>
+    {{else}}<th scope="col"><a data-testid="sort-name" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=name">Nom</a></th>{{/if}}
+    <th scope="col">Pays</th>
+    {{#if params.sort == 'population'}}<th scope="col" class="num" aria-sort="ascending"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=-population">Population</a></th>
+    {{else if params.sort == 'name' or params.sort == '-name'}}<th scope="col" class="num"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population</a></th>
+    {{else}}<th scope="col" class="num" aria-sort="descending"><a data-testid="sort-population" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort=population">Population</a></th>{{/if}}
+  </tr></thead>
+  <tbody>
+    {{#each cities.rows as c}}
+    <tr data-testid="city-row" data-city-id="{{c.id}}" data-population="{{c.population}}" data-country="{{c.country}}"><td><a data-testid="city-link" href="/cities/{{c.id}}">{{c.name}}</a></td><td>{{c.country_name}}</td><td class="num">{{number c.population 'fr'}}</td></tr>
+    {{else}}
+    <tr><td colspan="3">Aucune ville à cette page. Élargissez le filtre ou revenez à la première page.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>
+<nav class="pages" aria-label="Pages">
+  {{#if total.prev}}<a class="btn" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{total.prev}}">Précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{total.page}}">Page {{number total.page 'fr'}} sur {{number total.pages 'fr'}}</span>
+  {{#if total.next}}<a class="btn" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{total.next}}">Suivante</a>{{/if}}
+</nav>
+{{/if}}

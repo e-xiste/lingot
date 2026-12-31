@@ -1,0 +1,90 @@
+-- API JSON et exports : un paramètre refusé répond 400.
+view api_all(q text = null, country text = null, size int = null, page int = null) returns one as
+  check q_ok(:q) else 'invalid'
+  check :country is null or exists (select 1 from countries x where x.code = :country) else 'invalid'
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  select w.city_count as count, coalesce(:page, 1) as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from cities c
+               where c.world = w.id
+               order by c.population desc, c.id
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from worlds w where w.id = 1
+  sort (name, population);
+
+view api_country(q text = null, country text = null, size int = null, page int = null) returns one as
+  check q_ok(:q) else 'invalid'
+  check :country is null or exists (select 1 from countries x where x.code = :country) else 'invalid'
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  select k.city_count as count, coalesce(:page, 1) as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from cities c
+               where c.country = k.code
+               order by c.population desc, c.id
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from countries k where k.code = :country
+  sort (name, population);
+
+view api_name(q text = null, country text = null, size int = null, page int = null) returns one as
+  check q_ok(:q) else 'invalid'
+  check :country is null or exists (select 1 from countries x where x.code = :country) else 'invalid'
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  select (select count(*) from cities n where n.atlas = w.id and contains(n.name_lower, lower(trim_ascii(:q)))) as count, coalesce(:page, 1) as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from cities c
+               where c.world = w.id and contains(c.name_lower, lower(trim_ascii(:q)))
+               order by c.population desc, c.id
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from worlds w where w.id = 1
+  sort (name, population);
+
+view api_name_country(q text = null, country text = null, size int = null, page int = null) returns one as
+  check q_ok(:q) else 'invalid'
+  check :country is null or exists (select 1 from countries x where x.code = :country) else 'invalid'
+  check :size is null or :size in (25, 50, 100) else 'invalid'
+  check :page is null or :page >= 1 else 'invalid'
+  select (select count(*) from cities n where n.country = k.code and contains(n.name_lower, lower(trim_ascii(:q)))) as count, coalesce(:page, 1) as page,
+         array(select c.id, c.name, c.country, c.population, c.lat, c.lon
+               from cities c
+               where c.country = k.code and contains(c.name_lower, lower(trim_ascii(:q)))
+               order by c.population desc, c.id
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from countries k where k.code = :country
+  sort (name, population);
+
+view suggest(q text) as
+  check length(trim_ascii(:q)) between 1 and 50 else 'invalid'
+  select city_row(c)
+  from cities c
+  where starts_with(c.name_lower, lower(trim_ascii(:q)))
+  order by c.population desc, c.id limit 10 scan (cities);
+
+view city_export(q text = null, country text = null) as
+  check q_ok(:q) else 'invalid'
+  check :country is null or exists (select 1 from countries x where x.code = :country) else 'invalid'
+  select city_row(c)
+  from cities c
+  where (:q is null or contains(c.name_lower, lower(trim_ascii(:q))))
+    and (:country is null or c.country = :country)
+  order by c.population desc, c.id
+  page 1000 sort (name, population) scan (cities);
+
+-- La plus coûteuse en dernier : seule sa réponse est gardée en mémoire par Lingot.
+expose view api_all when (:q is null and :country is null)
+  or api_country when (:q is null)
+  or api_name_country when (:country is not null)
+  or api_name as get "/api/cities";
+expose view suggest as get "/api/cities/suggest" rows only;
+expose view country_detail as get "/api/countries/{code}";
+
+download "/cities/export.csv" (q text = null, country text = null, sort text = null)
+  from city_export(q => :q, country => :country, sort => :sort) as csv plain max 10000;
+download "/cities/export.json" (q text = null, country text = null, sort text = null)
+  from city_export(q => :q, country => :country, sort => :sort) as json max 10000;

@@ -1,0 +1,32 @@
+{{#head}}<title>{{country.name}} · Atlas</title>{{/head}}
+<p class="crumbs"><a href="/countries">Pays</a></p>
+<h1 data-testid="country-name">{{country.name}}</h1>
+<dl class="facts">
+  <div><dt>Région</dt><dd>{{country.region}}</dd></div>
+  <div><dt>Population</dt><dd data-testid="country-population" data-value="{{country.population}}">{{number country.population 'fr'}}</dd></div>
+  <div><dt>Superficie (km²)</dt><dd data-testid="country-area" data-value="{{country.area}}">{{number country.area 'fr'}}</dd></div>
+  <div><dt>Villes</dt><dd data-testid="country-city-count" data-value="{{country.city_count}}">{{number country.city_count 'fr'}}</dd></div>
+</dl>
+<p><a class="btn" data-testid="country-cities" href="/cities?country={{country.code}}">Voir les villes du pays</a></p>
+<h2 id="h-chart">Les dix plus grandes villes</h2>
+<div class="cols">
+  <svg class="chart" data-testid="city-chart" viewBox="0 0 1000 600" role="img" aria-labelledby="chart-title">
+    <title id="chart-title">Population des plus grandes villes : {{country.name}}</title>
+    {{#each top.rows as c}}
+    <g class="row"><text class="label" x="0" y="22">{{c.name}}</text><rect class="track" x="0" y="31" width="1000" height="16"></rect><rect class="fill" data-testid="chart-bar" data-city-id="{{c.id}}" data-value="{{c.population}}" x="0" y="31" width="{{c.width}}" height="16"></rect></g>
+    {{/each}}
+  </svg>
+  <div class="scroll">
+  <table data-testid="city-chart-table">
+    <caption>Les mêmes villes, en chiffres</caption>
+    <thead><tr><th scope="col">Ville</th><th scope="col" class="num">Population</th></tr></thead>
+    <tbody>
+      {{#each top.rows as c}}
+      <tr data-city-id="{{c.id}}"><td><a href="/cities/{{c.id}}">{{c.name}}</a></td><td class="num">{{number c.population 'fr'}}</td></tr>
+      {{else}}
+      <tr><td colspan="2">Aucune ville enregistrée.</td></tr>
+      {{/each}}
+    </tbody>
+  </table>
+  </div>
+</div>

@@ -1,0 +1,96 @@
+-- Accueil.
+view top_countries() as
+  select k.code, k.name, k.population, abbr(k.population) as short
+  from countries k order by k.population desc, k.id limit 5 scan (countries);
+
+view top_cities() as
+  select c.id, c.name, c.population, abbr(c.population) as short, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  order by c.population desc, c.id limit 5 scan (cities);
+
+-- Pays.
+view country_list() as
+  select k.code, k.name, k.region, k.population, k.city_count
+  from countries k order by k.name, k.id limit 1000 scan (countries);
+
+view country_detail(code text) returns one as
+  select k.code, k.name, k.region, k.population, k.area, k.city_count
+  from countries k where k.code = :code;
+
+-- Les barres sont tracées sur 1 000 unités, la plus grande ville en entier.
+view country_top(code text) as
+  select c.id, c.name, c.population,
+         case when k.top_population > 0 then c.population * 1000 / k.top_population else 0 end as width
+  from cities c join countries k on k.code = c.country
+  where c.country = :code
+  order by c.population desc, c.id limit 10;
+
+-- Tableau des villes : validité du filtre, nombre de résultats, lignes.
+view city_filter(q text = null, country text = null, size int = 25) returns one as
+  select q_ok(:q) as q_ok,
+         (:country is null or exists (select 1 from countries k where k.code = :country)) as country_ok,
+         :size in (25, 50, 100) as size_ok
+  from worlds w where w.id = 1;
+
+-- `q_ok` dans le `where` : un terme refusé ne lit aucune ligne.
+view count_all(size int = 25, page int = 1) returns one as
+  select w.city_count as count, :page as page,
+         last_page(w.city_count, :size) as pages,
+         prev_page(w.city_count, :size, :page) as prev,
+         next_page(w.city_count, :size, :page) as next
+  from worlds w where w.id = 1;
+
+view count_country(country text, size int = 25, page int = 1) returns one as
+  select coalesce(sum(k.city_count), 0) as count, :page as page,
+         last_page(coalesce(sum(k.city_count), 0), :size) as pages,
+         prev_page(coalesce(sum(k.city_count), 0), :size, :page) as prev,
+         next_page(coalesce(sum(k.city_count), 0), :size, :page) as next
+  from countries k where k.code = :country;
+
+view count_name(q text = null, country text = null, size int = 25, page int = 1) returns one as
+  select count(*) as count, :page as page,
+         last_page(count(*), :size) as pages,
+         prev_page(count(*), :size, :page) as prev,
+         next_page(count(*), :size, :page) as next
+  from cities c
+  where (:q is null or contains(c.name_lower, lower(trim_ascii(:q))))
+    and (:country is null or c.country = :country)
+    and q_ok(:q)
+  scan (cities);
+
+view city_list(q text = null, country text = null) as
+  select c.id, c.name, c.country, c.population, k.name as country_name
+  from cities c join countries k on k.code = c.country
+  where (:q is null or contains(c.name_lower, lower(trim_ascii(:q))))
+    and (:country is null or c.country = :country)
+    and q_ok(:q)
+  order by c.population desc, c.id
+  page 25 max 100 numbered 50000 sort (name, population) scan (cities);
+
+-- Une ville. Rang et total du pays viennent de l'import.
+view city_detail(id id) returns one as
+  select c.id, c.name, c.country, k.name as country_name, c.population, c.lat, c.lon,
+         replace(json_text(c.lat, ''), '.', ',') as lat_text,
+         replace(json_text(c.lon, ''), '.', ',') as lon_text,
+         c.rank, k.city_count,
+         case when k.urban_population > 0
+              then round(c.population * 100 / k.urban_population, 2) else 0.00 end as share
+  from cities c join countries k on k.code = c.country
+  where c.id = :id;
+
+view city_corrections(city_id id) as
+  select p.id, p.field, p.value, p.comment, p.observed_on, p.created_at,
+         p.visitor = session.visitor as mine
+  from corrections p where p.city_id = :city_id
+  order by p.id desc limit 10000;
+
+-- La confirmation du retrait : celle du navigateur auteur, sinon 404.
+view my_correction(city_id id, correction_id id) returns one as
+  select p.id, p.city_id, p.field, p.value, c.name as city_name
+  from corrections p join cities c on c.id = p.city_id
+  where p.id = :correction_id and p.city_id = :city_id and p.visitor = session.visitor;
+
+-- Lu par le gabarit commun.
+view my_theme() returns one as
+  select coalesce(max(p.theme), 'system') as theme
+  from preferences p where p.visitor = session.visitor;

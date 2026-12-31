@@ -1,0 +1,58 @@
+-- Pays et villes : écrits par `run.sh import`, jamais par l'application.
+-- Les colonnes dérivées (nom en minuscules, rang, totaux) sont calculées à l'import.
+
+enum correction_field ('name', 'population', 'country');
+enum theme ('light', 'dark', 'system');
+
+-- Une seule ligne : le monde. Elle porte le total et relie toutes les villes.
+table worlds (
+  id         id primary key,
+  city_count int not null
+);
+
+table countries (
+  id               id primary key,
+  code             text not null,
+  name             text not null,
+  region           text not null,
+  population       int not null,
+  area             int not null,
+  city_count       int not null,
+  urban_population int not null,
+  top_population   int not null,
+  unique (code)
+);
+
+-- lat, lon : `json`, pour rendre le nombre tel qu'il est écrit dans le fichier.
+table cities (
+  id         id primary key,
+  country    text not null,
+  name       text not null,
+  name_lower text not null,
+  population int not null,
+  rank       int not null,
+  lat        json not null,
+  lon        json not null,
+  world      id not null default 1 references worlds(id) on delete restrict,
+  -- Même valeur que `world`, sans tri associé : son index suit l'ordre des lignes,
+  -- et compter par lui lit la table d'un trait (cinq fois plus vite qu'en suivant un tri).
+  atlas      id not null default 1 references worlds(id) on delete restrict
+);
+
+table corrections (
+  id          id primary key,
+  city_id     id not null references cities(id) on delete cascade,
+  visitor     text not null default session.visitor,
+  field       correction_field not null,
+  value       text not null,
+  comment     text not null default '',
+  observed_on date,
+  created_at  timestamp not null default now()
+);
+
+table preferences (
+  id      id primary key,
+  visitor text not null default session.visitor,
+  theme   theme not null,
+  unique (visitor)
+);

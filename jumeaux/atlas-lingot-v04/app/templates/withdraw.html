@@ -1,0 +1,8 @@
+{{#head}}<title>Retirer une proposition · Atlas</title>{{/head}}
+<h1>Retirer cette proposition ?</h1>
+<p>{{#if correction.field == 'name'}}Nom{{else if correction.field == 'population'}}Population{{else}}Pays{{/if}} de {{correction.city_name}} : <span class="value">{{correction.value}}</span></p>
+<form class="actions" lingot-action="withdraw" lingot-then="/cities/{{correction.city_id}}?tab=corrections">
+  <input type="hidden" name="correction_id" value="{{correction.id}}">
+  <a class="btn" data-testid="withdraw-cancel" href="/cities/{{correction.city_id}}?tab=corrections">Annuler</a>
+  <button class="btn danger" data-testid="withdraw-confirm">Retirer</button>
+</form>
