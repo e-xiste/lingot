@@ -14,7 +14,13 @@ case "${1:-}" in
     work=$(mktemp -d data/import.XXXXXX)
     trap 'rm -rf "$work"' EXIT
     python3 -I prepare.py "$source" "$work"
-    rm -rf data/atlas.redb data/atlas.redb.* data/.atlas.redb.*
+    # Un serveur en marche tient ce verrou ; celui qui s'arrête a 12 s pour finir.
+    lock=data/.atlas.redb.lock
+    if [ -e "$lock" ] && command -v flock >/dev/null && ! flock -w 12 "$lock" true; then
+      echo "arrêtez d'abord le serveur : data/atlas.redb est en service" >&2
+      exit 1
+    fi
+    rm -rf data/atlas.redb data/atlas.redb.* data/.atlas.redb.logs data/.atlas.redb.monitor
     "$LINGOT" import app --dir "$work"
     ;;
   start)
