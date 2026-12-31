@@ -250,6 +250,38 @@ fn max_export_rows_is_a_bounded_setting() {
     }
 }
 
+/// #46 : les places d'export se déclarent, bornées, et se voient au rapport.
+#[test]
+fn exports_in_progress_are_bounded_settings() {
+    let p = program(&app(""));
+    assert_eq!((p.config.max_exports, p.config.max_exports_per_client), (8, 2));
+    assert!(!settings(&p).iter().any(|s| s.name.contains("max_exports")));
+    let mut set = app("");
+    set.toml = Some(TOML.replace(
+        "port = 8080\n",
+        "port = 8080\nmax_exports = 20\nmax_exports_per_client = 5\n",
+    ));
+    let p = program(&set);
+    assert_eq!((p.config.max_exports, p.config.max_exports_per_client), (20, 5));
+    let s = settings(&p);
+    for (name, value, default) in [
+        ("[server] max_exports", "20", "8"),
+        ("[server] max_exports_per_client", "5", "2"),
+    ] {
+        let s = s.iter().find(|s| s.name == name).unwrap();
+        assert_eq!((s.value.as_str(), s.default.as_str()), (value, default));
+    }
+    for (key, default) in [("max_exports", 8), ("max_exports_per_client", 2)] {
+        for bad in ["0", "65", "-1", "lots"] {
+            let mut set = app("");
+            set.toml = Some(TOML.replace("port = 8080\n", &format!("port = 8080\n{key} = {bad}\n")));
+            let res = check(&set);
+            assert_eq!(res.errors[0].code, "E0130", "{key} {bad}: {:#?}", res.errors);
+            assert!(res.errors[0].fix.contains(&format!("{key} = {default}")));
+        }
+    }
+}
+
 // --- Application traduite : en-têtes tirés des catalogues. ---
 
 const TOML_I18N: &str = "name = \"books\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/b.redb\"\n[i18n]\nlanguages = \"fr en\"\n";

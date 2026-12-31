@@ -76,6 +76,11 @@ pub struct Config {
     /// `[server] max_export_rows` : lignes qu'un export `download ... as csv`
     /// envoie au plus ; au-delà, la réponse est interrompue.
     pub max_export_rows: u64,
+    /// `[server] max_exports` et `max_exports_per_client` (31 décembre 2026,
+    /// #46) : exports en cours dans le serveur, et par appelant ; au-delà,
+    /// 503 `busy`.
+    pub max_exports: usize,
+    pub max_exports_per_client: usize,
     /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
     /// des routes `expose`). Vide sans la section.
     pub api_errors: Vec<(String, String)>,
@@ -762,6 +767,12 @@ pub const DEFAULT_MAX_EXEC_MS: u64 = 10_000;
 pub const DEFAULT_MAX_ACTION_MS: u64 = 1_000;
 /// Lignes d'un export CSV au plus, par défaut (`[server] max_export_rows`).
 pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;
+/// Exports en cours au plus, par défaut (`[server] max_exports`), et plafond.
+pub const DEFAULT_MAX_EXPORTS: usize = 8;
+pub const MAX_EXPORTS_CEILING: usize = 64;
+/// Exports en cours d'un même appelant, par défaut
+/// (`[server] max_exports_per_client`).
+pub const DEFAULT_MAX_EXPORTS_PER_CLIENT: usize = 2;
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
 /// `[uploads] max_file_bytes`. Le plafond passe de 32 Mio à 4 Gio le 10

@@ -3350,31 +3350,63 @@ pub fn run_view_first<R: Reader>(
     now: i64,
     spent: &Cell<u64>,
 ) -> (usize, Result<ViewResult, ExecError>) {
+    first_admitted(calls.len(), |i, admitted| {
+        run_view_noting(schema, r, &calls[i], caller, now, spent, admitted)
+    })
+}
+
+/// L'ordre d'un `or` de `n` vues : `run` exécute la vue de rang `i` et note
+/// si sa règle a admis l'appelant. Un résultat vaut admission, même repris
+/// d'une lecture précédente (#46).
+pub fn first_admitted(
+    n: usize,
+    mut run: impl FnMut(usize, &Cell<bool>) -> Result<ViewResult, ExecError>,
+) -> (usize, Result<ViewResult, ExecError>) {
+    let mut last = (0, Err(ExecError::Forbidden));
+    for i in 0..n {
+        let admitted = Cell::new(false);
+        match run(i, &admitted) {
+            // La règle refuse : la vue suivante est essayée.
+            Err(e @ (ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound)) if !admitted.get() => {
+                last = (i, Err(e))
+            }
+            // Résultat, erreur de la vue, ou règle qui n'a pas pu être jugée
+            // (budget, calcul) : définitif.
+            res => return (i, res),
+        }
+    }
+    last
+}
+
+/// Une vue parmi celles d'un `or`, comme `run_view_first` en exécute une ;
+/// `admitted` devient vrai si sa règle admet l'appelant : un refus sans lui
+/// fait essayer la vue suivante, une erreur avec lui est définitive.
+pub fn run_view_noting<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    call: &ViewCall<'_>,
+    caller: Caller,
+    now: i64,
+    spent: &Cell<u64>,
+    admitted: &Cell<bool>,
+) -> Result<ViewResult, ExecError> {
     let (user, operator) = match caller {
         Caller::User(u) => (u, false),
         Caller::Operator => (None, true),
     };
-    let mut last = (0, Err(ExecError::Forbidden));
-    for (i, call) in calls.iter().enumerate() {
-        let ex = Exec::new(schema, r, call.params, user, now)
-            .as_operator(operator)
-            .sharing(spent);
-        let mut s = Slots::new(call.view.nslots);
-        match check_rule(
-            &ex,
-            &call.view.policy,
-            call.view.not_found,
-            call.view.not_found_unless.as_ref(),
-            &mut s,
-        ) {
-            Ok(()) => return (i, view_admitted(&ex, &mut s, call.view, call.cursor, call.limit)),
-            // La règle refuse : la vue suivante est essayée.
-            Err(e @ (ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound)) => last = (i, Err(e)),
-            // La règle n'a pas pu être jugée (budget, calcul) : définitif.
-            Err(e) => return (i, Err(e)),
-        }
-    }
-    last
+    let ex = Exec::new(schema, r, call.params, user, now)
+        .as_operator(operator)
+        .sharing(spent);
+    let mut s = Slots::new(call.view.nslots);
+    check_rule(
+        &ex,
+        &call.view.policy,
+        call.view.not_found,
+        call.view.not_found_unless.as_ref(),
+        &mut s,
+    )?;
+    admitted.set(true);
+    view_admitted(&ex, &mut s, call.view, call.cursor, call.limit)
 }
 
 /// `download ... from a(...) or b(...)` : la règle de la vue admet-elle

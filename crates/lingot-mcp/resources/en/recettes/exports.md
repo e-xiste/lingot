@@ -19,7 +19,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 - Access: the view's policy, a page's responses (login, 403, 400, a `check`'s code).
 - File: UTF-8 with BOM, CRLF line ends, headers = column names. A text starting with `=`, `+`, `-`, `@`, a tab or a line end gets a leading `'`: never a formula. Timestamps in `[server] timezone` time (`2026-12-08 14:05:09`).
 - With `[i18n]`: header = message `csv.<view>.<column>`, required. Separator `,` and decimal point in every language; `as csv local`: `;` and decimal comma in `fr`, `de`, `es`, `it`, `pt`, `nl` (Excel).
-- Read in chunks of 1,000 rows: bounded memory. Beyond `[server] max_export_rows` (1,000,000), or if the policy refuses midway, the response is cut: the download fails, never silently truncated. 2 exports at a time per account, 8 in all (503 `busy`).
+- Read in chunks of 1,000 rows: bounded memory. Beyond `[server] max_export_rows` (1,000,000), or if the policy refuses midway, the response is cut: the download fails, never silently truncated. 2 exports at a time per account, 8 in all (503 `busy`): `[server] max_exports_per_client`, `max_exports`, 1 to 64.
 - `as csv plain`: without BOM. `as json` (a `.json` file): `{"rows": [...]}`, rows written like the API, `array` allowed. `max 10000` after either: the first 10,000 rows, a complete file. `(sort text = null) ... from v(sort => :sort)`: an order of `sort (...)`, otherwise 400.
 
 Printable document (invoice, record, report): an ordinary page and a print stylesheet in `static/`. The browser prints or saves as PDF (Ctrl+P); no button, for lack of JavaScript.

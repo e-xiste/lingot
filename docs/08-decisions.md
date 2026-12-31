@@ -7311,3 +7311,17 @@ Banc de Notes à 64 connexions, deux tirs : W1 et W2 stables (p99 de W2 : 60 à 
 **Recherches**, remesurées avec l'index à deux niveaux (16 clients, un tir) : médianes 2 à 5 % plus hautes.
 
 **Face à l'objectif.** *Performance* : l'attente au 99ᵉ centile baisse de trois à huit fois aux débits élevés, sans recul mesuré ailleurs. *Rapidité et coût de développement* : rien à savoir ni à régler. *Capacité* : inchangée. Défavorable : deux méthodes de plus à reporter à chaque montée de version de redb.
+
+## Résultats repris dans un `or`, places d'export déclarées (31 décembre 2026, #46)
+
+**Constat (Atlas v0.4).** Deux des sept manques relevés par l'agent :
+- dans `a when (...) or b`, seul un appel réduit à la dernière vue reprenait son résultat ; dès que deux vues restaient à essayer, la lecture était refaite à chaque fois ;
+- les places d'export (8 dans le serveur, 2 par compte) étaient fixes, alors que les bornes de Lingot sont des valeurs par défaut, relevables par déclaration.
+
+**Décision, `or`.** Chaque vue passe par le garde-résultats de #27, sur une page comme sur une route `expose`. Les vues sont essayées dans l'ordre à chaque appel. Un refus n'est jamais gardé, donc la règle d'une vue qui refuse est jugée à nouveau ; le résultat d'une vue admise vaut tant que rien n'a changé dans ce qu'elle a lu, règle comprise. `tests/or_results.rs` le vérifie : droit donné ou retiré sans qu'aucune ligne de la liste ne change, deux comptes, page et route.
+
+**Décision, exports.** `[server] max_exports` (8 par défaut) et `max_exports_per_client` (2), de 1 à 64. Un écart au défaut paraît dans `settings` du rapport d'accès.
+
+**Ce qui ne change pas.** L'apostrophe devant un texte qui commence comme une formule reste sans réglage : c'est une protection du poste qui ouvre le fichier, et un programme a `as json` ou l'API pour lire la valeur exacte. L'erreur d'un `download` demandé par un programme (`Accept` présent, sans `text/html`) sort déjà dans la forme de l'API (#7).
+
+**Face à l'objectif.** *Performance* : une recherche répétée dans un `or` coûte une copie au lieu d'une lecture. *Rapidité et coût de développement* : rien à écrire pour le premier point, une ligne de `lingot.toml` pour le second. *Capacité* : le mur des exports tombe. Défavorable : deux clés de plus à connaître.

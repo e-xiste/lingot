@@ -586,8 +586,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/exports",
-        2_350,
-        "28 décembre 2026 (issue #38) : `as json`, `max n`, `as csv plain` et `sort => :sort`, faute desquels l'agent d'Atlas v0.3 a écrit un module Rust de 215 lignes",
+        2_450,
+        "31 décembre 2026 (#46) : `max_exports` et `max_exports_per_client` ; 28 décembre 2026 (issue #38) : `as json`, `max n`, `as csv plain` et `sort => :sort`, faute desquels l'agent d'Atlas v0.3 a écrit un module Rust de 215 lignes",
     ),
     (
         "lingot://recettes/deploiement",

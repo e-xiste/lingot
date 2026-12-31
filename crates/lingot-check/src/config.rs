@@ -44,6 +44,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         max_exec_ms: crate::ir::DEFAULT_MAX_EXEC_MS,
         max_action_ms: crate::ir::DEFAULT_MAX_ACTION_MS,
         max_export_rows: crate::ir::DEFAULT_MAX_EXPORT_ROWS,
+        max_exports: crate::ir::DEFAULT_MAX_EXPORTS,
+        max_exports_per_client: crate::ir::DEFAULT_MAX_EXPORTS_PER_CLIENT,
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
         effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
@@ -600,6 +602,34 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "server.max_exports" | "server.max_exports_per_client" => {
+                let all = key.trim_start_matches("server.") == "max_exports";
+                match val.parse::<usize>() {
+                    Ok(n) if (1..=crate::ir::MAX_EXPORTS_CEILING).contains(&n) => {
+                        if all {
+                            cfg.max_exports = n;
+                        } else {
+                            cfg.max_exports_per_client = n;
+                        }
+                    }
+                    _ => {
+                        let name = if all { "max_exports" } else { "max_exports_per_client" };
+                        fail(
+                            ln,
+                            format!(
+                                "`{name}` must be a number of exports between 1 and {}",
+                                crate::ir::MAX_EXPORTS_CEILING
+                            ),
+                            if all {
+                                "write `max_exports = 8` (the default): the CSV exports in progress in the whole server; one more gets 503 `busy`"
+                            } else {
+                                "write `max_exports_per_client = 2` (the default): the CSV exports in progress of one account (one address without a session); one more gets 503 `busy`"
+                            },
+                        );
+                        ok = false;
+                    }
+                }
+            }
             "auth.import_password_cost" => match as_str(val).as_deref() {
                 Some("full") => cfg.import_reduced_cost = false,
                 Some("reduced") => cfg.import_reduced_cost = true,
@@ -1111,7 +1141,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_view_rows`, `[server] max_exec_ms`, `[server] max_action_ms`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] session_days`, `[auth] import_password_cost`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `view_share_percent`, `address_budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_view_rows`, `[server] max_exec_ms`, `[server] max_action_ms`, `[server] max_export_rows`, `[server] max_exports`, `[server] max_exports_per_client`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] session_days`, `[auth] import_password_cost`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `signed_url_seconds`, `[effects] concurrency`, `[effects] timeout_seconds`, `[extensions] budgets_per_minute`, `fuel`, `transaction_fuel`, `memory_bytes`, `text_bytes`, `json_bytes`, `file_bytes`, `view_fuel`, `caller_share_percent`, `caller_waiting`, `view_share_percent`, `address_budgets_per_minute`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[client] hosts`, `max_js_bytes`, `max_js_gzip_bytes`, `[map] tiles`, `attribution`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -1488,6 +1518,8 @@ const KEYS: &[&str] = &[
     "server.max_exec_ms",
     "server.max_action_ms",
     "server.max_export_rows",
+    "server.max_exports",
+    "server.max_exports_per_client",
     "server.tls_cert",
     "server.tls_key",
     "server.http_redirect_port",

@@ -675,6 +675,28 @@ async fn exports_at_once_are_bounded_per_caller_and_given_back() {
     assert_eq!(read_csv(&body[3..], ',').len(), 100_001);
 }
 
+/// #46 : `max_exports_per_client` relevé laisse passer le troisième export
+/// d'un compte, et `max_exports` borne toujours l'ensemble.
+#[tokio::test]
+async fn the_places_of_exports_follow_the_settings() {
+    let toml = TOML.replace(
+        "port = 8080\n",
+        "port = 8080\nmax_exports = 3\nmax_exports_per_client = 3\n",
+    );
+    let s = start("slots_set", &toml, &TEMPLATES, &[]).await;
+    let a = signup(s.port, "a@example.com").await;
+    let b = signup(s.port, "b@example.com").await;
+    import(&s, 100_000, &[(1, 1), (2, 2)]);
+    let path = "/lists/1/entries.csv";
+    let _one = stalled(s.port, path, &a).await;
+    let _two = stalled(s.port, path, &a).await;
+    let _three = stalled(s.port, path, &a).await;
+    for (path, who) in [(path, &a), ("/lists/2/entries.csv", &b)] {
+        let r = get(s.port, path, Some(who)).await;
+        assert_eq!((r.status, r.error()), (503, Some("busy")), "{}", r.head);
+    }
+}
+
 /// Le chemin d'un dossier de test, pour les messages.
 #[allow(dead_code)]
 fn shown(p: &Path) -> String {

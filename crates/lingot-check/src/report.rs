@@ -1346,6 +1346,16 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         crate::ir::DEFAULT_MAX_ACTION_MS,
     );
     num("[server] max_export_rows", c.max_export_rows, DEFAULT_MAX_EXPORT_ROWS);
+    num(
+        "[server] max_exports",
+        c.max_exports as u64,
+        crate::ir::DEFAULT_MAX_EXPORTS as u64,
+    );
+    num(
+        "[server] max_exports_per_client",
+        c.max_exports_per_client as u64,
+        crate::ir::DEFAULT_MAX_EXPORTS_PER_CLIENT as u64,
+    );
     num("[server] proxies", c.proxies as u64, 0);
     // TLS natif (9 décembre 2026) : HSTS raccourci ou coupé.
     if let Some(t) = &c.tls {

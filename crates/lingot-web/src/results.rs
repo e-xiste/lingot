@@ -281,6 +281,38 @@ impl Results {
         }
         res
     }
+
+    /// Sert un `or` de vues (#46) : dans l'ordre, la première dont la règle
+    /// admet l'appelant, chacune par `serve`. Les règles des vues qui
+    /// refusent sont jugées à chaque appel : un résultat gardé ne sert qu'à
+    /// son tour, et seulement s'il vaut encore pour cet appelant.
+    #[allow(clippy::too_many_arguments)]
+    pub fn serve_first<R: lingot_store::db::Reader>(
+        &self,
+        store: &Store,
+        seq: u64,
+        r: &R,
+        program: &Arc<Program>,
+        calls: &[lingot_exec::ViewCall<'_>],
+        caller: Caller,
+        now: i64,
+        spent: &std::cell::Cell<u64>,
+    ) -> (usize, Result<ViewResult, ExecError>) {
+        lingot_exec::first_admitted(calls.len(), |i, admitted| {
+            let c = &calls[i];
+            let call = Call {
+                program,
+                view: c.view,
+                params: c.params,
+                cursor: c.cursor,
+                limit: c.limit,
+                caller,
+            };
+            self.serve(store, seq, r, &call, Some(spent), |r| {
+                lingot_exec::run_view_noting(&program.schema, r, c, caller, now, spent, admitted)
+            })
+        })
+    }
 }
 
 /// Place approchée d'un résultat en mémoire.

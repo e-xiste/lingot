@@ -4750,7 +4750,8 @@ impl App {
                     })
                     .collect();
                 let ((i, res), fuel) = self.metered(program, client.user, false, trace.peer, None, || {
-                    run_view_first(&program.schema, r, &calls, caller, now, &spent)
+                    self.results
+                        .serve_first(&self.store, r.seq(), r, program, &calls, caller, now, &spent)
                 });
                 trace.spent(fuel);
                 let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
@@ -8772,7 +8773,8 @@ impl App {
                         .collect();
                     let spent = std::cell::Cell::new(0u64);
                     let ((i, res), fuel) = self.metered(program, user, api.operator, Some(peer), None, || {
-                        run_view_first(&program.schema, &r, &calls, caller, now, &spent)
+                        self.results
+                            .serve_first(&self.store, r.seq(), &r, program, &calls, caller, now, &spent)
                     });
                     trace.spent(fuel);
                     view = pick(targets[i]);

@@ -47,11 +47,6 @@ pub const CHUNK_ROWS: u64 = 1000;
 /// le client reçoive.
 pub const CHANNEL_CHUNKS: usize = 2;
 
-/// Exports en cours dans tout le serveur, et par appelant (compte, sinon
-/// adresse) ; au-delà, 503 `busy`.
-pub const EXPORTS_AT_ONCE: usize = 8;
-pub const EXPORTS_PER_CLIENT: u32 = 2;
-
 /// Délai laissé au client pour prendre un paquet prêt ; passé ce délai,
 /// l'export est interrompu.
 pub const SEND_IDLE: Duration = Duration::from_secs(30);
@@ -368,8 +363,9 @@ pub enum Who {
     Addr(IpAddr),
 }
 
-/// Places d'export : `EXPORTS_AT_ONCE` en tout, `EXPORTS_PER_CLIENT` par
-/// appelant.
+/// Places d'export : `[server] max_exports` en tout,
+/// `max_exports_per_client` par appelant (compte, sinon adresse) ; au-delà,
+/// 503 `busy`.
 #[derive(Default)]
 pub struct Exports {
     running: Mutex<(usize, HashMap<Who, u32>)>,
@@ -384,10 +380,15 @@ pub struct Slot {
 
 impl Exports {
     pub fn take(app: &Arc<App>, who: Who) -> Option<Slot> {
+        let (all, each) = {
+            let live = app.live();
+            let c = &live.program.config;
+            (c.max_exports, c.max_exports_per_client)
+        };
         let mut g = app.exports.running.lock().ok()?;
         let (total, by) = &mut *g;
         let n = by.get(&who).copied().unwrap_or(0);
-        if *total >= EXPORTS_AT_ONCE || n >= EXPORTS_PER_CLIENT {
+        if *total >= all || n as usize >= each {
             return None;
         }
         *total += 1;
