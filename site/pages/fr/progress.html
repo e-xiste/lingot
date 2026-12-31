@@ -6,7 +6,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <section class="band band-green page-head">
 <div class="wrap">
 <h1>Avancement</h1>
-<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 30 décembre 2026.</p>
+<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 31 décembre 2026.</p>
 </div>
 </section>
 
@@ -105,7 +105,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <dl class="log">
 <dt>31 décembre 2026</dt>
 <dd><p><strong>Langage versionné.</strong> Une application déclare sa version du langage (<code>lingot = "0.1"</code>, 0.1 sans la clé) ; <code>lingot upgrade</code> la réécrit jusqu'à la version d'un nouveau binaire, puis la vérifie. À partir de la v0.2, chaque changement cassant passera par cette commande.</p></dd>
-<dd><p><strong>Fil à parité.</strong> Un agent neuf, sur la version candidate, passe 163 tests sur 163 et les 11 tests lents, comme Symfony. Prochaine comparaison ouverte : Django, Next.js et Go.</p></dd>
+<dd><p><strong>Parité avec Symfony, critère de la v0.1 tenu.</strong> Sur une même version candidate, un agent neuf par démo atteint au moins le score de l'agent Symfony : Réservations 313 tests sur 313, Fil 174 sur 174, Todo 99 sur 99, Atlas 152 sur 152, Notes 156 sur 158 (155 pour Symfony). C'est un essai par démo : la variance reste à mesurer. Reste aussi une faiblesse connue : modifier des notes éparses sur un million, à 64 connexions, prend jusqu'à une seconde.</p></dd>
+<dd><p><strong>Références.</strong> Une page liste les <a href="/references/">sites en production</a>. Prochaine comparaison ouverte : Django, Next.js et Go.</p></dd>
 <dt>30 décembre 2026</dt>
 <dd><p><strong>Retours de Notes v0.4.</strong> Un agent neuf atteint 153 tests sur 155. Une route d'API choisit maintenant sa vue par ses paramètres (<code>expose view a when (...) or b</code>), comme une page. <code>trim_ascii</code> et <code>only_alnum</code> remplacent le module WebAssembly que les cinq agents de Notes avaient écrit pour leurs textes.</p></dd>
 <dd><p><strong>Mémoire au repos, re-mesurée.</strong> Six minutes sans requête après un pic : la Todo au million de tâches redescend à 126 Mo (798 gardés le 21 décembre), Notes à 217 Mo (1 088). Une sonde de santé ou un tableau de bord qui interroge le serveur n'empêche plus ce retour. Les débits ne reculent pas, et trois lectures de la Todo gagnent de 86 à 141 % à 64 connexions.</p></dd>
