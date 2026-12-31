@@ -19,6 +19,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         return None;
     };
     let mut cfg = Config {
+        language: crate::language::UNDECLARED,
         name: String::new(),
         port: 8080,
         login_page: "/login".into(),
@@ -333,6 +334,40 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             format!("{section}.{key}")
         };
         match full.as_str() {
+            "lingot" => {
+                use crate::language::{CURRENT, OLDEST, Version};
+                match as_str(val).as_deref().and_then(Version::parse) {
+                    None => {
+                        fail(
+                            ln,
+                            "`lingot` must be a quoted language version".into(),
+                            &format!("write `lingot = \"{CURRENT}\"`"),
+                        );
+                        ok = false;
+                    }
+                    Some(v) if v > CURRENT => {
+                        fail(
+                            ln,
+                            format!(
+                                "the app is written in Lingot language {v}; this binary reads {OLDEST} to {CURRENT}"
+                            ),
+                            &format!(
+                                "use a binary that reads {v} (`lingot version` prints the versions a binary reads)"
+                            ),
+                        );
+                        ok = false;
+                    }
+                    Some(v) if v < OLDEST => {
+                        fail(
+                            ln,
+                            format!("Lingot language {v} is no longer read by this binary ({OLDEST} to {CURRENT})"),
+                            "run `lingot upgrade <app>`: it rewrites the app to the current version, then checks it",
+                        );
+                        ok = false;
+                    }
+                    Some(v) => cfg.language = v,
+                }
+            }
             "name" => match as_str(val) {
                 Some(s)
                     if !s.is_empty()

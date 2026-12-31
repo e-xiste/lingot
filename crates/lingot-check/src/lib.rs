@@ -23,6 +23,7 @@ mod history;
 pub mod i18n;
 mod ingest;
 pub mod ir;
+pub mod language;
 pub mod pages;
 pub mod pickers;
 mod prefilter;

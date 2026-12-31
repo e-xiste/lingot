@@ -14,7 +14,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--host=<address>] [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp [--lang en]"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app> [--host=<address>] [--port <port>]\n  lingot try <app> <action> [--as <email>] [name=value ...]\n  lingot test <app> [<name>] [--json]\n  lingot ext new <app> <module>\n  lingot ext build <app> <module>\n  lingot serve <app> [--host=<address>] [--takeover] [--port <port>]\n  lingot migrate <app> [--dry-run]\n  lingot compact <app>\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify|recount] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot upgrade <app> [--dry-run]\n  lingot version\n  lingot mcp [--lang en]"
     );
     ExitCode::from(2)
 }
@@ -235,6 +235,97 @@ fn pct(s: &str) -> String {
 }
 
 /// Vérifie l'application ; imprime les erreurs. Rend le programme s'il est valide.
+/// `lingot version` : la version du binaire et celles du langage qu'il lit
+/// (issue #14).
+fn version() -> ExitCode {
+    use lingot_check::language::{CURRENT, OLDEST};
+    println!(
+        "lingot {}\nlanguage {CURRENT} (reads {OLDEST} to {CURRENT})",
+        env!("CARGO_PKG_VERSION")
+    );
+    ExitCode::SUCCESS
+}
+
+/// `lingot upgrade <app> [--dry-run]` (issue #14) : réécrit l'application
+/// de la version de langage qu'elle déclare jusqu'à celle du binaire, par
+/// les étapes connues, puis la vérifie. `--dry-run` dit ce qui changerait
+/// et n'écrit rien. Sortie 0 si l'application se vérifie ensuite, 1 sinon
+/// (les erreurs désignent ce qu'aucune étape n'a pu réécrire seule), 2 pour
+/// un refus (version illisible, plus récente que le binaire, sans étape).
+fn upgrade(app: &str, dry_run: bool) -> ExitCode {
+    use lingot_check::language::{Files, upgrade};
+    let dir = Path::new(app);
+    // Les fichiers texte de la source : configuration, `.lingot`, gabarits,
+    // catalogues de messages.
+    let mut paths: Vec<String> = vec!["lingot.toml".into()];
+    for (sub, ext) in [("", "lingot"), ("templates", "html"), ("messages", "toml")] {
+        let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
+            continue;
+        };
+        let mut found: Vec<String> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == ext))
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .map(|n| if sub.is_empty() { n } else { format!("{sub}/{n}") })
+            .collect();
+        found.sort();
+        paths.extend(found);
+    }
+    let mut files = Files(Vec::new());
+    for p in &paths {
+        match std::fs::read_to_string(dir.join(p)) {
+            Ok(t) => files.0.push((p.clone(), t)),
+            Err(e) if p == "lingot.toml" && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                eprintln!("lingot: cannot read `{app}/{p}`: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let before = files.clone();
+    let done = match upgrade(&mut files) {
+        Ok(u) => u,
+        Err(e) => {
+            let (msg, fix) = e.text();
+            eprintln!("lingot: error[upgrade]: {msg}\n  fix: {fix}");
+            return ExitCode::from(2);
+        }
+    };
+    let changed: Vec<&(String, String)> = files.0.iter().filter(|f| !before.0.contains(f)).collect();
+    if done.notes.is_empty() {
+        println!("{app}: already in Lingot language {}", done.to);
+    } else if done.from == done.to {
+        println!("{app}: Lingot language {}", done.to);
+        for n in &done.notes {
+            println!("  {n}");
+        }
+    } else {
+        println!("{app}: Lingot language {} to {}", done.from, done.to);
+        for n in &done.notes {
+            println!("  {n}");
+        }
+    }
+    if dry_run {
+        if !changed.is_empty() {
+            println!("dry run: nothing written; {} file(s) would change", changed.len());
+        }
+        return ExitCode::SUCCESS;
+    }
+    for (p, t) in &changed {
+        if let Err(e) = std::fs::write(dir.join(p), t) {
+            eprintln!("lingot: cannot write `{app}/{p}`: {e}");
+            return ExitCode::from(2);
+        }
+    }
+    match checked(app, false) {
+        Ok(_) => {
+            println!("ok: `lingot check` passes");
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
+    }
+}
+
 fn checked(app: &str, json: bool) -> Result<lingot_check::ir::Program, ExitCode> {
     let res = match check_dir(Path::new(app)) {
         Ok(r) => r,
@@ -584,6 +675,9 @@ fn main() -> ExitCode {
             Err(code) => code,
         },
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
+        ["upgrade", app] => upgrade(app, args.iter().any(|a| a == "--dry-run")),
+        ["version"] => version(),
+        [] if args.iter().any(|a| a == "--version") => version(),
         ["compact", app] => compact(app),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         ["export", app, folder] => backup::export(app, folder),

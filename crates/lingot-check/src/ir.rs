@@ -8,6 +8,9 @@ pub use lingot_syntax::template::{EscCtx, InputKind};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// Version du langage déclarée par `lingot = "x.y"` (issue #14) ;
+    /// `language::UNDECLARED` sans la clé.
+    pub language: crate::language::Version,
     pub name: String,
     pub port: u16,
     pub login_page: String,

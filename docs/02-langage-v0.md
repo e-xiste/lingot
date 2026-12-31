@@ -31,6 +31,16 @@ password_min_length = 8
 path = "data/todo.redb"
 ```
 
+### Version du langage (issue #14, 31 décembre 2026)
+
+`lingot = "0.1"`, en tête de `lingot.toml` (hors de toute section), déclare la version du langage dans laquelle l'application est écrite. Sans la clé, l'application est en **0.1** : tout ce qui a été écrit avant cette règle l'est en 0.1, et rien ne change pour elle.
+
+- Un binaire lit une plage de versions : `lingot version` l'imprime (`language 0.1 (reads 0.1 to 0.1)`).
+- **E0130** pour une valeur qui n'est pas `"majeure.mineure"` (guillemets, deux entiers sans zéro de tête : ni `0.1.0`, ni `v0.1`), pour une version plus récente que le binaire (correction : un binaire qui la lit) et pour une version qu'il ne lit plus (correction : `lingot upgrade`).
+- **`lingot upgrade <app> [--dry-run]`** réécrit l'application de sa version jusqu'à celle du binaire, étape par étape, puis la vérifie. Chaque changement est imprimé (`0.1→0.2: fichier: quoi`) ; le reste des fichiers est gardé à l'octet. Une réécriture qui demande un jugement n'est pas faite : `lingot check` désigne ensuite l'endroit, avec sa correction. La chaîne d'étapes est vérifiée avant toute écriture : une étape manquante n'écrit rien. `--dry-run` imprime et n'écrit rien. Sortie 0 si l'application se vérifie ensuite, 1 sinon, 2 pour un refus (version illisible, plus récente que le binaire, sans étape). Sur une application en 0.1, la commande ne fait qu'écrire `lingot = "0.1"`.
+- **Règle des changements cassants** (à partir de la release v0.2 ; jusque-là, un changement cassant reste une entrée datée de cette spécification) : un changement qui ferait refuser ou servir autrement une application qui se vérifiait ouvre une nouvelle version du langage, avec son étape de `lingot upgrade` et une ligne par changement dans cette section. Exception : une faille de sécurité se corrige dans toutes les versions, avec une entrée datée dans `docs/08-decisions.md`.
+- Limite : 0.1 est la seule version. Aucune étape n'existe encore ; le moteur est vérifié par ses essais sur une chaîne fictive.
+
 ### Clés ajoutées après le POC (6 décembre 2026)
 
 - `[server] proxies = n` (0 à 4, 0 par défaut) : nombre de mandataires de confiance devant Lingot. L'adresse du client est alors la n-ième entrée de `X-Forwarded-For` en partant de la fin, celle qu'a écrite le mandataire le plus éloigné ; les entrées plus à gauche viennent du client et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion. Le port de l'application ne doit alors s'atteindre que par le mandataire (écoute locale, pare-feu) : atteint directement, il croit un `X-Forwarded-For` forgé, et chaque compte tenu par adresse (connexion, appels d'extension) se contourne en changeant l'en-tête (rapport n° 69, B-m3). Lingot ne peut pas le vérifier ; il écrit une fois au journal la première requête arrivée d'une adresse non locale sans cet en-tête.
