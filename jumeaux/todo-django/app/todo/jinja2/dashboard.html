@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Mes listes{% endblock %}
+{% block main %}
+<h1>Mes listes</h1>
+{{ ui.error(error) }}
+<form class="row card" method="post" action="/lists" novalidate>
+{{ csrf }}
+<label class="grow">Nouvelle liste <input name="name" value="{{ name }}" data-testid="new-list-name"></label>
+<button data-testid="new-list-submit">Créer</button>
+</form>
+<table>
+<thead><tr><th>Liste</th><th class="num">Ouvertes</th><th class="num">En retard</th><th class="num">Terminées</th></tr></thead>
+<tbody>
+{% for id, name, open, late, done in lists %}
+<tr data-testid="dashboard-row" data-list-id="{{ id }}">
+<td><a href="/lists/{{ id }}" data-testid="list-link">{{ name }}</a></td>
+<td class="num" data-testid="count-open">{{ open }}</td>
+<td class="num{% if late %} late{% endif %}" data-testid="count-late">{{ late }}</td>
+<td class="num" data-testid="count-done">{{ done }}</td>
+</tr>
+{% else %}
+<tr><td colspan="4" class="empty">Aucune liste pour l’instant : créez la première ci-dessus.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}
