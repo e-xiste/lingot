@@ -10,12 +10,13 @@ function abbr(n int) as
 function q_ok(q text) as
   :q is null or trim_ascii(:q) = '' or length(trim_ascii(:q)) between 2 and 50;
 
+-- Minuscules caractère par caractère : `lower` seul rend un sigma final selon le
+-- contexte, et deux caractères pour `İ`. `prepare.py` applique la même règle aux noms.
+function fold(q text) as
+  lower(replace(replace(trim_ascii(:q), 'Σ', 'σ'), 'İ', 'i'));
+
 columns city_row(c) as c.id, c.name, c.country, c.population, c.lat, c.lon;
 
--- Taille et numéros de page, depuis les paramètres de l'adresse.
-function last_page(n int, size int) as
-  case when :n > 0 and :size > 0 then (:n + :size - 1) / :size else 1 end;
-function prev_page(n int, size int, page int) as
-  case when :page > last_page(:n, :size) then last_page(:n, :size) when :page > 1 then :page - 1 end;
-function next_page(n int, size int, page int) as
-  case when :page < last_page(:n, :size) then :page + 1 end;
+-- Nombre de pages de :size lignes.
+function pages(n int, size int) as
+  case when :n > 0 then (:n + :size - 1) / :size else 1 end;

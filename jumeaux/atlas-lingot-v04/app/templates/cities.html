@@ -58,8 +58,8 @@
 </table>
 </div>
 <nav class="pages" aria-label="Pages">
-  {{#if total.prev}}<a class="btn" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{total.prev}}">Précédente</a>{{/if}}
-  <span data-testid="page-current" data-page="{{total.page}}">Page {{number total.page 'fr'}} sur {{number total.pages 'fr'}}</span>
-  {{#if total.next}}<a class="btn" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{total.next}}">Suivante</a>{{/if}}
+  {{#if filter.prev}}<a class="btn" rel="prev" data-testid="page-prev" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{filter.prev}}">Précédente</a>{{/if}}
+  <span data-testid="page-current" data-page="{{params.page}}">Page {{number params.page 'fr'}} sur {{#if params.size == 100}}{{number total.pages_100 'fr'}}{{else if params.size == 50}}{{number total.pages_50 'fr'}}{{else}}{{number total.pages_25 'fr'}}{{/if}}</span>
+  {{#if cities.next_cursor}}<a class="btn" rel="next" data-testid="page-next" href="/cities?q={{params.q}}&amp;country={{params.country}}&amp;size={{params.size}}&amp;sort={{params.sort}}&amp;page={{filter.next}}">Suivante</a>{{/if}}
 </nav>
 {{/if}}

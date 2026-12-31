@@ -3,6 +3,7 @@
 set -eu
 usage() { echo "usage: $0 import <dossier> | start" >&2; exit 2; }
 LINGOT=${LINGOT:-lingot}
+command -v "$LINGOT" >/dev/null || { echo "binaire introuvable : $LINGOT (variable LINGOT)" >&2; exit 1; }
 
 case "${1:-}" in
   import)

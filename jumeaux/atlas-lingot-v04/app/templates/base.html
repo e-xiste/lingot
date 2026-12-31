@@ -13,7 +13,7 @@
   <header class="top">
     <div class="bar">
       <a class="brand" href="/">Atlas</a>
-      <button type="button" class="btn nav-toggle" data-testid="nav-toggle" aria-haspopup="dialog" aria-controls="nav-drawer">Menu</button>
+      <button type="button" class="btn nav-toggle" data-testid="nav-toggle" aria-haspopup="dialog" aria-controls="nav-drawer" commandfor="nav-drawer" command="show-modal">Menu</button>
       <nav class="nav" data-testid="nav" aria-label="Navigation principale">{{> links}}</nav>
       <form class="goto" method="get" action="/cities" role="search">
         <label for="goto-input">Aller à</label>
@@ -36,7 +36,7 @@
     </div>
   </header>
   <dialog id="nav-drawer" class="drawer" data-testid="nav-drawer" aria-label="Menu">
-    <button type="button" class="btn" data-close>Fermer</button>
+    <button type="button" class="btn" data-close commandfor="nav-drawer" command="close">Fermer</button>
     <nav aria-label="Menu">{{> links}}</nav>
   </dialog>
   <main id="main" tabindex="-1">{{> content}}</main>

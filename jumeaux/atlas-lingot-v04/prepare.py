@@ -9,8 +9,10 @@ from operator import itemgetter
 
 
 def lower(text):
-    """Minuscules caractère par caractère (le sigma final ne dépend pas du contexte)."""
-    return "".join(map(str.lower, text)) if "Σ" in text else text.lower()
+    """Minuscules caractère par caractère ; même règle que `fold` dans functions.lingot."""
+    if "Σ" in text or "İ" in text:
+        text = text.replace("Σ", "σ").replace("İ", "i")
+    return text.lower()
 
 
 def main(source, target):

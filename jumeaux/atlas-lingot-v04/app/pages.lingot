@@ -16,12 +16,12 @@ page "/countries/{code}" (code text)
 
 page "/cities" (q text = null, country text = null, sort text = null else 'bad_sort',
                 size int = 25 else 'bad_size', page int = 1 else 'bad_page')
-  load filter = city_filter(q => :q, country => :country, size => :size)
+  load filter = city_filter(q => :q, country => :country, size => :size, page => :page)
   -- La recherche par nom en dernier : Lingot ne garde en mémoire que la réponse
   -- de la dernière vue d'un `or`, et c'est la seule coûteuse.
-  load total = count_all(size => :size, page => :page) when (:q is null and :country is null)
-            or count_country(country => :country, size => :size, page => :page) when (:q is null and :country is not null)
-            or count_name(q => :q, country => :country, size => :size, page => :page)
+  load total = count_all() when (:q is null and :country is null)
+            or count_country(country => :country) when (:q is null and :country is not null)
+            or count_name(q => :q, country => :country)
   load cities = city_list(q => :q, country => :country, sort => :sort, page => :page, limit => :size)
   load countries = country_list()
   render "cities.html" layout "base.html";
