@@ -1,0 +1,15 @@
+<h1>Mes carnets</h1>
+<ul class="list">
+  {{#each notebooks.rows as b}}
+  <li data-testid="notebook-row" data-notebook-id="{{b.id}}" data-role="{{b.role}}">
+    <a data-testid="notebook-link" href="/notebooks/{{b.id}}">{{b.name}}</a>
+    <span class="muted">{{b.role}} · <span data-testid="note-count" data-count="{{b.note_count}}">{{b.note_count}}</span> notes</span>
+  </li>
+  {{else}}
+  <li class="muted">Aucun carnet.</li>
+  {{/each}}
+</ul>
+<form lingot-action="create_notebook" class="row">
+  <input name="name" data-testid="notebook-name" placeholder="Nom du carnet">
+  <button data-testid="notebook-submit">Créer un carnet</button>
+</form>

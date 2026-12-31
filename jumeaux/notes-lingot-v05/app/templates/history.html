@@ -1,0 +1,20 @@
+<p><a href="/notes/{{access.id}}">← Retour à la note</a></p>
+<h1>Historique</h1>
+<ul class="list">
+  {{#each versions.rows as v}}
+  <li data-testid="version-row" data-version="{{v.version}}" data-author="{{v.author.email}}" data-created-at="{{v.created_at}}">
+    <a data-testid="version-link" href="/notes/{{access.id}}/versions/{{v.version}}">Version {{v.version}}</a>
+    <span class="muted">{{v.title}} · {{v.author.name}} · {{v.created_at}}</span>
+    {{#if access.role != 'reader'}}{{#if v.version != access.version}}
+    <form lingot-action="restore_version" class="inline">
+      <input type="hidden" name="note_id" value="{{access.id}}">
+      <input type="hidden" name="version" value="{{v.version}}">
+      <button data-testid="restore">Restaurer</button>
+    </form>
+    {{/if}}{{/if}}
+  </li>
+  {{/each}}
+</ul>
+{{#if versions.next_cursor}}
+<a data-testid="next-page" href="/notes/{{access.id}}/history?cursor={{versions.next_cursor}}">Page suivante</a>
+{{/if}}

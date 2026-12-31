@@ -1,0 +1,15 @@
+<h1>Mes rappels</h1>
+<ul class="list">
+  {{#each notes.rows as n}}
+  <li data-testid="reminder-row" data-note-id="{{n.id}}" data-remind-on="{{n.remind_on}}" data-overdue="{{n.overdue}}">
+    <span>{{n.remind_on}}</span>
+    <a href="/notes/{{n.id}}">{{n.title}}</a>
+    {{#if n.overdue}}<span class="tag">en retard</span>{{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucun rappel.</li>
+  {{/each}}
+</ul>
+{{#if notes.next_cursor}}
+<a data-testid="next-page" href="/reminders?cursor={{notes.next_cursor}}">Page suivante</a>
+{{/if}}

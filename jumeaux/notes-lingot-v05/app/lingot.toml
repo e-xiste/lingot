@@ -1,0 +1,33 @@
+name = "notes"
+
+[server]
+port = 8080
+max_rows_read = 2000000
+max_view_rows = 10000
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+import_password_cost = "reduced"
+login_attempts_per_minute = 1000
+signups_per_minute = 1000
+
+[uploads]
+max_file_bytes = 2097152
+
+[data]
+path = "data/notes.redb"
+
+[api.errors]
+unauthenticated = "unauthorized"
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+unsupported_media_type = "invalid"
+unique_violation = "invalid"
+foreign_key_violation = "invalid"
+
+[operator]
+token_env = "OPERATOR_TOKEN"
+header = "X-Operator-Token"
