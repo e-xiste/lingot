@@ -1,0 +1,22 @@
+-- 1234567 : « 1,2 M » (espace insécable).
+function abbr(n int) as
+  case
+    when :n >= 999950000 then (:n + 50000000) / 1000000000 || ',' || (:n + 50000000) / 100000000 % 10 || ' Md'
+    when :n >= 999500 then (:n + 50000) / 1000000 || ',' || (:n + 50000) / 100000 % 10 || ' M'
+    when :n >= 1000 then (:n + 500) / 1000 || ' k'
+    else :n || ''
+  end;
+
+function q_ok(q text) as
+  :q is null or trim_ascii(:q) = '' or length(trim_ascii(:q)) between 2 and 50;
+
+-- Minuscules caractère par caractère : `lower` seul rend un sigma final selon le
+-- contexte, et deux caractères pour `İ`. `prepare.py` applique la même règle aux noms.
+function fold(q text) as
+  lower(replace(replace(trim_ascii(:q), 'Σ', 'σ'), 'İ', 'i'));
+
+columns city_row(c) as c.id, c.name, c.country, c.population, c.lat, c.lon;
+
+-- Nombre de pages de :size lignes.
+function pages(n int, size int) as
+  case when :n > 0 then (:n + :size - 1) / :size else 1 end;

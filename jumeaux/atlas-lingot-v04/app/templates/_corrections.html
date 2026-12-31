@@ -1,0 +1,43 @@
+<h2>Propositions</h2>
+<ul class="corrections">
+  {{#each corrections.rows as p}}
+  <li data-testid="correction-row" data-correction-id="{{p.id}}" data-field="{{p.field}}" data-created-at="{{p.created_at}}">
+    <p><strong>{{#if p.field == 'name'}}Nom{{else if p.field == 'population'}}Population{{else}}Pays{{/if}}</strong> : <span class="value">{{p.value}}</span></p>
+    {{#if p.comment}}<p class="comment">{{p.comment}}</p>{{/if}}
+    <p class="muted">Proposée le <time datetime="{{p.created_at}}">{{date p.created_at 'fr'}}</time> (UTC){{#if p.observed_on}}, constatée le <time datetime="{{p.observed_on}}">{{date p.observed_on 'fr'}}</time>{{/if}}</p>
+    {{#if p.mine}}<form method="get" action="/cities/{{city.id}}/corrections/{{p.id}}/withdraw"><button class="btn small" data-testid="withdraw" data-withdraw="{{p.id}}" aria-haspopup="dialog">Retirer</button></form>{{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune proposition pour cette ville. Remplissez le formulaire pour faire la première.</li>
+  {{/each}}
+</ul>
+<h3>Proposer une correction</h3>
+{{#if request.error}}
+<p class="error" role="alert" data-testid="form-error">
+  {{#if request.error == 'value_length'}}La valeur compte de 1 à 100 caractères.
+  {{else if request.error == 'bad_population'}}La population est un entier de 0 à 99 999 999, écrit en chiffres sans espace.
+  {{else if request.error == 'bad_country'}}Le pays s'écrit par son code à deux lettres majuscules, par exemple FR.
+  {{else if request.error == 'comment_length'}}Le commentaire compte 500 caractères au plus.
+  {{else if request.error == 'future_date'}}La date de constat ne peut pas être dans le futur.
+  {{else if request.error_field == 'observed_on'}}La date de constat s'écrit AAAA-MM-JJ.
+  {{else if request.error_field == 'field'}}Choisissez le champ à corriger dans la liste.
+  {{else}}La proposition n'est pas enregistrée : vérifiez chaque champ, puis renvoyez.{{/if}}
+</p>
+{{/if}}
+<form class="stack" data-testid="correction-form" lingot-action="propose" lingot-then="/cities/{{city.id}}?tab=corrections">
+  <input type="hidden" name="city_id" value="{{city.id}}">
+  <label for="c-field">Champ à corriger</label>
+  <select id="c-field" name="field" data-testid="correction-field">
+    <option value="name">Nom</option>
+    <option value="population" {{#if request.input.field == 'population'}}selected{{/if}}>Population</option>
+    <option value="country" {{#if request.input.field == 'country'}}selected{{/if}}>Pays</option>
+  </select>
+  <label for="c-value">Nouvelle valeur</label>
+  <input id="c-value" name="value" type="text" data-testid="correction-value" value="{{request.input.value}}" autocomplete="off" aria-describedby="c-value-help">
+  <p class="muted" id="c-value-help">100 caractères au plus. Population : en chiffres, sans espace. Pays : code à deux lettres.</p>
+  <label for="c-comment">Commentaire (facultatif, 500 caractères au plus)</label>
+  <textarea id="c-comment" name="comment" rows="3" data-testid="correction-comment">{{request.input.comment}}</textarea>
+  <label for="c-date">Date de constat (facultative)</label>
+  <input id="c-date" name="observed_on" type="date" data-testid="correction-date" value="{{request.input.observed_on}}">
+  <button class="btn primary" data-testid="correction-submit">Proposer</button>
+</form>

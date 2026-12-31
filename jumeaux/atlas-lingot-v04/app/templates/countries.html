@@ -1,0 +1,12 @@
+{{#head}}<title>Pays · Atlas</title>{{/head}}
+<h1>Pays</h1>
+<div class="scroll">
+<table>
+  <thead><tr><th scope="col">Pays</th><th scope="col" class="wide">Région</th><th scope="col" class="num">Population</th><th scope="col" class="num wide">Villes</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as k}}
+    <tr data-testid="country-row" data-code="{{k.code}}"><td><a href="/countries/{{k.code}}">{{k.name}}</a></td><td class="wide">{{k.region}}</td><td class="num">{{number k.population 'fr'}}</td><td class="num wide">{{number k.city_count 'fr'}}</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</div>

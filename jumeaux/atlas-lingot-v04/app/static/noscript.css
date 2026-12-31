@@ -1,0 +1,4 @@
+.script, .nav-toggle { display: none !important; }
+.noscript { display: inline-block; }
+.nav { display: block !important; flex-basis: 100%; }
+.menu .pop[hidden] { display: flex !important; position: static; box-shadow: none; border: 0; background: none; margin: 0; }

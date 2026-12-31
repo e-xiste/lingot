@@ -1,0 +1,25 @@
+-- Tout est public ; seul le retrait exige le navigateur auteur.
+policy top_countries: public;
+policy top_cities: public;
+policy country_list: public;
+policy country_detail: public;
+policy country_top: public;
+policy city_filter: public;
+policy count_all: public;
+policy count_country: public;
+policy count_name: public;
+policy city_list: public;
+policy city_detail: public;
+policy city_corrections: public;
+policy my_correction: public;
+policy my_theme: public;
+policy api_all: public;
+policy api_country: public;
+policy api_name: public;
+policy api_name_country: public;
+policy suggest: public;
+policy city_export: public;
+policy propose: public;
+policy set_theme: public;
+policy withdraw: exists (select 1 from corrections p
+  where p.id = :correction_id and p.visitor = session.visitor) else not_found;

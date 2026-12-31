@@ -1,0 +1,29 @@
+{{#head}}<title>Atlas : pays et villes du monde</title>{{/head}}
+<h1>Pays et villes du monde</h1>
+<p class="lead">Populations, superficies et coordonnées. Une erreur sur une ville ? Proposez une correction depuis sa page.</p>
+<div class="cols">
+  <section aria-labelledby="h-countries">
+    <h2 id="h-countries">Pays les plus peuplés</h2>
+    <ol class="ranking">
+      {{#each countries.rows as k}}
+      <li data-testid="top-country" data-code="{{k.code}}">
+        <a href="/countries/{{k.code}}">{{k.name}}</a>
+        <span class="tip"><button type="button" class="abbr" data-testid="abbr-number" aria-describedby="tip-{{k.code}}">{{k.short}}</button><span class="tiptext" role="tooltip" id="tip-{{k.code}}" data-testid="abbr-tooltip">{{number k.population 'fr'}}</span></span>
+      </li>
+      {{/each}}
+    </ol>
+    <p><a href="/countries">Tous les pays</a></p>
+  </section>
+  <section aria-labelledby="h-cities">
+    <h2 id="h-cities">Villes les plus peuplées</h2>
+    <ol class="ranking">
+      {{#each cities.rows as c}}
+      <li data-testid="top-city" data-city-id="{{c.id}}">
+        <span><a href="/cities/{{c.id}}">{{c.name}}</a> <span class="muted">{{c.country_name}}</span></span>
+        <span class="tip"><button type="button" class="abbr" data-testid="abbr-number" aria-describedby="tip-{{c.id}}">{{c.short}}</button><span class="tiptext" role="tooltip" id="tip-{{c.id}}" data-testid="abbr-tooltip">{{number c.population 'fr'}}</span></span>
+      </li>
+      {{/each}}
+    </ol>
+    <p><a href="/cities">Toutes les villes</a></p>
+  </section>
+</div>

@@ -1,0 +1,27 @@
+action propose(city_id id, field correction_field, value text, comment text = '', observed_on date = null) as
+begin
+  let val = trim_ascii(:value);
+  let note = trim_ascii(:comment);
+  check length(:val) between 1 and 100 else 'value_length';
+  check :field <> 'population'
+     or (only(:val, '0123456789')
+         and (length(:val) <= 8 or only(substring(:val, 1, length(:val) - 8), '0'))) else 'bad_population';
+  check :field <> 'country' or exists (select 1 from countries k where k.code = :val) else 'bad_country';
+  check length(:note) <= 500 else 'comment_length';
+  check :observed_on is null or :observed_on <= today() else 'future_date';
+  let id = insert into corrections (city_id, field, value, comment, observed_on)
+           values (:city_id, :field, :val, :note, :observed_on) returning id;
+  return :id as proposed;
+end;
+
+action withdraw(correction_id id) as
+begin
+  delete from corrections where id = :correction_id;
+  return :correction_id as withdrawn;
+end;
+
+action set_theme(theme theme) as
+begin
+  insert into preferences (theme) values (:theme)
+    on conflict (visitor) do update set theme = excluded.theme;
+end;
