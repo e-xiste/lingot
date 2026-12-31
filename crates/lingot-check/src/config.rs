@@ -1871,11 +1871,13 @@ fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Resu
             let v = text.ok_or_else(quoted)?;
             let mut names: Vec<String> = Vec::new();
             for name in v.split_whitespace() {
-                if !lingot_ui::theme::THEMES.contains(&name) {
+                if lingot_ui::theme::offered(name).is_none() {
                     let (msg, fix) = one_of("theme", name, lingot_ui::theme::THEMES);
                     return Err((
                         msg,
-                        format!("{fix}; `themes` lists the other themes a visitor may choose, separated by spaces"),
+                        format!(
+                            "{fix}; `themes` lists the other themes a visitor may choose, separated by spaces, each alone or fixed in light or dark (`aura-light aura-dark`)"
+                        ),
                     ));
                 }
                 if names.iter().any(|n| n == name) {

@@ -1779,6 +1779,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         None => (Bound::Included(start.as_slice()), upper),
                     };
                     let picked = match self.preselect(q, i, s)? {
+                        Some(ids) if self.shorter(idx, lower, upper, ids.len())? => None,
                         Some(ids) => Some(self.keyed(t, idx, &ids, lower, upper)?),
                         None => None,
                     };
@@ -2111,6 +2112,27 @@ impl<'a, R: Reader> Exec<'a, R> {
             run.pos = Some((k.clone(), true));
         }
         Ok(())
+    }
+
+    /// L'intervalle a-t-il moins de lignes que la présélection n'en a trouvé
+    /// dans toute la table (#46) ? Une petite liste (`k.id = :id`) se lit
+    /// alors comme écrite, au lieu des milliers de lignes qu'un texte
+    /// fréquent désigne ailleurs. Au plus `n` clés voisines sont suivies ;
+    /// peu de candidats ne valent pas le compte.
+    fn shorter(&self, idx: &IndexDef, lower: Bound<&[u8]>, upper: Bound<&[u8]>, n: usize) -> Result<bool, ExecError> {
+        const PER_READ: usize = 64;
+        if n <= PER_READ {
+            return Ok(false);
+        }
+        let mut seen = 0;
+        self.r.scan(idx.tree, lower, upper, &mut |_, _| {
+            seen += 1;
+            Ok(seen < n)
+        })?;
+        for _ in 0..seen.div_ceil(PER_READ) {
+            self.read_one()?;
+        }
+        Ok(seen < n)
     }
 
     /// Présélection par trigrammes de la table `i` (`Step::prefilter`) : les

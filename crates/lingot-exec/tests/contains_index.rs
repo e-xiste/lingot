@@ -100,6 +100,24 @@ view mine(q text) as
   where v.client_id = session.user_id and contains(v.label, :q)
   order by v.at, v.id page 5;
 policy mine: authenticated;
+
+-- Compte et page dans une seule réponse (#46) : une ligne extérieure, deux
+-- sous-requêtes bornées par une égalité et filtrées par le même texte.
+view kind_page(kind id, q text, size int = null, page int = null) returns one as
+  select (select count(*) from visits n where n.kind_id = k.id and contains(lower(n.label), lower(:q))) as count,
+         array(select v.id, v.label from visits v
+               where v.kind_id = k.id and contains(lower(v.label), lower(:q))
+               order by v.at desc, v.id
+               limit coalesce(:size, 25) max 100
+               offset (coalesce(:page, 1) - 1) * coalesce(:size, 25)) as rows
+  from kinds k where k.id = :kind;
+policy kind_page: operator;
+
+-- La même sous-requête pour chaque ligne d'une liste : pas de présélection.
+view kind_counts(q text) as
+  select k.id, (select count(*) from visits n where n.kind_id = k.id and contains(n.label, :q)) as n
+  from kinds k order by k.id limit 20;
+policy kind_counts: operator;
 ";
 
 const NOW: i64 = 1_800_000_000_000_000;
@@ -624,4 +642,67 @@ fn a_view_bounded_by_the_account_preselects_without_changing_its_pages() {
         }
     }
     assert!(seen > 100, "rows seen {seen}");
+}
+
+/// Les sous-requêtes de la projection d'une vue.
+fn nested(v: &View) -> Vec<&Query> {
+    v.query
+        .project
+        .iter()
+        .filter_map(|e| match e {
+            CExpr::Array(q) | CExpr::Scalar(q) => Some(&**q),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #46 (retour d'Atlas v0.4) : `{count, rows}` filtré par `contains` prend
+/// l'index de trigrammes, et rend ce que rendrait la lecture entière.
+#[test]
+fn a_count_and_its_page_in_one_answer_take_the_index() {
+    let a = app("nested");
+    fill(&a, 3000);
+    let with = &a.p.views[a.p.view("kind_page").unwrap()];
+    assert_eq!(nested(with).len(), 2);
+    assert!(nested(with).iter().all(|q| q.steps[0].prefilter.is_some()));
+    let mut without = with.clone();
+    for e in &mut without.query.project {
+        if let CExpr::Array(q) | CExpr::Scalar(q) = e {
+            q.steps[0].prefilter = None;
+        }
+    }
+    let kinds: Vec<u64> = {
+        let counts = &a.p.views[a.p.view("kind_counts").unwrap()];
+        // Une liste : présélectionner à chaque ligne coûterait plus.
+        assert!(nested(counts).iter().all(|q| q.steps[0].prefilter.is_none()));
+        a.page(counts, &[t("MARIE")], None).rows.iter().map(|r| id(r)).collect()
+    };
+    assert_eq!(kinds.len(), 6);
+    let mut found = 0;
+    for kind in &kinds {
+        for q in QUERIES {
+            for (size, page) in [
+                (Value::Null, Value::Null),
+                (Value::Int(3), Value::Int(2)),
+                (Value::Int(100), Value::Int(4)),
+            ] {
+                let params = [Value::Id(*kind), t(q), size, page];
+                let x = a.page(with, &params, None);
+                let y = a.page(&without, &params, None);
+                assert_eq!(x.rows, y.rows, "{params:?}");
+                found += usize::from(x.rows[0][0] != Value::Int(0));
+            }
+        }
+    }
+    assert!(found > 200, "{found}");
+    // Un texte absent ou rare ne lit plus le genre entier, deux fois.
+    let reads = |v: &View, q: &str| {
+        a.page(v, &[Value::Id(kinds[0]), t(q), Value::Null, Value::Null], None)
+            .rows_read
+    };
+    assert!(reads(&without, "qqqq") > 800, "{}", reads(&without, "qqqq"));
+    assert!(reads(with, "qqqq") < 40, "{}", reads(with, "qqqq"));
+    assert!(reads(with, "zzyzx n°3") * 4 < reads(&without, "zzyzx n°3"));
+    // Un texte fréquent : la lecture entière, à quelques clés d'index près.
+    assert!(reads(with, "e") <= reads(&without, "e") + 64);
 }

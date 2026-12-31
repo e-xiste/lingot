@@ -151,7 +151,7 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 
     let base = resolve_dt(css::parse(BASE), &r, cfg.mode, &mut vars)?;
-    let utils = utilities::generate(&usage.utilities);
+    let utils = utilities::generate(&usage.utilities, cfg.mode);
 
     // Variables à définir, de proche en proche.
     let mut wanted: BTreeSet<String> = vars.tailwind.clone();

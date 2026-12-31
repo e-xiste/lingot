@@ -1215,8 +1215,10 @@ pub fn check(src: &SourceSet) -> Checked {
                 }
                 prefilter::Verdict::Nothing => {}
             }
+            prefilter::plan_nested(&c.schema, &mut v.query);
             let schema = &c.schema;
             let mut plan = |w: &mut View| {
+                prefilter::plan_nested(schema, &mut w.query);
                 if let prefilter::Verdict::Plan(found) = prefilter::analyse(schema, &w.query) {
                     found.plan(schema, &mut w.query);
                 }

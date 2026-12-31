@@ -571,8 +571,8 @@ pub const CAPS: &[(&str, usize, &str)] = &[
     ),
     (
         "lingot://recettes/recherche",
-        2_200,
-        "banc n° 4 : résultats et liste paginée dans la même page, un curseur par liste",
+        2_700,
+        "31 décembre 2026 (#46) : compte et page en une réponse, servis par l'index, faute desquels l'agent d'Atlas v0.4 lisait la table à chaque terme ; banc n° 4 : résultats et liste paginée dans la même page, un curseur par liste",
     ),
     (
         "lingot://recettes/images",
@@ -610,9 +610,14 @@ pub const CAPS: &[(&str, usize, &str)] = &[
         "ce qu'une zone `lingot-live` admet d'un `ui=\"form\"`",
     ),
     (
+        "lingot://recettes/interface-riche",
+        2_350,
+        "31 décembre 2026 (#46) : pourquoi les onglets, menus et infobulles n'ont pas les rôles APG, et la voie quand un cahier les exige",
+    ),
+    (
         "lingot://recettes/interface",
-        2_400,
-        "les classes de l'application ; feuille liée, règle non vide, poids compté : rapport n° 62",
+        2_600,
+        "31 décembre 2026 (#46) : clair ou sombre au choix du visiteur ; les classes de l'application ; feuille liée, règle non vide, poids compté : rapport n° 62",
     ),
     (
         "lingot://recettes/formulaires",

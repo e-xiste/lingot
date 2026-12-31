@@ -341,6 +341,18 @@ impl Mode {
     }
 }
 
+/// Un thème offert au visiteur (`[ui] themes`, #46) : un préréglage, seul
+/// (il suit alors `[ui] dark`) ou fixé en clair ou en sombre, `aura-light`,
+/// `aura-dark`. `None` : nom inconnu.
+pub fn offered(name: &str) -> Option<(&str, Option<Mode>)> {
+    let (base, mode) = match name.rsplit_once('-') {
+        Some((base, "light")) => (base, Some(Mode::Light)),
+        Some((base, "dark")) => (base, Some(Mode::Dark)),
+        _ => (name, None),
+    };
+    THEMES.contains(&base).then_some((base, mode))
+}
+
 impl Resolver<'_> {
     /// La valeur à écrire à la place de `dt('key')` dans le CSS d'un
     /// composant. Une chaîne de jetons qui ne fait que renvoyer à un autre,

@@ -26,4 +26,5 @@ Sans JavaScript, sauf la liste filtrée (module servi par Lingot).
 - `menu`, `popover` (`top`, `end`) : `id`, ouverts par `popovertarget`.
 - `tabs` : `<div>` de `<details>` d'un `name`, un `open`, ou `<nav aria-label>` de liens avec `aria-current="page"`. `accordion` : `<details>`.
 - `tooltip` : `<span>` enfant direct d'un `<button>`/`<a>` ; Échap le cache. `toast` : gravités, coins (`bottom-right` par défaut), lu au chargement.
+- Éléments natifs : ni `role="tablist"`, ni `menuitem`, ni `role="tooltip"`, dont le clavier (flèches) demande un script. Un cahier des charges les exige : ton HTML et un module (`lingot://recettes/modules-client`).
 - `select filter` : hors zone `lingot-live`, sans `multiple` ; module sur ces seules pages.

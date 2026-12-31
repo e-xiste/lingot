@@ -289,6 +289,31 @@ pub fn analyse(schema: &Schema, q: &Query) -> Verdict {
     }
 }
 
+/// Les sous-requêtes de la projection (#46) : le compte et la page d'une
+/// réponse `{count, page, rows}` filtrée par `contains`. Chacune porte une
+/// égalité avec la ligne extérieure ; elle reprend un index de trigrammes
+/// qu'une autre vue demande, sans en créer. Seulement si la requête rend une
+/// ligne au plus : la présélection se refait à chaque ligne extérieure, et
+/// coûterait plus que les petites listes d'une page.
+pub fn plan_nested(schema: &Schema, q: &mut Query) {
+    let one_row = q.series.is_none()
+        && !q.steps.is_empty()
+        && q.steps
+            .iter()
+            .all(|s| matches!(s.access, Access::Point { .. } | Access::Range { at_most_one: true, .. }));
+    if !one_row {
+        return;
+    }
+    for e in &mut q.project {
+        if let CExpr::Array(sub) | CExpr::Scalar(sub) = e
+            && let Verdict::Plan(found) = analyse(schema, sub)
+            && found.reuse
+        {
+            found.plan(schema, sub);
+        }
+    }
+}
+
 fn tri_req(table: usize, col: usize) -> SearchReq {
     SearchReq {
         table,

@@ -243,7 +243,7 @@ pub fn app_sheets(
     if sheets.is_empty() {
         return out;
     }
-    let dark = cfg.is_none_or(|c| Mode::parse(&c.dark).unwrap_or(Mode::Auto) == Mode::Auto);
+    let dark = cfg.is_none_or(|c| c.dark_variant());
     // m7 : classes de Lingot redéfinies. Sans `[ui]`, Lingot ne produit
     // aucune feuille : rien n'est redéfini.
     let few = |names: &[String]| match names.len() {
@@ -532,7 +532,7 @@ pub fn stylesheet(
             ));
         }
         for (class, sp) in &t.classes {
-            match class_verdict(class, mode == Mode::Auto) {
+            match class_verdict(class, cfg.dark_variant()) {
                 Ok(()) => {
                     usage.utilities.insert(class.clone());
                 }
@@ -625,6 +625,21 @@ pub fn stylesheet(
         ));
         return None;
     }
+    // #46 : `aura-dark` sous `dark = "dark"` serait la feuille de `aura`.
+    let same = |name: &str| lingot_ui::theme::offered(name).map(|(base, m)| (base.to_string(), m.unwrap_or(mode)));
+    let all: Vec<&String> = std::iter::once(&cfg.theme).chain(&cfg.themes).collect();
+    for (i, t) in all.iter().enumerate() {
+        if let Some(first) = all[..i].iter().find(|f| same(f) == same(t)) {
+            errs.push(Diagnostic::new(
+                "E0130",
+                "lingot.toml",
+                at,
+                format!("themes `{first}` and `{t}` are the same under `dark = \"{}\"`", cfg.dark),
+                format!("remove `{t}` from `themes`, or write `dark = \"auto\"`: `{first}` then follows the visitor's system"),
+            ));
+            return None;
+        }
+    }
     // Un lien `/_lingot/theme/<nom>` nomme un thème offert.
     let offered: Vec<&str> = std::iter::once(cfg.theme.as_str())
         .chain(cfg.themes.iter().map(|t| t.as_str()))
@@ -642,7 +657,7 @@ pub fn stylesheet(
                         "theme link names `{}`, which the application does not offer",
                         lingot_ui::shown(theme)
                     ),
-                    if lingot_ui::theme::THEMES.contains(&theme.as_str()) {
+                    if lingot_ui::theme::offered(theme).is_some() {
                         format!(
                             "offer it in `lingot.toml`: `[ui] themes = \"{theme}\"` (offered now: {})",
                             list.join(", ")
@@ -661,10 +676,11 @@ pub fn stylesheet(
     // même budget.
     let mut built_all = Vec::with_capacity(offered.len());
     for theme in &offered {
+        let (base, fixed) = lingot_ui::theme::offered(theme).unwrap_or((theme, None));
         let conf = sheet::Config {
-            theme: theme.to_string(),
+            theme: base.to_string(),
             primary: cfg.primary.clone(),
-            mode,
+            mode: fixed.unwrap_or(mode),
         };
         let built = match sheet::build(&conf, &usage) {
             Ok(s) => s,

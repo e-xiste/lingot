@@ -26,4 +26,5 @@ Without JavaScript, except the filtered list (a module served by Lingot).
 - `menu`, `popover` (`top`, `end`): `id`, opened by `popovertarget`.
 - `tabs`: a `<div>` of `<details>` sharing a `name`, one `open`, or a `<nav aria-label>` of links with `aria-current="page"`. `accordion`: `<details>`.
 - `tooltip`: a `<span>` direct child of a `<button>`/`<a>`; Escape hides it. `toast`: severities, corners (`bottom-right` by default), read on load.
+- Native elements: no `role="tablist"`, `menuitem` or `role="tooltip"`, whose keyboard (arrows) needs a script. If the specification requires them: your own HTML and a module (`lingot://recettes/modules-client`).
 - `select filter`: outside a `lingot-live` zone, without `multiple`; module on those pages only.

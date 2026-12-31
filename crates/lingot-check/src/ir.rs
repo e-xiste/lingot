@@ -305,6 +305,22 @@ pub const UI_MAX_CSS_GZIP_BYTES: usize = 20_000;
 pub const UI_MAX_JS_BYTES: usize = 24_000;
 pub const UI_MAX_JS_GZIP_BYTES: usize = 8_000;
 
+impl UiConfig {
+    /// La variante `dark:` a un sens : une feuille suit le système, ou un
+    /// thème sombre est offert à côté d'un clair (#46).
+    pub fn dark_variant(&self) -> bool {
+        use lingot_ui::theme::{Mode, offered};
+        let own = Mode::parse(&self.dark).unwrap_or(Mode::Auto);
+        let modes = || {
+            self.themes
+                .iter()
+                .filter_map(|t| offered(t))
+                .map(|(_, m)| m.unwrap_or(own))
+        };
+        own == Mode::Auto || modes().any(|m| m != own)
+    }
+}
+
 impl Default for UiConfig {
     fn default() -> Self {
         UiConfig {

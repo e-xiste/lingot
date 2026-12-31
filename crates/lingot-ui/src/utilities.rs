@@ -18,6 +18,7 @@
 //! - les variables `--tw-*` reçoivent leur valeur initiale par un bloc
 //!   universel (`tw_init`) au lieu des `@property`.
 
+use crate::theme::Mode;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
@@ -363,11 +364,16 @@ fn theme_vars(text: &str, into: &mut BTreeSet<String>) {
 }
 
 /// Classes déjà vérifiées par `check` ; une classe inconnue est ignorée.
-pub fn generate(classes: &BTreeSet<String>) -> Output {
+///
+/// `mode` : une feuille claire laisse les classes `dark:`, une feuille
+/// sombre les applique sans condition (#46).
+pub fn generate(classes: &BTreeSet<String>, mode: Mode) -> Output {
     let t = table();
+    let dark = 1u32 << VARIANTS.iter().position(|v| *v == "dark").unwrap_or(0);
     let mut items: Vec<(u32, usize, &str)> = classes
         .iter()
         .filter_map(|c| parse(c, true).ok().map(|(m, i)| (m, i, c.as_str())))
+        .filter(|(m, _, _)| mode != Mode::Light || m & dark == 0)
         .collect();
     items.sort();
     let mut css = String::new();
@@ -386,7 +392,7 @@ pub fn generate(classes: &BTreeSet<String>) -> Output {
         let rule = e.rule.replace('&', &sel);
         theme_vars(&rule, &mut vars);
         tw.extend(e.tw.iter().copied());
-        let q = media(mask);
+        let q = media(if mode == Mode::Dark { mask & !dark } else { mask });
         if open.as_deref() != Some(q.as_str()) {
             if open.as_deref().is_some_and(|o| !o.is_empty()) {
                 css.push('}');
@@ -644,7 +650,7 @@ mod tests {
         for c in &set {
             check(c, true).unwrap_or_else(|e| panic!("{c}: {e:?}"));
         }
-        generate(&set)
+        generate(&set, Mode::Auto)
     }
 
     #[test]

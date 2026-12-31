@@ -7325,3 +7325,19 @@ Banc de Notes à 64 connexions, deux tirs : W1 et W2 stables (p99 de W2 : 60 à 
 **Ce qui ne change pas.** L'apostrophe devant un texte qui commence comme une formule reste sans réglage : c'est une protection du poste qui ouvre le fichier, et un programme a `as json` ou l'API pour lire la valeur exacte. L'erreur d'un `download` demandé par un programme (`Accept` présent, sans `text/html`) sort déjà dans la forme de l'API (#7).
 
 **Face à l'objectif.** *Performance* : une recherche répétée dans un `or` coûte une copie au lieu d'une lecture. *Rapidité et coût de développement* : rien à écrire pour le premier point, une ligne de `lingot.toml` pour le second. *Capacité* : le mur des exports tombe. Défavorable : deux clés de plus à connaître.
+
+## Suite des manques d'Atlas v0.4 : compte et recherche, clair ou sombre, pages d'erreur, rôles, import (31 décembre 2026, #46)
+
+**Compte et page d'une recherche en une réponse.** `{count, page, rows}` se lit par une vue d'une ligne à deux sous-requêtes. Chacune porte l'égalité que Lingot exige (elle garde les comptes séparés : inchangée), mais la présélection par trigrammes ne s'y posait pas : un terme absent lisait un million de villes deux fois, 1,4 s. Elle s'y pose désormais, seulement si la vue rend une ligne au plus et si l'index existe déjà (une vue qui parcourt la table cherche la colonne) ; dans une liste, elle se referait à chaque ligne.
+
+L'essai a montré un défaut plus ancien, commun aux vues bornées par une égalité (#41) : un texte fréquent ailleurs faisait lire jusqu'à 4 096 lignes pour une liste qui en a 500. Au-delà de 64 candidats, l'exécution compte d'abord les clés de l'intervalle, et le lit s'il est plus court. Essai différentiel de `contains_index.rs`, 22 textes, 6 listes, 3 pages : mêmes lignes. Lignes lues, sans index puis avec : terme rare 991 et 89 ; terme fréquent 540 et 596 (2 627 avant cette correction).
+
+**Clair ou sombre au choix du visiteur.** L'agent avait renoncé à `[ui]` et écrit sa feuille à la main pour cela. `themes` accepte `aura-light` et `aura-dark` : même lien, même cookie, même `request.theme`, une feuille par choix. Écarté : une clé, une route et un cookie de plus, ou les deux modes dans une seule feuille, que tout visiteur paierait.
+
+**Modules sur une page d'erreur.** Un menu ou un dialogue de la mise en page restait inerte sur une 404. Les modules y sont chargés, sous la même politique de contenu.
+
+**Rôles APG : refusé.** `ui="tabs"`, `menu` et `tooltip` s'appuient sur des éléments natifs (`details`, `popover`, un `span` qui nomme son bouton). Leur poser `tablist`, `menuitem` ou `tooltip` promettrait un clavier (flèches, Début, Fin) qu'ils n'ont pas sans script : un lecteur d'écran serait trompé. Voie de sortie, celle d'Atlas : son HTML et un module client. La recette le dit.
+
+**Import : inchangé.** La colonne `id` reste exigée : les autres fichiers s'y réfèrent, et une numérotation tacite rattacherait des lignes aux mauvaises. Une colonne calculée se prépare avant l'import, ou se remplit après par une action `operator`.
+
+**Face à l'objectif.** *Performance* : la recherche rare d'une API paginée ne lit plus la table. *Rapidité et coût de développement* : une ligne de `lingot.toml` remplace une feuille écrite à la main. *Capacité* : aucune voie fermée ; les deux refus ont la leur. Défavorable : chaque mode offert ajoute une feuille à construire et à servir.

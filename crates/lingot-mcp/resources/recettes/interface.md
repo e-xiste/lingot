@@ -26,5 +26,5 @@ dark = "auto"       # auto, light, dark
 - `ui="error"` suit juste son champ `ui` (sans champ ni bouton entre eux, E0518), avec un texte ; montré seulement dans le formulaire qui a échoué (même action, même ligne d'un `{{#each}}`).
 - `class` : utilitaires Tailwind 4, préfixes `sm:` `md:` `lg:` `hover:` `focus-visible:` `dark:` (`dark = "auto"`) `print:`. Classe à toi : déclarée dans `static/*.css` par une règle non vide (`.chart { color: red }` ; `:not(.chart)` ne déclare rien), feuille liée par la page (`<link rel="stylesheet" href="/static/app.css">` dans son `<head>`), son poids compté dans le budget CSS ; redéfinir `.flex` ou `.ui-*` : note. Autre classe, interpolation, `ui-*` écrit : E0519. Atténué : `text-surface-500 dark:text-surface-400`.
 - Chaque page : `<html lang>`, `<title>` dans `<head>`, un `<h1>` hors `{{#if}}`/`{{#each}}` ; chaque `<img>` : `alt`, `width`, `height` entiers (E0520).
-- Choix du visiteur : `<a href="/_lingot/theme/lara?then={{request.target}}">` (E0517), `{{request.theme}}`.
+- Choix du visiteur : `<a href="/_lingot/theme/lara?then={{request.target}}">` (E0517), `{{request.theme}}`. Clair ou sombre retenu : `themes = "aura-light aura-dark"`, liens `/_lingot/theme/aura-dark`, `/_lingot/theme/aura` (système).
 - Budgets (E0521), par thème : CSS 140000 (20000 gzip) ; JS d'une page 24000 (8000).

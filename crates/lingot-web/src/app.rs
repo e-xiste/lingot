@@ -3737,8 +3737,16 @@ impl App {
             },
         );
         let body = with_theme(program, theme, body);
+        // Les modules de la mise en page (menu, thème, dialogue...) servent
+        // aussi sur une page d'erreur (#46). Pas le direct : le flux de cette
+        // adresse répondrait la même erreur.
+        let body = with_ui_scripts(program, body);
+        let policy = page_policy(program, &body);
         let (parts, _) = resp.into_parts();
         let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
+        if let Some(p) = policy {
+            out.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
+        }
         content_language(program, lang, &mut out);
         vary_theme(program, &mut out);
         if let Some(a) = new_anon {

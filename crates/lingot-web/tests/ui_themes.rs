@@ -58,12 +58,16 @@ impl Drop for Served {
 }
 
 async fn start(name: &str) -> Served {
+    start_with(name, TOML, HOME).await
+}
+
+async fn start_with(name: &str, toml: &str, home: &str) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-web-themes-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
-    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("lingot.toml"), toml).unwrap();
     std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
-    for (file, html) in [("base.html", BASE), ("login.html", "<h1>In</h1>"), ("home.html", HOME)] {
+    for (file, html) in [("base.html", BASE), ("login.html", "<h1>In</h1>"), ("home.html", home)] {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
     let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -199,4 +203,74 @@ fn offered_themes_are_checked() {
         "name = \"themes\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/t.redb\"\n";
     let errs = run(plain, "<h1>x</h1><p>{{request.theme}}</p>");
     find(&errs, "E0505", "`request.theme`");
+}
+
+/// #46 (retour d'Atlas v0.4) : le visiteur choisit le clair ou le sombre,
+/// retenu d'une visite à l'autre, par le même lien et le même cookie.
+#[tokio::test]
+async fn a_visitor_chooses_light_or_dark() {
+    let toml = TOML.replace("lara nora", "aura-light aura-dark");
+    let home = "<h1 class=\"p-4 dark:p-2 md:dark:p-6\">Themes</h1><p>[{{request.theme}}]</p>
+<nav aria-label=\"Theme\"><a href=\"/_lingot/theme/aura?then={{request.target}}\">System</a><a href=\"/_lingot/theme/aura-light?then={{request.target}}\">Light</a><a href=\"/_lingot/theme/aura-dark?then={{request.target}}\">Dark</a></nav>
+<button ui=\"button\">Go</button>";
+    let s = start_with("scheme", &toml, home).await;
+    let c = get(s.port, "/_lingot/theme/aura-dark?then=/", None).await;
+    assert!(c.head.contains("set-cookie: lingot_theme=aura-dark;"), "{}", c.head);
+    let mut css = Vec::new();
+    for (cookie, name) in [
+        (None, "aura"),
+        (Some("lingot_theme=aura-light"), "aura-light"),
+        (Some("lingot_theme=aura-dark"), "aura-dark"),
+    ] {
+        let r = get(s.port, "/", cookie).await;
+        assert!(r.body.contains(&format!("[{name}]")), "{}", r.body);
+        let sheet = get(s.port, &sheet(&r.body), None).await;
+        assert_eq!(sheet.status, 200);
+        css.push(sheet.body);
+    }
+    let [auto, light, dark] = &css[..] else { unreachable!() };
+    // Le système décide ; puis plus rien n'en dépend.
+    assert!(auto.contains("color-scheme:light dark") && auto.contains("(prefers-color-scheme:dark)"));
+    for fixed in [light, dark] {
+        assert!(!fixed.contains("prefers-color-scheme"), "{fixed}");
+    }
+    assert!(light.contains("color-scheme:light;") && dark.contains("color-scheme:dark;"));
+    // Une classe `dark:` : absente en clair, sans condition en sombre, sous
+    // sa seule largeur avec `md:`.
+    assert!(!light.contains(".dark\\:p-2") && light.contains(".p-4{"));
+    assert!(dark.contains(".dark\\:p-2{"), "{dark}");
+    let at = dark.find(".md\\:dark\\:p-6{").expect("md:dark:");
+    assert!(dark[..at].ends_with("@media (width>=48rem){"), "{}", &dark[..at]);
+}
+
+#[test]
+fn a_fixed_scheme_is_checked() {
+    use lingot_check::{SourceSet, check};
+    let run = |toml: &str, home: &str| {
+        check(&SourceSet {
+            toml: Some(toml.into()),
+            files: vec![("app.lingot".into(), SOURCE.into())],
+            templates: vec![
+                ("base.html".into(), BASE.into()),
+                ("home.html".into(), home.into()),
+                ("login.html".into(), "<h1>In</h1>".into()),
+            ],
+            ..Default::default()
+        })
+        .errors
+    };
+    let home = "<h1 class=\"dark:p-2\">x</h1><a href=\"/_lingot/theme/aura-dark?then=/\">Dark</a>";
+    // Clair par défaut, sombre au choix : `dark:` a un sens.
+    let light = TOML.replace("lara nora\"", "aura-dark\"\ndark = \"light\"");
+    assert!(run(&light, home).is_empty(), "{:#?}", run(&light, home));
+    // Sombre par défaut : `aura-dark` serait la même feuille.
+    let same = TOML.replace("lara nora\"", "aura-dark\"\ndark = \"dark\"");
+    let e = &run(&same, "<h1>x</h1>")[0];
+    assert_eq!(e.code, "E0130");
+    assert!(e.message.contains("`aura` and `aura-dark` are the same") && e.fix.contains("dark = \"auto\""));
+    // Un nom inconnu, un lien vers un choix qui n'est pas offert.
+    let e = &run(&TOML.replace("lara nora", "aura-night"), "<h1>x</h1>")[0];
+    assert!(e.code == "E0130" && e.fix.contains("aura-light aura-dark"), "{e:?}");
+    let e = &run(TOML, "<h1>x</h1><a href=\"/_lingot/theme/aura-dark?then=/\">Dark</a>")[0];
+    assert!(e.code == "E0517" && e.fix.contains("themes = \"aura-dark\""), "{e:?}");
 }
