@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Réglages{% endblock %}
+{% block main %}
+<h1>Réglages</h1>
+<p>Compte : {{ user.email }}</p>
+<h2>Jeton d’API</h2>
+{% if token %}
+<div class="card">
+<p>Copiez ce jeton maintenant : il ne sera plus affiché.</p>
+<p><code class="token" data-testid="token-value">{{ token }}</code></p>
+</div>
+{% endif %}
+<p>L’API s’appelle avec l’en-tête <code>Authorization: Bearer</code> suivi d’un jeton.</p>
+<form method="post" action="/settings">{{ csrf }}<button data-testid="create-token">Créer un jeton</button></form>
+{% endblock %}

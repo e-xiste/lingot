@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Partager {{ access.name }}{% endblock %}
+{% block main %}
+{% set base = "/lists/%d" % access.list_id %}
+<p><a href="{{ base }}">← {{ access.name }}</a></p>
+<h1>Partage</h1>
+{{ ui.error(error) }}
+<form class="row card" method="post" action="{{ base }}/share" novalidate>
+{{ csrf }}
+<label class="grow">Adresse e-mail <input name="email" type="email" autocomplete="off" value="{{ email }}" data-testid="share-email"></label>
+<label>Droit <select name="role" data-testid="share-role-select">
+<option value="read">Lecture</option>
+<option value="write"{% if role == "write" %} selected{% endif %}>Écriture</option>
+</select></label>
+<button data-testid="share-submit">Partager</button>
+</form>
+<table>
+<thead><tr><th>Membre</th><th>Droit</th><th></th></tr></thead>
+<tbody>
+{% for user_id, member_email, member_role in members %}
+<tr data-testid="share-row" data-user-email="{{ member_email }}">
+<td>{{ member_email }}</td>
+<td data-testid="share-role">{{ member_role }}</td>
+<td class="actions">{% if member_role != "owner" %}<form method="post" action="{{ base }}/share/revoke">{{ csrf }}<input type="hidden" name="user_id" value="{{ user_id }}"><button class="quiet danger" data-testid="share-revoke">Retirer</button></form>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

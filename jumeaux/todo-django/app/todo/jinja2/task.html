@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ task.title }}{% endblock %}
+{% block main %}
+{% set base = "/tasks/%d" % task.id %}
+{% set form = entered or task %}
+<p><a href="/lists/{{ task.list_id }}">← {{ access.name }}</a></p>
+<h1 data-testid="task-title">{{ task.title }}</h1>
+{% if access.can_write %}
+{{ ui.error(error) }}
+<form class="stack card" method="post" action="{{ base }}" novalidate>
+{{ csrf }}
+<label for="title">Titre</label>
+<input id="title" name="title" value="{{ form.title }}" data-testid="edit-title">
+<label for="due">Échéance</label>
+<input id="due" name="due" type="date" value="{{ form.due or "" }}" data-testid="edit-due">
+<label for="priority">Priorité</label>
+{{ ui.priority_select("priority", "edit-priority", form.priority) }}
+<button data-testid="edit-submit">Enregistrer</button>
+</form>
+{% else %}
+<p>Échéance : {{ task.due or "aucune" }} · Priorité : {{ dict(PRIORITIES)[task.priority] }}</p>
+{% endif %}
+<h2>Étiquettes</h2>
+<ul class="tags">
+{% for tag_id, name in tags %}
+<li class="tag" data-testid="task-tag" data-tag-id="{{ tag_id }}">{{ name }}
+{%- if access.can_write %}<form method="post" action="{{ base }}/tags/{{ tag_id }}/remove">{{ csrf }}<button class="remove" aria-label="Retirer {{ name }}" data-testid="remove-tag"></button></form>{% endif %}</li>
+{% else %}
+<li class="empty">Aucune étiquette.</li>
+{% endfor %}
+</ul>
+{% if access.can_write %}
+{{ ui.error(tag_error) }}
+<form class="row" method="post" action="{{ base }}/tags" novalidate>
+{{ csrf }}
+<label>Ajouter une étiquette <input name="name" value="{{ tag_name }}" autocomplete="off" data-testid="add-tag-name"></label>
+<button class="quiet" data-testid="add-tag-submit">Ajouter</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% macro error(message) %}
+{% if message %}<p class="error" role="alert" data-testid="form-error">{{ message }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro priority_select(id, testid, selected) %}
+<select id="{{ id }}" name="priority" data-testid="{{ testid }}">
+{% for value, label in PRIORITIES %}
+<option value="{{ value }}"{% if value == selected %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
+{% endmacro %}

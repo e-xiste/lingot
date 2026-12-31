@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Aujourd’hui{% endblock %}
+{% block main %}
+<h1>Aujourd’hui</h1>
+<p>Tâches ouvertes dont l’échéance est aujourd’hui ({{ today }}) ou passée.</p>
+<table>
+<thead><tr><th>Tâche</th><th>Échéance</th><th>Liste</th></tr></thead>
+<tbody>
+{% for id, title, due, priority, list_id, list_name in tasks %}
+<tr class="p-{{ priority }}" data-testid="task-row" data-task-id="{{ id }}">
+<td><a href="/tasks/{{ id }}" data-testid="task-title">{{ title }}</a></td>
+<td class="due{% if due < today %} late{% endif %}" data-testid="task-due">{{ due }}</td>
+<td><a href="/lists/{{ list_id }}" data-testid="task-list-name">{{ list_name }}</a></td>
+</tr>
+{% else %}
+<tr><td colspan="3" class="empty">Rien à faire aujourd’hui.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

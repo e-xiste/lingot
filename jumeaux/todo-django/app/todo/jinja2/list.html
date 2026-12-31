@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ access.name }}{% endblock %}
+{% set base = "/lists/%d" % access.list_id %}
+{% macro filter_link(label, query, current) %}
+<a href="{{ base }}{{ query }}"{% if current %} aria-current="true"{% endif %}>{{ label }}</a>
+{% endmacro %}
+{% block main %}
+<h1 data-testid="list-name">{{ access.name }}</h1>
+{% if access.is_owner %}
+{{ ui.error(rename_error) }}
+<div class="row owner">
+<form class="row grow" method="post" action="{{ base }}/rename" novalidate>
+{{ csrf }}
+<input class="grow" name="name" aria-label="Nom de la liste" value="{{ new_name if rename_error else access.name }}" data-testid="rename-list-name">
+<button class="quiet" data-testid="rename-list-submit">Renommer</button>
+</form>
+<a class="button quiet" href="{{ base }}/share" data-testid="share-link">Partager</a>
+<form method="post" action="{{ base }}/delete">{{ csrf }}<button class="quiet danger" data-testid="delete-list">Supprimer la liste</button></form>
+</div>
+{% endif %}
+{% if access.can_write %}
+{{ ui.error(error) }}
+<form class="row card" method="post" action="{{ base }}/tasks" novalidate>
+{{ csrf }}
+<label class="grow">Nouvelle tâche <input name="title" value="{{ entered.title }}" data-testid="new-task-title"></label>
+<label>Échéance <input name="due" type="date" value="{{ entered.due }}" data-testid="new-task-due"></label>
+<label>Priorité {{ ui.priority_select("new-priority", "new-task-priority", entered.priority or "normal") }}</label>
+<button data-testid="new-task-submit">Ajouter</button>
+</form>
+{% endif %}
+<nav class="filters" aria-label="Filtres">
+{{ filter_link("Toutes", filters.query(done=none, cursor=none), filters.done is none) }}
+{{ filter_link("Ouvertes", filters.query(done=false, cursor=none), filters.done is false) }}
+{{ filter_link("Terminées", filters.query(done=true, cursor=none), filters.done is true) }}
+{% if tags %}
+<span class="sep"></span>
+{% for id, name in tags.items() %}
+<a class="tag" href="{{ base }}{{ filters.query(tag_id=id, cursor=none) }}" data-testid="tag-filter" data-tag-id="{{ id }}"{% if id == filters.tag_id %} aria-current="true"{% endif %}>{{ name }}</a>
+{% endfor %}
+{% endif %}
+{% if filters.tag_id is not none %}
+<a href="{{ base }}{{ filters.query(tag_id=none, cursor=none) }}">Toutes les étiquettes</a>
+{% endif %}
+</nav>
+<table>
+<thead><tr><th>Tâche</th><th>Échéance</th><th>Priorité</th><th></th></tr></thead>
+<tbody>
+{% for task in tasks %}
+<tr class="p-{{ task.priority }}{% if task.done %} done{% endif %}" data-testid="task-row" data-task-id="{{ task.id }}" data-done="{{ "true" if task.done else "false" }}">
+<td><span data-testid="task-title">{{ task.title }}</span>
+{%- for tag_id in task.tag_ids if tag_id in tags %} <span class="tag" data-testid="task-tag">{{ tags[tag_id] }}</span>{% endfor %}</td>
+<td class="due{% if task.due and not task.done and task.due < today %} late{% endif %}" data-testid="task-due">{{ task.due or "" }}</td>
+<td class="prio" data-testid="task-priority">{{ task.priority }}</td>
+<td class="actions"><a href="/tasks/{{ task.id }}" data-testid="task-edit-link">{{ "Modifier" if access.can_write else "Voir" }}</a>
+{% if access.can_write %}
+<form method="post" action="/tasks/{{ task.id }}/toggle">{{ csrf }}<input type="hidden" name="done" value="{{ "false" if task.done else "true" }}"><button class="quiet" data-testid="task-toggle">{{ "Rouvrir" if task.done else "Terminer" }}</button></form>
+<form method="post" action="/tasks/{{ task.id }}/delete">{{ csrf }}<button class="quiet danger" data-testid="task-delete">Supprimer</button></form>
+{% endif %}
+</td>
+</tr>
+{% else %}
+<tr><td colspan="4" class="empty">Aucune tâche à afficher.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% if filters.cursor or next_query %}
+<p class="pager">
+{% if filters.cursor %}<a href="{{ base }}{{ filters.query(cursor=none) }}">Première page</a>{% endif %}
+{% if next_query %}<a href="{{ base }}{{ next_query }}" rel="next" data-testid="next-page">Page suivante</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}
