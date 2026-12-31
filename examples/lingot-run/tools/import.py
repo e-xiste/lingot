@@ -778,6 +778,8 @@ def build_app() -> None:
     (APP / "public" / "fonts").mkdir()
     for f in FONTS:
         shutil.copy(SITE / "static" / "fonts" / f, APP / "public" / "fonts" / f)
+    # Les images aussi : `/img/`, dans `public/img/`.
+    shutil.copytree(SITE / "static" / "img", APP / "public" / "img")
     for f in (SITE / "static").glob("components.*.css"):
         shutil.copy(f, APP / "static" / f.name)
     shutil.copy(SITE / "static" / "favicon.svg", APP / "public" / "favicon.svg")
