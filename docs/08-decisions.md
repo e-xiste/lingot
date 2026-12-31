@@ -7332,6 +7332,8 @@ Banc de Notes à 64 connexions, deux tirs : W1 et W2 stables (p99 de W2 : 60 à 
 
 L'essai a montré un défaut plus ancien, commun aux vues bornées par une égalité (#41) : un texte fréquent ailleurs faisait lire jusqu'à 4 096 lignes pour une liste qui en a 500. Au-delà de 64 candidats, l'exécution compte d'abord les clés de l'intervalle, et le lit s'il est plus court. Essai différentiel de `contains_index.rs`, 22 textes, 6 listes, 3 pages : mêmes lignes. Lignes lues, sans index puis avec : terme rare 991 et 89 ; terme fréquent 540 et 596 (2 627 avant cette correction).
 
+Mesuré sur Atlas v0.4, première recherche d'un terme par `/api/cities`, un million de villes, deux passages : terme absent de 1,9 s à 1 ou 2 ms ; « berg » (2 360 villes) de 0,74 s à 23 ms. Un terme très fréquent consulte l'index pour rien : contre le binaire d'avant ce changement, six termes au second passage, de 0 à 19 % de plus (0,71 à 0,72 s contre 0,72 à 0,85 s).
+
 **Clair ou sombre au choix du visiteur.** L'agent avait renoncé à `[ui]` et écrit sa feuille à la main pour cela. `themes` accepte `aura-light` et `aura-dark` : même lien, même cookie, même `request.theme`, une feuille par choix. Écarté : une clé, une route et un cookie de plus, ou les deux modes dans une seule feuille, que tout visiteur paierait.
 
 **Modules sur une page d'erreur.** Un menu ou un dialogue de la mise en page restait inerte sur une 404. Les modules y sont chargés, sous la même politique de contenu.
