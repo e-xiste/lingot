@@ -1,0 +1,100 @@
+{
+  "nom": "django",
+  "titre": "Django",
+  "pile": "Django 6.1.4, Python 3.14.11, granian 2.8.9 (WSGI, 4 processus de 2 fils), psycopg 3.3.11, PostgreSQL 18 en conteneur Docker joint par socket Unix ; livraison d'un agent neuf du 31 décembre 2026 (jumeaux/todo-django)",
+  "dossier": "jumeaux/todo-django",
+  "port": 8107,
+  "env": {},
+  "preparer": [
+    [
+      "./run.sh",
+      "manage",
+      "check"
+    ]
+  ],
+  "avant_import": [],
+  "importer": [
+    "./run.sh",
+    "import",
+    "{data}"
+  ],
+  "demarrer": [
+    "./run.sh",
+    "start"
+  ],
+  "url_froid": "/login",
+  "froid": [
+    {
+      "id": "base_arretee",
+      "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)",
+      "avant": [
+        [
+          "./run.sh",
+          "stop-db"
+        ]
+      ]
+    },
+    {
+      "id": "base_lancee",
+      "titre": "Démarrage à froid, base déjà lancée",
+      "avant": []
+    }
+  ],
+  "processus": {
+    "application": {
+      "arbre": true
+    },
+    "base": {
+      "motifs": [
+        "^postgres .*wal_level=minimal"
+      ]
+    }
+  },
+  "disque": [
+    {
+      "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)",
+      "commande": [
+        "sh",
+        "-c",
+        "docker exec jumeau-todo-django-2979da9d du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"
+      ]
+    }
+  ],
+  "arreter_base": [
+    [
+      "./run.sh",
+      "stop-db"
+    ]
+  ],
+  "liberer": [
+    [
+      "./run.sh",
+      "destroy"
+    ]
+  ],
+  "livrable": {
+    "exclure": [
+      "LIVRAISON.md",
+      "journal.md"
+    ],
+    "genere": [
+      "requirements.txt",
+      "app/manage.py"
+    ],
+    "dependances": [
+      {
+        "nom": ".venv/ (PyPI)",
+        "dossier": ".venv"
+      },
+      {
+        "nom": "interpréteur Python 3.14.11",
+        "dossier": ".data/python"
+      },
+      {
+        "nom": "image Docker postgres:18-alpine",
+        "image": "postgres:18-alpine"
+      }
+    ],
+    "prerequis": "Docker, bash, uv (ou Python 3.12 et venv)"
+  }
+}
