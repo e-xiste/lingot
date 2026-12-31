@@ -1741,3 +1741,4 @@ Le testeur n° 62 a attaqué les livraisons du banc n° 2 : un constat grave, qu
 - `lingot serve --host=<adresse>` (#44) ; une option inconnue de `serve` est refusée.
 - `x.next_page` et `x.prev_page` d'une liste `numbered` (#44) ; le champ piège d'un formulaire public dans la recette `debit`.
 - `{{#jsonld}}` : les données structurées dans le gabarit, valeurs échappées pour une chaîne JSON dans un script (#44, dernier point).
+- Fil v0.1 rejoué par un agent neuf sur la candidate a256fea : 163/163 et 11/11 lents à la suite cachée après un tour de correction (curseur des listes publiques indépendant de la session) ; fusionné dans `jumeaux/fil-lingot-v01/` (#3).
