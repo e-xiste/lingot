@@ -103,6 +103,9 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>31 December 2026</dt>
+<dd><p><strong>Versioned language.</strong> An app declares its language version (<code>lingot = "0.1"</code>, 0.1 without the key); <code>lingot upgrade</code> rewrites it up to a new binary's version, then checks it. From v0.2 on, every breaking change will go through this command.</p></dd>
+<dd><p><strong>Fil at parity.</strong> A fresh agent, on the release candidate, passes 163 tests out of 163 and the 11 slow ones, like Symfony. Next comparison opened: Django, Next.js and Go.</p></dd>
 <dt>December 30, 2026</dt>
 <dd><p><strong>Feedback from Notes v0.4.</strong> A fresh agent reaches 153 tests out of 155. An API route now picks its view from its parameters (<code>expose view a when (...) or b</code>), like a page. <code>trim_ascii</code> and <code>only_alnum</code> replace the WebAssembly module that all five Notes agents had written for their texts.</p></dd>
 <dd><p><strong>Memory at rest, measured again.</strong> Six minutes without a request after a peak: the Todo with a million tasks drops to 126 MB (798 kept on December 21), Notes to 217 MB (1,088). A health probe or a dashboard polling the server no longer prevents it. Throughput does not drop, and three Todo reads gain 86 to 141% at 64 connections.</p></dd>
