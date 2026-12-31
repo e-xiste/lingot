@@ -1,0 +1,15 @@
+{% macro token(csrf) %}<input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">{% endmacro %}
+{% macro note_rows(notes) %}
+<ul class="rows">
+{% for n in notes %}
+<li data-testid="note-row" data-note-id="{{ n.id }}" data-pinned="{{ 'true' if n.pinned else 'false' }}">
+{% if n.pinned %}<span class="pin" title="Épinglée">★</span>{% endif %}
+<a data-testid="note-link" href="/notes/{{ n.id }}">{{ n.title }}</a>
+{% for w in n.keywords %}<span class="tag" data-testid="keyword" data-word="{{ w }}">{{ w }}</span>{% endfor %}
+{% set at = n.updated_at|instant %}
+<time data-testid="note-updated-at" data-updated-at="{{ at }}" datetime="{{ at }}">{{ n.updated_at|human }}</time>
+</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+{% macro more(next) %}{% if next %}<p><a data-testid="next-page" rel="next" href="{{ next }}">Page suivante</a></p>{% endif %}{% endmacro %}

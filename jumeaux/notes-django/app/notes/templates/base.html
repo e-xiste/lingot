@@ -1,0 +1,28 @@
+{% from "macros.html" import token %}
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Notes{% endblock %}</title>
+<link rel="stylesheet" href="{{ css }}">
+</head>
+<body>
+<header>
+<a class="brand" href="/">Notes</a>
+{% if user %}
+<nav><a href="/">Carnets</a><a href="/search">Recherche</a><a href="/reminders">Rappels</a><a href="/settings">Réglages</a></nav>
+<span class="who" data-testid="current-user" data-email="{{ user.email }}">{{ user.name }}</span>
+<form method="post" action="/logout">{{ token(csrf) }}<button data-testid="logout">Se déconnecter</button></form>
+{% else %}
+<nav><a href="/login">Connexion</a><a href="/signup">Inscription</a></nav>
+{% endif %}
+</header>
+<main>
+{% if error %}
+<p class="error" role="alert" data-testid="form-error">{{ error }}</p>
+{% endif %}
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

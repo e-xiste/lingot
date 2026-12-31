@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}Mes carnets{% endblock %}
+{% block main %}
+<h1>Mes carnets</h1>
+<form class="line" method="post" action="/">{{ token(csrf) }}
+<label>Nouveau carnet <input name="name" required maxlength="80" data-testid="notebook-name" value="{{ draft.name }}"></label>
+<button class="main" data-testid="notebook-submit">Créer</button>
+</form>
+{% if not books %}<p class="soft">Aucun carnet pour l'instant.</p>{% endif %}
+<ul class="rows">
+{% for b in books %}
+<li data-testid="notebook-row" data-notebook-id="{{ b.id }}" data-role="{{ b.role }}">
+<a data-testid="notebook-link" href="/notebooks/{{ b.id }}">{{ b.name }}</a>
+<span class="tag">{{ roles[b.role] }}</span>
+<span class="soft" data-testid="note-count" data-count="{{ b.note_count }}">{{ b.note_count }} note{{ 's' if b.note_count > 1 }}</span>
+</li>
+{% endfor %}
+</ul>
+{% endblock %}

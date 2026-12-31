@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}Connexion{% endblock %}
+{% block main %}
+<h1>Connexion</h1>
+<form class="stack narrow" method="post" action="/login">{{ token(csrf) }}
+<label>Adresse e-mail <input type="email" name="email" required autocomplete="email" data-testid="login-email" value="{{ form.email if form }}"></label>
+<label>Mot de passe <input type="password" name="password" required autocomplete="current-password" data-testid="login-password"></label>
+<button class="main" data-testid="login-submit">Se connecter</button>
+</form>
+<p>Pas encore de compte ? <a href="/signup">Inscription</a></p>
+{% endblock %}

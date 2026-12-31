@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Version {{ version.version }} de {{ note.title }}{% endblock %}
+{% block main %}
+<p><a href="/notes/{{ note.id }}">Note courante</a> · <a href="/notes/{{ note.id }}/history">Historique</a></p>
+<h1 data-testid="version-title">{{ version.title }}</h1>
+<p class="soft">Version {{ version.version }}, par {{ version.name }}, le {{ version.created_at|human }}</p>
+<div class="text" data-testid="version-body">{{ version.body }}</div>
+{% endblock %}

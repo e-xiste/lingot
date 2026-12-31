@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "macros.html" import token, more %}
+{% block title %}Historique de {{ note.title }}{% endblock %}
+{% block main %}
+<h1>Historique</h1>
+<p>Note : <a href="/notes/{{ note.id }}">{{ note.title }}</a></p>
+<ul class="rows">
+{% for v in versions %}
+{% set at = v.created_at|instant %}
+<li data-testid="version-row" data-version="{{ v.version }}" data-author="{{ v.email }}" data-created-at="{{ at }}">
+<a data-testid="version-link" href="/notes/{{ note.id }}/versions/{{ v.version }}">Version {{ v.version }}</a>
+<span>{{ v.title }}</span>
+<span class="soft">{{ v.name }}, <time datetime="{{ at }}">{{ v.created_at|human }}</time></span>
+{% if note.role != "reader" and v.version != note.version %}
+<form method="post" action="/notes/{{ note.id }}/versions/{{ v.version }}/restore">{{ token(csrf) }}<button data-testid="restore">Restaurer</button></form>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+{{ more(next) }}
+{% endblock %}

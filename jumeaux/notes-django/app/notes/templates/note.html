@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}{{ note.title }}{% endblock %}
+{% block main %}
+{% set base = "/notes/%d"|format(note.id) %}
+{% set hidden = token(csrf) %}
+{% set writer = note.role != "reader" %}
+{% set at = note.updated_at|instant %}
+<article data-testid="note-detail" data-note-id="{{ note.id }}">
+<p><a data-testid="notebook-link" href="/notebooks/{{ note.notebook_id }}">{{ note.notebook_name }}</a></p>
+<h1 data-testid="note-title">{{ note.title }}</h1>
+<p class="line soft">
+<span>par <span data-testid="note-author" data-email="{{ note.email }}">{{ note.name }}</span></span>
+<span data-testid="note-version" data-version="{{ note.version }}">version {{ note.version }}</span>
+<time data-testid="note-updated-at" data-updated-at="{{ at }}" datetime="{{ at }}">{{ note.updated_at|human }}</time>
+<span data-testid="note-pinned" data-pinned="{{ 'true' if note.pinned else 'false' }}">{{ '★ épinglée' if note.pinned else 'non épinglée' }}</span>
+<span data-testid="note-remind-on" data-remind-on="{{ note.remind_on or '' }}">{% if note.remind_on %}rappel le {{ note.remind_on.strftime("%d/%m/%Y") }}{% else %}sans rappel{% endif %}</span>
+<a data-testid="history-link" href="{{ base }}/history">Historique</a>
+</p>
+<p class="line">
+{% for w in note.keywords %}
+<span class="tag" data-testid="keyword" data-word="{{ w }}">{{ w }}{% if writer %}<form method="post" action="{{ base }}/keywords/remove">{{ hidden }}<input type="hidden" name="keyword" value="{{ w }}"><button title="Retirer" aria-label="Retirer {{ w }}" data-testid="keyword-remove">×</button></form>{% endif %}</span>
+{% endfor %}
+</p>
+<div class="text" data-testid="note-body">{{ note.body }}</div>
+</article>
+{% if files %}
+<h2>Pièces jointes</h2>
+<ul class="rows">
+{% for f in files %}
+<li data-testid="attachment" data-attachment-id="{{ f.id }}">
+<a data-testid="attachment-link" href="{{ base }}/attachments/{{ f.id }}">{{ f.name }}</a>
+<span class="soft" data-testid="attachment-size" data-bytes="{{ f.size }}">{{ f.size|size }}</span>
+{% if writer %}<form method="post" action="{{ base }}/attachments/{{ f.id }}/remove">{{ hidden }}<button data-testid="attachment-remove">Retirer</button></form>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if writer %}
+<section>
+<h2>Modifier</h2>
+{% if conflict %}
+<details open><summary>Votre texte, non enregistré</summary><p><b>{{ draft.title }}</b></p><div class="text">{{ draft.body }}</div></details>
+{% set draft = {} %}
+{% endif %}
+<form class="stack" method="post" action="{{ base }}">{{ hidden }}
+<input type="hidden" name="version" data-testid="edit-version" value="{{ draft.version or note.version }}">
+<label>Titre <input name="title" required maxlength="120" data-testid="edit-title" value="{{ draft.title if draft else note.title }}"></label>
+<label>Texte <textarea name="body" rows="10" data-testid="edit-body">{{ draft.body if draft else note.body }}</textarea></label>
+<button class="main" data-testid="edit-submit">Enregistrer</button>
+</form>
+</section>
+<section>
+<h2>Classer</h2>
+<form method="post" action="{{ base }}/{{ 'unpin' if note.pinned else 'pin' }}">{{ hidden }}{% if note.pinned %}<button data-testid="unpin">Désépingler</button>{% else %}<button data-testid="pin">Épingler</button>{% endif %}</form>
+<form class="line" method="post" action="{{ base }}/keywords">{{ hidden }}
+<label>Mot-clé <input name="keyword" required maxlength="30" data-testid="keyword-input"></label>
+<button data-testid="keyword-submit">Ajouter</button>
+</form>
+<form class="line" method="post" action="{{ base }}/remind">{{ hidden }}
+<label>Rappel <input type="date" name="remind_on" data-testid="remind-input" value="{{ note.remind_on or '' }}"></label>
+<button data-testid="remind-submit">Enregistrer le rappel</button>
+</form>
+<form class="line" method="post" action="{{ base }}/attachments" enctype="multipart/form-data">{{ hidden }}
+<label>Fichier (2 Mio au plus) <input type="file" name="file" required data-testid="attachment-file"></label>
+<button data-testid="attachment-submit">Joindre</button>
+</form>
+<form method="post" action="{{ base }}/delete">{{ hidden }}<button class="danger" data-testid="delete-note">Supprimer la note</button></form>
+</section>
+{% endif %}
+{% endblock %}

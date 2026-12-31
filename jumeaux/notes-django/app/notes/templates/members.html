@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}Membres de {{ book.name }}{% endblock %}
+{% block main %}
+{% set base = "/notebooks/%d/members"|format(book.id) %}
+{% set hidden = token(csrf) %}
+<h1>Membres</h1>
+<p>Carnet : <a href="/notebooks/{{ book.id }}">{{ book.name }}</a></p>
+{% if book.role == "owner" %}
+<form class="line" method="post" action="{{ base }}">{{ hidden }}
+<label>Adresse e-mail <input type="email" name="email" required data-testid="invite-email" value="{{ draft.email }}"></label>
+<label>Rôle <select name="role" data-testid="invite-role"><option value="editor">éditeur</option><option value="reader">lecteur</option></select></label>
+<button class="main" data-testid="invite-submit">Inviter</button>
+</form>
+{% else %}
+<form method="post" action="/notebooks/{{ book.id }}/leave">{{ hidden }}<button class="danger" data-testid="leave">Quitter le carnet</button></form>
+{% endif %}
+<ul class="rows">
+{% for m in members %}
+<li data-testid="member-row" data-user-id="{{ m.user_id }}" data-email="{{ m.email }}" data-role="{{ m.role }}">
+<b>{{ m.name }}</b> <span class="soft">{{ m.email }}</span> <span class="tag">{{ roles[m.role] }}</span>
+{% if book.role == "owner" and m.role != "owner" %}
+<form method="post" action="{{ base }}/{{ m.user_id }}/role">{{ hidden }}<select name="role" aria-label="Rôle" data-testid="role-select"><option value="editor"{% if m.role == "editor" %} selected{% endif %}>éditeur</option><option value="reader"{% if m.role == "reader" %} selected{% endif %}>lecteur</option></select><button data-testid="role-submit">Changer</button></form>
+<form method="post" action="{{ base }}/{{ m.user_id }}/remove">{{ hidden }}<button data-testid="remove-member">Retirer</button></form>
+<form method="post" action="{{ base }}/{{ m.user_id }}/transfer">{{ hidden }}<button data-testid="transfer-owner">Rendre propriétaire</button></form>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endblock %}

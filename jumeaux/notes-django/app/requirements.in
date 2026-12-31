@@ -1,0 +1,6 @@
+django
+psycopg[binary]
+granian
+jinja2
+argon2-cffi
+orjson
