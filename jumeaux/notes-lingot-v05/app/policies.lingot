@@ -1,0 +1,79 @@
+predicate is_member(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate owns(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate can_read_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id);
+
+predicate can_edit_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate can_read_attachment(attachment_id id) as
+  exists (select 1 from attachments a
+          join notes n on n.id = a.note_id
+          join members m on m.notebook_id = n.notebook_id
+          where a.id = :attachment_id and m.user_id = session.user_id);
+
+predicate can_edit_attachment(attachment_id id) as
+  exists (select 1 from attachments a
+          join notes n on n.id = a.note_id
+          join members m on m.notebook_id = n.notebook_id
+          where a.id = :attachment_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+-- Vues
+policy who: public;
+policy my_notebooks: authenticated;
+policy notebook_detail: is_member(:notebook_id) else not_found;
+policy notebook_notes: is_member(:notebook_id) else not_found;
+policy notebook_keywords: is_member(:notebook_id) else not_found;
+policy notebook_members: is_member(:notebook_id) else not_found;
+policy note_detail: can_read_note(:note_id) else not_found;
+policy note_attachments: can_read_note(:note_id) else not_found;
+policy note_versions: can_read_note(:note_id) else not_found;
+policy note_version: can_read_note(:note_id) else not_found;
+policy attachment_file: can_read_attachment(:attachment_id) else not_found;
+policy search_page: authenticated;
+policy search_api: authenticated;
+policy search_term: authenticated;
+policy reminders: authenticated;
+policy reminders_api: authenticated;
+policy member_detail: is_member(:notebook_id) else not_found;
+policy note_access: can_read_note(:note_id) else not_found;
+
+-- Actions
+policy register: public;
+policy create_notebook: authenticated;
+policy rename_notebook: is_member(:notebook_id) else not_found and owns(:notebook_id);
+policy delete_notebook: is_member(:notebook_id) else not_found and owns(:notebook_id);
+policy invite_member: is_member(:notebook_id) else not_found and owns(:notebook_id) unscoped (members);
+policy change_role: is_member(:notebook_id) else not_found and owns(:notebook_id) unscoped (members);
+policy remove_member: is_member(:notebook_id) else not_found;
+policy transfer_owner: is_member(:notebook_id) else not_found and owns(:notebook_id) unscoped (members);
+policy create_note: is_member(:notebook_id) else not_found and can_edit(:notebook_id);
+policy update_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy patch_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy delete_note: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy restore_version: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy set_pinned: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy set_reminder: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy add_keyword: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy remove_keyword: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy add_attachment: can_read_note(:note_id) else not_found and can_edit_note(:note_id);
+policy remove_attachment: can_read_attachment(:attachment_id) else not_found and can_edit_attachment(:attachment_id);
+policy ft_index: operator;

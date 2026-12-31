@@ -1,0 +1,87 @@
+<article data-testid="note-detail" data-note-id="{{note.id}}">
+  <p><a data-testid="notebook-link" href="/notebooks/{{note.notebook_id}}">← {{access.notebook_name}}</a></p>
+  <h1 data-testid="note-title">{{note.title}}</h1>
+  <p class="muted">
+    Version <span data-testid="note-version" data-version="{{note.version}}">{{note.version}}</span> ·
+    modifiée <span data-testid="note-updated-at" data-updated-at="{{note.updated_at}}">{{note.updated_at}}</span> ·
+    par <span data-testid="note-author" data-email="{{note.author.email}}">{{note.author.name}}</span> ·
+    <span data-testid="note-pinned" data-pinned="{{note.pinned}}">{{#if note.pinned}}épinglée{{else}}non épinglée{{/if}}</span> ·
+    rappel <span data-testid="note-remind-on" data-remind-on="{{note.remind_on}}">{{note.remind_on}}</span> ·
+    <a data-testid="history-link" href="/notes/{{note.id}}/history">Historique</a>
+  </p>
+  <div data-testid="note-body" class="body">{{note.body}}</div>
+  <p>
+    {{#each note.keywords as w}}
+    <span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}
+      {{#if access.role != 'reader'}}
+      <form lingot-action="remove_keyword" class="inline">
+        <input type="hidden" name="note_id" value="{{note.id}}">
+        <input type="hidden" name="word" value="{{w}}">
+        <button data-testid="keyword-remove" aria-label="Retirer {{w}}">×</button>
+      </form>
+      {{/if}}
+    </span>
+    {{/each}}
+  </p>
+</article>
+
+<h2>Pièces jointes</h2>
+<ul class="list">
+  {{#each files.rows as a}}
+  <li data-testid="attachment" data-attachment-id="{{a.id}}">
+    <a data-testid="attachment-link" href="/attachments/{{a.id}}">{{a.name}}</a>
+    <span data-testid="attachment-size" data-bytes="{{a.bytes}}" class="muted">{{a.bytes}} octets</span>
+    {{#if access.role != 'reader'}}
+    <form lingot-action="remove_attachment" class="inline">
+      <input type="hidden" name="attachment_id" value="{{a.id}}">
+      <button data-testid="attachment-remove">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune pièce jointe.</li>
+  {{/each}}
+</ul>
+
+{{#if access.role != 'reader'}}
+<form lingot-action="add_attachment" class="row">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <input type="file" name="doc" data-testid="attachment-file" required>
+  <button data-testid="attachment-submit">Joindre</button>
+</form>
+
+<h2>Modifier</h2>
+<form lingot-action="update_note" class="stack">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <input type="hidden" name="version" value="{{note.version}}">
+  <label>Titre <input name="title" data-testid="edit-title" value="{{note.title}}" required maxlength="120"></label>
+  <label>Texte <textarea name="body" data-testid="edit-body" rows="10">{{note.body}}</textarea></label>
+  <button data-testid="edit-submit">Enregistrer</button>
+</form>
+
+<div class="row">
+  <form lingot-action="set_pinned">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    {{#if note.pinned}}
+    <input type="hidden" name="pinned" value="false"><button data-testid="unpin">Désépingler</button>
+    {{else}}
+    <input type="hidden" name="pinned" value="true"><button data-testid="pin">Épingler</button>
+    {{/if}}
+  </form>
+  <form lingot-action="add_keyword" class="row">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <input name="word" data-testid="keyword-input" placeholder="mot-clé" maxlength="30">
+    <button data-testid="keyword-submit">Ajouter le mot-clé</button>
+  </form>
+  <form lingot-action="set_reminder" class="row">
+    <input type="hidden" name="note_id" value="{{note.id}}">
+    <input type="date" name="remind_on" data-testid="remind-input" value="{{note.remind_on}}">
+    <button data-testid="remind-submit">Régler le rappel</button>
+  </form>
+</div>
+
+<form lingot-action="delete_note" lingot-then="/notebooks/{{note.notebook_id}}">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <button data-testid="delete-note" class="danger">Supprimer la note</button>
+</form>
+{{/if}}

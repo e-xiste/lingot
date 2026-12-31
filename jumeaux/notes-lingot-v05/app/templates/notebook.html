@@ -1,0 +1,53 @@
+<h1 data-testid="notebook-title">{{notebook.name}}</h1>
+<p class="muted">
+  Mon rôle : <span data-testid="my-role" data-role="{{notebook.role}}">{{notebook.role}}</span> ·
+  {{notebook.note_count}} notes ·
+  <a data-testid="members-link" href="/notebooks/{{notebook.id}}/members">Membres</a>
+</p>
+
+<nav class="filters">
+  <a href="/notebooks/{{notebook.id}}">Toutes</a>
+  <a data-testid="filter-pinned" href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
+  {{#each keywords.rows as k}}
+  <a data-testid="keyword-filter" data-word="{{k.word}}" data-count="{{k.note_count}}" href="/notebooks/{{notebook.id}}?keyword={{k.word}}">#{{k.word}} ({{k.note_count}})</a>
+  {{/each}}
+</nav>
+
+<ul class="list">
+  {{#each notes.rows as n}}
+  <li data-testid="note-row" data-note-id="{{n.id}}" data-pinned="{{n.pinned}}">
+    {{#if n.pinned}}<span title="Épinglée">📌</span>{{/if}}
+    <a data-testid="note-link" href="/notes/{{n.id}}">{{n.title}}</a>
+    <span data-testid="note-updated-at" data-updated-at="{{n.updated_at}}" class="muted">{{n.updated_at}}</span>
+    {{#each n.keywords as w}}<span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}</span>{{/each}}
+  </li>
+  {{else}}
+  <li class="muted">Aucune note.</li>
+  {{/each}}
+</ul>
+{{#if notes.next_cursor}}
+<a data-testid="next-page" href="/notebooks/{{notebook.id}}?pinned={{params.pinned}}&amp;keyword={{params.keyword}}&amp;cursor={{notes.next_cursor}}">Page suivante</a>
+{{/if}}
+
+{{#if notebook.role != 'reader'}}
+<h2>Nouvelle note</h2>
+<form lingot-action="create_note" class="stack">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <label>Titre <input name="title" data-testid="new-note-title" required maxlength="120"></label>
+  <label>Texte <textarea name="body" data-testid="new-note-body" rows="5"></textarea></label>
+  <button data-testid="new-note-submit">Ajouter</button>
+</form>
+{{/if}}
+
+{{#if notebook.role == 'owner'}}
+<h2>Carnet</h2>
+<form lingot-action="rename_notebook" class="row">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input name="name" data-testid="rename-name" value="{{notebook.name}}" required maxlength="80">
+  <button data-testid="rename-submit">Renommer</button>
+</form>
+<form lingot-action="delete_notebook" lingot-then="/">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <button data-testid="delete-notebook" class="danger">Supprimer le carnet</button>
+</form>
+{{/if}}
