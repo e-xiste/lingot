@@ -7,6 +7,16 @@ columns msg(p, a) as
   (select count(*) from posts r where r.reply_to = p.id) as reply_count,
   exists (select 1 from likes k where k.post_id = p.id and k.user_id = session.user_id) as is_liked;
 
+-- Même forme, sans lecture de la session : le curseur d'une liste publique
+-- ne dépend alors pas du visiteur (anonyme avec ou sans cookie).
+columns msg_pub(p, a) as
+  p.id, a.handle as author.handle, a.name as author.name, p.body, p.created_at,
+  p.reply_to,
+  case when p.is_reply = true and p.reply_to is null then true else false end as reply_to_deleted,
+  (select count(*) from likes l where l.post_id = p.id) as like_count,
+  (select count(*) from posts r where r.reply_to = p.id) as reply_count,
+  false as is_liked;
+
 -- Un compte, dans la forme de l'API.
 columns account(a) as
   a.handle, a.name,
@@ -55,9 +65,9 @@ view user_posts(handle text) as
   order by p.created_at desc, p.id desc
   page 20 max 100;
 
-view user_posts_api(handle text) as
+view user_posts_pub(handle text) as
   check exists (select 1 from profiles x where x.handle = :handle) else 'not_found' status 404
-  select msg(p, a)
+  select msg_pub(p, a)
   from profiles a
   join posts p on p.author_id = a.user_id
   where a.handle = :handle
@@ -85,9 +95,9 @@ view replies(post_id id) as
   order by p.created_at, p.id
   page 20 max 100;
 
-view replies_api(post_id id) as
+view replies_pub(post_id id) as
   check exists (select 1 from posts x where x.id = :post_id) else 'not_found' status 404
-  select msg(p, a)
+  select msg_pub(p, a)
   from posts p
   join profiles a on a.user_id = p.author_id
   where p.reply_to = :post_id

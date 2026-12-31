@@ -10,6 +10,7 @@ page "/" (cursor text = null)
 page "/u/{handle}" (handle text, cursor text = null)
   load profile = profile(handle => :handle)
   load posts = user_posts(handle => :handle, cursor => :cursor)
+           or user_posts_pub(handle => :handle, cursor => :cursor)
   render "profile.html" layout "base.html";
 
 page "/u/{handle}/followers" (handle text, cursor text = null, limit int = 50)
@@ -25,6 +26,7 @@ page "/u/{handle}/following" (handle text, cursor text = null, limit int = 50)
 page "/p/{post_id}" (post_id id, cursor text = null)
   load msg = post_detail(post_id => :post_id)
   load replies = replies(post_id => :post_id, cursor => :cursor)
+             or replies_pub(post_id => :post_id, cursor => :cursor)
   render "post.html" layout "base.html";
 
 page "/notifications" (cursor text = null)
@@ -44,11 +46,11 @@ expose view feed as get "/api/feed";
 expose action publish as post "/api/posts" status 201 returns post_api(post_id => id);
 expose view post_api as get "/api/posts/{post_id}";
 expose action delete_post as delete "/api/posts/{post_id}" status 204;
-expose view replies_api as get "/api/posts/{post_id}/replies";
+expose view replies as get "/api/posts/{post_id}/replies";
 expose action like as put "/api/posts/{post_id}/like" returns post_api(post_id => post_id);
 expose action unlike as delete "/api/posts/{post_id}/like" returns post_api(post_id => post_id);
 expose view user_api as get "/api/users/{handle}";
-expose view user_posts_api as get "/api/users/{handle}/posts";
+expose view user_posts as get "/api/users/{handle}/posts";
 expose view followers as get "/api/users/{handle}/followers";
 expose view following as get "/api/users/{handle}/following";
 expose action follow as put "/api/users/{handle}/follow" returns user_api(handle => handle);

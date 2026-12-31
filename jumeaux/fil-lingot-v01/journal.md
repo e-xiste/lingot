@@ -82,3 +82,14 @@ Total : 5 `lingot check`, 2 en échec (5 erreurs, 4 causes). Aussi : 1 `lingot a
 - Fin : 2026-12-30 18:09 (26 min). Serveurs arrêtés par PID, fichiers temporaires supprimés.
 - Écrit par moi : 5 fichiers `.lingot` (384 lignes), 15 gabarits HTML (170), 1 `lingot.toml` (28), 1 CSS (22), 1 shell `run.sh` (35), 1 Python `tools/convert.py` (54). Plus `LIVRAISON.md` et ce journal.
 - `unscoped` : 0 (les notifications écrites pour d'autres comptes passent sans dérogation : `lingot check` et `lingot access` n'en demandent pas).
+
+## Tour 2 : corrections après la suite cachée (début 18:34 ; horloge du serveur à 02:25 au commit)
+
+Échecs signalés : F3-13 (réponses d'un message importé, par pages de 20) et F4-05 (profil, 20 par page).
+
+- Cause : les vues de liste publiques `user_posts` et `replies` lisaient `session.user_id` (colonne `is_liked`). Lingot lie alors le curseur à la session du lecteur. Or un visiteur anonyme reçoit un cookie `lingot_anon` sur la première page : un client qui garde ses cookies (navigateur, client de test) présente sur la page 2 un cookie absent à la page 1, et le lien `next-page` répond **400** (vérifié par `curl -c/-b` : 400 ; sans cookie ou connecté dans la même session : 200, d'où mes essais verts au tour 1). Lu dans la doc au tour 1 (« d'une vue liée à la session, il ne sert qu'à son lecteur »), sans en tirer la conséquence.
+- Correction : `load posts = user_posts(...) or user_posts_pub(...)` (et de même `replies` / `replies_pub`). La vue `authenticated` garde `is_liked` (boutons like/unlike) pour l'utilisateur connecté ; la vue `public` (columns `msg_pub`, `false as is_liked`) ne lit pas la session, donc son curseur sert à tout visiteur anonyme. Les vues `*_api` en double sont supprimées : l'API expose directement les vues `authenticated`.
+- `lingot check` n° 6 : réussi du premier coup.
+- Vérifié sur un jeu importé (1 message à 58 réponses aux horodatages en partie égaux, 1 compte à 62 messages) : parcours par `curl` avec et sans fichier de cookies (20/20/20/2 et 21/21/19 posts, 200 partout), parcours connecté avec publications entre deux pages (chaque ligne une fois), boutons like/unlike connectés, API `replies` et `posts` (200 avec jeton, 401 sans).
+- Reste connu : connecté, un curseur ne sert qu'à la session qui l'a reçu (comportement de Lingot) ; en changer en cours de parcours (nouvelle connexion) donne 400.
+- Durée du tour : environ 10 min de travail (l'horloge du serveur a sauté entre-temps : 18:34 → 02:25).

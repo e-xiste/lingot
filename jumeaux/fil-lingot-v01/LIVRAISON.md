@@ -35,6 +35,7 @@ LINGOT=/chemin/lingot-a256fea PORT=8080 MAIL_KEY=... ./run.sh start   # premier 
 
 ## Écarts connus et limites
 
+- Connecté, le curseur des listes (profil, réponses, fil) ne sert qu'à la session qui l'a reçu (Lingot) ; anonyme, il sert à tout visiteur.
 - `GET /api/posts/abc` (identifiant non entier) répond 400 `invalid`, pas 404 ; un `/p/abc` HTML répond bien 404.
 - Les erreurs d'API de Lingot portent parfois des clés en plus dans `error` (`param`, `expected`), à côté de `code`.
 - Le délai d'attente d'un envoi d'e-mail est celui de Lingot (~10 s), pas 5 s : une absence de réponse est bien traitée en échec et reprise, mais 10 s plus tard.
