@@ -7306,6 +7306,8 @@ Une coupure de courant n'a pas été essayée : `kill -9` laisse au système ce 
 
 Banc de Notes à 64 connexions, deux tirs : W1 et W2 stables (p99 de W2 : 60 à 62 ms des deux côtés), W3 (créations dans le grand carnet) de 2 667 et 2 873 à 3 612 et 3 573 créations par seconde. Réglages écartés : attendre le disque tous les 2 Mio, avec un passage toutes les 50 ms, double les octets écrits et ne gagne rien.
 
-**Reste.** À saturation (64 clients sans pause, notes éparses), des arrêts de plusieurs secondes demeurent. #42 reste ouverte.
+**Reste.** À saturation (64 clients sans pause, notes éparses, deux tirs), des arrêts de plusieurs secondes demeurent : p99 de 3,7 et 3,8 s sans, 2,4 et 2,7 s avec ; la médiane monte de 18 à 97 ms, à débit comparable. #42 reste ouverte. Le redémarrage après `kill -9` prend 5 à 6 s sur cette base, contre 7,2 s sans l'écriture d'avance.
+
+**Recherches**, remesurées avec l'index à deux niveaux (16 clients, un tir) : médianes 2 à 5 % plus hautes.
 
 **Face à l'objectif.** *Performance* : l'attente au 99ᵉ centile baisse de trois à huit fois aux débits élevés, sans recul mesuré ailleurs. *Rapidité et coût de développement* : rien à savoir ni à régler. *Capacité* : inchangée. Défavorable : deux méthodes de plus à reporter à chaque montée de version de redb.
