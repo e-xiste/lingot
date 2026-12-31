@@ -77,7 +77,7 @@ def signup(request):
             raise ValidationError("Un compte existe déjà avec cette adresse.") from None
     except ValidationError as error:
         return render_page(request, "signup.html", {"error": error.message, "email": email}, INVALID)
-    auth.login(request, user, "django.contrib.auth.backends.ModelBackend")
+    auth.login(request, user)
     return redirect("/")
 
 

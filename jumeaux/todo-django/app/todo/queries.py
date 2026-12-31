@@ -2,18 +2,21 @@
 
 Chaque lecture part des droits de l'utilisateur (`Member`) : une liste
 inaccessible et une liste inexistante donnent la même réponse, 404.
+
+Ces lectures servent toutes les pages : elles sont écrites en SQL, toujours
+paramétré. L'ORM recompilerait chaque requête à chaque page, pour plus de temps
+que PostgreSQL n'en met à y répondre. Les écritures, elles, passent par l'ORM.
 """
 
 import re
 from datetime import UTC, date, datetime
 from typing import NamedTuple
 
-from django.contrib.postgres.expressions import ArraySubquery
 from django.core.exceptions import BadRequest, PermissionDenied
-from django.db.models import Count, F, OuterRef, Q
+from django.db import connection
 from django.http import Http404
 
-from .models import List, Member, Role, Tag, Task, TaskTag
+from .models import Role, Task
 
 PAGE_SIZE = 50
 TODAY_LIMIT = 200
@@ -54,31 +57,48 @@ class Access(NamedTuple):
             raise PermissionDenied
 
 
+def fetch(sql, *params):
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        return cursor.fetchall()
+
+
+def token_user(digest):
+    rows = fetch("SELECT user_id FROM api_tokens WHERE digest = %s", digest)
+    return rows[0][0] if rows else None
+
+
 def list_access(user_id, list_id):
-    row = (
-        Member.objects.filter(user_id=user_id, list_id=list_id)
-        .values_list("list_id", "list__name", "role")
-        .first()
-    )
-    if row is None:
+    rows = fetch(
+        """
+        SELECT l.id, l.name, m.role
+        FROM members m JOIN lists l ON l.id = m.list_id
+        WHERE m.list_id = %s AND m.user_id = %s
+        """,
+        list_id, user_id,
+    )  # fmt: skip
+    if not rows:
         raise Http404
-    return Access(*row)
+    return Access(*rows[0])
 
 
 def task_access(user_id, task_id):
     """-> (tâche, droits sur sa liste)."""
-    row = (
-        Member.objects.filter(user_id=user_id, list__task=task_id)
-        .values_list(
-            "list_id", "list__name", "role",
-            "list__task__title", "list__task__due", "list__task__priority",
-        )
-        .first()
+    rows = fetch(
+        """
+        SELECT l.id, l.name, m.role, t.title, t.due, t.priority
+        FROM tasks t
+        JOIN members m ON m.list_id = t.list_id AND m.user_id = %s
+        JOIN lists l ON l.id = t.list_id
+        WHERE t.id = %s
+        """,
+        user_id, task_id,
     )  # fmt: skip
-    if row is None:
+    if not rows:
         raise Http404
-    title, due, priority = row[3:]
-    return Task(id=task_id, list_id=row[0], title=title, due=due, priority=priority), Access(*row[:3])
+    list_id, name, role, title, due, priority = rows[0]
+    task = Task(id=task_id, list_id=list_id, title=title, due=due, priority=priority)
+    return task, Access(list_id, name, role)
 
 
 class Filters(NamedTuple):
@@ -132,23 +152,31 @@ class TaskRow(NamedTuple):
     tag_ids: list[int]
 
 
-_TASK_ROWS = Task.objects.annotate(
-    tag_ids=ArraySubquery(TaskTag.objects.filter(task=OuterRef("pk")).order_by("tag_id").values("tag_id"))
-).order_by("due_rank", "id")
-
-
 def task_page(list_id, filters):
     """-> (50 tâches au plus, curseur de la page suivante ou None)."""
-    rows = _TASK_ROWS.filter(list_id=list_id)
+    join, where, params = "", "t.list_id = %s", [list_id]
     if filters.done is not None:
-        rows = rows.filter(done=filters.done)
+        where += " AND t.done = %s"
+        params.append(filters.done)
     if filters.tag_id is not None:
-        rows = rows.filter(tasktag__tag_id=filters.tag_id)
+        join = "JOIN task_tags f ON f.task_id = t.id"
+        where += " AND f.tag_id = %s"
+        params.append(filters.tag_id)
     if filters.cursor is not None:
-        rank, last_id = filters.cursor
-        # `due_rank >= rank` borne le parcours de l'index ; le second terme départage.
-        rows = rows.filter(Q(due_rank__gt=rank) | Q(id__gt=last_id), due_rank__gte=rank)
-    rows = [TaskRow(*row) for row in rows.values_list(*TaskRow._fields)[: PAGE_SIZE + 1]]
+        where += " AND (t.due_rank, t.id) > (%s, %s)"
+        params += filters.cursor
+    rows = fetch(
+        f"""
+        SELECT t.id, t.title, t.done, t.due, t.priority, t.due_rank,
+               ARRAY(SELECT tag_id FROM task_tags WHERE task_id = t.id ORDER BY tag_id)
+        FROM tasks t {join}
+        WHERE {where}
+        ORDER BY t.due_rank, t.id
+        LIMIT {PAGE_SIZE + 1}
+        """,
+        *params,
+    )
+    rows = [TaskRow(*row) for row in rows]
     if len(rows) <= PAGE_SIZE:
         return rows, None
     rows.pop()
@@ -156,57 +184,81 @@ def task_page(list_id, filters):
 
 
 def dashboard(user_id):
-    is_open = Q(task__done=False)
-    return (
-        List.objects.filter(member__user_id=user_id)
-        .annotate(
-            open=Count("task", filter=is_open),
-            late=Count("task", filter=is_open & Q(task__due_rank__lt=day_rank(today()))),
-            done=Count("task", filter=Q(task__done=True)),
-        )
-        .order_by("name", "id")
-        .values_list("id", "name", "open", "late", "done")
-    )
+    """-> [(id, nom, ouvertes, en retard, terminées)], comptées dans l'index seul."""
+    return fetch(
+        """
+        SELECT l.id, l.name, c.open, c.late, c.done
+        FROM members m
+        JOIN lists l ON l.id = m.list_id
+        CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE NOT t.done) AS open,
+                   count(*) FILTER (WHERE NOT t.done AND t.due_rank < %s) AS late,
+                   count(*) FILTER (WHERE t.done) AS done
+            FROM tasks t WHERE t.list_id = m.list_id
+        ) c
+        WHERE m.user_id = %s
+        ORDER BY l.name, l.id
+        """,
+        day_rank(today()), user_id,
+    )  # fmt: skip
 
 
 def user_lists(user_id):
-    return (
-        Member.objects.filter(user_id=user_id)
-        .order_by("list__name", "list_id")
-        .values_list("list_id", "list__name", "role")
+    return fetch(
+        """
+        SELECT l.id, l.name, m.role
+        FROM members m JOIN lists l ON l.id = m.list_id
+        WHERE m.user_id = %s
+        ORDER BY l.name, l.id
+        """,
+        user_id,
     )
 
 
 def due_today(user_id):
-    return (
-        Task.objects.filter(
-            list__member__user_id=user_id, done=False, due_rank__lte=day_rank(today())
-        )
-        .order_by("due_rank", "id")
-        .values_list("id", "title", "due", "priority", "list_id", "list__name")[:TODAY_LIMIT]
-    )
+    return fetch(
+        f"""
+        SELECT t.id, t.title, t.due, t.priority, l.id, l.name
+        FROM members m
+        JOIN lists l ON l.id = m.list_id
+        JOIN tasks t ON t.list_id = m.list_id
+        WHERE m.user_id = %s AND NOT t.done AND t.due_rank <= %s
+        ORDER BY t.due_rank, t.id
+        LIMIT {TODAY_LIMIT}
+        """,
+        user_id, day_rank(today()),
+    )  # fmt: skip
 
 
 def list_tags(list_id):
-    return dict(Tag.objects.filter(list_id=list_id).order_by("name").values_list("id", "name"))
-
-
-def task_tags(task_id):
-    return list(
-        TaskTag.objects.filter(task_id=task_id).order_by("tag_id").values_list("tag_id", "tag__name")
-    )
-
-
-def list_members(list_id):
-    return (
-        Member.objects.filter(list_id=list_id)
-        .annotate(is_owner=Q(role=Role.OWNER))
-        .order_by("-is_owner", F("user__email").asc())
-        .values_list("user_id", "user__email", "role")
-    )
+    return dict(fetch("SELECT id, name FROM tags WHERE list_id = %s ORDER BY name", list_id))
 
 
 def tag_names(tag_ids):
     if not tag_ids:
         return {}
-    return dict(Tag.objects.filter(id__in=tag_ids).values_list("id", "name"))
+    return dict(fetch("SELECT id, name FROM tags WHERE id = ANY(%s)", list(tag_ids)))
+
+
+def task_tags(task_id):
+    return fetch(
+        """
+        SELECT g.id, g.name
+        FROM task_tags j JOIN tags g ON g.id = j.tag_id
+        WHERE j.task_id = %s
+        ORDER BY g.id
+        """,
+        task_id,
+    )
+
+
+def list_members(list_id):
+    return fetch(
+        """
+        SELECT u.id, u.email, m.role
+        FROM members m JOIN users u ON u.id = m.user_id
+        WHERE m.list_id = %s
+        ORDER BY m.role <> 'owner', u.email
+        """,
+        list_id,
+    )

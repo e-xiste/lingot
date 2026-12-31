@@ -68,13 +68,14 @@ AUTH_USER_MODEL = "todo.User"
 # L'unicité est tenue par un index sur UPPER(email), plus strict que `unique=True`.
 SILENCED_SYSTEM_CHECKS = ["auth.E003"]
 LOGIN_URL = "/login"
+AUTHENTICATION_BACKENDS = ["todo.auth.Backend"]
 PASSWORD_HASHERS = [
     "todo.hashers.OwaspArgon2Hasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
 PASSWORD_MIN_LENGTH = 8
 
-SESSION_ENGINE = "django.contrib.sessions.backends.db"
+SESSION_ENGINE = "todo.auth"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_HTTPONLY = True

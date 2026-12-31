@@ -9,7 +9,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from . import queries
 from .errors import api_error
-from .models import ApiToken, Priority, Task
+from .models import Priority, Task
 from .validation import clean_due, clean_priority, clean_title
 
 
@@ -28,8 +28,7 @@ def endpoint(*methods):
             scheme, _, token = request.headers.get("Authorization", "").partition(" ")
             user_id = None
             if scheme.lower() == "bearer":
-                digest = token_digest(token.strip())
-                user_id = ApiToken.objects.filter(digest=digest).values_list("user_id", flat=True).first()
+                user_id = queries.token_user(token_digest(token.strip()))
             if user_id is None:
                 response = api_error(401, "unauthorized")
                 response["WWW-Authenticate"] = "Bearer"
