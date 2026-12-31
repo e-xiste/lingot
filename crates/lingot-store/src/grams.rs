@@ -17,6 +17,17 @@
 //! une page par trigramme, vingt à trente par ligne, et divisait le débit
 //! des créations par trois.
 //!
+//! Une tranche a deux niveaux de listes, dans le même arbre (31 décembre
+//! 2026, #42) : les **petites**, sous la clé [`young`] de la tranche, et les
+//! **grandes**. Moins de [`DIRECT`] textes d'un coup vont aux petites ; elles
+//! passent dans les grandes, toutes ensemble, quand la tranche y compte
+//! [`PROMOTE`] textes. Des modifications éparses versaient une soixantaine de
+//! textes à la fois dans les grandes listes, et chacune se réécrivait en
+//! entier : 270 Kio par modification sur un million de notes.
+//!
+//! Les trigrammes d'un texte versé sont **tous au même niveau** : le lecteur
+//! peut donc chercher un motif dans chaque niveau à part.
+//!
 //! Les listes sont un **sur-ensemble** : une ligne supprimée ou un texte
 //! changé y laissent leurs anciennes entrées, que la reconstruction de
 //! l'index (`lingot migrate`) retire. Le lecteur relit chaque candidate et
@@ -30,6 +41,14 @@ use std::ops::Bound;
 
 /// Textes récents au-delà desquels ils sont versés dans les listes.
 pub const MERGE_AT: u64 = 1024;
+
+/// Textes d'une tranche versés d'un coup à partir desquels ils vont droit aux
+/// grandes listes : des créations, voisines, remplissent leur tranche.
+pub const DIRECT: usize = 512;
+
+/// Textes versés dans les petites listes d'une tranche au-delà desquels elles
+/// passent dans les grandes.
+pub const PROMOTE: u64 = 4096;
 
 /// Une tranche couvre `1 << SLICE_BITS` identifiants.
 pub const SLICE_BITS: u32 = 16;
@@ -47,6 +66,18 @@ pub fn recent_tree(def: &SearchDef) -> usize {
 
 pub fn slice_of(id: u64) -> u64 {
     id >> SLICE_BITS
+}
+
+/// La tranche sous laquelle se rangent les petites listes de `slice`. Un `id`
+/// est positif sur 63 bits : le bit 47 d'une tranche est toujours libre.
+pub fn young(slice: u64) -> u64 {
+    slice | 1 << 47
+}
+
+/// Clé du compte des textes versés dans les petites listes de `slice` : sans
+/// trigramme, elle précède toutes ses listes. Absente : elles sont vides.
+pub fn young_count_key(slice: u64, out: &mut Vec<u8>) {
+    list_key(young(slice), "", out);
 }
 
 /// Clé d'une liste : la tranche (6 octets), puis le trigramme.
@@ -321,11 +352,60 @@ fn merge_slice(w: &WriteTx, def: &SearchDef, slice: u64) -> Result<(), StoreErro
             Ok(true)
         },
     )?;
-    write(w, def.tree, &mut lists)?;
+    if keys.len() >= DIRECT {
+        write(w, def.tree, &mut lists)?;
+    } else {
+        write_young(w, def.tree, slice, lists, keys.len() as u64)?;
+    }
     // Clé par clé, sous le journal d'annulation : l'action qui verse peut
     // encore échouer et se défaire.
     for k in &keys {
         w.del(recent, k)?;
+    }
+    Ok(())
+}
+
+/// Verse `n` textes de la tranche dans ses petites listes, puis les passe dans
+/// les grandes si elles en comptent `PROMOTE`.
+fn write_young(w: &WriteTx, tree: usize, slice: u64, lists: Lists, n: u64) -> Result<(), StoreError> {
+    let mut small: Lists = lists.into_iter().map(|((s, g), l)| ((young(s), g), l)).collect();
+    write(w, tree, &mut small)?;
+    let (mut count_key, mut val) = (Vec::new(), Vec::new());
+    young_count_key(slice, &mut count_key);
+    let before = if w.get(tree, &count_key, &mut val)? {
+        // Illisible : passer dans les grandes listes remet tout d'aplomb.
+        <[u8; 8]>::try_from(val.as_slice()).map_or(PROMOTE, u64::from_be_bytes)
+    } else {
+        0
+    };
+    let total = before.saturating_add(n);
+    if total < PROMOTE {
+        w.put(tree, &count_key, &total.to_be_bytes())?;
+        return Ok(());
+    }
+    let mut end = Vec::new();
+    young_count_key(slice + 1, &mut end);
+    let mut big = Lists::new();
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    w.scan(
+        tree,
+        Bound::Included(count_key.as_slice()),
+        Bound::Excluded(end.as_slice()),
+        &mut |k, v| {
+            if let Some(gram) = k.get(count_key.len()..).and_then(|g| std::str::from_utf8(g).ok())
+                && !gram.is_empty()
+            {
+                let mut lows = Vec::new();
+                decode(v, &mut lows);
+                big.insert((slice, gram.to_string()), lows);
+            }
+            keys.push(k.to_vec());
+            Ok(true)
+        },
+    )?;
+    write(w, tree, &mut big)?;
+    for k in &keys {
+        w.del(tree, k)?;
     }
     Ok(())
 }

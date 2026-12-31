@@ -190,7 +190,7 @@ fn a_log_left_beside_another_base_is_never_replayed_into_it() {
 }
 
 #[test]
-fn close_leaves_nothing_to_replay_and_the_format_is_six() {
+fn close_leaves_nothing_to_replay_and_the_format_is_current() {
     let dir = tmp("close");
     let path = dir.join("db.redb");
     let store = open(&path);
@@ -200,7 +200,8 @@ fn close_leaves_nothing_to_replay_and_the_format_is_six() {
     let reopened = open(&path);
     assert_eq!(get(&reopened, 1), Some(b"v".to_vec()));
     let r = reopened.read().unwrap();
-    assert_eq!(lingot_store::format::recorded(&r).unwrap(), 6);
+    // 7 depuis les petites listes de trigrammes (31 décembre 2026, délibéré).
+    assert_eq!(lingot_store::format::recorded(&r).unwrap(), 7);
     let mut buf = Vec::new();
     assert!(r.get(TREE_META, lingot_store::wal::KEY_WAL, &mut buf).unwrap());
 }

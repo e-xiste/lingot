@@ -49,7 +49,13 @@ use crate::schema::TREE_META;
 /// `<base>.wal`, pas encore dans la base : un binaire de format 5 ouvrirait
 /// la base sans les rejouer, et les perdrait sans le dire. Une base de
 /// format 5 passe au format 6 à sa première ouverture par ce binaire.
-pub const DATA_FORMAT: u64 = 6;
+///
+/// 7 : les petites listes de l'index de trigrammes (31 décembre 2026, #42,
+/// `crate::grams`). Un binaire de format 6 ne les lirait pas : ses recherches
+/// `contains` manqueraient des lignes sans le dire. Rien n'est à reconstruire,
+/// une base de format 6 n'en a pas ; elle passe au format 7 à sa première
+/// ouverture par ce binaire.
+pub const DATA_FORMAT: u64 = 7;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.

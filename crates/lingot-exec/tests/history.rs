@@ -512,7 +512,8 @@ fn a_history_follows_its_table_through_migrations() {
     // 4 depuis l'index de recherche par paquets (8 décembre 2026) ; 5
     // depuis le magasin d'objets (10 décembre 2026, changement délibéré) ;
     // 6 depuis le journal d'écriture en tête (19 décembre 2026, délibéré).
-    assert_eq!(lingot_store::DATA_FORMAT, 6);
+    // 7 depuis les petites listes de l'index de trigrammes (31 décembre 2026, délibéré).
+    assert_eq!(lingot_store::DATA_FORMAT, 7);
     drop(r);
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);

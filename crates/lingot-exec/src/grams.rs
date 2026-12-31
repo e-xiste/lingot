@@ -92,8 +92,17 @@ pub(crate) fn candidates<R: Reader>(
     let mut lists: Vec<Vec<u8>> = Vec::new();
     // Des lignes les plus récentes aux plus anciennes : un motif fréquent
     // dépasse `cap` dès la première tranche.
-    for slice in (0..=grams::slice_of(last)).rev() {
-        let base = slice << SLICE_BITS;
+    // Deux niveaux de listes par tranche (`lingot_store::grams`) : un texte
+    // versé a tous ses trigrammes au même, chacun se lit donc à part.
+    for slice in (0..=grams::slice_of(last)).rev().flat_map(|s| [grams::young(s), s]) {
+        let base = (slice & !grams::young(0)) << SLICE_BITS;
+        if slice & grams::young(0) != 0 {
+            grams::list_key(slice, "", &mut key);
+            ex.read_one()?;
+            if !ex.r.get(def.tree, &key, &mut val)? {
+                continue;
+            }
+        }
         // Les lignes au texte trop long pour être découpé : toujours
         // candidates.
         grams::list_key(slice, fts::GRAM_LONG, &mut key);

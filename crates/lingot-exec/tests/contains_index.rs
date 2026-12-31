@@ -450,6 +450,121 @@ fn recent_texts_are_merged_in_batches() {
     );
 }
 
+/// Des modifications éparses sur plusieurs tranches d'`id` (#42) : les textes
+/// versés passent par les petites listes de leur tranche, puis dans les
+/// grandes ; à chaque étape, la vue rend les mêmes pages que son parcours.
+#[test]
+fn scattered_updates_go_through_the_small_lists() {
+    use lingot_store::grams::{MERGE_AT, PROMOTE, SLICE_BITS, young_count_key};
+    use lingot_store::schema::TREE_META;
+    const SLICES: u64 = 4;
+    let a = app("scattered");
+    fill(&a, 300);
+    let visits = &a.p.schema.tables[a.p.schema.table("visits").unwrap()];
+    let label = visits.searches.iter().find(|d| d.cols == [5]).unwrap();
+    // 300 visites dans chaque tranche : la suite des `id` saute.
+    let mut ids: Vec<u64> = a.same("listed", &[t("")]).0.iter().map(|r| id(r)).collect();
+    assert_eq!(ids.len(), 300);
+    for slice in 1..SLICES {
+        a.store
+            .write(true, |w| {
+                w.put(TREE_META, b"seq:visits", &((slice << SLICE_BITS) + 7).to_le_bytes())
+            })
+            .unwrap();
+        for i in 0..300u64 {
+            let text = t(&format!("départ {i} tranche {slice}"));
+            let row = [
+                Value::Id(1),
+                Value::Id(1),
+                Value::Int(i as i64),
+                Value::Enum(0),
+                text,
+                Value::Null,
+            ];
+            ids.push(id(&a.act("add_visit", &row)));
+        }
+    }
+    assert_eq!(ids.last().map(|i| i >> SLICE_BITS), Some(SLICES - 1));
+    // Compte des petites listes de chaque tranche ; `None` : vides.
+    let young = |a: &App| -> Vec<Option<u64>> {
+        let r = a.store.read().unwrap();
+        (0..SLICES)
+            .map(|s| {
+                let (mut k, mut v) = (Vec::new(), Vec::new());
+                young_count_key(s, &mut k);
+                lingot_store::Reader::get(&r, label.tree, &k, &mut v)
+                    .unwrap()
+                    .then(|| u64::from_be_bytes(v.as_slice().try_into().unwrap()))
+            })
+            .collect()
+    };
+    let queries = [
+        "zzyzx",
+        "départ 7",
+        "tranche 2",
+        "mangue",
+        "mangue 3",
+        "goyave",
+        "ma",
+        "é",
+        "qqqq",
+    ];
+    let compare = |a: &App| {
+        for q in queries {
+            a.same("listed", &[t(q)]);
+            a.same("by_state", &[Value::Enum(0), t(q)]);
+        }
+    };
+    assert!(
+        young(&a).iter().any(Option::is_some),
+        "a small batch goes to the small lists"
+    );
+    compare(&a);
+    // Un texte change à chaque tour, jusqu'à ce que chaque tranche soit passée
+    // dans les grandes listes. Une ligne changée deux fois avant d'être versée
+    // ne compte qu'une fois : la borne est large.
+    let rounds = 4 * SLICES * (PROMOTE + MERGE_AT) / ids.len() as u64;
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut promoted = [false; SLICES as usize];
+    let mut last = young(&a);
+    for round in 0..rounds {
+        if promoted == [true; SLICES as usize] {
+            break;
+        }
+        // Ordre mêlé à chaque tour (suite fixe) : à égalité, la tranche la plus
+        // basse se verse d'abord, et un ordre régulier ferait toujours
+        // attendre la dernière.
+        for i in (1..ids.len()).rev() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ids.swap(i, (seed % (i as u64 + 1)) as usize);
+        }
+        let fruit = ["mangue", "goyave", "papaye"][(round % 3) as usize];
+        for part in ids.chunks(100) {
+            let rows: Vec<Vec<Value>> = part
+                .iter()
+                .map(|i| vec![Value::Id(*i), t(&format!("{fruit} {} {round}", i % 50))])
+                .collect();
+            a.many("relabel", &rows);
+            let now = young(&a);
+            for s in 0..SLICES as usize {
+                promoted[s] |= now[s] < last[s];
+                assert!(now[s].is_none_or(|n| n < PROMOTE));
+            }
+            last = now;
+        }
+        if round % 4 == 0 {
+            compare(&a);
+        }
+    }
+    assert_eq!(promoted, [true; SLICES as usize], "each slice reaches the large lists");
+    compare(&a);
+    // Rare et absent restent bornés, petites listes comprises.
+    let (rows, with, without) = a.same("listed", &[t("qqqq")]);
+    assert!(rows.is_empty() && with < 60, "{with} rows read against {without}");
+}
+
 #[test]
 fn a_view_bounded_by_the_account_keeps_its_plan() {
     let p = program();

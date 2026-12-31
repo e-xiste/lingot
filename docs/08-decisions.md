@@ -7260,3 +7260,25 @@ Chaque module a coûté un crate Rust, `lingot ext build`, de 20 à 50 Ko de Web
 **Limite.** 0.1 est la seule version ; aucune étape n'existe. Le moteur est vérifié sur une chaîne fictive (essais de `language.rs`) et la commande sur le vrai binaire (`tests/language_version.rs`). #14 reste ouverte jusqu'au premier changement cassant passé par une étape réelle.
 
 **Face à l'objectif.** Rapidité et coût de développement : à chaque nouveau binaire, l'agent lance une commande au lieu de relire la liste des changements et de corriger à la main d'erreur en erreur ; le reste lui est désigné par `check` avec une correction. Une ligne de plus à connaître (recette `exploitation`, +130 octets). Performance de l'application : rien, la version est lue une fois à la vérification. Capacité : rien n'est retiré, aucune application ne change ; la règle des changements cassants ralentira un peu l'évolution du langage (une étape à écrire par rupture), c'est le prix d'une application de production qui survit aux mises à jour.
+
+## Index de trigrammes à deux niveaux (31 décembre 2026, #42)
+
+**Constat.** Modifier des notes éparses sur un million restait lent au 99ᵉ centile, même à faible débit : 315 ms à 50 modifications par seconde. Un essai sans aucun versement a donné la cause : 34 ms. Un versement prend la tranche la plus fournie, soit une soixantaine de textes quand seize tranches se partagent les 1 024 en attente, et réécrit chaque grande liste touchée en entier, environ 18 Mo.
+
+**Décision.** Un petit paquet (moins de `DIRECT` = 512 textes) se verse dans de petites listes propres à la tranche ; elles passent dans les grandes, toutes ensemble, quand la tranche y compte `PROMOTE` = 4 096 textes. Des créations, voisines par leur `id`, forment un gros paquet et vont droit aux grandes listes, comme avant. Les petites listes vivent dans le même arbre, sous une clé distincte : aucun arbre neuf, rien à reconstruire, pas de `lingot migrate`.
+
+**Lecture.** Un texte versé a tous ses trigrammes au même niveau : le lecteur applique la même intersection à chacun. Coût : une clé de plus par tranche quand ses petites listes sont vides, sinon jusqu'à une par trigramme du motif.
+
+**Format 7.** Un binaire de format 6 ne lirait pas les petites listes et manquerait des lignes sans le dire : il refuse désormais la base. Une base de format 6 passe au format 7 à sa première ouverture en écriture. Revenir à un binaire plus ancien demande une sauvegarde d'avant. Les deux essais qui figent le numéro du format (`history.rs`, `wal.rs`) passent de 6 à 7 : changement délibéré.
+
+**Mesures.** Notes (`notes-lingot-v02`), base d'un million de notes, modifications éparses à débit fixe, 25 s par tir, un tir par ligne ; débit demandé à deux près ; « disque » compte toute la machine.
+
+| Débit | p99 avant | p99 après | Sans versement (borne) | Disque avant | Disque après |
+|---|---|---|---|---|---|
+| 20/s | 162 ms | **46 ms** | 25 ms | 132 Mio | 53 Mio |
+| 50/s | 315 ms | **31 ms** | 34 ms | 313 Mio | 67 Mio |
+| 150/s | 366 ms | **262 ms** | 233 ms | 1 005 Mio | 159 Mio |
+
+**Reste.** À 150 par seconde et à saturation, les arrêts viennent du point de reprise, qui écrit d'un coup les pages accumulées. Le débit des recherches n'a pas été re-mesuré ; les essais bornent les lignes lues.
+
+**Face à l'objectif.** *Performance* : les modifications au 99ᵉ centile gagnent un facteur 3 à 10 au débit d'une application réelle, et le disque écrit deux à six fois moins. *Rapidité et coût de développement* : rien à savoir ni à régler, l'agent écrit `contains` comme avant. *Capacité* : inchangée. Coût assumé : le retour à un binaire antérieur est fermé, et une recherche lit quelques clés de plus.
