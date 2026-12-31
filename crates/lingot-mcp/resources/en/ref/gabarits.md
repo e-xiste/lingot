@@ -22,6 +22,6 @@ Completes `lingot://spec` (syntax, paths, conditions, an example form). Componen
 - `lingot-then` is computed at display time; opening the created row: `redirect`, `ref/actions`.
 - Failure: 303 to the page (header `X-Lingot-Error`), `request.error` (code; `rate_limited`: `request.retry_after`, seconds, recipe `debit`), `request.error_field` (field), `request.input.<field>` (what was typed): recipe `formulaires`. A `check ... status 403` too: through a form, 303 and the code; the status only counts through the API (`lingot try` shows both).
 - Refused by the action's policy: 403 page, without `request.error`. Offer the form only to whoever has the right: wrap it in an `{{#if}}` on a column of the view, a comparison or a projected predicate (`can_edit(n.notebook_id) as editable`).
-- A field sent empty: the parameter's default.
+- A field sent empty: the parameter's default. Unknown field: ignored (the API refuses it). Repeated field: the last value counts, so any field, hidden ones included, can be forged; the `policy` judges the value received.
 - `<form method="get" action="/path">` is free (filters); a `post` requires `lingot-action`.
 - Without reload: recipe `formulaire-direct`; action button (like, follow) in a `lingot-live` zone: recipe `direct`; spreadsheet: recipe `tableau-editable`; formatted text: recipe `markdown`; `<select multiple>` (`json`), reference (`id` read back, E0524): recipe `selecteurs`.

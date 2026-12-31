@@ -22,6 +22,6 @@ Complète `lingot://spec` (syntaxe, chemins, conditions, un formulaire d'exemple
 - `lingot-then` est calculé à l'affichage ; ouvrir la ligne créée : `redirect`, `ref/actions`.
 - Échec : 303 vers la page (en-tête `X-Lingot-Error`), `request.error` (code ; `rate_limited` : `request.retry_after`, secondes, recette `debit`), `request.error_field` (champ), `request.input.<champ>` (saisie) : recette `formulaires`. Un `check ... status 403` aussi : par un formulaire, 303 et le code ; le statut ne vaut que par l'API (`lingot try` montre les deux).
 - Refusé par la règle de l'action : page 403, sans `request.error`. Ne propose le formulaire qu'à qui a le droit : entoure-le d'un `{{#if}}` sur une colonne de la vue, comparaison ou prédicat projeté (`can_edit(n.notebook_id) as editable`).
-- Champ envoyé vide : défaut du paramètre.
+- Champ envoyé vide : défaut du paramètre. Champ inconnu : ignoré (l'API le refuse). Champ répété : la dernière valeur compte, donc tout champ, caché compris, est forgeable ; la `policy` juge la valeur reçue.
 - `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - Sans rechargement : recette `formulaire-direct` ; bouton d'action (j'aime, suivre) dans une zone `lingot-live` : recette `direct` ; tableur : recette `tableau-editable` ; texte mis en forme : recette `markdown` ; `<select multiple>` (`json`), référence (`id` relu, E0524) : recette `selecteurs`.
