@@ -44,7 +44,7 @@ fn, wn = writer('notes.csv', ['id', 'notebook_id', 'author_id', 'title', 'body',
 fv, wv = writer('versions.csv', ['id', 'note_id', 'version', 'title', 'body', 'author_id', 'created_at'])
 for n in rows('notes.csv'):
     nid, nb = n['id'], n['notebook_id']
-    note_nb[nid] = nb
+    note_nb[nid] = (nb, n['pinned'], n['updated_at'])
     note_count[nb] = note_count.get(nb, 0) + 1
     title, body = n['title'], n['body']
     wn.writerow([nid, nb, n['author_id'], title, body, (title + ' ' + body).lower(), 1,
@@ -64,11 +64,12 @@ fm.close()
 
 # Mots-clés : liens note → mot, et mots par carnet avec leur nombre de notes.
 kw = {}
-fk, wk = writer('note_keywords.csv', ['id', 'note_id', 'word'])
+fk, wk = writer('note_keywords.csv', ['id', 'note_id', 'notebook_id', 'word', 'pinned', 'updated_at'])
 for i, k in enumerate(rows('note_keywords.csv'), 1):
     word = k['word'].lower()
-    wk.writerow([i, k['note_id'], word])
-    key = (note_nb[k['note_id']], word)
+    nb, pinned, updated = note_nb[k['note_id']]
+    wk.writerow([i, k['note_id'], nb, word, pinned, updated])
+    key = (nb, word)
     kw[key] = kw.get(key, 0) + 1
 fk.close()
 fw, ww = writer('keywords.csv', ['id', 'notebook_id', 'word', 'note_count'])

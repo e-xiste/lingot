@@ -3,8 +3,8 @@ columns note_cols(n, u, p) as
   n.id, n.notebook_id, n.title, n.body,
   u.email as author.email, p.name as author.name,
   n.version, n.created_at, n.updated_at, n.pinned, n.remind_on,
-  array(select k.word from note_keywords k where k.note_id = n.id
-        order by k.word limit 10) as keywords,
+  array(select kw.word from note_keywords kw where kw.note_id = n.id
+        order by kw.word limit 10) as keywords,
   (select count(*) from attachments a where a.note_id = n.id) as attachment_count;
 
 -- Compte courant, lu par le gabarit commun.
@@ -28,16 +28,27 @@ view notebook_detail(notebook_id id) returns one as
   join members m on m.notebook_id = b.id
   where b.id = :notebook_id and m.user_id = session.user_id;
 
-view notebook_notes(notebook_id id, pinned bool = null, keyword text = null) as
+view notebook_notes(notebook_id id, keyword text = null, pinned bool = null) as
   select note_cols(n, u, p)
   from notes n
   join auth_user u on u.id = n.author_id
   join profiles p on p.user_id = n.author_id
   where n.notebook_id = :notebook_id
     and (:pinned is null or n.pinned = :pinned)
-    and (:keyword is null or exists (select 1 from note_keywords x
-                                     where x.note_id = n.id and x.word = lower(:keyword)))
   order by n.pinned desc, n.updated_at desc, n.id desc
+  page 20 max 100;
+
+-- Même liste filtrée par mot-clé, lue depuis l'index des liens (pas de parcours du carnet).
+view notebook_notes_kw(notebook_id id, keyword text = null, pinned bool = null) as
+  select note_cols(n, u, p)
+  from note_keywords k
+  join notes n on n.id = k.note_id
+  join auth_user u on u.id = n.author_id
+  join profiles p on p.user_id = n.author_id
+  where k.notebook_id = :notebook_id and k.word = lower(:keyword)
+    and n.notebook_id = :notebook_id
+    and (:pinned is null or k.pinned = :pinned)
+  order by k.pinned desc, k.updated_at desc, k.note_id desc, k.id desc
   page 20 max 100;
 
 view notebook_keywords(notebook_id id) as

@@ -42,6 +42,7 @@ policy me: authenticated;
 policy my_notebooks: authenticated;
 policy notebook_detail: is_member(:notebook_id) else not_found;
 policy notebook_notes: is_member(:notebook_id) else not_found;
+policy notebook_notes_kw: is_member(:notebook_id) else not_found;
 policy notebook_keywords: is_member(:notebook_id) else not_found;
 policy notebook_members: is_member(:notebook_id) else not_found;
 policy note_detail: can_read_note(:note_id) else not_found;

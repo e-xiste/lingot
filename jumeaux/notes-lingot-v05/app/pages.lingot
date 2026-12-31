@@ -10,8 +10,9 @@ page "/" ()
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, keyword text = null,
                                  cursor text = null)
   load notebook = notebook_detail(notebook_id => :notebook_id)
-  load notes = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
-                              keyword => :keyword, cursor => :cursor)
+  load notes = notebook_notes_kw(notebook_id => :notebook_id, keyword => :keyword,
+                                 pinned => :pinned, cursor => :cursor) when (:keyword is not null)
+            or notebook_notes(notebook_id => :notebook_id, pinned => :pinned, cursor => :cursor)
   load keywords = notebook_keywords(notebook_id => :notebook_id)
   render "notebook.html" layout "base.html";
 
@@ -70,7 +71,8 @@ expose action remove_member as delete "/api/notebooks/{notebook_id}/members/{use
 expose action transfer_owner as post "/api/notebooks/{notebook_id}/owner"
   returns notebook_detail(notebook_id => notebook_id);
 
-expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
+expose view notebook_notes_kw when (:keyword is not null) or notebook_notes
+  as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201
   returns note_detail(note_id => id);
 expose view note_detail as get "/api/notes/{note_id}";

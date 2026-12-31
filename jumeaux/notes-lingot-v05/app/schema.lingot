@@ -59,10 +59,15 @@ table keywords (
   unique (notebook_id, word)
 );
 
+-- Lien note → mot ; carnet, épingle et dernière modification recopiés de la note
+-- pour paginer le filtre `keyword` par l'index, dans l'ordre du carnet.
 table note_keywords (
-  id         id primary key,
-  note_id    id not null references notes(id) on delete cascade,
-  word       text not null,
+  id          id primary key,
+  note_id     id not null references notes(id) on delete cascade,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  word        text not null,
+  pinned      bool not null default false,
+  updated_at  timestamp not null,
   unique (note_id, word)
 );
 
