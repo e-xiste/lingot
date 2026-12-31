@@ -38,6 +38,7 @@ predicate can_edit_attachment(attachment_id id) as
 
 -- Vues
 policy who: public;
+policy me: authenticated;
 policy my_notebooks: authenticated;
 policy notebook_detail: is_member(:notebook_id) else not_found;
 policy notebook_notes: is_member(:notebook_id) else not_found;

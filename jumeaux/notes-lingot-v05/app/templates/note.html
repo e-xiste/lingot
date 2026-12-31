@@ -10,7 +10,7 @@
     <a data-testid="history-link" href="/notes/{{note.id}}/history">Historique</a>
   </p>
   <div data-testid="note-body" class="body">{{note.body}}</div>
-  <p>
+  <div class="tags">
     {{#each note.keywords as w}}
     <span data-testid="keyword" data-word="{{w}}" class="tag">{{w}}
       {{#if access.role != 'reader'}}
@@ -22,7 +22,7 @@
       {{/if}}
     </span>
     {{/each}}
-  </p>
+  </div>
 </article>
 
 <h2>Pièces jointes</h2>

@@ -163,3 +163,9 @@ view reminders_api() as
 view ft_index(q text) as
   select n.id from notes n where contains_all(n.ft, lower(:q))
   order by n.id desc limit 20;
+
+view me() returns one as
+  select u.email, p.name
+  from auth_user u
+  join profiles p on p.user_id = u.id
+  where u.id = session.user_id;
