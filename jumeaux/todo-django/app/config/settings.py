@@ -66,7 +66,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_USER_MODEL = "todo.User"
 # L'unicité est tenue par un index sur UPPER(email), plus strict que `unique=True`.
-SILENCED_SYSTEM_CHECKS = ["auth.E003"]
+SILENCED_SYSTEM_CHECKS = ["auth.E003", "auth.W004"]
 LOGIN_URL = "/login"
 AUTHENTICATION_BACKENDS = ["todo.auth.Backend"]
 PASSWORD_HASHERS = [

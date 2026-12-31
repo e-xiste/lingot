@@ -70,9 +70,7 @@ class Task(models.Model):
     title = models.CharField(max_length=200)
     done = models.BooleanField(default=False, db_default=False)
     due = models.DateField(null=True)
-    priority = models.CharField(
-        max_length=6, choices=Priority, default=Priority.NORMAL, db_default=Priority.NORMAL
-    )
+    priority = models.CharField(max_length=6, choices=Priority, default=Priority.NORMAL, db_default=Priority.NORMAL)
     created_at = models.DateTimeField(db_default=Now())
     # Clé de tri sans NULL : la pagination par curseur compare (due_rank, id) et
     # descend directement dans l'index.

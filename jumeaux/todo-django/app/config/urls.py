@@ -1,5 +1,4 @@
 from django.urls import path, register_converter
-
 from todo import api, views
 
 

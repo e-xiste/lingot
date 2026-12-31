@@ -231,7 +231,8 @@ def due_today(user_id):
 
 
 def list_tags(list_id):
-    return dict(fetch("SELECT id, name FROM tags WHERE list_id = %s ORDER BY name", list_id))
+    sql = 'SELECT id, name FROM tags WHERE list_id = %s ORDER BY name COLLATE "fr-x-icu", id'
+    return dict(fetch(sql, list_id))
 
 
 def tag_names(tag_ids):

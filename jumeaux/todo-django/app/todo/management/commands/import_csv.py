@@ -7,6 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import psycopg
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
@@ -126,6 +127,9 @@ class Command(BaseCommand):
             statement = sql.SQL("COPY {} ({}) FROM STDIN (FORMAT csv, FREEZE" + force_null + ")").format(
                 sql.Identifier(table), sql.SQL(", ").join(map(sql.Identifier, names))
             )
-            with self.cursor.copy(statement) as copy:
-                while chunk := file.read(CHUNK):
-                    copy.write(chunk)
+            try:
+                with self.cursor.copy(statement) as copy:
+                    while chunk := file.read(CHUNK):
+                        copy.write(chunk)
+            except psycopg.DataError as error:
+                raise CommandError(f"{path.name} : {error}\nLa base est restée telle qu'avant.") from None
