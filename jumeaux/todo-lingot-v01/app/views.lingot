@@ -79,10 +79,10 @@ view task_tag_list(task_id id) as
 view today_tasks() as
   select t.id, t.title, t.due, l.id as list_id, l.name as list_name
   from members m
-  join lists l on l.id = m.list_id
-  join tasks t on t.list_id = l.id
+  join tasks t on t.list_id = m.list_id
+  join lists l on l.id = t.list_id
   where m.user_id = session.user_id
     and t.done = false
     and t.due <= today()
   order by t.due, t.id
-  limit 200;
+  page 200;
