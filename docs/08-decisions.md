@@ -7343,3 +7343,9 @@ Mesuré sur Atlas v0.4, première recherche d'un terme par `/api/cities`, un mil
 **Import : inchangé.** La colonne `id` reste exigée : les autres fichiers s'y réfèrent, et une numérotation tacite rattacherait des lignes aux mauvaises. Une colonne calculée se prépare avant l'import, ou se remplit après par une action `operator`.
 
 **Face à l'objectif.** *Performance* : la recherche rare d'une API paginée ne lit plus la table. *Rapidité et coût de développement* : une ligne de `lingot.toml` remplace une feuille écrite à la main. *Capacité* : aucune voie fermée ; les deux refus ont la leur. Défavorable : chaque mode offert ajoute une feuille à construire et à servir.
+
+## Suite de la Todo : adresses des comptes d'essai sans accent (31 décembre 2026, #45)
+
+Défaut du test, corrigé dans `acceptance/lib/env.ts`. Des essais créaient leurs comptes à des adresses comme `invité-…@example.test`. Le cahier demande une « adresse e-mail », sans dire qu'un accent y est permis ; le validateur de Django le refuse, et 14 essais sur 95 échouaient à l'inscription, avant la fonction qu'ils jugent. Le préfixe perd ses accents. Aucune attente ne change. Les livraisons Lingot et Symfony acceptaient les deux formes : leurs résultats restent valables.
+
+**Face à l'objectif.** La comparaison ne vaut que si la suite juge le cahier, et non une habitude des deux premières piles. Aucun effet sur le langage ni sur les applications.

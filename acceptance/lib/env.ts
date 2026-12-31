@@ -19,7 +19,9 @@ export function uid(): string {
 }
 
 export function uniqueEmail(prefix = 'acc'): string {
-  return `${prefix}-${uid()}@example.test`;
+  // Sans accent : le cahier n'exige pas d'accepter une adresse internationalisée (31 décembre 2026).
+  const ascii = prefix.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return `${ascii}-${uid()}@example.test`;
 }
 
 /** Date UTC décalée de `days` jours par rapport à aujourd'hui, au format AAAA-MM-JJ. */
