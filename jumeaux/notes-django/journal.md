@@ -34,8 +34,8 @@ Une requête seule : recherche de 4 à 50 ms (résultats comparés à un parcour
 
 ## Bilan
 
-- **Fin : 2027-01-01 21:31 UTC**, début 15:20.
-- Écrit à la main : 41 fichiers. Python 2 101 lignes (20 fichiers non vides), gabarits HTML 303 (15 fichiers), CSS 38, shell 77, SQL dans le Python, configuration 9 (`requirements.in`, `.gitignore`), JavaScript 0. Documents en plus : ce journal et `LIVRAISON.md`.
+- **Fin : 2027-01-01 21:31 UTC** à l'horloge, début le 2026-12-31 à 15:20. La session est restée suspendue entre la dernière vérification (vers 15:50 le 31) et le ménage final (21:31 le 1er) : environ 30 minutes de travail effectif. L'heure exacte de la suspension n'a pas été relevée.
+- Écrit à la main : 37 fichiers non vides. Python 2 101 lignes (18 fichiers), gabarits HTML 303 (15 fichiers), CSS 38, shell 77, SQL dans le Python, configuration 9 (`requirements.in`, `.gitignore`), JavaScript 0. Documents en plus : ce journal et `LIVRAISON.md`.
 - Généré : migration initiale (165 lignes, dont 2 ajoutées à la main), `requirements.txt` (550 lignes).
 - Dépendances Python : 6 directes, 14 au total. Environnement installé : 93 Mo.
 - Non vérifié : jeu de l'équipe d'évaluation, installation sans `uv`, PostgreSQL externe par `PGHOST`, envoi de plus de 50 Mio, exécution prolongée. L'outil d'essai n'est pas livré.
