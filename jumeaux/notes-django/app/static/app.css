@@ -25,7 +25,7 @@ section form+form{margin-top:.75rem}
 .filters [aria-current]{font-weight:700;text-decoration:none}
 .stack{display:grid;gap:.75rem}
 .narrow{max-width:24rem}
-.text{white-space:pre-wrap;overflow-wrap:anywhere}
+.text{margin:1rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
 label{display:grid;gap:.2rem;font-size:.9rem}
 input,select,textarea,button{font:inherit;padding:.4rem .6rem;border:1px solid #aab3bf;border-radius:6px;background:#fff;color:inherit;max-width:100%}
 textarea{width:100%}

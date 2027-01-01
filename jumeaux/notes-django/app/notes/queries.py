@@ -180,7 +180,7 @@ def search(user_id, words, limit, after, select=FULL):
     after = after or ()
     order = "ORDER BY n.updated_at DESC, n.id DESC LIMIT %s::int"
     limit += 1
-    recent = 50 * limit
+    recent = 100 * limit
 
     small = [b.id for b in books if not b.is_large]
     rows = small and fetch(

@@ -17,11 +17,11 @@
 <span data-testid="note-remind-on" data-remind-on="{{ note.remind_on or '' }}">{% if note.remind_on %}rappel le {{ note.remind_on.strftime("%d/%m/%Y") }}{% else %}sans rappel{% endif %}</span>
 <a data-testid="history-link" href="{{ base }}/history">Historique</a>
 </p>
-<p class="line">
+<div class="line">
 {% for w in note.keywords %}
 <span class="tag" data-testid="keyword" data-word="{{ w }}">{{ w }}{% if writer %}<form method="post" action="{{ base }}/keywords/remove">{{ hidden }}<input type="hidden" name="keyword" value="{{ w }}"><button title="Retirer" aria-label="Retirer {{ w }}" data-testid="keyword-remove">×</button></form>{% endif %}</span>
 {% endfor %}
-</p>
+</div>
 <div class="text" data-testid="note-body">{{ note.body }}</div>
 </article>
 {% if files %}
