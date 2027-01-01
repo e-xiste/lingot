@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}Inscription{% endblock %}
+{% block main %}
+<h1>Inscription</h1>
+<form class="stack narrow" method="post" action="/signup">{{ token(csrf) }}
+<label>Adresse e-mail <input type="email" name="email" required autocomplete="email" data-testid="signup-email" value="{{ form.email if form }}"></label>
+<label>Mot de passe (8 caractères au moins) <input type="password" name="password" required minlength="8" autocomplete="new-password" data-testid="signup-password"></label>
+<label>Nom affiché <input name="name" required maxlength="50" autocomplete="name" data-testid="signup-name" value="{{ form.name if form }}"></label>
+<button class="main" data-testid="signup-submit">Créer mon compte</button>
+</form>
+{% endblock %}

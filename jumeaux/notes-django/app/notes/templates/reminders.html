@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "macros.html" import more %}
+{% block title %}Mes rappels{% endblock %}
+{% block main %}
+<h1>Mes rappels</h1>
+{% if not notes %}<p class="soft">Aucun rappel.</p>{% endif %}
+<ul class="rows">
+{% for n in notes %}
+{% set late = n.remind_on < today %}
+<li data-testid="reminder-row" data-note-id="{{ n.id }}" data-remind-on="{{ n.remind_on }}" data-overdue="{{ 'true' if late else 'false' }}">
+<time datetime="{{ n.remind_on }}"{% if late %} class="late"{% endif %}>{{ n.remind_on.strftime("%d/%m/%Y") }}{% if late %} (en retard){% endif %}</time>
+<a href="/notes/{{ n.id }}">{{ n.title }}</a>
+</li>
+{% endfor %}
+</ul>
+{{ more(next) }}
+{% endblock %}

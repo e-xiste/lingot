@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "macros.html" import note_rows, more %}
+{% block title %}Recherche{% endblock %}
+{% block main %}
+<h1>Recherche</h1>
+<form class="line" action="/search">
+<label>Mots cherchés <input type="search" name="q" required maxlength="100" data-testid="search-q" value="{{ term or '' }}"></label>
+<button class="main" data-testid="search-submit">Chercher</button>
+</form>
+{{ note_rows(notes) }}
+{% if term and not notes and not error %}<p class="soft">Aucune note ne contient tous ces mots.</p>{% endif %}
+{{ more(next) }}
+{% endblock %}

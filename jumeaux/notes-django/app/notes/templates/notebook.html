@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "macros.html" import token, note_rows, more %}
+{% block title %}{{ book.name }}{% endblock %}
+{% block main %}
+<h1 data-testid="notebook-title">{{ book.name }}</h1>
+<p class="line"><span class="tag" data-testid="my-role" data-role="{{ book.role }}">{{ roles[book.role] }}</span>
+<span class="soft">{{ book.note_count }} note{{ 's' if book.note_count > 1 }}</span>
+<a data-testid="members-link" href="/notebooks/{{ book.id }}/members">Membres</a></p>
+<p class="filters">
+{% if pinned or keyword %}<a href="/notebooks/{{ book.id }}">Toutes les notes</a>{% endif %}
+<a data-testid="filter-pinned" href="?pinned=true"{% if pinned %} aria-current="true"{% endif %}>★ Épinglées</a>
+{{ filters }}
+</p>
+{% if keyword %}<p>Mot-clé : <b>{{ keyword }}</b></p>{% endif %}
+{{ note_rows(notes) }}
+{% if not notes %}<p class="soft">Aucune note à afficher.</p>{% endif %}
+{{ more(next) }}
+{% if book.role != "reader" %}
+<section>
+<h2>Nouvelle note</h2>
+<form class="stack" method="post" action="/notebooks/{{ book.id }}">{{ token(csrf) }}
+<label>Titre <input name="title" required maxlength="120" data-testid="new-note-title" value="{{ draft.title }}"></label>
+<label>Texte <textarea name="body" rows="6" data-testid="new-note-body">{{ draft.body }}</textarea></label>
+<button class="main" data-testid="new-note-submit">Créer la note</button>
+</form>
+</section>
+{% endif %}
+{% if book.role == "owner" %}
+<section>
+<h2>Gérer le carnet</h2>
+<form class="line" method="post" action="/notebooks/{{ book.id }}/rename">{{ token(csrf) }}
+<label>Nom <input name="name" required maxlength="80" data-testid="rename-name" value="{{ book.name }}"></label>
+<button data-testid="rename-submit">Renommer</button>
+</form>
+<form method="post" action="/notebooks/{{ book.id }}/delete">{{ token(csrf) }}<button class="danger" data-testid="delete-notebook">Supprimer le carnet et ses notes</button></form>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "macros.html" import token %}
+{% block title %}Réglages{% endblock %}
+{% block main %}
+<h1>Réglages</h1>
+<h2>Jetons d'API</h2>
+{% if fresh %}
+<p>Copiez ce jeton maintenant : il ne sera plus affiché.</p>
+<p><code data-testid="token-value">{{ fresh }}</code></p>
+{% endif %}
+<form method="post" action="/settings">{{ token(csrf) }}<button class="main" data-testid="create-token">Créer un jeton</button></form>
+<p class="soft">Les jetons déjà créés restent valables.</p>
+{% endblock %}
