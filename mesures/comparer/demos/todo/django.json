@@ -84,7 +84,8 @@
     "dependances": [
       {
         "nom": ".venv/ (PyPI)",
-        "dossier": ".venv"
+        "dossier": ".venv",
+        "paquets": ".venv/lib/*/site-packages"
       },
       {
         "nom": "interpréteur Python 3.14.11",

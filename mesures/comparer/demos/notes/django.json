@@ -1,0 +1,108 @@
+{
+  "nom": "django",
+  "titre": "Django",
+  "pile": "Django 6.1.4, Python 3.14.11, granian 3.0.0 (WSGI, 4 processus de 2 fils), psycopg 3.3.11, PostgreSQL 18 (pg_trgm) en conteneur Docker sur le réseau de l'hôte ; livraison d'un agent neuf du 31 décembre 2026 (jumeaux/notes-django)",
+  "dossier": "jumeaux/notes-django",
+  "port": 8107,
+  "env": {},
+  "avant_import": [],
+  "importer": [
+    "./run.sh",
+    "import",
+    "{data}"
+  ],
+  "demarrer": [
+    "./run.sh",
+    "start"
+  ],
+  "url_froid": "/login",
+  "froid": [
+    {
+      "id": "base_arretee",
+      "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)",
+      "avant": [
+        [
+          "docker",
+          "stop",
+          "jumeau-notes-django-db"
+        ]
+      ]
+    },
+    {
+      "id": "base_lancee",
+      "titre": "Démarrage à froid, base déjà lancée",
+      "avant": []
+    }
+  ],
+  "processus": {
+    "application": {
+      "arbre": true
+    },
+    "base": {
+      "motifs": [
+        "^postgres .*port=5440"
+      ]
+    }
+  },
+  "disque": [
+    {
+      "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)",
+      "commande": [
+        "sh",
+        "-c",
+        "docker exec jumeau-notes-django-db du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"
+      ]
+    }
+  ],
+  "arreter_base": [
+    [
+      "docker",
+      "stop",
+      "jumeau-notes-django-db"
+    ]
+  ],
+  "liberer": [
+    [
+      "docker",
+      "rm",
+      "-f",
+      "jumeau-notes-django-db"
+    ],
+    [
+      "docker",
+      "volume",
+      "rm",
+      "jumeau-notes-django-db"
+    ]
+  ],
+  "livrable": {
+    "exclure": [
+      "LIVRAISON.md",
+      "journal.md"
+    ],
+    "genere": [
+      "app/requirements.txt",
+      "app/manage.py",
+      "app/notes/migrations/0001_initial.py"
+    ],
+    "dependances": [
+      {
+        "nom": "var/venv/ (PyPI)",
+        "dossier": "var/venv",
+        "paquets": "var/venv/lib/*/site-packages"
+      },
+      {
+        "nom": "image Docker postgres:18-alpine",
+        "image": "postgres:18-alpine"
+      }
+    ],
+    "prerequis": "Docker, bash, uv (ou Python 3.12 et venv)"
+  },
+  "preparer": [
+    [
+      "./run.sh",
+      "import",
+      "../../acceptance-notes/data/petit"
+    ]
+  ]
+}

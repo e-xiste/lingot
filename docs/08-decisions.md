@@ -7349,3 +7349,13 @@ Mesuré sur Atlas v0.4, première recherche d'un terme par `/api/cities`, un mil
 Défaut du test, corrigé dans `acceptance/lib/env.ts`. Des essais créaient leurs comptes à des adresses comme `invité-…@example.test`. Le cahier demande une « adresse e-mail », sans dire qu'un accent y est permis ; le validateur de Django le refuse, et 14 essais sur 95 échouaient à l'inscription, avant la fonction qu'ils jugent. Le préfixe perd ses accents. Aucune attente ne change. Lingot acceptait les deux formes. Symfony, au POC du 5 décembre, avait échoué aux mêmes 14 essais avant de les corriger à son second tour : sans ce défaut, son premier passage aurait donné au moins 94 sur 95 au lieu de 80. La page de comparaison le dit désormais.
 
 **Face à l'objectif.** La comparaison ne vaut que si la suite juge le cahier, et non une habitude des deux premières piles. Aucun effet sur le langage ni sur les applications.
+
+## Suite Notes : F5-02 demandait au lecteur une erreur que le cahier n'ordonne pas (1er janvier 2027)
+
+**Défaut du test.** F5-02 faisait restaurer une version inexistante par un `reader`, et attendait 404. Deux lignes de l'annexe B s'appliquent à cet appel : version inexistante (404) et acte au-delà du rôle (403). Le cahier ne dit pas laquelle passe avant. Les livraisons Lingot (v0.3 à v0.5), Symfony et Django répondent toutes 403.
+
+**Correction.** La restauration est demandée par l'`owner`, qui en a le droit : seule la version manque, la réponse attendue est 404. Le reste de l'essai ne change pas. Rejoué le même jour sur trois livraisons : Django, Lingot v0.5 et Symfony le passent.
+
+**Effet sur les scores.** L'échec portait sur la dernière ligne de l'essai, rien d'autre n'y échouait. Un essai de plus est donc acquis à chacune : Django 155 sur 155 (154 au passage complet), Lingot v0.5 et Symfony 154 sur 155 (153). L'écart entre Lingot et Symfony ne change pas.
+
+**Face à l'objectif.** Une suite qui exige ce que le cahier tait envoie un agent corriger un code juste : l'agent de Notes v0.4 y a passé un tour de correction, et une partie du chantier #40 est venue de là. Rien ne change dans Lingot ; la forme `else not_found and` reste utile pour elle-même. La leçon vaut pour les prochaines piles : un échec commun à toutes se vérifie d'abord dans l'essai.

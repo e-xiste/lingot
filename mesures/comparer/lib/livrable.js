@@ -10,11 +10,14 @@ const { execFileSync } = require('child_process');
 const TYPES = [
   [/\.lingot$/, 'Lingot (.lingot)'],
   [/\.php$|(^|\/)bin\/console$/, 'PHP'],
+  [/\.py$/, 'Python'],
+  [/\.go$/, 'Go'],
+  [/\.tsx?$/, 'TypeScript'],
   [/\.twig$/, 'Gabarits (Twig)'],
   [/\.html$/, 'Gabarits (HTML)'],
   [/\.sql$/, 'SQL'],
   [/\.css$/, 'CSS'],
-  [/\.(js|mjs|ts)$/, 'JavaScript'],
+  [/\.(jsx?|mjs|cjs)$/, 'JavaScript'],
   [/\.sh$/, 'Shell (run.sh)'],
   [/\.(ya?ml|toml|json)$|(^|\/)Caddyfile$/, 'Configuration (YAML, TOML, Caddyfile)'],
 ];
@@ -63,8 +66,18 @@ function livrable(dir, spec, resolve) {
         dep.docker_images = execFileSync('docker', ['images', '--format', '{{.Size}}', d.image], { encoding: 'utf8' }).trim().split('\n')[0];
       }
       if (d.paquets) {
-        const j = JSON.parse(fs.readFileSync(path.resolve(dir, d.paquets), 'utf8'));
-        dep.paquets = (j.packages || j).length;
+        const verrou = path.resolve(dir, d.paquets);
+        if (d.paquets.endsWith('site-packages')) {
+          // Python : un dossier `*.dist-info` par paquet installé (le fichier verrouillé nomme aussi ceux
+          // d'autres systèmes). `*` dans le chemin : la version de Python.
+          const [avant, apres] = verrou.split('/*/');
+          const dossiers = fs.readdirSync(avant).map((v) => path.join(avant, v, apres)).filter((x) => fs.existsSync(x));
+          dep.paquets = dossiers.flatMap((x) => fs.readdirSync(x)).filter((n) => n.endsWith('.dist-info')).length;
+          if (!dep.paquets) throw new Error(`aucun paquet installé dans ${d.paquets}`);
+        } else {
+          const j = JSON.parse(fs.readFileSync(verrou, 'utf8'));
+          dep.paquets = (j.packages || j).length;
+        }
       }
     } catch (e) {
       dep.erreur = e.message.split('\n')[0];

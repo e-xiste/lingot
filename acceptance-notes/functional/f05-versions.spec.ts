@@ -37,7 +37,8 @@ test("F5-02 Lire une ancienne version ; une version inexistante répond 404", as
   await open(reader.page, `/notes/${n.id}/versions/2`);
   await expect(tid(reader.page, 'version-title')).toHaveText('Second titre');
   for (const v of [0, 3, 999999]) await expectHidden(reader.page, `/notes/${n.id}/versions/${v}`);
-  expectError(await reader.api.call('POST', `/api/notes/${n.id}/versions/3/restore`), 404, 'not_found');
+  // Par un compte qui a le droit de restaurer : pour un reader, 403 (rôle) et 404 (version) s'appliquent tous deux, sans ordre au cahier.
+  expectError(await owner.api.call('POST', `/api/notes/${n.id}/versions/3/restore`), 404, 'not_found');
 });
 
 test('F5-03 Restaurer une version par la page enregistre une nouvelle version ; restaurer la version courante ne fait rien', async ({ team }) => {
