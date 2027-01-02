@@ -844,12 +844,11 @@ impl Draw<'_> {
             let mut tops: Vec<Vec<Option<(f64, f64, i128)>>> = Vec::with_capacity(ns);
             for s in 0..ns {
                 let mut line = Vec::with_capacity(nc);
-                for c in 0..nc {
-                    let cell = self.cells[s][c];
+                for (floor, &cell) in floor.iter_mut().zip(&self.cells[s]) {
                     if stacked {
                         let v = self.val(cell.unwrap_or(0));
-                        let from = floor[c];
-                        floor[c] += v;
+                        let from = *floor;
+                        *floor += v;
                         line.push(Some((from, from + v, cell.unwrap_or(0))));
                     } else {
                         line.push(cell.map(|raw| (base, self.val(raw), raw)));
@@ -858,9 +857,9 @@ impl Draw<'_> {
                 tops.push(line);
             }
             let shown: usize = self.cells.iter().flatten().filter(|c| c.is_some()).count();
-            for s in 0..ns {
+            for (s, top) in tops.iter().enumerate() {
                 let slot = self.slots[s];
-                let pts: Vec<Vertex> = tops[s]
+                let pts: Vec<Vertex> = top
                     .iter()
                     .enumerate()
                     .filter(|(c, _)| !self.cols[*c].off)
