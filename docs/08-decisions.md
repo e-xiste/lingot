@@ -7372,3 +7372,13 @@ Défaut du test, corrigé dans `acceptance/lib/env.ts`. Des essais créaient leu
 **Défaut de l'outil corrigé.** Après l'ouverture des sessions, l'outil réemployait une connexion que le serveur avait fermée pour inactivité (30 s chez granian), et la campagne s'arrêtait. Il laisse maintenant voir les fermetures, et affiche la cause d'une erreur réseau.
 
 **Face à l'objectif.** L'import est le point où un agent perd du temps à chaque essai sur un grand jeu : il passe en tête du travail à venir. Le débit confirme le troisième critère. Le premier critère est moins net qu'avec Symfony : sur Notes, un agent va aussi vite en Django qu'en Lingot, avec un meilleur score. Ce sont les retours de la documentation et du langage qui doivent faire la différence, pas le moteur.
+
+## Suites cachées : l'action d'un formulaire n'est pas un secret (2 janvier 2027)
+
+**Défaut du test.** Pour rejouer un formulaire au nom d'un autre compte, `lib/forms.ts` remplace les champs cachés qu'il tient pour des jetons anti-CSRF, dont toute valeur « qu'un attaquant ne peut pas deviner ». `done:1000724`, l'action et la tâche dans un seul champ, passait pour un secret et était remplacé par l'action d'un autre formulaire. Sur la Todo en Next.js, l'essai témoin de S4 (« l'invité en écriture rejoue le formulaire avec succès ») échouait donc, la bascule n'étant jamais demandée. Plus grave : les essais de droits voisins passaient sans rien éprouver.
+
+**Correction.** Une valeur `mot:nombre` (mot de 12 lettres au plus) est prévisible. La même ligne est ajoutée aux cinq suites. Aucune attente ne change, et les essais de droits et de CSRF deviennent plus sévères pour une livraison de cette forme. Aucune autre livraison ne l'emploie : leurs scores ne bougent pas.
+
+**Effet.** Next.js passe 95 sur 95 et 4 sur 4, sans tour de correction (94 au premier passage).
+
+**Face à l'objectif.** La comparaison ne vaut que si la suite juge le cahier. Rien ne change dans Lingot.

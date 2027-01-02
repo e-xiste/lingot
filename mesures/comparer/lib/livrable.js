@@ -76,7 +76,9 @@ function livrable(dir, spec, resolve) {
           if (!dep.paquets) throw new Error(`aucun paquet installé dans ${d.paquets}`);
         } else {
           const j = JSON.parse(fs.readFileSync(verrou, 'utf8'));
-          dep.paquets = (j.packages || j).length;
+          // npm range ses paquets par chemin, composer en liste.
+          const p = j.packages || j;
+          dep.paquets = Array.isArray(p) ? p.length : Object.keys(p).filter(Boolean).length;
         }
       }
     } catch (e) {

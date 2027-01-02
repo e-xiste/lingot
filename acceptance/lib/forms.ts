@@ -90,6 +90,8 @@ function predictable(value: string): boolean {
     value === '' ||
     /^-?\d+$/.test(value) ||
     /^[A-Za-z_-]{1,12}$/.test(value) ||
+    // « action:identifiant » (`done:42`) : l'acte demandé, pas un secret.
+    /^[A-Za-z_-]{1,12}:\d{1,12}$/.test(value) ||
     /^\d{4}-\d{2}-\d{2}$/.test(value) ||
     value.startsWith('/') ||
     /^https?:\/\//.test(value)

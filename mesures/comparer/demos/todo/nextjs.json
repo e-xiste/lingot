@@ -1,0 +1,112 @@
+{
+  "nom": "nextjs",
+  "titre": "Next.js",
+  "pile": "Next.js 16.5.3 (Pages Router, sortie standalone, 4 processus par node:cluster), React 19.3.1, TypeScript 7.1.2, Node.js 22.24.0, pilote postgres 4.4.0, PostgreSQL 18 en conteneur Docker sur le réseau de l'hôte ; livraison d'un agent neuf du 2 janvier 2027 (jumeaux/todo-nextjs)",
+  "dossier": "jumeaux/todo-nextjs",
+  "port": 8107,
+  "env": {
+    "DB_PORT": "5440"
+  },
+  "preparer": [
+    [
+      "sh",
+      "-c",
+      "cd app && npm ci --include=dev --no-fund --no-audit"
+    ]
+  ],
+  "avant_import": [],
+  "importer": [
+    "./run.sh",
+    "import",
+    "{data}"
+  ],
+  "demarrer": [
+    "./run.sh",
+    "start"
+  ],
+  "url_froid": "/login",
+  "froid": [
+    {
+      "id": "base_arretee",
+      "titre": "Démarrage à froid, base arrêtée (conteneur PostgreSQL à relancer)",
+      "avant": [
+        [
+          "docker",
+          "stop",
+          "jumeau-todo-nextjs-db"
+        ]
+      ]
+    },
+    {
+      "id": "base_lancee",
+      "titre": "Démarrage à froid, base déjà lancée",
+      "avant": []
+    }
+  ],
+  "processus": {
+    "application": {
+      "arbre": true
+    },
+    "base": {
+      "motifs": [
+        "^postgres .*wal_level=minimal"
+      ]
+    }
+  },
+  "disque": [
+    {
+      "nom": "volume PostgreSQL (/var/lib/postgresql : base, journaux de transactions)",
+      "commande": [
+        "sh",
+        "-c",
+        "docker exec jumeau-todo-nextjs-db du -sk /var/lib/postgresql | awk '{print $1 * 1024}'"
+      ]
+    }
+  ],
+  "arreter_base": [
+    [
+      "docker",
+      "stop",
+      "jumeau-todo-nextjs-db"
+    ]
+  ],
+  "liberer": [
+    [
+      "docker",
+      "rm",
+      "-f",
+      "jumeau-todo-nextjs-db"
+    ],
+    [
+      "docker",
+      "volume",
+      "rm",
+      "jumeau-todo-nextjs-data"
+    ]
+  ],
+  "livrable": {
+    "exclure": [
+      "LIVRAISON.md",
+      "journal.md"
+    ],
+    "genere": [
+      "app/package-lock.json"
+    ],
+    "dependances": [
+      {
+        "nom": "app/node_modules (npm)",
+        "dossier": "app/node_modules",
+        "paquets": "app/node_modules/.package-lock.json"
+      },
+      {
+        "nom": "app/.next (application compilée)",
+        "dossier": "app/.next"
+      },
+      {
+        "nom": "image Docker postgres:18-alpine",
+        "image": "postgres:18-alpine"
+      }
+    ],
+    "prerequis": "Docker, bash, Node.js 22.18 et npm, openssl"
+  }
+}
