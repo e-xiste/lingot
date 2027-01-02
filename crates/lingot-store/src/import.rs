@@ -2,11 +2,11 @@
 //! sont écrites par lots, les index construits à la fin, triés.
 
 use crate::codec::encode_key_part;
-use crate::db::{Reader, Store, StoreError, WriteTx};
+use crate::db::{Reader, Run, Store, StoreError, WriteTx};
 use crate::export::{MANIFEST, MANIFEST_HEADER};
 use crate::filedir::{self, MANIFEST_FILES};
 use crate::rows::{FILE_COUNTER, bump_counter, id_key, index_key};
-use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_FILES, TREE_META, TableDef, history_base};
+use crate::schema::{IndexDef, Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_FILES, TREE_META, TableDef, history_base};
 use crate::value::{ColType, FileValue, Value, now_micros, parse_text};
 use std::collections::HashSet;
 use std::ops::Bound;
@@ -292,6 +292,7 @@ pub fn import_dir_limited(
     // qu'avant l'import. Les écritures passent sans journal d'annulation
     // (`put_raw`) : la mémoire reste bornée par le cache de redb, pas par
     // le nombre de lignes.
+    let mut ids: Vec<Vec<u64>> = vec![Vec::new(); schema.tables.len()];
     store.write(true, |w| {
         for (ti, t) in schema.tables.iter().enumerate() {
             let path = dir.join(format!("{}.csv", t.name));
@@ -314,11 +315,23 @@ pub fn import_dir_limited(
                 on: manifest.is_some(),
                 expected,
             };
-            let n = import_table(w, schema, ti, &file, &text, &enums, hash, exact, &mut files)?;
+            let n = import_table(
+                w,
+                schema,
+                ti,
+                &file,
+                &text,
+                &enums,
+                hash,
+                exact,
+                &mut files,
+                &mut ids[ti],
+            )?;
+            ids[ti].sort_unstable();
             w.flush_all()?;
             stats.push((t.name.clone(), n));
         }
-        check_references(w, schema)?;
+        check_references(w, schema, &ids)?;
         // Un export compte ses fichiers : tous chargés, et le compteur reprend.
         if let Some(e) = manifest.as_ref().and_then(|m| m.files) {
             if e.rows != files.loaded {
@@ -345,8 +358,11 @@ pub fn import_dir_limited(
     Ok(stats)
 }
 
-/// Contrôle des clés étrangères, par valeurs distinctes de l'index.
-fn check_references(r: &WriteTx, schema: &Schema) -> Result<(), ImportError> {
+/// Contrôle des clés étrangères, par valeurs distinctes de l'index. `ids` :
+/// les identifiants importés de chaque table, croissants ; l'arbre du parent
+/// n'est lu que pour un autre (#47 : une descente par note, 6 s sur un
+/// million).
+fn check_references(r: &WriteTx, schema: &Schema, ids: &[Vec<u64>]) -> Result<(), ImportError> {
     for t in &schema.tables {
         for (ci, col) in t.cols.iter().enumerate() {
             let Some((parent, _)) = col.references else { continue };
@@ -365,7 +381,7 @@ fn check_references(r: &WriteTx, schema: &Schema) -> Result<(), ImportError> {
                 a.copy_from_slice(&k[skip..skip + 8]);
                 if last != Some(a) {
                     last = Some(a);
-                    if !r.contains(ptree, &a)? {
+                    if ids[parent].binary_search(&u64::from_be_bytes(a)).is_err() && !r.contains(ptree, &a)? {
                         bad = Some(u64::from_be_bytes(a));
                         return Ok(false);
                     }
@@ -401,6 +417,7 @@ fn import_table(
     hash: &HashFn,
     exact: Exact,
     files: &mut Files,
+    ids: &mut Vec<u64>,
 ) -> Result<u64, ImportError> {
     let t = &schema.tables[ti];
     let is_history = history_base(&t.name).is_some();
@@ -414,6 +431,7 @@ fn import_table(
     let mut pw_ids: Vec<u64> = Vec::new();
     let mut row = Vec::new();
     let mut key = Vec::new();
+    let mut lines = Run::default();
     let now = now_micros().div_euclid(1_000_000) * 1_000_000;
     let mut vals: Vec<Value> = vec![Value::Null; t.cols.len()];
     // Colonnes qui prennent leur défaut quand elles sont nulles : toutes,
@@ -576,8 +594,9 @@ fn import_table(
             return Err(ImportError(format!("{file}:{line}: missing id")));
         };
         t.layout.encode(&vals, &mut row);
-        if w.put_raw(t.tree, &id_key(id), &row)? {
-            return Err(ImportError(format!("{file}:{line}: duplicate id {id}")));
+        lines.push(&id_key(id), &row, line as u64);
+        if lines.is_full() {
+            write_lines(w, t, file, &mut lines)?;
         }
         for (ii, idx) in t.indexes.iter().enumerate() {
             if index_key(idx, &vals, id, &mut key) {
@@ -589,9 +608,11 @@ fn import_table(
             pw_ids.push(id);
         }
         max_id = max_id.max(id);
+        ids.push(id);
         count += 1;
         Ok(())
     })?;
+    write_lines(w, t, file, &mut lines)?;
     for (ii, idx) in t.indexes.iter().enumerate() {
         let list = &mut keys[ii];
         list.sort_unstable();
@@ -607,17 +628,13 @@ fn import_table(
             }
         }
         for (k, id) in list.iter() {
-            let existed = if idx.unique {
-                w.put_raw(idx.tree, k, &id_key(*id))?
-            } else {
-                w.put_raw(idx.tree, k, &[])?
-            };
-            if existed && idx.unique {
-                return Err(ImportError(format!(
-                    "{file}: row {id} violates a unique constraint with existing data"
-                )));
+            let val = id_key(*id);
+            lines.push(k, if idx.unique { &val } else { &[] }, *id);
+            if lines.is_full() {
+                write_keys(w, idx, file, &mut lines)?;
             }
         }
+        write_keys(w, idx, file, &mut lines)?;
         list.clear();
         list.shrink_to_fit();
     }
@@ -650,6 +667,28 @@ fn import_table(
         w.forget_undo();
     }
     Ok(count)
+}
+
+/// Écrit les lignes en attente ; un `id` déjà pris refuse l'import.
+fn write_lines(w: &WriteTx, t: &TableDef, file: &str, lines: &mut Run) -> Result<(), ImportError> {
+    match w.put_run(t.tree, lines)? {
+        Some((key, line)) => {
+            let id = <[u8; 8]>::try_from(key.as_slice()).map_or(0, u64::from_be_bytes);
+            Err(ImportError(format!("{file}:{line}: duplicate id {id}")))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Écrit les clés d'index en attente ; une clé `unique` déjà prise refuse
+/// l'import.
+fn write_keys(w: &WriteTx, idx: &IndexDef, file: &str, keys: &mut Run) -> Result<(), ImportError> {
+    match w.put_run(idx.tree, keys)? {
+        Some((_, id)) if idx.unique => Err(ImportError(format!(
+            "{file}: row {id} violates a unique constraint with existing data"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Charge le fichier qu'une colonne `file` nomme, range son contenu sous une

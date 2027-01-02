@@ -290,12 +290,14 @@ fn a_data_file_from_before_is_migrated_and_searched_through_the_index() {
 #[test]
 fn check_notes_a_contains_that_no_index_can_serve() {
     // Le texte cherché est un calcul sur deux colonnes : aucun index de
-    // trigrammes ne le sert, et la vue lit toute la table.
+    // trigrammes ne le sert, et la vue lit toute la table. Depuis le 2 janvier
+    // 2027 (#47), deux colonnes jointes par une seule espace sont servies :
+    // l'essai emploie donc un autre séparateur.
     let source = format!(
         "{SCHEMA}
 view glued(q text) as
   select p.id from people p
-  where contains(lower(p.name || ' ' || p.town), lower(:q))
+  where contains(lower(p.name || ', ' || p.town), lower(:q))
   order by p.id limit 50 scan (people);
 policy glued: public;
 "
@@ -315,7 +317,7 @@ policy glued: public;
     // La ligne à écrire se recopie : elle compile, et la note disparaît.
     let line = "contains(lower(p.name), lower(:q))";
     assert!(note.contains(&format!("`{line}`")), "{note}");
-    let fixed = source.replace("contains(lower(p.name || ' ' || p.town), lower(:q))", line);
+    let fixed = source.replace("contains(lower(p.name || ', ' || p.town), lower(:q))", line);
     std::fs::write(
         app.dir.join("app/app.lingot"),
         format!("{fixed}\npage \"/login\" () render \"login.html\";\n"),
@@ -326,6 +328,20 @@ policy glued: public;
     let plan = text(&lingot(&app, &["explain", "app", "glued"]));
     assert!(
         plan.contains("Preselect by trigrams using i/people/tri(name)"),
+        "{plan}"
+    );
+    // Jointes par une espace, les deux colonnes ont leur index.
+    let joined = source.replace("', '", "' '");
+    std::fs::write(
+        app.dir.join("app/app.lingot"),
+        format!("{joined}\npage \"/login\" () render \"login.html\";\n"),
+    )
+    .unwrap();
+    let said = text(&lingot(&app, &["check", "app"]));
+    assert!(said.starts_with("ok:") && !said.contains("view `glued`"), "{said}");
+    let plan = text(&lingot(&app, &["explain", "app", "glued"]));
+    assert!(
+        plan.contains("Preselect by trigrams using i/people/tri(name,town)"),
         "{plan}"
     );
 }

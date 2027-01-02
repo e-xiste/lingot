@@ -457,6 +457,16 @@ impl Store {
     /// l'arbre des contenus) : redb rend au système la place libre de la
     /// fin du fichier. Aucune transaction ne doit être ouverte.
     pub fn compact(&self) -> Result<bool, StoreError> {
+        self.compact_with(redb::CompactionMode::Maximum)
+    }
+
+    /// Rend la place libre de la fin du fichier sans refaire les pages : pour
+    /// un import, qui vient de les écrire pleines (#47).
+    pub fn trim(&self) -> Result<bool, StoreError> {
+        self.compact_with(redb::CompactionMode::Balanced)
+    }
+
+    fn compact_with(&self, mode: redb::CompactionMode) -> Result<bool, StoreError> {
         let mut g = lock(&self.wal);
         if let Some(w) = g.as_mut()
             && w.records() > 0
@@ -469,10 +479,7 @@ impl Store {
         };
         let db = s.db.as_mut().ok_or_else(closed)?;
         let mut any = false;
-        while db
-            .compact(redb::CompactionMode::Maximum)
-            .map_err(|e| StoreError(e.to_string()))?
-        {
+        while db.compact(mode).map_err(|e| StoreError(e.to_string()))? {
             any = true;
         }
         Ok(any)
@@ -902,6 +909,63 @@ struct Undo {
     old: Option<Vec<u8>>,
 }
 
+/// Des paires à écrire ensemble par [`WriteTx::put_run`], dans un seul bloc de
+/// mémoire.
+#[derive(Default)]
+pub struct Run {
+    bytes: Vec<u8>,
+    at: Vec<RunPair>,
+}
+
+/// La place d'une paire dans le bloc, et l'étiquette de l'appelant (le numéro
+/// d'une ligne de CSV, un identifiant).
+struct RunPair {
+    start: usize,
+    val: usize,
+    end: usize,
+    tag: u64,
+}
+
+impl Run {
+    /// Octets tenus au-delà desquels l'appelant gagne à écrire.
+    pub const FULL: usize = 4 << 20;
+
+    pub fn push(&mut self, key: &[u8], val: &[u8], tag: u64) {
+        let start = self.bytes.len();
+        self.bytes.extend_from_slice(key);
+        let at = self.bytes.len();
+        self.bytes.extend_from_slice(val);
+        self.at.push(RunPair {
+            start,
+            val: at,
+            end: self.bytes.len(),
+            tag,
+        });
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.bytes.len() >= Self::FULL
+    }
+
+    fn pair(&self, p: &RunPair) -> (&[u8], &[u8]) {
+        (&self.bytes[p.start..p.val], &self.bytes[p.val..p.end])
+    }
+
+    /// Range les paires par clé ; deux clés égales restent dans l'ordre reçu.
+    fn sort(&mut self) {
+        let b = &self.bytes;
+        let key = |p: &RunPair| &b[p.start..p.val];
+        if !self.at.is_sorted_by(|x, y| key(x) <= key(y)) {
+            self.at.sort_by(|x, y| key(x).cmp(key(y)));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.bytes.clear();
+        self.at.clear();
+    }
+}
+
 pub struct WriteTx<'t> {
     /// Magasin où ranger le contenu d'un fichier reçu en mémoire, et quotas.
     objects: Arc<dyn ObjectStore>,
@@ -1149,6 +1213,51 @@ impl<'t> WriteTx<'t> {
         Ok(existed)
     }
 
+    /// Écrit une suite de paires sans journal d'annulation, la vide, et rend
+    /// la clé et l'étiquette de la première dont la clé existait déjà.
+    ///
+    /// Des clés qui suivent toutes celles de l'arbre (un import, un index
+    /// reconstruit) s'ajoutent par le curseur de redb, qui écrit des pages
+    /// pleines sans redescendre l'arbre à chaque clé : deux à trois fois plus
+    /// vite pour un index (#47). Dès qu'une clé n'est pas à sa place au bout,
+    /// le reste s'écrit une par une.
+    pub fn put_run(&self, tree: usize, run: &mut Run) -> Result<Option<(Vec<u8>, u64)>, StoreError> {
+        if run.at.is_empty() {
+            return Ok(None);
+        }
+        run.sort();
+        self.touched.borrow_mut()[tree] = true;
+        self.flush(tree)?;
+        self.ensure(tree)?;
+        let mut cell = self.tables[tree].borrow_mut();
+        let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
+        self.dirty.borrow_mut()[tree] = true;
+        let mut done = 0;
+        let mut end = t.upper_bound_mut(Bound::<&[u8]>::Unbounded)?;
+        for p in &run.at {
+            let (key, val) = run.pair(p);
+            match end.insert_before(key, val) {
+                Ok(()) => done += 1,
+                Err(redb::CursorError::UnorderedKey) => break,
+                Err(e) => return Err(StoreError(e.to_string())),
+            }
+        }
+        end.close()?;
+        let mut existed = None;
+        for p in &run.at[done..] {
+            let (key, val) = run.pair(p);
+            if t.insert(key, val)?.is_some() && existed.is_none() {
+                existed = Some((key.to_vec(), p.tag));
+            }
+        }
+        for p in &run.at {
+            let (key, val) = run.pair(p);
+            self.note(tree, |l, n| l.put(n, key, val));
+        }
+        run.clear();
+        Ok(existed)
+    }
+
     /// Supprime une clé. Rend `true` si elle existait.
     pub fn del(&self, tree: usize, key: &[u8]) -> Result<bool, StoreError> {
         self.touched.borrow_mut()[tree] = true;
@@ -1302,5 +1411,69 @@ impl Reader for WriteTx<'_> {
 
     fn scan_rev(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
         self.scan_dir(tree, lo, hi, true, f)
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// `put_run` écrit ce qu'écriraient des insertions une par une, quel que
+    /// soit l'ordre des clés, et nomme la première clé déjà prise.
+    #[test]
+    fn a_run_writes_what_single_inserts_write() {
+        let dir = std::env::temp_dir().join(format!("lingot-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.redb"), &["a".to_string()], 1 << 20).unwrap();
+        let mut model: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for round in 0..60u64 {
+            let mut run = Run::default();
+            let mut taken = None;
+            // Une fois sur deux à la suite des clés présentes, sinon mêlées.
+            let base = if round.is_multiple_of(2) {
+                round * 1000
+            } else {
+                next(round * 1000)
+            };
+            let mut pairs: Vec<(Vec<u8>, Vec<u8>, u64)> = (0..200)
+                .map(|i| {
+                    let k = if round.is_multiple_of(3) {
+                        base + next(900)
+                    } else {
+                        base + i
+                    };
+                    (k.to_be_bytes().to_vec(), vec![round as u8; next(300) as usize], i)
+                })
+                .collect();
+            for (k, v, tag) in &pairs {
+                run.push(k, v, *tag);
+            }
+            pairs.sort_by(|x, y| x.0.cmp(&y.0));
+            for (k, v, tag) in pairs {
+                if model.insert(k.clone(), v).is_some() && taken.is_none() {
+                    taken = Some((k, tag));
+                }
+            }
+            let got = store.write(true, |w| w.put_run(0, &mut run)).unwrap();
+            assert_eq!(got, taken, "round {round}");
+        }
+        let mut read = BTreeMap::new();
+        store
+            .read()
+            .unwrap()
+            .scan(0, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+                read.insert(k.to_vec(), v.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+        assert!(read == model);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -34,9 +34,11 @@
 //! lui applique le filtre de la vue : une entrée de trop coûte une lecture,
 //! jamais un résultat.
 
-use crate::db::{Reader, StoreError, WriteTx};
+use crate::db::{Reader, Run, StoreError, WriteTx};
 use crate::search::{GRAM_LONG, GRAM_TEXT_BYTES, SearchDef, each_gram_folded, gram_fold};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasherDefault;
 use std::ops::Bound;
 
 /// Textes récents au-delà desquels ils sont versés dans les listes.
@@ -216,12 +218,24 @@ pub fn decode(val: &[u8], out: &mut Vec<u16>) {
     }
 }
 
-/// Le texte indexé d'une ligne.
-fn text_of<'a>(def: &SearchDef, vals: &'a [crate::Value]) -> Option<&'a str> {
-    match def.cols.first().and_then(|&c| vals.get(c)) {
-        Some(crate::Value::Text(t)) => Some(t),
-        _ => None,
+/// Le texte indexé d'une ligne. `col` rend le texte de la n-ième colonne de
+/// l'index. Une colonne : le sien, ou rien si elle est nulle. Plusieurs
+/// (`n.title || ' ' || n.body`, #47) : leurs textes joints par une espace,
+/// une colonne nulle comptant pour vide. Le texte que la vue calcule est
+/// alors celui-là, ou `null`, qui ne répond jamais : l'index reste un
+/// sur-ensemble.
+fn text_of<'a>(n: usize, col: impl Fn(usize) -> Option<Cow<'a, str>>) -> Option<Cow<'a, str>> {
+    if n == 1 {
+        return col(0);
     }
+    let mut out = String::new();
+    for i in 0..n {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(col(i).as_deref().unwrap_or(""));
+    }
+    Some(Cow::Owned(out))
 }
 
 /// Pose le texte d'une ligne nouvelle ou modifiée parmi les textes récents ;
@@ -237,11 +251,15 @@ fn text_of<'a>(def: &SearchDef, vals: &'a [crate::Value]) -> Option<&'a str> {
 /// en tout, en arrêts autant de fois plus courts qu'il y a de tranches.
 pub fn put_row(w: &WriteTx, def: &SearchDef, vals: &[crate::Value], id: u64) -> Result<(), StoreError> {
     let tree = recent_tree(def);
-    let Some(text) = text_of(def, vals) else {
+    let text = text_of(def.cols.len(), |i| match vals.get(def.cols[i]) {
+        Some(crate::Value::Text(t)) => Some(Cow::Borrowed(&**t)),
+        _ => None,
+    });
+    let Some(text) = text else {
         w.del(tree, &id.to_be_bytes())?;
         return Ok(());
     };
-    let folded = gram_fold(text);
+    let folded = gram_fold(&text);
     let mut val = Vec::with_capacity(folded.len() + 1);
     if folded.len() > GRAM_TEXT_BYTES {
         val.push(LONG);
@@ -410,12 +428,131 @@ fn write_young(w: &WriteTx, tree: usize, slice: u64, lists: Lists, n: u64) -> Re
     Ok(())
 }
 
-/// Entrées gardées en mémoire, à la reconstruction, avant d'être écrites.
-const REBUILD_CHUNK: usize = 4_000_000;
+/// Fils de la reconstruction : une tranche chacun. Quatre tranches tiennent
+/// en mémoire, encodées, sous la centaine de Mio pour des textes de 400
+/// caractères.
+const REBUILD_THREADS: usize = 4;
+
+/// Un trigramme sur 64 bits : 21 bits par caractère, le premier en tête,
+/// zéro pour un caractère absent. L'ordre de ces nombres est celui des
+/// clés : l'UTF-8 se range comme ses points de code, et un préfixe passe
+/// avant ce qu'il commence.
+fn pack(chars: [Option<char>; 3]) -> u64 {
+    chars
+        .iter()
+        .fold(0, |n, c| n << 21 | c.map_or(0, |c| u64::from(u32::from(c)) + 1))
+}
+
+fn unpack(n: u64, out: &mut String) {
+    out.clear();
+    if n == PACKED_LONG {
+        out.push_str(GRAM_LONG);
+        return;
+    }
+    for shift in [42, 21, 0] {
+        let c = (n >> shift) as u32 & 0x1f_ffff;
+        if let Some(c) = c.checked_sub(1).and_then(char::from_u32) {
+            out.push(c);
+        }
+    }
+}
+
+/// Hachage d'un trigramme compact : une multiplication, les bits hauts
+/// ramenés en bas. Les clés viennent des textes de l'application, lus pendant
+/// un import ou une migration, jamais d'une requête.
+#[derive(Default)]
+struct GramHasher(u64);
+
+impl std::hash::Hasher for GramHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(self.0 ^ u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        let h = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = h ^ h >> 32;
+    }
+}
+
+/// Une liste encodée au fil de l'eau (la forme d'`encode`) et son dernier rang.
+#[derive(Default)]
+struct Packed {
+    last: Option<u16>,
+    bytes: Vec<u8>,
+}
+
+impl Packed {
+    /// Ajoute un rang, au moins égal au dernier ; un doublon ne change rien.
+    fn push(&mut self, low: u16) {
+        if self.last == Some(low) {
+            return;
+        }
+        push_gap(&mut self.bytes, u32::from(low) - u32::from(self.last.unwrap_or(0)));
+        self.last = Some(low);
+    }
+}
+
+type PackedLists = HashMap<u64, Packed, BuildHasherDefault<GramHasher>>;
+
+/// La clé compacte de la marque `GRAM_LONG`, qui a quatre caractères.
+const PACKED_LONG: u64 = u64::MAX;
+
+/// Ajoute les trigrammes d'un texte plié, les mêmes qu'`each_gram_folded` : un
+/// par caractère, les deux derniers plus courts.
+fn add_packed(lists: &mut PackedLists, low: u16, folded: &str) {
+    let mut add = |gram| lists.entry(gram).or_default().push(low);
+    if folded.len() > GRAM_TEXT_BYTES {
+        add(PACKED_LONG);
+        return;
+    }
+    let (mut a, mut b) = (None, None);
+    for c in folded.chars() {
+        if a.is_some() {
+            add(pack([a, b, Some(c)]));
+        }
+        (a, b) = (b, Some(c));
+    }
+    if a.is_some() {
+        add(pack([a, b, None]));
+    }
+    if b.is_some() {
+        add(pack([b, None, None]));
+    }
+}
+
+/// Les listes d'une tranche, dans l'ordre des clés. `rows` : ses lignes, par
+/// `id` croissant.
+fn slice_lists(layout: &crate::codec::RowLayout, cols: &[usize], rows: &[&(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {
+    let mut lists = PackedLists::default();
+    for (id, row) in rows {
+        let text = text_of(cols.len(), |i| match layout.get(row, *id, cols[i]) {
+            crate::Value::Text(t) => Some(Cow::Owned(t.to_string())),
+            _ => None,
+        });
+        if let Some(text) = text {
+            add_packed(&mut lists, *id as u16, &gram_fold(&text));
+        }
+    }
+    in_order(lists)
+}
+
+fn in_order(lists: PackedLists) -> Vec<(u64, Vec<u8>)> {
+    let mut out: Vec<(u64, Vec<u8>)> = lists.into_iter().map(|(g, l)| (g, l.bytes)).collect();
+    out.sort_unstable_by_key(|(g, _)| *g);
+    out
+}
 
 /// Reconstruit l'index à partir des lignes de la table (`(id, ligne
 /// encodée)`) : import et migration. Les listes sont alors exactes, et aucun
 /// texte récent n'attend.
+///
+/// Les tranches se calculent à part, une par fil, et s'écrivent dans l'ordre
+/// (2 janvier 2027, #47) : un million de notes porte 400 millions de
+/// trigrammes, qu'un arbre de chaînes rangeait un à un sur un seul cœur.
 pub fn rebuild(
     w: &WriteTx,
     t: &crate::schema::TableDef,
@@ -424,31 +561,30 @@ pub fn rebuild(
 ) -> Result<(), StoreError> {
     w.clear(def.tree)?;
     w.clear(recent_tree(def))?;
-    let Some(&col) = def.cols.first() else {
-        return Ok(());
-    };
-    let mut lists = Lists::new();
-    let mut held = 0;
-    let mut val = Vec::new();
-    for (id, row) in rows {
-        let crate::Value::Text(text) = t.layout.get(row, *id, col) else {
-            continue;
-        };
-        let folded = gram_fold(&text);
-        val.clear();
-        if folded.len() > GRAM_TEXT_BYTES {
-            val.push(LONG);
-        } else {
-            val.push(TEXT);
-            val.extend_from_slice(folded.as_bytes());
-        }
-        held += add(&mut lists, *id, &val);
-        if held >= REBUILD_CHUNK {
-            write(w, def.tree, &mut lists)?;
-            held = 0;
+    let mut sorted: Vec<&(u64, Vec<u8>)> = rows.iter().collect();
+    sorted.sort_by_key(|r| r.0);
+    let slices: Vec<&[&(u64, Vec<u8>)]> = sorted.chunk_by(|a, b| slice_of(a.0) == slice_of(b.0)).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(REBUILD_THREADS));
+    let (mut gram, mut key, mut run) = (String::new(), Vec::new(), Run::default());
+    for group in slices.chunks(threads) {
+        let done: Vec<_> = std::thread::scope(|s| {
+            let work: Vec<_> = group
+                .iter()
+                .map(|rows| s.spawn(move || slice_lists(&t.layout, &def.cols, rows)))
+                .collect();
+            work.into_iter().map(|h| h.join()).collect()
+        });
+        for (rows, lists) in group.iter().zip(done) {
+            let lists = lists.map_err(|_| StoreError("a thread of the trigram index rebuild stopped".into()))?;
+            for (g, val) in lists {
+                unpack(g, &mut gram);
+                list_key(slice_of(rows[0].0), &gram, &mut key);
+                run.push(&key, &val, 0);
+            }
+            w.put_run(def.tree, &mut run)?;
         }
     }
-    write(w, def.tree, &mut lists)
+    Ok(())
 }
 
 /// Les textes récents qui contiennent `needle` (déjà plié), ou trop longs
@@ -516,6 +652,62 @@ impl<'a> Finder<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La reconstruction écrit les mêmes listes que le chemin des écritures.
+    #[test]
+    fn packed_lists_are_those_of_the_write_path() {
+        let words = [
+            "",
+            "a",
+            "é",
+            "ab",
+            "日本語",
+            "\u{1}\u{1}\u{1}",
+            "😀x",
+            "l'été à Évreux",
+            "aaaa aaaa",
+            "\u{10ffff}z\u{0}",
+        ];
+        let mut lists = Lists::new();
+        let mut packed = PackedLists::default();
+        for id in 0..3000u64 {
+            let n = id as usize;
+            let mut text = format!("{} {} {n}", words[n % 10], words[n / 7 % 10]);
+            if n.is_multiple_of(5) {
+                text = words[n / 5 % 10].into();
+            }
+            if n.is_multiple_of(97) {
+                text = text.repeat(400);
+            }
+            let folded = gram_fold(&text);
+            let mut val = vec![if folded.len() > GRAM_TEXT_BYTES { LONG } else { TEXT }];
+            val.extend_from_slice(folded.as_bytes());
+            add(&mut lists, id, &val);
+            add_packed(&mut packed, id as u16, &folded);
+        }
+        let (mut gram, mut val) = (String::new(), Vec::new());
+        let mut got: Vec<(String, Vec<u8>)> = in_order(packed)
+            .into_iter()
+            .map(|(g, v)| {
+                unpack(g, &mut gram);
+                (gram.clone(), v)
+            })
+            .collect();
+        // Seule la marque des longs textes sort de l'ordre des clés.
+        assert!(got.iter().rev().skip(1).rev().is_sorted_by(|a, b| a.0 < b.0));
+        got.sort();
+        let want: Vec<(String, Vec<u8>)> = lists
+            .into_iter()
+            .map(|((_, g), mut lows)| {
+                lows.sort_unstable();
+                lows.dedup();
+                encode(&lows, &mut val);
+                (g, val.clone())
+            })
+            .collect();
+        assert!(want.iter().any(|(g, _)| g == GRAM_LONG));
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn a_list_is_read_back_as_written() {

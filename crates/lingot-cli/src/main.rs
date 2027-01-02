@@ -1239,11 +1239,11 @@ fn import(app: &str, dir: &str) -> ExitCode {
             program.config.max_file_bytes,
         )
         .map_err(|e| e.to_string())?;
-        // La construction des index laisse des pages libres (les textes
-        // récents d'un index de trigrammes, versés puis effacés) : sans
-        // cela le fichier du jeu de 200 000 réservations pesait 129 Mio au
-        // lieu de 81 (15 décembre 2026 ; 0,3 s).
-        if let Err(e) = store.compact() {
+        // L'import libère des pages au fil des index, et le fichier grandit par
+        // paliers : la fin libre se rend. Les pages, elles, sortent pleines de
+        // `put_run` ; les retasser comme `lingot compact` prenait un tiers de
+        // l'import pour 1 % de place (#47).
+        if let Err(e) = store.trim() {
             eprintln!("lingot: imported, but the data file was not compacted: {e}");
         }
         Ok((stats, hashed.get(), reduced))

@@ -7382,3 +7382,29 @@ Défaut du test, corrigé dans `acceptance/lib/env.ts`. Des essais créaient leu
 **Effet.** Next.js passe 95 sur 95 et 4 sur 4, sans tour de correction (94 au premier passage).
 
 **Face à l'objectif.** La comparaison ne vaut que si la suite juge le cahier. Rien ne change dans Lingot.
+
+## Import d'un grand jeu, et recherche dans des colonnes jointes (2 janvier 2027, #47)
+
+**Le constat.** `lingot import` mettait 143 s sur Notes (un million de notes, autant de versions, 1 500 000 mots-clés), et la base pesait 2,8 Go. Django importe en 30 s, sur 0,9 Go.
+
+**Ce que le profil a montré, et ce qui change.** Aucun changement du format de données ni de la source.
+- *Index de trigrammes.* Un arbre de chaînes rangeait 400 millions de trigrammes un à un. Les listes se construisent maintenant en mémoire sous une clé de 64 bits, une tranche de 65 536 lignes par fil, quatre fils au plus.
+- *Lignes et index.* `WriteTx::put_run` ajoute des clés croissantes par le curseur de redb, sans redescendre l'arbre à chaque clé. Hors de l'ordre, l'écriture se fait une par une, comme avant.
+- *Compactage.* L'import finissait par le mode complet de redb, qui retasse chaque page, en 28 s. Mesuré : les pages sortent déjà pleines, et ce travail rendait moins de 1 %. L'import ne rend plus que la fin libre du fichier. `lingot compact` garde le mode complet.
+- *Références.* Elles se vérifient contre les identifiants importés, gardés en mémoire, au lieu d'une lecture de l'arbre par ligne.
+
+Une supposition était fausse : je croyais les pages à moitié vides. Elles étaient remplies à plus de 85 %. Le disque tient au texte rangé, pas à redb.
+
+**L'index sert des colonnes jointes.** La documentation donnait `contains_all(lower(n.title || ' ' || n.body), lower(:q))` pour chercher dans deux colonnes, et l'index refusait cette forme. L'agent de Notes a donc gardé une troisième copie de chaque texte, en minuscules, qu'il tenait à cinq endroits. L'index range désormais ce texte joint. Forme stricte : des colonnes `text` de la table parcourue, séparées par exactement une espace. L'essai `check_notes_a_contains_that_no_index_can_serve` tenait cette forme pour non servie : il emploie désormais `', '`, toujours refusé, et vérifie en plus que l'espace est servie.
+
+**Mesures**, même machine, `lingot import` seul, un passage chacun :
+
+| | Avant | Après | Après, sans la copie |
+|---|---|---|---|
+| Durée | 143 s | 56 s | 54 s |
+| Base | 2,78 Go | 2,78 Go | 2,16 Go |
+| Mémoire au plus haut | non relevée | 3,2 Go | 2,1 Go |
+
+**Ce qui reste.** L'application prépare ses CSV en Python avant l'import, environ 36 s de plus. La version 1 de chaque note est rangée deux fois (note et version) : la livraison Django ne range que les versions dépassées. Et l'import tient encore tout un fichier en mémoire.
+
+**Face à l'objectif.** *Rapidité de développement* : chaque essai sur un grand jeu rend une minute et demie, et la recherche se suffit d'une condition, sans colonne à tenir. *Coût* : cinq lignes d'action et un piège de moins. *Performance* : un cinquième du disque. *Capacité* : rien n'est retiré. Défavorable : l'import prend jusqu'à quatre cœurs pendant la construction de l'index.

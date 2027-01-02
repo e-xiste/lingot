@@ -65,8 +65,8 @@ pub struct SearchDef {
     /// par cellule (`crate::geo`), et non par mot.
     pub geo: bool,
     /// Index de trigrammes (`contains`, 15 décembre 2026) : les « mots » sont
-    /// les suites de trois caractères du texte de `cols[0]` (voir
-    /// `each_gram`), sans partition ni poids. Il ne mène pas une vue : il
+    /// les suites de trois caractères du texte de `cols`, jointes par une
+    /// espace (voir `each_gram`), sans partition ni poids. Il ne mène pas une vue : il
     /// présélectionne les lignes d'un parcours filtré par `contains`.
     pub tri: bool,
 }

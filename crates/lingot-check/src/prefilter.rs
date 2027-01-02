@@ -16,7 +16,8 @@
 //! - `contains(h, m)` où `m` ne lit aucune ligne et `h` est une colonne
 //!   `text`, nue ou sous `lower` et `unaccent`, de la table menante ou d'une
 //!   table jointe à elle par sa clé (`s.id = b.service_id`) ou par une
-//!   colonne (`p.user_id = b.client_id`).
+//!   colonne (`p.user_id = b.client_id`) ; ou, sur la table menante seule,
+//!   plusieurs de ses colonnes jointes par une espace (`a || ' ' || b`, #47).
 //!
 //! Tout autre `contains` sur un tel parcours donne une note de `lingot
 //! check`, avec la forme à écrire.
@@ -24,13 +25,14 @@
 use crate::compile::{IndexReq, SearchReq, any_expr_all, find_search, slots_of};
 use crate::ir::{Access, CExpr, PreTerm, Prefilter, Query, UnOp};
 use lingot_store::schema::{Schema, TABLE_AUTH_USER, history_base};
-use lingot_store::value::ColType;
+use lingot_store::value::{ColType, Value};
 
 /// Un terme reconnu, avant que les index n'existent.
 enum Term {
     Free(CExpr),
     Own {
-        col: usize,
+        /// Une colonne, ou celles d'un `a || ' ' || b` (#47).
+        cols: Vec<usize>,
         needle: CExpr,
         all: bool,
     },
@@ -98,6 +100,37 @@ fn searched(h: &CExpr) -> Option<(usize, usize)> {
         CExpr::Lower(a) | CExpr::Unary(UnOp::Unaccent, a) => searched(a),
         _ => None,
     }
+}
+
+/// Les colonnes que joint `h` : `a || ' ' || b`, chacune nue, sous `lower`,
+/// `unaccent` ou `coalesce(colonne, '')`, d'une seule table, séparées par
+/// exactement une espace, le tout sous `lower` et `unaccent` ou non (#47).
+/// L'index range ce même texte : aucune copie n'est à tenir dans la table.
+fn joined(h: &CExpr) -> Option<(usize, Vec<usize>)> {
+    let parts = match h {
+        CExpr::Lower(a) | CExpr::Unary(UnOp::Unaccent, a) => return joined(a),
+        CExpr::Concat(parts) => parts,
+        _ => return None,
+    };
+    let text = |e: &CExpr, s: &str| matches!(e, CExpr::Const(Value::Text(t)) if &**t == s);
+    let (mut from, mut cols) = (None, Vec::new());
+    for (i, part) in parts.iter().enumerate() {
+        if i % 2 == 1 {
+            if !text(part, " ") {
+                return None;
+            }
+            continue;
+        }
+        let (slot, col) = match part {
+            CExpr::Coalesce(a, b) if text(b, "") => searched(a)?,
+            _ => searched(part)?,
+        };
+        if *from.get_or_insert(slot) != slot {
+            return None;
+        }
+        cols.push(col);
+    }
+    (cols.len() > 1 && parts.len() == 2 * cols.len() - 1).then_some((from?, cols))
 }
 
 fn has_contains(e: &CExpr) -> bool {
@@ -170,9 +203,10 @@ fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String
     if !free(n) {
         return Err("the searched text reads a column".into());
     }
-    let Some((slot, col)) = searched(h) else {
+    let Some((slot, cols)) = searched(h).map(|(s, c)| (s, vec![c])).or_else(|| joined(h)) else {
         return Err(
-            "its first argument is computed (the index serves a column, bare or under `lower` or `unaccent`)".into(),
+            "its first argument is computed (the index serves a column, bare or under `lower` or `unaccent`, or columns of one table joined as `a || ' ' || b`)"
+                .into(),
         );
     };
     let lead = &q.steps[ti];
@@ -183,12 +217,12 @@ fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String
     if st.table == TABLE_AUTH_USER || history_base(&t.name).is_some() {
         return Err(format!("`{}` has no search index", t.name));
     }
-    if t.cols[col].ty != ColType::Text {
+    if let Some(&col) = cols.iter().find(|&&c| t.cols[c].ty != ColType::Text) {
         return Err(format!("`{}.{}` is not `text`", t.name, t.cols[col].name));
     }
     if si == ti {
         return Ok(Term::Own {
-            col,
+            cols,
             needle: (**n).clone(),
             all,
         });
@@ -196,6 +230,9 @@ fn term(schema: &Schema, q: &Query, ti: usize, d: &CExpr) -> Result<Term, String
     if all {
         return Err("`contains_all` on a joined table is not preselected: search the table the view reads".into());
     }
+    let [col] = cols[..] else {
+        return Err("joined columns (`a || ' ' || b`) are preselected on the table the view reads only".into());
+    };
     let from_lead = |e: &CExpr| match e {
         CExpr::Col { slot, col } if *slot == lead.slot => Some(*col),
         _ => None,
@@ -314,11 +351,11 @@ pub fn plan_nested(schema: &Schema, q: &mut Query) {
     }
 }
 
-fn tri_req(table: usize, col: usize) -> SearchReq {
+fn tri_req(table: usize, cols: &[usize]) -> SearchReq {
     SearchReq {
         table,
         part: Vec::new(),
-        cols: vec![col],
+        cols: cols.to_vec(),
         geo: false,
         tri: true,
     }
@@ -359,8 +396,8 @@ impl Found {
         for t in &self.terms {
             match t {
                 Term::Free(_) => {}
-                Term::Own { col, .. } => {
-                    searches.insert(tri_req(lead, *col));
+                Term::Own { cols, .. } => {
+                    searches.insert(tri_req(lead, cols));
                 }
                 Term::Prefix { col, .. } => {
                     if via(schema, lead, *col).is_none() {
@@ -368,7 +405,7 @@ impl Found {
                     }
                 }
                 Term::Joined { step, col, from, .. } => {
-                    searches.insert(tri_req(q.steps[*step].table, *col));
+                    searches.insert(tri_req(q.steps[*step].table, &[*col]));
                     if via(schema, lead, *from).is_none() {
                         indexes.insert(IndexReq {
                             table: lead,
@@ -390,8 +427,8 @@ impl Found {
         for t in self.terms {
             terms.push(match t {
                 Term::Free(e) => PreTerm::Free(e),
-                Term::Own { col, needle, all } => {
-                    let Some(search) = find_search(schema, &tri_req(lead, col)) else {
+                Term::Own { cols, needle, all } => {
+                    let Some(search) = find_search(schema, &tri_req(lead, &cols)) else {
                         return;
                     };
                     PreTerm::Own { search, needle, all }
@@ -411,7 +448,7 @@ impl Found {
                     from,
                 } => {
                     let (Some(search), Some(via)) = (
-                        find_search(schema, &tri_req(q.steps[step].table, col)),
+                        find_search(schema, &tri_req(q.steps[step].table, &[col])),
                         via(schema, lead, from),
                     ) else {
                         return;

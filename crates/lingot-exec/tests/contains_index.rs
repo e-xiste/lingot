@@ -129,9 +129,13 @@ struct App {
 }
 
 fn program() -> Program {
+    program_of(SOURCE)
+}
+
+fn program_of(source: &str) -> Program {
     let res = check(&SourceSet {
         toml: Some(TOML.to_string()),
-        files: vec![("app.lingot".into(), SOURCE.into())],
+        files: vec![("app.lingot".into(), source.into())],
         templates: vec![("login.html".into(), "<p>login</p>".into())],
         ..Default::default()
     });
@@ -140,7 +144,10 @@ fn program() -> Program {
 }
 
 fn app(name: &str) -> App {
-    let p = program();
+    app_of(name, program())
+}
+
+fn app_of(name: &str, p: Program) -> App {
     let dir = std::env::temp_dir().join(format!("lingot-exec-tri-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -705,4 +712,97 @@ fn a_count_and_its_page_in_one_answer_take_the_index() {
     assert!(reads(with, "zzyzx n°3") * 4 < reads(&without, "zzyzx n°3"));
     // Un texte fréquent : la lecture entière, à quelques clés d'index près.
     assert!(reads(with, "e") <= reads(&without, "e") + 64);
+}
+
+/// Deux colonnes jointes (`label || ' ' || note`, #47) : l'index sert le texte
+/// calculé, à cheval sur les deux colonnes compris, sans copie dans la table ;
+/// il suit l'écriture de l'une ou de l'autre, et sa reconstruction rend les
+/// mêmes pages.
+#[test]
+fn joined_columns_are_searched_without_a_copy() {
+    let source = format!(
+        "{SOURCE}
+view both(q text) as
+  select v.id, v.label from visits v
+  where contains_all(lower(v.label || ' ' || coalesce(v.note, '')), lower(:q))
+  order by v.at, v.id page 6;
+policy both: operator;
+view across(q text) as
+  select v.id from visits v
+  where contains(unaccent(v.label || ' ' || v.note), unaccent(:q))
+  order by v.id page 9;
+policy across: operator;
+action annotate(id id, note text = null) as begin
+  update visits set note = :note where id = :id;
+end;
+policy annotate: operator;
+"
+    );
+    let a = app_of("joined", program_of(&source));
+    fill(&a, 2500);
+    let visits = &a.p.schema.tables[a.p.schema.table("visits").unwrap()];
+    assert_eq!(
+        visits.searches.iter().filter(|d| d.cols == [5, 6]).count(),
+        1,
+        "one index for both views"
+    );
+    let words = [
+        "zzyzx",
+        "zzyzx rappel",
+        "zzyzx absent",
+        "petit n°3",
+        "rappel 12",
+        "aiguille",
+        "",
+        "é",
+        "müller 7",
+    ];
+    for q in words.iter().chain(&QUERIES) {
+        a.same("both", &[t(q)]);
+        a.same("across", &[t(q)]);
+    }
+    // Un motif à cheval sur la fin du libellé et le début de la note.
+    let (rows, _, _) = a.same("across", &[t("n°5 rappel 1")]);
+    assert!(!rows.is_empty());
+    // Un mot absent ne lit plus la table.
+    let (rows, with, without) = a.same("both", &[t("qqqq")]);
+    assert!(
+        rows.is_empty() && without >= 2500 && with < 200,
+        "{with} against {without}"
+    );
+    // L'index suit chacune des deux colonnes.
+    let target = id(&a.same("both", &[t("zzyzx")]).0[0]);
+    let finds = |q: &str| a.same("both", &[t(q)]).0.iter().any(|r| id(r) == target);
+    a.act("annotate", &[Value::Id(target), t("Pamplemousse")]);
+    assert!(finds("pamplemousse") && finds("ZZYZX pample"));
+    a.act("relabel", &[Value::Id(target), t("Kumquat")]);
+    assert!(finds("kumquat pamplemousse") && !finds("zzyzx"));
+    a.act("annotate", &[Value::Id(target), Value::Null]);
+    assert!(finds("kumquat") && !finds("pamplemousse"));
+    // Une note nulle sans `coalesce` donne un texte nul : pas de réponse.
+    assert!(a.same("across", &[t("kumquat")]).0.is_empty());
+    let mut rows: Vec<(u64, Vec<u8>)> = Vec::new();
+    lingot_store::Reader::scan(
+        &a.store.read().unwrap(),
+        visits.tree,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        &mut |k, v| {
+            rows.push((u64::from_be_bytes(k.try_into().unwrap()), v.to_vec()));
+            Ok(true)
+        },
+    )
+    .unwrap();
+    let pages = || {
+        QUERIES
+            .iter()
+            .chain(&words)
+            .map(|q| a.same("both", &[t(q)]).0)
+            .collect::<Vec<_>>()
+    };
+    let before = pages();
+    a.store
+        .write(true, |w| lingot_store::search::rebuild(w, visits, &rows))
+        .unwrap();
+    assert!(before == pages(), "a rebuilt index renders other pages");
 }
