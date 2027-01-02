@@ -7410,3 +7410,13 @@ La recherche ne change pas : 600 termes jamais demandés (courants, à deux mots
 **Ce qui reste.** L'application prépare ses CSV en Python avant l'import, environ 36 s de plus. La version 1 de chaque note est rangée deux fois (note et version) : la livraison Django ne range que les versions dépassées. Et l'import tient encore tout un fichier en mémoire.
 
 **Face à l'objectif.** *Rapidité de développement* : chaque essai sur un grand jeu rend une minute et demie, et la recherche se suffit d'une condition, sans colonne à tenir. *Coût* : cinq lignes d'action et un piège de moins. *Performance* : un cinquième du disque. *Capacité* : rien n'est retiré. Défavorable : l'import prend jusqu'à quatre cœurs pendant la construction de l'index.
+
+## Next.js dans la page des piles, et pic de mémoire corrigé (2 janvier 2027, #45)
+
+**Décision.** Next.js rejoint `/demos/stacks/` pour la Todo seule ; la colonne de Notes attend sa livraison. Campagne `mesures/2027-01-02-todo-nextjs.json`, valide, un tir perturbé refait. Elle a tourné un jour après les trois autres, sur le même jeu redaté du jour.
+
+**Ce que Next.js montre.** Juste du premier coup, en 23 minutes. Import de la Todo le plus rapide des quatre (12,5 s, Lingot 14,2), au coût de hachage normal. Pages les plus lentes (505 listes par seconde contre 11 140), React calculant le HTML à chaque requête, et pic de mémoire le plus haut (1 139 Mo).
+
+**Défaut de l'outil corrigé.** Le pic de mémoire était pris à l'instant où la somme des RSS culminait. Elle compte la mémoire partagée de PostgreSQL une fois par connexion : le pic réel, sans double compte, pouvait être ailleurs. L'outil juge désormais sans double compte, et le site recalcule le pic depuis tous les relevés. Trois campagnes changent, toutes d'autres piles que Lingot : Todo Next.js de 1 086 à 1 139 Mo, Fil Symfony de 479 à 491 Mo, Todo Symfony du 18 décembre de 849 à 852 Mo.
+
+**Face à l'objectif.** Aucun effet sur le langage. L'écart de développement avec Next.js est net sur la Todo (10 minutes contre 23, 550 lignes contre 1 958) ; l'import, lui, reste à gagner.

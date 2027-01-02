@@ -1,12 +1,12 @@
 path: /demos/stacks/
 section: demos
-title: Lingot face à Django et Symfony
-description: La même liste de tâches et les mêmes carnets de notes, écrits à l'aveugle par des agents IA en Lingot, en Django et en Symfony, puis mesurés sur la même machine le 1er janvier 2027.
+title: Lingot face à Django, Next.js et Symfony
+description: La même liste de tâches et les mêmes carnets de notes, écrits à l'aveugle par des agents IA en Lingot, Django, Next.js et Symfony, puis mesurés sur la même machine les 1er et 2 janvier 2027.
 ---
 <section class="band band-purple page-head">
 <div class="wrap">
-<h1>Lingot face à Django et Symfony</h1>
-<p class="lede">Une seule pile en face ne dit pas grand-chose. Des agents IA ont donc écrit deux applications en Lingot, en Django et en Symfony, sur le même cahier des charges et sans voir les tests. Voici leurs scores, leurs vitesses, et là où Lingot est derrière. Next.js et Go suivront.</p>
+<h1>Lingot face à Django, Next.js et Symfony</h1>
+<p class="lede">Une seule pile en face ne dit pas grand-chose. Des agents IA ont donc écrit deux applications dans plusieurs piles, sur le même cahier des charges et sans voir les tests. Voici leurs scores, leurs vitesses, et là où Lingot est derrière. Next.js n'a encore que la liste de tâches ; ses carnets de notes, puis Go, suivront.</p>
 </div>
 </section>
 
@@ -16,11 +16,11 @@ description: La même liste de tâches et les mêmes carnets de notes, écrits �
 <ul>
 <li><strong>Le même cahier des charges</strong> pour tous : <a href="{{github}}/blob/main/docs/04-todo-cahier-des-charges.md">une liste de tâches partagées</a> et <a href="{{github}}/blob/main/docs/12-notes-cahier-des-charges.md">des carnets de notes partagés</a>.</li>
 <li><strong>À l'aveugle.</strong> Chaque agent part sans contexte et ne voit ni les tests ni les autres livraisons. L'agent Lingot n'a que la documentation de Lingot ; les autres choisissent leurs bibliothèques et leurs réglages.</li>
-<li><strong>PostgreSQL 18</strong> pour Django comme pour Symfony, réglé par l'agent.</li>
+<li><strong>PostgreSQL 18</strong> pour Django, Next.js et Symfony, réglé par l'agent.</li>
 <li><strong>La même machine, l'une après l'autre</strong> : AMD EPYC 7543, 4 cœurs, 16 Go, générateur de charge compris. 5 secondes d'échauffement, 8 de mesure, trois répétitions, médiane retenue. Un tir perturbé par un autre programme est refait ; aucun point publié n'est perturbé ni en erreur.</li>
 <li><strong>En gras</strong>, la meilleure valeur, et toute autre à moins de 5 % d'elle.</li>
 </ul>
-<p><strong>Un seul essai par pile et par application.</strong> Un autre agent aurait fait d'autres choix. Ces chiffres comparent des livraisons, pas des frameworks au mieux de leur forme. Et les livraisons n'ont pas le même âge : celles de Symfony sont un premier essai, celles de Django aussi ; celles de Lingot sont le deuxième essai de la Todo et le cinquième de Notes, chacun par un agent neuf, pendant que Lingot se corrigeait.</p>
+<p><strong>Un seul essai par pile et par application.</strong> Un autre agent aurait fait d'autres choix. Ces chiffres comparent des livraisons, pas des frameworks au mieux de leur forme. Et les livraisons n'ont pas le même âge : celles de Symfony, de Django et de Next.js sont un premier essai ; celles de Lingot sont le deuxième essai de la Todo et le cinquième de Notes, chacun par un agent neuf, pendant que Lingot se corrigeait.</p>
 </div>
 </section>
 
@@ -29,10 +29,10 @@ description: La même liste de tâches et les mêmes carnets de notes, écrits �
 <h2 class="bar-green">Le développement</h2>
 <div class="table-scroll">
 <table class="cmp">
-<thead><tr><th>Todo</th><th class="n">Lingot</th><th class="n">Django</th><th class="n">Symfony</th></tr></thead>
+<thead><tr><th>Todo</th><th class="n">Lingot</th><th class="n">Django</th><th class="n">Next.js</th><th class="n">Symfony</th></tr></thead>
 <tbody>
-<tr><th>Durée d'écriture</th><td class="n"><strong>10 min</strong></td><td class="n">20 min</td><td class="n">39 min</td></tr>
-<tr><th>Suite cachée, premier passage, sur 95</th><td class="n"><strong>95</strong></td><td class="n"><strong>95</strong></td><td class="n">94</td></tr>
+<tr><th>Durée d'écriture</th><td class="n"><strong>10 min</strong></td><td class="n">20 min</td><td class="n">23 min</td><td class="n">39 min</td></tr>
+<tr><th>Suite cachée, premier passage, sur 95</th><td class="n"><strong>95</strong></td><td class="n"><strong>95</strong></td><td class="n"><strong>95</strong></td><td class="n">94</td></tr>
 </tbody>
 </table>
 </div>
@@ -49,8 +49,9 @@ description: La même liste de tâches et les mêmes carnets de notes, écrits �
 </table>
 </div>
 {{stacks size notes}}
-<p><strong>L'agent Django a rendu les deux applications justes du premier coup.</strong> Sur Notes, il fait mieux que l'agent Lingot, dont la livraison accepte encore une création sans texte.</p>
-<p><strong>Deux défauts de nos suites</strong> sont apparus en route : des adresses accentuées sur la Todo, et sur Notes une erreur dont le cahier ne fixe pas l'ordre. Les scores de toutes les piles en tiennent compte. Symfony avait 80 sur la Todo avant correction ; son 94 est déduit, l'essai d'origine n'a pas été rejoué en entier.</p>
+<p><strong>Next.js sans JavaScript dans le navigateur.</strong> L'agent a comparé les deux routeurs de Next.js sur une page d'essai, et retenu le Pages Router, 2,3 fois plus rapide chez lui que l'App Router. Ses pages n'envoient aucun script, par une option que Next.js marque comme instable. Une application Next.js habituelle enverrait bien plus.</p>
+<p><strong>L'agent Django a rendu les deux applications justes du premier coup, l'agent Next.js sa liste de tâches aussi.</strong> Sur Notes, il fait mieux que l'agent Lingot, dont la livraison accepte encore une création sans texte.</p>
+<p><strong>Trois défauts de nos suites</strong> sont apparus en route : des adresses accentuées et un champ de formulaire pris pour un jeton secret sur la Todo, et sur Notes une erreur dont le cahier ne fixe pas l'ordre. Les scores de toutes les piles en tiennent compte. Symfony avait 80 sur la Todo avant correction ; son 94 est déduit, l'essai d'origine n'a pas été rejoué en entier.</p>
 </div>
 </section>
 
@@ -88,12 +89,13 @@ description: La même liste de tâches et les mêmes carnets de notes, écrits �
 <div class="wrap text">
 <h2 class="bar-red">Là où Lingot est derrière</h2>
 <ul>
-<li><strong>L'import de Notes.</strong> 179 s, contre 80 pour Symfony et 30 pour Django, soit six fois plus lent que le meilleur. Sur la Todo, Lingot et Django font jeu égal.</li>
+<li><strong>L'import de Notes.</strong> 179 s, contre 80 pour Symfony et 30 pour Django, soit six fois plus lent que le meilleur. </li>
+<li><strong>L'import de la Todo.</strong> Next.js charge le grand jeu en 12,5 s, contre 14,2 pour Lingot et 14,5 pour Django, alors qu'il hache les mots de passe importés aussi cher qu'à l'inscription. Lingot allège ce coût, puis refait le hachage à la première connexion.</li>
 <li><strong>Le disque de Notes.</strong> 2,7 Go contre 0,9 pour Django. La livraison Lingot écrit chaque texte trois fois : la note, sa première version, et une copie en minuscules pour la recherche. L'agent Django ne garde que les versions dépassées et laisse PostgreSQL indexer les minuscules.</li>
 <li><strong>Les créations les plus lentes.</strong> Dans un carnet ordinaire, à 64 connexions, Lingot crée deux à trois fois plus de notes par seconde, mais une création sur cent attend plus de 155 ms, contre 73 pour Symfony. Lingot écrit une transaction après l'autre, et son stockage marque des arrêts (<a href="{{github}}/issues/42">issue #42</a>).</li>
 <li><strong>La mémoire de Notes sous charge.</strong> 883 Mo au plus haut, contre 670 pour Django et 790 pour Symfony. Après six minutes de repos, Lingot en garde 659 : autant que Django.</li>
 <li><strong>La justesse de Notes.</strong> 154 essais sur 155, contre 155 pour Django, qui n'a pas eu besoin de correction.</li>
-<li><strong>Ce qu'un tableau ne montre pas.</strong> Django et Symfony ont vingt ans de bibliothèques, de documentation et de personnes qui savent les dépanner. Lingot a quelques semaines et un seul site en production.</li>
+<li><strong>Ce qu'un tableau ne montre pas.</strong> Django et Symfony ont vingt ans de bibliothèques, de documentation et de personnes qui savent les dépanner ; Next.js a tout l'écosystème de React. Lingot a quelques semaines et un seul site en production.</li>
 </ul>
 </div>
 </section>
@@ -102,13 +104,15 @@ description: La même liste de tâches et les mêmes carnets de notes, écrits �
 <div class="wrap text">
 <h2 class="bar-green">Là où Lingot est devant</h2>
 <ul>
-<li><strong>Le débit, sur tous les scénarios.</strong> À 64 connexions, de 2,2 à 11,7 fois celui de la meilleure des deux autres sur la Todo, et de 2,2 à 10,8 fois sur les pages et les écritures de Notes. Une page de liste : 11 140 requêtes par seconde, contre 953 et 669.</li>
-<li><strong>L'attente sur les lectures.</strong> Au 99<sup>e</sup> centile, à 64 connexions, 14 à 43 ms sur les pages de la Todo, contre 84 à 143 pour Django et 89 à 202 pour Symfony.</li>
-<li><strong>À une seule connexion aussi.</strong> Sans aucune charge, une page de liste arrive en 0,5 ms, contre 2,6 et 3,7 : toutes sont rapides, et l'écart ne se voit pas à l'œil.</li>
+<li><strong>Le débit, sur tous les scénarios.</strong> À 64 connexions, de 2,2 à 11,7 fois celui de la meilleure des autres sur la Todo, et de 2,2 à 10,8 fois sur les pages et les écritures de Notes. Une page de liste : 11 140 requêtes par seconde, contre 953 pour Django, 669 pour Symfony et 505 pour Next.js.</li>
+<li><strong>L'attente sur les lectures.</strong> Au 99<sup>e</sup> centile, à 64 connexions, 14 à 43 ms sur les pages de la Todo, contre 84 à 143 pour Django, 89 à 202 pour Symfony et 90 à 295 pour Next.js.</li>
+<li><strong>À une seule connexion aussi.</strong> Sans aucune charge, une page de liste arrive en 0,5 ms, contre 2,6 à 3,9 : toutes sont rapides, et l'écart ne se voit pas à l'œil.</li>
 <li><strong>Le démarrage.</strong> 32 à 38 ms, contre 0,8 à 1,9 s.</li>
-<li><strong>Le code à écrire.</strong> 550 lignes contre 1 983 et 2 712 sur la Todo ; 1 232 contre 2 519 et 3 454 sur Notes.</li>
+<li><strong>La mémoire de la Todo.</strong> 493 Mo au plus haut, contre 722 pour Django, 798 pour Symfony et 1 139 pour Next.js. Après six minutes de repos, 104 Mo contre 717 à 774.</li>
+<li><strong>Le code à écrire.</strong> 550 lignes contre 1 958 à 2 712 sur la Todo ; 1 232 contre 2 519 et 3 454 sur Notes.</li>
 <li><strong>Les pièces à tenir à jour.</strong> Un binaire de 17 Mo et un processus, contre 15 à 64 paquets et images, et 14 à 23 processus.</li>
 </ul>
+<p>Next.js lit vite par l'API et crée plus de tâches que Django et Symfony, mais ses pages sont les plus lentes : React y calcule le HTML à chaque requête.</p>
 <p>Django passe devant Symfony sur presque toutes les lectures. Il recule sur la création dans le carnet aux 200 000 notes : 260 par seconde, et une sur cent attend 1,8 s, parce que chaque création y verrouille le compteur du carnet.</p>
 </div>
 </section>

@@ -99,8 +99,10 @@
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> and <a href="https://github.com/e-xiste/lingot/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
-<dt>2 January 2027</dt>
-<dd><p><strong>Lingot against Django.</strong> A fresh agent writes the Todo and Notes in Django, blind: every test passes without correction. Lingot serves 2 to 12 times more requests, but imports one million notes six times slower (179 s against 30) and takes three times the disk. <a href="/demos/stacks/">The three stacks side by side</a>.</p></dd>
+<dt>January 2, 2027</dt>
+<dd><p><strong>Lingot against Django.</strong> A fresh agent writes the Todo and Notes in Django, blind: every test passes without correction. Lingot serves 2 to 12 times more requests, but imports one million notes six times slower (179 s against 30) and takes three times the disk. <a href="/demos/stacks/">The stacks side by side</a>.</p></dd>
+<dd><p><strong>The Todo in Next.js.</strong> Correct on the first try, in 23 minutes, and the large dataset imports slightly faster than in Lingot. Its pages are three to twenty-two times slower under load.</p></dd>
+<dd><p><strong>Faster import.</strong> One million notes: 56 s instead of 143 for <code>lingot import</code>. A search across two columns (<code>n.title || ' ' || n.body</code>) now has its index, without a copy of the text: a fifth less disk on Notes. The published comparison predates this.</p></dd>
 <dt>December 31, 2026</dt>
 <dd><p><strong>Search and paging in one API answer.</strong> On a million cities, the first search for an absent term goes from 1.9 s to under 2 ms; a very frequent term stays at 0.7 to 0.9 s. A page or route that chooses between several views now reuses their results too.</p></dd>
 <dd><p><strong>Light or dark, the visitor's choice.</strong> <code>[ui] themes = "aura-light aura-dark"</code> lets the visitor choose, and remembers it. Menus and dialogs also work on an error page, and the CSV export limits can be set.</p></dd>

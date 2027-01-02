@@ -112,6 +112,13 @@ def table(head: list[str], rows: list[list[str]]) -> str:
     return f'<div class="table-scroll">\n<table class="cmp">\n<thead><tr>{th}</tr></thead>\n<tbody>\n{body}\n</tbody>\n</table>\n</div>'
 
 
+def mem_peak(side: dict) -> float:
+    """Le pic de mémoire de tous les tirs, sans double compte. `memory.under_load_max` désignait, jusqu'au
+    2 janvier 2027, l'instant où la somme des RSS était la plus haute, pas celui-là."""
+    seen = [v["memory_max"]["unique_mb"] for s in side["scenarios"].values() for v in s["levels"].values() if v.get("memory_max")]
+    return max(seen, default=side["memory"]["under_load_max"]["unique_mb"])
+
+
 class Demo:
     def __init__(self, name: str) -> None:
         self.name = name
@@ -191,7 +198,7 @@ class Demo:
         rows += [
             [L["mem_idle"], *self.pair(lang, mem(A, "idle"), mem(B, "idle"), True, 1, L["mb"])],
             [L["mem_read"].format(n=top), *self.pair(lang, read_max(A), read_max(B), True, 1, L["mb"])],
-            [L["mem_max"], *self.pair(lang, mem(A, "under_load_max"), mem(B, "under_load_max"), True, 1, L["mb"])],
+            [L["mem_max"], *self.pair(lang, mem_peak(A), mem_peak(B), True, 1, L["mb"])],
             [L["mem_after"], *self.pair(lang, mem(A, "after_load"), mem(B, "after_load"), True, 1, L["mb"])],
             [L["procs"], *self.pair(lang, A["processes"]["count"], B["processes"]["count"], True)],
         ]

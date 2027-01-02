@@ -84,7 +84,7 @@ class Stacks:
             (X[lang]["cold_last"], lambda x: cold(x, -1), unit(0, "ms")),
             (L["mem_idle"], mem("idle"), mb),
             (L["mem_read"].format(n=top), read_max, mb),
-            (L["mem_max"], mem("under_load_max"), mb),
+            (L["mem_max"], c.mem_peak, mb),
             (X[lang]["mem_rest"], mem("after_rest"), mb),
             (L["procs"], lambda x: x["processes"]["count"], lambda v: c.num(lang, v)),
         ]

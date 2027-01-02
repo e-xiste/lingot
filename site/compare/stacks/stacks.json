@@ -1,10 +1,16 @@
 {
-  "piles": { "lingot": "Lingot", "django": "Django", "symfony": "Symfony" },
+  "piles": {
+    "lingot": "Lingot",
+    "django": "Django",
+    "nextjs": "Next.js",
+    "symfony": "Symfony"
+  },
   "demos": {
     "todo": {
       "campagnes": {
         "lingot": "2027-01-01-todo-lingot-v01",
         "django": "2027-01-01-todo-django",
+        "nextjs": "2027-01-02-todo-nextjs",
         "symfony": "2027-01-01-todo-symfony"
       }
     },

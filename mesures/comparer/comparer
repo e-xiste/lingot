@@ -463,7 +463,10 @@ async function campagne(o) {
               : { throughput_rps: round(r.throughput_rps, 1), latency_p50_ms: round(r.latency_ms.med), latency_p95_ms: round(r.latency_ms.p95), latency_p99_ms: round(r.latency_ms.p99), latency_max_ms: round(r.latency_ms.max), error_rate_pct: round(r.error_rate_pct, 4), requests: r.requests, ...(r.extras ? { extras: r.extras } : {}) },
           ),
         };
-        if (mem && (!memoryLoad || mem.rss_mb > memoryLoad.rss_mb)) memoryLoad = { ...mem, scenario: sc.id, level: vus };
+        // Le pic se juge sans double compte : la somme des RSS compte la mémoire partagée de PostgreSQL une
+        // fois par connexion, et désignait un autre instant (2 janvier 2027, #45).
+        const poids = (m) => m.unique_mb ?? m.rss_mb;
+        if (mem && (!memoryLoad || poids(mem) > poids(memoryLoad))) memoryLoad = { ...mem, scenario: sc.id, level: vus };
       }
     }
     const loadSeconds = Math.round((Date.now() - tLoad) / 1000);
