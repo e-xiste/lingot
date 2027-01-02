@@ -7407,7 +7407,7 @@ Une supposition était fausse : je croyais les pages à moitié vides. Elles ét
 
 La recherche ne change pas : 600 termes jamais demandés (courants, à deux mots, rares, absents), quatre connexions, deux passages chacun, rendent les mêmes notes à la même vitesse avec et sans la copie.
 
-**Ce qui reste.** L'application prépare ses CSV en Python avant l'import, environ 36 s de plus. La version 1 de chaque note est rangée deux fois (note et version) : la livraison Django ne range que les versions dépassées. Et l'import tient encore tout un fichier en mémoire.
+**Ce qui reste.** L'application prépare ses CSV en Python avant l'import, environ 36 s de plus. La version 1 de chaque note est rangée deux fois (note et version) : la livraison Django ne range que les versions dépassées. Et l'import tient encore tout un fichier en mémoire pendant qu'il le lit. Le même jour, il le libère avant de construire les index, au lieu de le garder jusqu'à la fin de la table : le pic passe de 3,2 à 2,3 Go sur l'application inchangée, en 57 s. Le tableau ci-dessus date d'avant.
 
 **Face à l'objectif.** *Rapidité de développement* : chaque essai sur un grand jeu rend une minute et demie, et la recherche se suffit d'une condition, sans colonne à tenir. *Coût* : cinq lignes d'action et un piège de moins. *Performance* : un cinquième du disque. *Capacité* : rien n'est retiré. Défavorable : l'import prend jusqu'à quatre cœurs pendant la construction de l'index.
 

@@ -290,8 +290,8 @@ pub fn import_dir_limited(
     // Une seule transaction (rapport n° 38) : tout refus, jusqu'au contrôle
     // des clés étrangères et au compte des fichiers, laisse la base telle
     // qu'avant l'import. Les écritures passent sans journal d'annulation
-    // (`put_raw`) : la mémoire reste bornée par le cache de redb, pas par
-    // le nombre de lignes.
+    // (`put_raw`) : un fichier à la fois est en mémoire, puis les clés de ses
+    // index, puis les lignes d'une table à index de recherche.
     let mut ids: Vec<Vec<u64>> = vec![Vec::new(); schema.tables.len()];
     store.write(true, |w| {
         for (ti, t) in schema.tables.iter().enumerate() {
@@ -320,7 +320,7 @@ pub fn import_dir_limited(
                 schema,
                 ti,
                 &file,
-                &text,
+                text,
                 &enums,
                 hash,
                 exact,
@@ -412,7 +412,7 @@ fn import_table(
     schema: &Schema,
     ti: usize,
     file: &str,
-    text: &str,
+    text: String,
     enums: &[Vec<String>],
     hash: &HashFn,
     exact: Exact,
@@ -438,7 +438,7 @@ fn import_table(
     // sauf dans un export, où seules les colonnes absentes du fichier le
     // prennent (un `null` exporté reste `null`).
     let mut fill: Vec<bool> = vec![true; t.cols.len()];
-    parse_csv_quoted(text, |line, rec, quoted| {
+    parse_csv_quoted(&text, |line, rec, quoted| {
         if map.is_empty() {
             for name in rec {
                 match t.col(name) {
@@ -613,6 +613,8 @@ fn import_table(
         Ok(())
     })?;
     write_lines(w, t, file, &mut lines)?;
+    // Le fichier ne sert plus : les index se construisent sans lui (#47).
+    drop(text);
     for (ii, idx) in t.indexes.iter().enumerate() {
         let list = &mut keys[ii];
         list.sort_unstable();
