@@ -333,6 +333,9 @@ async function campagne(o) {
     // Écritures préalables identiques pour toutes les livraisons (notifications à lire, par exemple).
     if (demo.apresSessions) {
       log('préparation après les sessions');
+      // L'ouverture des sessions bloque ce processus plus longtemps que le délai d'inactivité d'un serveur (30 s
+      // chez granian) : lui laisser voir les connexions fermées, sinon la première requête en réemploie une morte.
+      await releves.sleep(500);
       notes.push(...((await demo.apresSessions({ baseUrl: d.baseUrl, env, sessions, params: sample.params })) || []));
     }
 
@@ -530,7 +533,9 @@ async function campagne(o) {
     process.exit(0);
   } catch (e) {
     await cleanup();
-    fail(`comparer : ${e.message}`, 1);
+    // `fetch failed` ne dit rien seul : la cause (connexion coupée, délai) est dans `cause`.
+    const cause = e.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(" : ")})` : "";
+    fail(`comparer : ${e.message}${cause}`, 1);
   }
 }
 

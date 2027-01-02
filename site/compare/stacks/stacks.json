@@ -1,0 +1,19 @@
+{
+  "piles": { "lingot": "Lingot", "django": "Django", "symfony": "Symfony" },
+  "demos": {
+    "todo": {
+      "campagnes": {
+        "lingot": "2027-01-01-todo-lingot-v01",
+        "django": "2027-01-01-todo-django",
+        "symfony": "2027-01-01-todo-symfony"
+      }
+    },
+    "notes": {
+      "campagnes": {
+        "lingot": "2027-01-01-notes-lingot-v05",
+        "django": "2027-01-01-notes-django",
+        "symfony": "2027-01-01-notes-symfony"
+      }
+    }
+  }
+}

@@ -7359,3 +7359,16 @@ Défaut du test, corrigé dans `acceptance/lib/env.ts`. Des essais créaient leu
 **Effet sur les scores.** L'échec portait sur la dernière ligne de l'essai, rien d'autre n'y échouait. Un essai de plus est donc acquis à chacune : Django 155 sur 155 (154 au passage complet), Lingot v0.5 et Symfony 154 sur 155 (153). L'écart entre Lingot et Symfony ne change pas.
 
 **Face à l'objectif.** Une suite qui exige ce que le cahier tait envoie un agent corriger un code juste : l'agent de Notes v0.4 y a passé un tour de correction, et une partie du chantier #40 est venue de là. Rien ne change dans Lingot ; la forme `else not_found and` reste utile pour elle-même. La leçon vaut pour les prochaines piles : un échec commun à toutes se vérifie d'abord dans l'essai.
+
+## Une page pour toutes les piles, et ce que Django montre (2 janvier 2027)
+
+**Décision.** La comparaison à plusieurs piles a sa page, `/demos/stacks/`, une colonne par pile, produite par `site/stacks.py` depuis les campagnes de `mesures/`. Les pages face à Symfony restent : elles détaillent chaque démo. La section « Là où Lingot est derrière » passe avant « Là où Lingot est devant ».
+
+**Ce que Django montre.** Sur la Todo et Notes, mesurées le 1er janvier 2027 (six campagnes valides, aucun tir perturbé) :
+- l'agent Django livre juste du premier coup, en 20 et 30 minutes ;
+- Lingot sert 2,2 à 11,7 fois plus de requêtes que la meilleure des deux autres piles, hors recherches gardées en cache ;
+- Lingot importe Notes en 179 s contre 30, sur 2,7 Go de disque contre 0,9. La livraison écrit chaque texte trois fois (note, première version, copie en minuscules pour la recherche).
+
+**Défaut de l'outil corrigé.** Après l'ouverture des sessions, l'outil réemployait une connexion que le serveur avait fermée pour inactivité (30 s chez granian), et la campagne s'arrêtait. Il laisse maintenant voir les fermetures, et affiche la cause d'une erreur réseau.
+
+**Face à l'objectif.** L'import est le point où un agent perd du temps à chaque essai sur un grand jeu : il passe en tête du travail à venir. Le débit confirme le troisième critère. Le premier critère est moins net qu'avec Symfony : sur Notes, un agent va aussi vite en Django qu'en Lingot, avec un meilleur score. Ce sont les retours de la documentation et du langage qui doivent faire la différence, pas le moteur.

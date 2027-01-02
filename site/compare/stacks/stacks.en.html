@@ -1,0 +1,121 @@
+path: /demos/stacks/
+section: demos
+title: Lingot against Django and Symfony
+description: The same task list and the same shared notebooks, written blind by AI agents in Lingot, Django and Symfony, then measured on the same machine on 1 January 2027.
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Lingot against Django and Symfony</h1>
+<p class="lede">One opponent does not tell you much. So AI agents wrote two applications in Lingot, Django and Symfony, from the same specification and without seeing the tests. Here are their scores, their speeds, and where Lingot is behind. Next.js and Go will follow.</p>
+</div>
+</section>
+
+<section class="band" id="protocol">
+<div class="wrap text">
+<h2 class="bar-purple">The protocol</h2>
+<ul>
+<li><strong>The same specification</strong> for all: <a href="{{github}}/blob/main/docs/04-todo-cahier-des-charges.md">a shared task list</a> and <a href="{{github}}/blob/main/docs/12-notes-cahier-des-charges.md">shared notebooks</a>.</li>
+<li><strong>Blind.</strong> Each agent starts without context and sees neither the tests nor the other deliveries. The Lingot agent only has Lingot's documentation; the others choose their libraries and settings.</li>
+<li><strong>PostgreSQL 18</strong> for both Django and Symfony, tuned by the agent.</li>
+<li><strong>The same machine, one after the other</strong>: AMD EPYC 7543, 4 cores, 16 GB, load generator included. 5 seconds of warm-up, 8 of measurement, three repetitions, median kept. A run disturbed by another program is redone; no published point is disturbed or in error.</li>
+<li><strong>In bold</strong>, the best value, and any other within 5% of it.</li>
+</ul>
+<p><strong>A single trial per stack and per application.</strong> Another agent would have made other choices. These figures compare deliveries, not frameworks at their best. And the deliveries are not equals: those of Symfony and Django are first trials; those of Lingot are the second trial of the Todo and the fifth of Notes, each by a fresh agent, while Lingot was being corrected.</p>
+</div>
+</section>
+
+<section class="band band-mist" id="development">
+<div class="wrap text">
+<h2 class="bar-green">Development</h2>
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Todo</th><th class="n">Lingot</th><th class="n">Django</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Writing time</th><td class="n"><strong>10 min</strong></td><td class="n">20 min</td><td class="n">39 min</td></tr>
+<tr><th>Hidden suite, first pass, out of 95</th><td class="n"><strong>95</strong></td><td class="n"><strong>95</strong></td><td class="n">94</td></tr>
+</tbody>
+</table>
+</div>
+{{stacks size todo}}
+<div class="table-scroll">
+<table class="cmp">
+<thead><tr><th>Notes</th><th class="n">Lingot</th><th class="n">Django</th><th class="n">Symfony</th></tr></thead>
+<tbody>
+<tr><th>Writing time</th><td class="n"><strong>30 min</strong></td><td class="n"><strong>30 min</strong></td><td class="n">45 min</td></tr>
+<tr><th>Hidden suite, first pass, out of 155</th><td class="n">153</td><td class="n"><strong>155</strong></td><td class="n">154</td></tr>
+<tr><th>After one correction round</th><td class="n">154</td><td class="n">not needed</td><td class="n">154</td></tr>
+<tr><th>Slow tests, last pass, out of 3</th><td class="n"><strong>3</strong></td><td class="n"><strong>3</strong></td><td class="n">2</td></tr>
+</tbody>
+</table>
+</div>
+{{stacks size notes}}
+<p><strong>The Django agent delivered both applications correct on the first try.</strong> On Notes it does better than the Lingot agent, whose delivery still accepts a creation without text.</p>
+<p><strong>Two defects of our suites</strong> came up along the way: accented addresses on the Todo, and on Notes an error whose precedence the specification does not set. The scores of every stack take them into account. Symfony had 80 on the Todo before the fix; its 94 is deduced, the original trial was not replayed in full.</p>
+</div>
+</section>
+
+<section class="band" id="todo">
+<div class="wrap text">
+<h2 class="bar-purple">Todo: one million tasks</h2>
+<h3>Throughput at 64 connections, in requests per second</h3>
+{{stacks throughput todo 64}}
+<h3>Waiting time at the 99th percentile, at 64 connections</h3>
+{{stacks latency todo 64}}
+<h3>Import, startup, memory</h3>
+{{stacks measures todo}}
+<h3>Transferred weight of the pages, in bytes</h3>
+{{stacks weight todo}}
+</div>
+</section>
+
+<section class="band band-mist" id="notes">
+<div class="wrap text">
+<h2 class="bar-purple">Notes: one million notes</h2>
+<p>One notebook holds 200,000 notes and 5,000 members.</p>
+<h3>Throughput at 64 connections, in requests per second</h3>
+{{stacks throughput notes 64}}
+<p class="note">Lingot keeps the result of a read as long as its data does not change, and each client repeats the same reads here: the search rows mostly measure that cache. A search never made before costs every stack more.</p>
+<h3>Waiting time at the 99th percentile, at 64 connections</h3>
+{{stacks latency notes 64}}
+<h3>Import, startup, memory</h3>
+{{stacks measures notes}}
+<h3>Transferred weight of the pages, in bytes</h3>
+{{stacks weight notes}}
+</div>
+</section>
+
+<section class="band" id="behind">
+<div class="wrap text">
+<h2 class="bar-red">Where Lingot is behind</h2>
+<ul>
+<li><strong>The Notes import.</strong> 179 s, against 80 for Symfony and 30 for Django: six times slower than the best. On the Todo, Lingot and Django are level.</li>
+<li><strong>The Notes disk.</strong> 2.7 GB against 0.9 for Django. The Lingot delivery writes each text three times: the note, its first version, and a lowercase copy for search. The Django agent only keeps superseded versions and lets PostgreSQL index the lowercase form.</li>
+<li><strong>The slowest creations.</strong> In an ordinary notebook, at 64 connections, Lingot creates two to three times more notes per second, but one creation in a hundred waits more than 155 ms, against 73 for Symfony. Lingot writes one transaction after another, and its storage pauses at times (<a href="{{github}}/issues/42">issue #42</a>).</li>
+<li><strong>Notes memory under load.</strong> 883 MB at the peak, against 670 for Django and 790 for Symfony. After six minutes at rest, Lingot still holds 659: as much as Django.</li>
+<li><strong>The correctness of Notes.</strong> 154 tests of 155, against 155 for Django, which needed no correction.</li>
+<li><strong>What a table does not show.</strong> Django and Symfony have twenty years of libraries, documentation and people who know how to fix them. Lingot is a few weeks old, with a single site in production.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist" id="ahead">
+<div class="wrap text">
+<h2 class="bar-green">Where Lingot is ahead</h2>
+<ul>
+<li><strong>Throughput, on every scenario.</strong> At 64 connections, 2.2 to 11.7 times that of the better of the other two on the Todo, and 2.2 to 10.8 times on the pages and writes of Notes. A list page: 11,140 requests per second, against 953 and 669.</li>
+<li><strong>Waiting time on reads.</strong> At the 99th percentile, at 64 connections, 14 to 43 ms on the Todo's pages, against 84 to 143 for Django and 89 to 202 for Symfony.</li>
+<li><strong>With a single connection too.</strong> Without any load, a list page arrives in 0.5 ms, against 2.6 and 3.7: all are fast, and the eye cannot tell the difference.</li>
+<li><strong>Startup.</strong> 32 to 38 ms, against 0.8 to 1.9 s.</li>
+<li><strong>The code to write.</strong> 550 lines against 1,983 and 2,712 on the Todo; 1,232 against 2,519 and 3,454 on Notes.</li>
+<li><strong>The parts to keep up to date.</strong> One 17 MB binary and one process, against 15 to 64 packages and images, and 14 to 23 processes.</li>
+</ul>
+<p>Django is ahead of Symfony on almost every read. It falls behind on creation in the notebook with 200,000 notes: 260 per second, and one in a hundred waits 1.8 s, because each creation there locks the notebook's counter.</p>
+</div>
+</section>
+
+<section class="band" id="reproduce">
+<div class="wrap text">
+<h2 class="bar-purple">Redo the measurement</h2>
+<p>The deliveries are in <a href="{{github}}/tree/main/jumeaux"><code>jumeaux/</code></a>, the tool and its rules in <a href="{{github}}/tree/main/mesures/comparer"><code>mesures/comparer/</code></a>, the raw results in <a href="{{github}}/tree/main/mesures"><code>mesures/</code></a>. The specification, the tests and the tool come from the Lingot project: that is a bias, and the reason to publish everything. The detailed comparisons with Symfony remain <a href="/demos/">on the page of each demo</a>.</p>
+</div>
+</section>

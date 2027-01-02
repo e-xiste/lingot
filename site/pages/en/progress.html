@@ -103,6 +103,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <p>The detail of each delivery (cause, measurements, trials) is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
 <dl class="log">
+<dt>2 January 2027</dt>
+<dd><p><strong>Lingot against Django.</strong> A fresh agent writes the Todo and Notes in Django, blind: every test passes without correction. Lingot serves 2 to 12 times more requests, but imports one million notes six times slower (179 s against 30) and takes three times the disk. <a href="/demos/stacks/">The three stacks side by side</a>.</p></dd>
 <dt>December 31, 2026</dt>
 <dd><p><strong>Search and paging in one API answer.</strong> On a million cities, the first search for an absent term goes from 1.9 s to under 2 ms; a very frequent term stays at 0.7 to 0.9 s. A page or route that chooses between several views now reuses their results too.</p></dd>
 <dd><p><strong>Light or dark, the visitor's choice.</strong> <code>[ui] themes = "aura-light aura-dark"</code> lets the visitor choose, and remembers it. Menus and dialogs also work on an error page, and the CSV export limits can be set.</p></dd>

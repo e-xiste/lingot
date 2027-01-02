@@ -304,14 +304,23 @@ class Demo:
         return {ROOT / "pages" / lang / f"{self.cfg['page']}.html": self.render(lang) for lang in ("fr", "en")}
 
 
+def pages_of_stacks() -> dict[Path, str]:
+    """La page à plusieurs piles (`site/stacks.py`), produite et vérifiée avec les autres."""
+    import stacks
+
+    return stacks.Stacks().outputs()
+
+
 def stale() -> list[str]:
     """Les pages produites qui ne sont plus celles que donneraient les sources et les mesures."""
-    out = []
+    pages = {}
     for cfg in sorted(SRC.glob("*.json")):
-        for path, text in Demo(cfg.stem).outputs().items():
-            if not path.is_file() or path.read_text(encoding="utf-8") != text:
-                out.append(str(path.relative_to(ROOT.parent)))
-    return out
+        pages.update(Demo(cfg.stem).outputs())
+    pages.update(pages_of_stacks())
+    return [
+        str(path.relative_to(ROOT.parent)) for path, text in pages.items()
+        if not path.is_file() or path.read_text(encoding="utf-8") != text
+    ]
 
 
 def main() -> int:
@@ -325,6 +334,10 @@ def main() -> int:
         for path, text in Demo(name).outputs().items():
             path.write_text(text, encoding="utf-8")
             print(f"{name} -> {path.relative_to(ROOT.parent)}")
+    if len(names) > 1:
+        for path, text in pages_of_stacks().items():
+            path.write_text(text, encoding="utf-8")
+            print(f"stacks -> {path.relative_to(ROOT.parent)}")
     return 0
 
 
