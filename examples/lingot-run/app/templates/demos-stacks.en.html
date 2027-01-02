@@ -232,7 +232,7 @@
 <h2 class="bar-red">Where Lingot is behind</h2>
 <ul>
 <li><strong>The Notes import.</strong> 179 s, against 80 for Symfony and 30 for Django: six times slower than the best. </li>
-<li><strong>The Todo import.</strong> Next.js loads the large dataset in 12.5 s, against 14.2 for Lingot and 14.5 for Django, even though it hashes imported passwords at the same cost as at sign-up. Lingot lowers that cost, then hashes again at the first login.</li>
+<li><strong>The Todo import.</strong> Next.js loads the large dataset in 12.5 s, against 14.2 for Lingot and 14.5 for Django, even though those two hash imported passwords at the same cost as at sign-up. Lingot lowers that cost, then hashes again at the first login.</li>
 <li><strong>The Notes disk.</strong> 2.7 GB against 0.9 for Django. The Lingot delivery writes each text three times: the note, its first version, and a lowercase copy for search. The Django agent only keeps superseded versions and lets PostgreSQL index the lowercase form.</li>
 <li><strong>The slowest creations.</strong> In an ordinary notebook, at 64 connections, Lingot creates two to three times more notes per second, but one creation in a hundred waits more than 155 ms, against 73 for Symfony. Lingot writes one transaction after another, and its storage pauses at times (<a href="https://github.com/e-xiste/lingot/issues/42">issue #42</a>).</li>
 <li><strong>Notes memory under load.</strong> 883 MB at the peak, against 670 for Django and 790 for Symfony. After six minutes at rest, Lingot still holds 659: as much as Django.</li>
