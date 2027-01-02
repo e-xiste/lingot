@@ -68,10 +68,10 @@ export default screen<Props>(({ list }) => `Partage de ${list.name}`, ({ list, m
       </Form>
       <ul className="rows">
         {members.map(({ userId, email, role }) => (
-          <li key={userId} className="row" data-testid="share-row" data-user-email={email}>
-            <span className="grow">{email}</span>
+          <li key={userId} data-testid="share-row" data-user-email={email}>
+            <span>{email}</span>
             <span className="hint">{ROLES[role]}</span>
-            <span className="priority" data-testid="share-role">{role}</span>
+            <span data-testid="share-role">{role}</span>
             {role !== 'owner' && (
               <Form action={here} csrf={csrf} run={`revoke:${userId}`}>
                 <button className="quiet danger" data-testid="share-revoke">Retirer</button>

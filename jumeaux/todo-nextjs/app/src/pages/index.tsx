@@ -42,11 +42,11 @@ export default screen<Props>(() => 'Mes listes', ({ lists, error, typed, csrf })
     {lists.length === 0 && <p className="empty">Aucune liste pour l’instant. Créez la première ci-dessus.</p>}
     <ul className="rows">
       {lists.map((list) => (
-        <li key={list.id} className="row" data-testid="dashboard-row" data-list-id={list.id}>
-          <a className="grow" href={`/lists/${list.id}`} data-testid="list-link">{list.name}</a>
-          <span className="count"><b data-testid="count-open">{list.open}</b> ouvertes</span>
-          <span className={list.late ? 'count late' : 'count'}><b data-testid="count-late">{list.late}</b> en retard</span>
-          <span className="count"><b data-testid="count-done">{list.done}</b> terminées</span>
+        <li key={list.id} data-testid="dashboard-row" data-list-id={list.id}>
+          <a href={`/lists/${list.id}`} data-testid="list-link">{list.name}</a>
+          <span><b data-testid="count-open">{list.open}</b> ouvertes</span>
+          <span className={list.late ? 'late' : undefined}><b data-testid="count-late">{list.late}</b> en retard</span>
+          <span><b data-testid="count-done">{list.done}</b> terminées</span>
         </li>
       ))}
     </ul>

@@ -3,10 +3,11 @@ import { PRIORITIES, type Priority } from '@/lib/validation'
 
 type FormProps = { action: string; csrf: string; run: string; className?: string; label?: string; children: ReactNode }
 
-/** Formulaire protégé. `noValidate` : les refus viennent du serveur, avec leur message. */
+/** Formulaire protégé. Un formulaire de saisie (`className`) porte `noValidate` :
+ *  les refus viennent du serveur, avec leur message. */
 export function Form({ action, csrf, run, className, label, children }: FormProps) {
   return (
-    <form method="post" action={action} className={className} aria-label={label} noValidate>
+    <form method="post" action={action} className={className} aria-label={label} noValidate={className !== undefined}>
       <input type="hidden" name="csrf" value={csrf} />
       <input type="hidden" name="do" value={run} />
       {children}

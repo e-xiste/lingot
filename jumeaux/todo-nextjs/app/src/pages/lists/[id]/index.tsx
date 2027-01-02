@@ -153,21 +153,23 @@ export default screen<Props>(({ list }) => list.name, ({ list, tasks, tags, done
         </nav>
       )}
       {tasks.length === 0 && <p className="empty">Aucune tâche à afficher.</p>}
-      <ul className="rows">
+      {/* Cinquante lignes par page : elles se stylent par leur place, sans classe,
+          car chaque attribut se paie au rendu. */}
+      <ul className="rows tasks">
         {tasks.map((task) => (
-          <li key={task.id} className="row" data-testid="task-row" data-task-id={task.id} data-done={task.done ? 'true' : 'false'}>
-            <span className="title" data-testid="task-title">{task.title}</span>
+          <li key={task.id} data-testid="task-row" data-task-id={task.id} data-done={task.done ? 'true' : 'false'}>
+            <span data-testid="task-title">{task.title}</span>
             {task.tags.map((item) => <span key={item.id} className="tag" data-testid="task-tag">{item.name}</span>)}
-            <span className="due" data-testid="task-due">{task.due}</span>
-            <span className={`priority ${task.priority}`} data-testid="task-priority">{task.priority}</span>
+            <span data-testid="task-due">{task.due}</span>
+            <span className={task.priority === 'high' ? 'high' : undefined} data-testid="task-priority">{task.priority}</span>
             <a href={`/tasks/${task.id}`} data-testid="task-edit-link">{writable ? 'Modifier' : 'Voir'}</a>
             {writable && (
               <>
                 <Form action={here} csrf={csrf} run={`${task.done ? 'reopen' : 'done'}:${task.id}`}>
-                  <button className="quiet" data-testid="task-toggle">{task.done ? 'Rouvrir' : 'Terminer'}</button>
+                  <button data-testid="task-toggle">{task.done ? 'Rouvrir' : 'Terminer'}</button>
                 </Form>
                 <Form action={here} csrf={csrf} run={`delete:${task.id}`}>
-                  <button className="quiet danger" data-testid="task-delete">Supprimer</button>
+                  <button data-testid="task-delete">Supprimer</button>
                 </Form>
               </>
             )}

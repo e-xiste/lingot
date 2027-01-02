@@ -17,10 +17,10 @@ export default screen<Props>(() => 'Aujourd’hui', ({ tasks }) => (
     {tasks.length === 0 && <p className="empty">Rien d’échu : la journée est à vous.</p>}
     <ul className="rows">
       {tasks.map((task) => (
-        <li key={task.id} className="row" data-testid="task-row" data-task-id={task.id}>
-          <a className="grow" href={`/tasks/${task.id}`} data-testid="task-title">{task.title}</a>
-          <span className="due" data-testid="task-due">{task.due}</span>
-          <a className="list" href={`/lists/${task.listId}`} data-testid="task-list-name">{task.listName}</a>
+        <li key={task.id} data-testid="task-row" data-task-id={task.id}>
+          <a href={`/tasks/${task.id}`} data-testid="task-title">{task.title}</a>
+          <span data-testid="task-due">{task.due}</span>
+          <a href={`/lists/${task.listId}`} data-testid="task-list-name">{task.listName}</a>
         </li>
       ))}
     </ul>
