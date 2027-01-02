@@ -2,7 +2,7 @@
 
 Heures de l'horloge du serveur (`date -u`), 2 janvier 2027.
 
-- **Début : 01:37 UTC.** **Fin : 02:01 UTC**, soit environ 24 minutes.
+- **Début : 01:37 UTC.** **Fin : 02:00 UTC**, soit environ 23 minutes.
 
 ## Étapes
 
