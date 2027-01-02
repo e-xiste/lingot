@@ -7405,6 +7405,8 @@ Une supposition était fausse : je croyais les pages à moitié vides. Elles ét
 | Base | 2,78 Go | 2,78 Go | 2,16 Go |
 | Mémoire au plus haut | non relevée | 3,2 Go | 2,1 Go |
 
+La recherche ne change pas : 600 termes jamais demandés (courants, à deux mots, rares, absents), quatre connexions, deux passages chacun, rendent les mêmes notes à la même vitesse avec et sans la copie.
+
 **Ce qui reste.** L'application prépare ses CSV en Python avant l'import, environ 36 s de plus. La version 1 de chaque note est rangée deux fois (note et version) : la livraison Django ne range que les versions dépassées. Et l'import tient encore tout un fichier en mémoire.
 
 **Face à l'objectif.** *Rapidité de développement* : chaque essai sur un grand jeu rend une minute et demie, et la recherche se suffit d'une condition, sans colonne à tenir. *Coût* : cinq lignes d'action et un piège de moins. *Performance* : un cinquième du disque. *Capacité* : rien n'est retiré. Défavorable : l'import prend jusqu'à quatre cœurs pendant la construction de l'index.
